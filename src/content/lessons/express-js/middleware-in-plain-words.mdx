@@ -1,0 +1,271 @@
+---
+id: CRS-003606
+title: Middleware in Plain Words
+slug: middleware-in-plain-words
+description: Meet middleware, the small functions that run before your routes. Learn app.use, next, and why the order of your middleware matters.
+category: backend-development-and-apis
+topics: [express, middleware, nodejs, backend]
+entities: [Express.js]
+priority: P1
+status: published
+datePublished: 2026-12-07
+dateModified: 2026-12-07
+author: muhammad-yasir-riaz
+course: express-js
+order: 6
+previous: sending-responses-in-express
+next: working-with-json-in-express
+faq:
+  - q: What is middleware
+    a: Middleware is a small function that runs before your routes, with access to the request, the response, and a function called next. It can log a request, parse a body, serve a file, or check who is asking, and then it passes the request on.
+  - q: What does next do
+    a: next is a function that passes the request to the next middleware or route in the chain. A middleware that never calls next and never sends a reply leaves the request hanging, so the browser waits forever.
+  - q: Why does the order of middleware matter
+    a: Middleware runs in the order you add it, from top to bottom. A logger added after your routes never runs for those routes, and a JSON parser added after your routes never parses their bodies, so order is part of the design.
+---
+
+import { Callout, KeyFacts, DataTable, Checklist, CodeRunner, Quiz, YouTubeLite, ResourceCard, FAQ } from '../../../components/content';
+
+You have already used middleware twice without naming it. `express.json` parses JSON bodies, and `express.urlencoded` parses form posts, and both run before your routes. In this lesson you will learn what middleware is, how to write your own, and why the order you add it in matters. Middleware is the idea that makes Express.js feel small and flexible: instead of one big server that does everything, you stack small functions, each with one job, and a request walks through them in order.
+
+Middleware is a small function that runs before your routes, with access to three values: the request, the response, and a function called `next`. It can log the request, parse the body, serve a file, or check who is asking, and then it calls `next` to pass the request to the next function in the chain. A request walks through your middleware from top to bottom, then reaches a route, and the route sends the reply. If a middleware sends a reply itself, the walk stops there. If a middleware never calls `next` and never sends a reply, the request hangs, and the browser waits forever. The lesson {{link:CRS-003506|Building a Simple Server}} shows how a plain Node.js server handles a request in one function, and the lesson {{link:CRS-003604|Handling Requests in Express}} shows how the body middleware fills req.body.
+
+<KeyFacts facts={[
+  { label: 'Middleware', value: 'A small function that runs before your routes' },
+  { label: 'next', value: 'The function that passes the request on' },
+  { label: 'app.use', value: 'The call that adds middleware to your app' },
+  { label: 'Order', value: 'Middleware runs top to bottom, in the order added' },
+  { label: 'Built in', value: 'express.json, express.urlencoded, express.static' },
+]} />
+
+## Goal
+
+- Explain in your own words what middleware is and what next does.
+- Write a custom logger middleware and add it with app.use.
+- Use the built in middleware for JSON, forms, and static files, in the right order.
+
+## Prerequisite check
+
+You should know how routes and replies work from the lessons {{link:CRS-003603|Routes in Express}} and {{link:CRS-003605|Sending Responses in Express}}, and you should know how the body middleware fills req.body from the lesson {{link:CRS-003604|Handling Requests in Express}}. Check yourself with one quick test. Look at this short code and say what it prints.
+
+```js
+const steps = ['logger', 'json parser', 'route handler'];
+let log = [];
+function run(i) {
+  if (i >= steps.length) { return; }
+  log.push(steps[i]);
+  run(i + 1);
+}
+run(0);
+console.log(log.join(' then '));
+```
+
+If you said it prints `logger then json parser then route handler`, you are ready. A request walks through middleware the same way: each step runs, then passes the request to the next step. The lesson {{link:CRS-0009|JavaScript ES6 Features}} shows the array methods this lesson uses, and the lesson {{link:CRS-0010|Asynchronous JavaScript}} explains how Node.js waits for events without blocking.
+
+## The idea
+
+### A request walks through a chain
+
+Think of a request as a traveller walking through a row of small checkpoints. Each checkpoint is a middleware function. The first checkpoint logs the request. The second parses the body. The third serves a file, if the request asks for one. Then the request reaches a route, which sends the reply. Each checkpoint decides: pass the request on with `next`, send a reply and stop the walk, or do nothing and let the request hang, which is always a mistake. The chain is the whole idea of middleware, and you build it by adding functions with `app.use`.
+
+```js
+function logger(req, res, next) {
+  console.log(req.method + ' ' + req.url);
+  next();
+}
+
+app.use(logger);
+```
+
+The logger above prints the method and the path of every request, like `GET /books`, and then it calls `next` to pass the request on. The `app.use` call adds it to the chain. Because it has no path, it runs for every request, which is what you want from a logger. If you forget the `next` call, the request never reaches a route, and the browser waits forever with a spinning loader. That is the most common middleware mistake, and the fix is always the same: call `next`.
+
+### Built in middleware does the common jobs
+
+Express.js ships with three built in middleware functions for the most common jobs. `express.json` parses JSON bodies into `req.body`. `express.urlencoded` parses form posts into `req.body`. And `express.static` serves files from a folder, so a request for a page or a stylesheet gets the file without a route. You add each one with `app.use`, and you add them near the top of the file, before your routes, so they run for every request that needs them. The lesson {{link:CRS-003505|Working with Files in Node JS}} shows how Node.js reads files, and the lesson {{link:CRS-0003|CSS}} shows what a stylesheet looks like.
+
+```js
+const express = require('express');
+const path = require('path');
+const app = express();
+
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(express.static(path.join(__dirname, 'public')));
+```
+
+The static middleware watches the `public` folder. When a request asks for a file that exists there, like `index.html` or a stylesheet, the middleware sends it at once, and the request never reaches a route. When no file matches, the middleware calls `next`, and the request carries on to your routes. That is why a home page can load with no route at all, as long as the file sits in the `public` folder.
+
+### Middleware can guard one route
+
+Not every middleware has to run for all requests. You can pass a middleware function to a single route, between the path and the handler, and it runs only for that route. That is how you guard a route: a small check runs first, and it either calls `next` to let the request through, or it sends a reply and stops the walk. The check below asks for a simple key in the query string, and it answers with a 401 status code when the key is missing or wrong.
+
+```js
+function checkKey(req, res, next) {
+  if (req.query.key === 'let-me-in') {
+    return next();
+  }
+  res.status(401).json({ error: 'A valid key is required' });
+}
+
+app.get('/secret', checkKey, (req, res) => {
+  res.json({ message: 'Welcome to the secret page.' });
+});
+```
+
+The route above has three parts: the path, the check, and the handler. A request with the right key reaches the handler and gets the secret message. A request without it gets a 401 reply and never reaches the handler. The lesson {{link:CRS-0011|AJAX and Fetch API}} shows how a browser sends requests like these, and the course {{link:CRS-0037|REST API Design}} explains how to design guarded routes well.
+
+<DataTable
+  caption="The built in middleware, and what each one does"
+  columns={['Middleware', 'What it does', 'When to add it']}
+  rows={[
+    ['express.json', 'Parses JSON bodies into req.body', 'Any app that accepts JSON'],
+    ['express.urlencoded', 'Parses form posts into req.body', 'Any app that accepts forms'],
+    ['express.static', 'Serves files from a folder', 'Any app with pages or styles'],
+    ['A custom logger', 'Prints the method and path of each request', 'Any app, while you learn'],
+    ['A custom check', 'Guards one route, or all routes', 'Any route that needs a check'],
+  ]}
+/>
+
+<Callout type="tip" title="Order is part of the design">
+  Middleware runs top to bottom, in the order you add it. Put the body parsers and the static middleware near the top, your logger near the top too, your routes in the middle, and your 404 handler and error handler at the end. If a request behaves oddly, read the file from top to bottom and ask what each step does to it.
+</Callout>
+
+## Worked example
+
+Here is a small server that uses all three kinds of middleware. Save it as `middleware.js` in your `express-course` folder, and make sure your `public` folder holds a small `index.html` file. Run the server with the node command.
+
+```js
+const express = require('express');
+const path = require('path');
+const app = express();
+
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+function logger(req, res, next) {
+  console.log(req.method + ' ' + req.url);
+  next();
+}
+app.use(logger);
+
+app.use(express.static(path.join(__dirname, 'public')));
+
+const books = [
+  { id: 1, title: 'Dune', author: 'Frank Herbert' },
+  { id: 2, title: 'Foundation', author: 'Isaac Asimov' },
+];
+
+app.get('/books', (req, res) => {
+  res.json(books);
+});
+
+app.use((req, res) => {
+  res.status(404).json({ error: 'Page not found' });
+});
+
+app.listen(3000, () => {
+  console.log('Server running at http://localhost:3000');
+});
+```
+
+Run the server in one terminal, then test it with curl in a second terminal. Watch the terminal where the server runs, and you will see the logger print one line per request.
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3000/
+```
+
+```bash
+curl -s http://localhost:3000/books
+```
+
+```text
+[{"id":1,"title":"Dune","author":"Frank Herbert"},{"id":2,"title":"Foundation","author":"Isaac Asimov"}]
+```
+
+The first request asks for the home page, and the static middleware sends the file from the `public` folder, so the answer is a 200. The second request asks for the books list, and the static middleware finds no file for that path, so it calls `next`, and the request reaches the route. The terminal where the server runs shows two lines, one per request: `GET /` and then `GET /books`. That is the chain at work, and you can see it in the log. The lesson {{link:CRS-003508|Build a Small Node API}} shows the same testing pattern with a plain Node.js server.
+
+## Build it
+
+Now try it yourself. The example below is plain JavaScript that copies the middleware chain idea from this lesson. It keeps a list of steps, runs each one in order, and prints the order they ran in. Run it and read the output, then add a fourth step and run it again.
+
+<CodeRunner language="javascript" code={`const steps = ['logger', 'json parser', 'route handler'];
+let log = [];
+function run(i) {
+  if (i >= steps.length) { return; }
+  log.push(steps[i]);
+  run(i + 1);
+}
+run(0);
+console.log(log.join(' then '));
+`} />
+
+<Checklist
+  title="Build steps"
+  items={[
+    'Read the steps list and say the order the steps run in.',
+    'Run the code and check the output shows logger, then the json parser, then the route handler.',
+    'Add a fourth step of your own, for example a static file step, and run it again.',
+    'Save the middleware.js server from this lesson, run it, and watch the logger print one line per request.',
+  ]}
+/>
+
+The output should show one line: `logger then json parser then route handler`. That is the exact value the code prints, and you can check it against your own result. The last checklist step is the real test, so do it on your own computer before you move on to the next lesson.
+
+```text
+logger then json parser then route handler
+```
+
+## Common mistakes
+
+### Mistake 1: forgetting to call next
+
+Some learners write a middleware function, forget the `next` call, and wonder why the browser waits forever. A middleware that never calls `next` and never sends a reply leaves the request hanging, because no later function ever runs. The fix is to end every middleware with either a `next` call or a reply. A good habit is to write the `next` line first, then fill in the work above it, so no middleware can forget it.
+
+### Mistake 2: adding middleware after the routes
+
+Some learners add `express.json` below their routes, and `req.body` stays empty in those routes, because middleware only runs for the routes below it. The fix is to move the body parsers near the top of the file, right after you create the app. If a body is empty, check the order of the file before you check anything else.
+
+### Mistake 3: putting the logger after the static middleware
+
+Some learners add the logger below the static middleware, and requests for files never appear in the log, because the static middleware answers them first. The fix is to put the logger above the static middleware, so it sees every request. The order of the file is the order of the chain, so read it from top to bottom when something behaves oddly.
+
+## Practice
+
+### Exercise 1: count the requests
+
+Add a counter to your `middleware.js` server. Make a variable that starts at 0, and a middleware function that adds 1 to it and prints the new count, then calls `next`. Add the middleware near the top, run the server, and make three requests. Check yourself: the terminal shows the count rising to 1, then 2, then 3, one line per request.
+
+### Exercise 2: guard a route with a key
+
+Add the checkKey middleware from this lesson to your `middleware.js` server, and guard a new route for the path `/secret` that sends a short welcome as JSON. Test it with curl, once with the right key and once without it. Check yourself: the request with the key gets the welcome, the request without it gets a 401 reply with a clear error message, and other routes still work as before.
+
+## Quiz
+
+<Quiz question="What is middleware?" options={['A small function that runs before your routes', 'A kind of database', 'A file in your project', 'A web browser']} answer={0} explanation="Middleware is a small function that runs before your routes, with access to the request, the response, and next." />
+<Quiz question="What does next do?" options={['It passes the request to the next function in the chain', 'It stops the server', 'It sends a reply', 'It installs a package']} answer={0} explanation="next passes the request to the next middleware or route in the chain." />
+<Quiz question="What happens if middleware never calls next and never sends a reply?" options={['The request hangs and the browser waits forever', 'The server restarts', 'The request goes to the next route anyway', 'Nothing happens']} answer={0} explanation="A middleware that never calls next and never sends a reply leaves the request hanging, because no later function ever runs." />
+<Quiz question="What does express.static do?" options={['It serves files from a folder', 'It parses JSON bodies', 'It checks a password', 'It lists all the routes']} answer={0} explanation="express.static serves files from a folder, so a request for a page or a stylesheet gets the file without a route." />
+<Quiz question="Why must body parsers sit above your routes?" options={['Middleware only runs for the routes below it', 'They are slower than routes', 'They need the most memory', 'They only work on port 3000']} answer={0} explanation="Middleware runs top to bottom, so a parser added after your routes never runs for those routes." />
+
+## Go deeper
+
+<YouTubeLite id="VELNPK0dK84" title="Middlewares in Express Js | Sigma Web Development Course - Tutorial #90" channel="CodeWithHarry" length="Length not listed" why="Explains middleware step by step, with built in and custom examples, a clear second view of this lesson." />
+<YouTubeLite id="bkHGJH3tu2c" title="Node.js and Express Full Course for Beginners | Build a Real Backend, from Zero, in One Video" channel="Drivetube Learning" length="Length not listed" why="Builds a full backend with middleware, routers, and error handling, a good preview of the capstone." />
+
+<ResourceCard type="Guide" title="Using Middleware in Express.js" href="https://expressjs.com/en/guide/using-middleware.html" description="The official Express.js middleware guide, including built in middleware, app level middleware, and error handling." source="Express.js" external={true} />
+
+## Recap
+
+- Middleware is a small function that runs before your routes, and next passes the request on.
+- express.json, express.urlencoded, and express.static handle the common jobs.
+- Middleware runs top to bottom, so order is part of the design.
+
+Next, the lesson {{link:CRS-003607|Working with JSON in Express}} shows you how to parse and send JSON data in requests and replies.
+
+## Common questions
+
+<FAQ items={[
+  { q: 'What is middleware', a: 'Middleware is a small function that runs before your routes, with access to the request, the response, and a function called next. It can log a request, parse a body, serve a file, or check who is asking, and then it passes the request on.' },
+  { q: 'What does next do', a: 'next is a function that passes the request to the next middleware or route in the chain. A middleware that never calls next and never sends a reply leaves the request hanging, so the browser waits forever.' },
+  { q: 'Why does the order of middleware matter', a: 'Middleware runs in the order you add it, from top to bottom. A logger added after your routes never runs for those routes, and a JSON parser added after your routes never parses their bodies, so order is part of the design.' },
+]} />

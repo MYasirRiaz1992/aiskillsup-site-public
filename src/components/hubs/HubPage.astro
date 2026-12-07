@@ -1,0 +1,946 @@
+---
+/**
+ * Hub page for a main menu destination.
+ * Brief order: hero world with counters, category tilt cards, filter,
+ * Most useful rail, Latest, News, FAQ. Every count and card is derived
+ * from published content at build time. Drafts only contribute category
+ * names and a preparation count on empty hubs; draft titles and
+ * routes are never linked. No sidebar on hubs.
+ */
+import { getCollection } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import ContentCard from '../auto-fetch/ContentCard.astro';
+import Section from '../Section.astro';
+import Aurora from '../motion/Aurora.astro';
+import Particles from '../motion/Particles.astro';
+import Reveal from '../motion/Reveal.astro';
+import Magnetic from '../motion/Magnetic.astro';
+import CountUp from '../motion/CountUp.astro';
+import Marquee from '../motion/Marquee.astro';
+import GradientBorder from '../motion/GradientBorder.astro';
+import ContentFilters from '../auto-fetch/ContentFilters.astro';
+import FAQ from '../content/FAQ.astro';
+import {
+  loadPublishedContent,
+  type ContentItem,
+} from '../../data/auto-fetch';
+import { HUBS, type HubKey, countText, pluralNoun } from '../../data/hubs';
+import { categoryLabel, categorySlug } from '../../data/detail-routes';
+import { categoryHref, CATEGORY_SECTIONS } from '../../data/category-routes';
+import { collectionPageJsonLd, faqJsonLd } from '../../data/seo';
+import { SITE_ORIGIN } from '../../data/site';
+
+interface Props {
+  hub: HubKey;
+}
+
+const { hub: hubKey } = Astro.props;
+const hub = HUBS[hubKey];
+// Category counts use the hub's own item noun ("12 tools" on Free Tools,
+// "4 courses" on Courses) instead of the generic "pages". Hubs without a
+// category section keep "pages".
+const categoryNoun =
+  CATEGORY_SECTIONS.find((entry) => entry.section === hubKey)?.noun ?? 'page';
+const categoryNounPlural = categoryNoun.endsWith('y')
+  ? `${categoryNoun.slice(0, -1)}ies`
+  : `${categoryNoun}s`;
+const categoryCountLabel = (count: number) =>
+  `${count} ${count === 1 ? categoryNoun : categoryNounPlural}`;
+const sectionWorld = ({'free-tools':'tools','ai-tools':'ai-tools',courses:'courses',prompts:'prompts',news:'news',glossary:'glossary',projects:'projects','career-hub':'career'} as const)[hubKey as string] ?? 'plain';
+const allItems = await loadPublishedContent();
+
+function hubItems(key: HubKey, items: ContentItem[]): ContentItem[] {
+  const definition = HUBS[key];
+  return items.filter((item) => {
+    if (definition.collections.includes(item.collection)) return true;
+    // Comparisons live in the ai-tools collection with kind comparison.
+    return (
+      key === 'compare' &&
+      item.collection === 'ai-tools' &&
+      item.data.kind === 'comparison'
+    );
+  });
+}
+
+const byPriorityThenTitle = (a: ContentItem, b: ContentItem) =>
+  a.priority.localeCompare(b.priority) || a.title.localeCompare(b.title);
+const byNewest = (a: ContentItem, b: ContentItem) =>
+  new Date(b.datePublished).getTime() - new Date(a.datePublished).getTime();
+
+const items = hubItems(hubKey, allItems).sort(
+  hubKey === 'news' ? byNewest : byPriorityThenTitle,
+);
+// Most useful rail: the highest priority published pages, never drafts.
+const mostUseful = items
+  .filter((item) => item.data.kind !== 'comparison')
+  .slice(0, 4);
+const mostUsefulHrefs = new Set(mostUseful.map((item) => item.href));
+// Latest: newest published pages in this hub, skipping the rail above
+// so no page is listed twice in a row.
+const latest = [...items]
+  .sort(byNewest)
+  .filter((item) => !mostUsefulHrefs.has(item.href))
+  .slice(0, 3);
+// Latest news from the whole academy, on every hub except News itself.
+const newsItems =
+  hubKey === 'news'
+    ? []
+    : allItems
+        .filter((item) => item.collection === 'news')
+        .sort(byNewest)
+        .slice(0, 3);
+// FAQ answers use only the hub definition and site facts: the hub is
+// free, and no account is needed to read or use its pages.
+const faq = [
+  {
+    q: `What is ${hub.title} on AISkillsUp Academy?`,
+    a: hub.lede,
+  },
+  {
+    q: `Is ${hub.title} free?`,
+    a: `Yes. Every page in ${hub.title} is free to read and use.`,
+  },
+  {
+    q: `How do I start with ${hub.title}?`,
+    a: 'Pick a category above, or use the search box. The most useful pages are listed first on this page.',
+  },
+  {
+    q: 'Do I need an account?',
+    a: 'No. You can read and use these pages without signing in.',
+  },
+];
+
+function countBy(values: string[]): { label: string; value: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const value of values) {
+    if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([value, count]) => ({ label: categoryLabel(value), value, count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
+
+const categories = countBy(items.map((item) => item.category));
+const topics = countBy(items.flatMap((item) => item.topics)).slice(0, 12);
+
+// Draft preparation preview for empty hubs: categories and count only.
+let draftCount = 0;
+let draftCategories: ReturnType<typeof countBy> = [];
+if (items.length === 0) {
+  const draftValues: string[] = [];
+  for (const collection of hub.collections) {
+    const entries = await getCollection(collection);
+    for (const entry of entries) {
+      if (entry.data.status === 'draft') {
+        draftCount += 1;
+        draftValues.push(entry.data.category);
+      }
+    }
+  }
+  draftCategories = countBy(draftValues);
+}
+
+const lessonsCount =
+  hubKey === 'courses'
+    ? allItems.filter((item) => item.collection === 'lessons').length
+    : 0;
+
+const stats = [
+  { value: items.length, label: `Published ${items.length === 1 ? hub.countNoun : pluralNoun(hub.countNoun)}` },
+  ...(lessonsCount > 0 ? [{ value: lessonsCount, label: 'Lessons' }] : []),
+  { value: categories.length, label: categories.length === 1 ? 'Category' : 'Categories' },
+  ...(items.length === 0 && draftCount > 0
+    ? [{ value: draftCount, label: 'In preparation' }]
+    : []),
+].filter((stat) => stat.value > 0);
+
+const related = hub.related.map((key) => ({
+  definition: HUBS[key],
+  count: hubItems(key, allItems).length,
+}));
+
+const marqueeWords = [
+  ...categories.map((category) => category.label),
+  ...topics.map((topic) => topic.label),
+].slice(0, 14);
+
+const origin = Astro.site?.origin ?? SITE_ORIGIN;
+const faqLd = faqJsonLd(faq);
+const jsonLd = [
+  collectionPageJsonLd({
+    title: hub.title,
+    description: hub.description,
+    path: `/${hubKey}/`,
+    items,
+    origin,
+  }),
+  ...(faqLd ? [faqLd] : []),
+];
+---
+
+<BaseLayout
+  title={hub.title}
+  description={hub.description}
+  breadcrumbs={[{ label: 'Home', href: '/' }, { label: hub.title }]}
+  seo={{ pageType: 'collection', canonicalPath: `/${hubKey}/` }}
+  jsonLd={jsonLd}
+  pagefindBody
+  motion="rich"
+  viewTransitions
+>
+  <section
+    class="hub-hero"
+    aria-labelledby="hub-title"
+    style={`--accent:${hub.accent};--accent2:${hub.accent2}`}
+  >
+    <a class="float-badge hub-badge-a" href="/search/"><span class="dot"></span> Search the academy</a>
+    <a class="float-badge hub-badge-b" href="/courses/">🎓 Free courses</a>
+    <span class="float-orb hub-orb hub-orb-blue" aria-hidden="true"></span>
+    <span class="float-orb hub-orb hub-orb-violet" aria-hidden="true"></span>
+    <span class="float-orb hub-orb hub-orb-cyan" aria-hidden="true"></span>
+    <Aurora variant="hero" />
+    <Particles preset="drift" />
+    <div class="hub-hero-content">
+      <p class="eyebrow"><span aria-hidden="true">{hub.icon}</span> {hub.eyebrow}</p>
+      <h1 id="hub-title">{hub.title}</h1>
+      <p class="lede hub-lede">{hub.lede}</p>
+      <form class="hub-search" action="/search/" method="get" role="search">
+        <label class="visually-hidden" for={`hub-search-${hubKey}`}>
+          Search {hub.title.toLowerCase()} and the whole academy
+        </label>
+        <input
+          id={`hub-search-${hubKey}`}
+          name="q"
+          type="search"
+          placeholder={`Search ${hub.title.toLowerCase()}`}
+          autocomplete="off"
+        />
+        <button type="submit">Search</button>
+      </form>
+      {
+        stats.length > 0 && (
+          <dl class="hub-stats">
+            {stats.map((stat) => (
+              <div class="hub-stat">
+                <dt>
+                  <CountUp value={stat.value} />
+                </dt>
+                <dd>{stat.label}</dd>
+              </div>
+            ))}
+          </dl>
+        )
+      }
+    </div>
+  </section>
+
+  {
+    marqueeWords.length >= 4 && <Marquee items={marqueeWords} class="hub-marquee" />
+  }
+
+  {
+    categories.length > 1 && (
+      <Section world={sectionWorld} id="categories" labelledby="hub-categories" class="hub-section">
+        <Reveal>
+          <div class="hub-section-head">
+            <p class="eyebrow">Categories</p>
+            <h2 id="hub-categories">Browse by category</h2>
+            <p class="subheading">Open a category page, or filter the list below.</p>
+          </div>
+        </Reveal>
+        <div class="category-grid">
+          {categories.map((category, index) =>
+            categoryHref(hubKey, category.value) ? (
+              <a
+                class="category-card"
+                data-reveal
+                data-tilt
+                style={`--reveal-delay:${index * 55}ms`}
+                href={categoryHref(hubKey, category.value)}
+              >
+                <span class="category-icon" aria-hidden="true">{hub.icon}</span>
+                <span class="category-name">{category.label}</span>
+                <span class="category-count">{categoryCountLabel(category.count)}</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                class="category-card"
+                data-reveal
+                data-tilt
+                style={`--reveal-delay:${index * 55}ms`}
+                data-category-chip={category.value}
+              >
+                <span class="category-icon" aria-hidden="true">{hub.icon}</span>
+                <span class="category-name">{category.label}</span>
+                <span class="category-count">{categoryCountLabel(category.count)}</span>
+              </button>
+            ),
+          )}
+        </div>
+      </Section>
+    )
+  }
+
+  {
+    items.length > 0 ? (
+      <Section world={sectionWorld} id="browse" labelledby="hub-browse" class="hub-section">
+        <div class="hub-section-head" data-reveal>
+          <p class="eyebrow">All {hub.title}</p>
+          <h2 id="hub-browse">Browse {hub.title.toLowerCase()}</h2>
+          <p class="subheading">
+            Search, filter by category or topic, and sort the way you like.
+          </p>
+        </div>
+        <ContentFilters items={items} id={`hub-${hubKey}`} title={`Filter ${hub.title}`} />
+      </Section>
+    ) : (
+      <section class="hub-section hub-empty" aria-labelledby="hub-empty" data-reveal>
+        <p class="eyebrow">Coming soon</p>
+        <h2 id="hub-empty">{hub.title} are on the way</h2>
+        <p class="lede">{hub.emptyText}</p>
+        {draftCategories.length > 0 && (
+          <>
+            <h3>Categories in preparation</h3>
+            <div class="chip-row">
+              {draftCategories.map((category) => (
+                <span class="chip">
+                  {category.label}
+                  <span class="chip-count">{category.count}</span>
+                </span>
+              ))}
+            </div>
+          </>
+        )}
+        <div class="hub-empty-actions">
+          <a class="btn btn-primary" href="/search/">Search the academy</a>
+          <a class="btn btn-ghost" href="/courses/">Start a course</a>
+        </div>
+      </section>
+    )
+  }
+
+  {
+    mostUseful.length > 0 && (
+      <Section world={sectionWorld} labelledby="hub-useful" class="hub-section">
+        <div class="hub-section-head" data-reveal>
+          <p class="eyebrow">Most useful</p>
+          <h2 id="hub-useful">Start with these</h2>
+          <p class="subheading">The pages readers come back to most in {hub.title.toLowerCase()}.</p>
+        </div>
+        <ol class="useful-rail">
+          {mostUseful.map((item, index) => (
+            <li data-reveal style={`--reveal-delay: ${index * 60}ms`}>
+              <span class="useful-rank" aria-hidden="true">{index + 1}</span>
+              <ContentCard item={item} />
+            </li>
+          ))}
+        </ol>
+      </Section>
+    )
+  }
+
+  {
+    latest.length > 0 && (
+      <Section world={sectionWorld} labelledby="hub-latest" class="hub-section">
+        <div class="hub-section-head" data-reveal>
+          <p class="eyebrow">Latest</p>
+          <h2 id="hub-latest">Newest in {hub.title.toLowerCase()}</h2>
+        </div>
+        <div class="hub-grid">
+          {latest.map((item, index) => (
+            <div data-reveal style={`--reveal-delay: ${index * 60}ms`}>
+              <ContentCard item={item} />
+            </div>
+          ))}
+        </div>
+      </Section>
+    )
+  }
+
+  {
+    newsItems.length > 0 && (
+      <Section world={sectionWorld} labelledby="hub-news" class="hub-section">
+        <div class="hub-section-head" data-reveal>
+          <p class="eyebrow">News</p>
+          <h2 id="hub-news">Latest AI news</h2>
+          <p class="subheading">Short updates from the academy newsroom.</p>
+        </div>
+        <div class="hub-grid">
+          {newsItems.map((item, index) => (
+            <div data-reveal style={`--reveal-delay: ${index * 60}ms`}>
+              <ContentCard item={item} />
+            </div>
+          ))}
+        </div>
+        <p class="hub-more" data-reveal>
+          <a href="/news/">All news <span aria-hidden="true">→</span></a>
+        </p>
+      </Section>
+    )
+  }
+
+  {
+    topics.length > 0 && (
+      <Section world={sectionWorld} labelledby="hub-topics" class="hub-section">
+        <div class="hub-section-head" data-reveal>
+          <p class="eyebrow">Topics</p>
+          <h2 id="hub-topics">Popular topics</h2>
+        </div>
+        <div class="chip-row" data-reveal>
+          {topics.map((topic) => (
+            <a class="chip" href={`/search/?q=${encodeURIComponent(topic.label)}`}>
+              {topic.label}
+              <span class="chip-count">{topic.count}</span>
+            </a>
+          ))}
+        </div>
+      </Section>
+    )
+  }
+
+  <Section world={sectionWorld} labelledby="hub-related" class="hub-section">
+    <div class="hub-section-head" data-reveal>
+      <p class="eyebrow">Keep exploring</p>
+      <h2 id="hub-related">Related worlds</h2>
+    </div>
+    <div class="hub-grid">
+      {
+        related.map(({ definition, count }, index) => (
+          <article
+            class="hub-card"
+            data-reveal
+            data-tilt
+            style={`--reveal-delay: ${index * 70}ms;--accent:${definition.accent};--accent2:${definition.accent2}`}
+          >
+            <span class="hub-card-icon" aria-hidden="true">{definition.icon}</span>
+            <h3>{definition.title}</h3>
+            <p>{definition.lede}</p>
+            <p class="hub-card-meta">
+              {count > 0 ? countText(count, definition.countNoun, true) : 'Coming soon'}
+            </p>
+            <a href={`/${definition.key}/`}>
+              Explore {definition.title} <span aria-hidden="true">→</span>
+            </a>
+          </article>
+        ))
+      }
+    </div>
+  </Section>
+
+  <Section world={sectionWorld} labelledby="hub-faq" class="hub-section">
+    <div class="hub-section-head" data-reveal>
+      <p class="eyebrow">Questions</p>
+      <h2 id="hub-faq">Frequently asked questions</h2>
+    </div>
+    <div data-reveal>
+      <FAQ items={faq} />
+    </div>
+  </Section>
+
+  <GradientBorder as="section" class="hub-cta" labelledby="hub-cta-title" reveal>
+    <Aurora variant="cta" />
+    <h2 id="hub-cta-title">Keep exploring {hub.title.toLowerCase()}</h2>
+    <p class="subheading">
+      Search the whole academy, start a course, or jump to a related world.
+    </p>
+    <div class="hub-cta-actions">
+      <Magnetic>
+        <a class="btn btn-primary" href="/search/">Search the academy</a>
+      </Magnetic>
+      <a class="btn btn-warm" href="/courses/">Start learning free</a>
+      <a class="btn btn-ghost" href="/sitemap/">View all pages</a>
+      {
+        hubKey === 'ai-tools' && (
+          <a class="btn btn-ghost" href="/submit-ai-tool/">Submit an AI Tool</a>
+        )
+      }
+    </div>
+  </GradientBorder>
+</BaseLayout>
+
+<script>
+  const reducedMotion = window.matchMedia(
+    '(prefers-reduced-motion: reduce)',
+  ).matches;
+
+  // Category chips drive the filter select below.
+  document.querySelectorAll('[data-category-chip]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const select = document.querySelector('[data-filter-category]');
+      if (select instanceof HTMLSelectElement) {
+        select.value = chip.getAttribute('data-category-chip') ?? '';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      document
+        .getElementById('browse')
+        ?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth' });
+    });
+  });
+
+</script>
+
+<style>
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .hub-hero {
+    position: relative;
+    overflow: hidden;
+    margin-block-start: var(--space-4);
+    padding: clamp(var(--space-6), 6vw, var(--space-8)) var(--space-5);
+    text-align: center;
+    background: var(--gradient-hero);
+    border: 1px solid var(--color-border);
+    border-radius: calc(var(--radius-lg) + 0.5rem);
+    box-shadow: var(--shadow-card);
+  }
+
+  .hub-hero::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgb(37 99 235 / 8%) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(124 58 237 / 8%) 1px, transparent 1px);
+    background-size: 42px 42px;
+    mask-image: radial-gradient(72% 82% at 50% 28%, black, transparent);
+    /* Static grid: the old hub-grid-drift animation painted
+       background-position on every hub hero, forever. */
+    pointer-events: none;
+  }
+
+  .hub-orb {
+    width: 11rem;
+    height: 11rem;
+    opacity: 0.55;
+  }
+
+  .hub-orb-blue {
+    left: -3rem;
+    top: -4rem;
+    background: radial-gradient(circle, rgb(37 99 235 / 34%), transparent 68%);
+  }
+
+  .hub-orb-violet {
+    right: -3rem;
+    top: -3rem;
+    background: radial-gradient(circle, rgb(124 58 237 / 34%), transparent 68%);
+    animation-delay: -3s;
+  }
+
+  .hub-orb-cyan {
+    left: 42%;
+    bottom: -6rem;
+    background: radial-gradient(circle, rgb(6 182 212 / 30%), transparent 68%);
+    animation-delay: -6s;
+  }
+
+  .hub-hero-content {
+    position: relative;
+    max-width: 52rem;
+    margin-inline: auto;
+  }
+
+  .hub-hero h1 {
+    font-size: clamp(2.5rem, 6vw, 4.3rem);
+    margin-block: var(--space-4) var(--space-3);
+  }
+
+  .hub-hero h1::after {
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .hub-lede {
+    margin-inline: auto;
+  }
+
+  .hub-search {
+    display: flex;
+    gap: var(--space-2);
+    max-width: 34rem;
+    margin: var(--space-6) auto 0;
+    padding: var(--space-2);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border-strong);
+    border-radius: 999px;
+    box-shadow: var(--shadow-lift);
+    transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms var(--ease-out);
+  }
+
+  .hub-search:focus-within {
+    border-color: var(--brand-violet);
+    box-shadow: var(--glow-violet);
+    transform: translateY(-1px);
+  }
+
+  .hub-search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-heading);
+    padding-inline: var(--space-4);
+    font-size: 1rem;
+  }
+
+  .hub-search input:focus {
+    outline: none;
+  }
+
+  .hub-search button {
+    min-height: 2.9rem;
+    padding-inline: var(--space-5);
+    border: 0;
+    border-radius: 999px;
+    background: var(--gradient-brand);
+    background-size: 160% 100%;
+    color: var(--on-brand);
+    font-weight: 800;
+    cursor: pointer;
+    transition: background-position 240ms ease, transform 180ms var(--ease-out);
+  }
+
+  .hub-search button:hover {
+    background-position: 90% 0;
+    transform: translateY(-1px);
+  }
+
+  .hub-stats {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-4) var(--space-7);
+    margin: var(--space-7) 0 0;
+  }
+
+  .hub-stat dt {
+    font-size: clamp(1.7rem, 3.4vw, 2.4rem);
+    font-weight: 850;
+    line-height: 1.1;
+    background: var(--gradient-h1);
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    /* Static gradient: the old heading-flow animation painted
+       background-position on every hub stat number, forever. */
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hub-stat dd {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: 0.9rem;
+    font-weight: 650;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+
+  :global(.hub-marquee) {
+    margin-block-start: var(--space-5);
+    padding-block: var(--space-2);
+  }
+
+  .hub-section { margin-block-start: -7.5rem; }
+
+  .hub-section-head {
+    max-width: 44rem;
+    margin-block-end: var(--space-5);
+  }
+
+  .hub-section-head h2 {
+    margin-block: var(--space-3) var(--space-2);
+    font-size: clamp(1.7rem, 3.4vw, 2.4rem);
+  }
+
+  .hub-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr));
+    gap: var(--space-4);
+  }
+
+  /* Same explicit full-width columns as the browse grid in
+     ContentFilters: 3 columns from 1280px viewports, 4 from 1600px. */
+  @media (min-width: 80rem) {
+    .hub-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 100rem) {
+    .hub-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  /* Most useful rail: ranked cards, a scroll rail on small screens. */
+  .useful-rail {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(15rem, 1fr));
+    gap: var(--space-4);
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding-block-end: var(--space-2);
+    /* The global ol rule caps lists at 72ch; the rail must use the
+       full hub width like the other hub grids. */
+    max-width: none;
+  }
+
+  .useful-rail > li {
+    scroll-snap-align: start;
+    position: relative;
+    padding-block-start: var(--space-6);
+  }
+
+  .useful-rank {
+    position: absolute;
+    top: 0;
+    left: var(--space-4);
+    z-index: 1;
+    font-size: 1.9rem;
+    font-weight: 900;
+    line-height: 1;
+    background: linear-gradient(92deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .hub-more {
+    margin-block-start: var(--space-5);
+    font-weight: 800;
+  }
+
+  @media (max-width: 64rem) {
+    .useful-rail {
+      grid-template-columns: repeat(4, minmax(15rem, 17rem));
+    }
+  }
+
+  .hub-card {
+    position: relative;
+    height: 100%;
+    padding: var(--space-6) var(--space-5);
+    background: var(--gradient-card);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+    transition: transform 240ms var(--ease-out), box-shadow 220ms ease, border-color 220ms ease;
+    will-change: transform;
+  }
+
+  .hub-card::after {
+    content: "";
+    position: absolute;
+    width: 9rem;
+    height: 9rem;
+    right: -3.5rem;
+    top: -3.5rem;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgb(6 182 212 / 26%), transparent 68%);
+    transition: transform 380ms var(--ease-out);
+    pointer-events: none;
+  }
+
+  .hub-card:nth-child(3n + 2)::after {
+    background: radial-gradient(circle, rgb(124 58 237 / 26%), transparent 68%);
+  }
+
+  .hub-card:nth-child(3n)::after {
+    background: radial-gradient(circle, rgb(37 99 235 / 26%), transparent 68%);
+  }
+
+  .hub-card:hover {
+    border-color: var(--color-border-strong);
+    box-shadow: var(--shadow-lift);
+  }
+
+  .hub-card:hover::after {
+    transform: scale(1.55);
+  }
+
+  .hub-card h3 {
+    margin-block-start: 0;
+    font-size: 1.35rem;
+  }
+
+  .hub-card h3::before {
+    display: none;
+  }
+
+  .hub-card-meta {
+    color: var(--brand-violet);
+    font-weight: 750;
+    font-size: 0.92rem;
+  }
+
+  .hub-card a {
+    position: relative;
+    z-index: 1;
+    font-weight: 800;
+    text-decoration: none;
+    background-image: linear-gradient(90deg, var(--brand-blue), var(--brand-violet), var(--brand-cyan));
+    background-repeat: no-repeat;
+    background-position: 0 100%;
+    background-size: 0% 0.14em;
+    transition: color 180ms ease, background-size 320ms var(--ease-out);
+  }
+
+  .hub-card a:hover {
+    background-size: 100% 0.14em;
+  }
+
+  .hub-card a span {
+    display: inline-block;
+    transition: transform 200ms var(--ease-out);
+  }
+
+  .hub-card a:hover span {
+    transform: translateX(0.3rem);
+  }
+
+  .hub-empty {
+    padding: clamp(var(--space-6), 5vw, var(--space-8));
+    background: var(--gradient-hero);
+    border: 1px solid var(--color-border-strong);
+    border-radius: calc(var(--radius-lg) + 0.5rem);
+    box-shadow: var(--shadow-card);
+  }
+
+  .hub-empty h2 {
+    margin-block-start: var(--space-3);
+  }
+
+  .hub-empty-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin-block-start: var(--space-6);
+  }
+
+  @media (max-width: 34rem) {
+    .hub-search {
+      flex-direction: column;
+      border-radius: var(--radius-lg);
+    }
+
+    .hub-search input {
+      min-height: 2.9rem;
+      text-align: center;
+    }
+
+    .hub-stats {
+      gap: var(--space-4) var(--space-5);
+    }
+  }
+
+  /* =====  v3 hub additions ===== */
+  .hub-hero {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--color-border));
+    background:
+      radial-gradient(40rem 24rem at 8% -10%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 62%),
+      radial-gradient(38rem 24rem at 92% -6%, color-mix(in srgb, var(--accent2) 30%, transparent), transparent 62%),
+      var(--gradient-hero);
+  }
+  .hub-badge-a { left: 3.5%; top: 16%; }
+  .hub-badge-b { right: 3.5%; top: 24%; animation-delay: -3s; }
+  .hub-hero h1 {
+    background: linear-gradient(92deg, var(--accent), var(--accent2) 55%, var(--brand-cyan));
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+  }
+  .hub-search:focus-within { border-color: var(--accent2); box-shadow: 0 14px 40px color-mix(in srgb, var(--accent2) 32%, transparent); }
+  .hub-search button { background: linear-gradient(92deg, var(--accent), var(--accent2)); background-size: 170% 100%; }
+  .hub-stat dt {
+    background: linear-gradient(92deg, var(--accent), var(--accent2));
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+  }
+  .category-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr));
+    gap: var(--space-3);
+  }
+  .category-card {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-4);
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--color-border);
+    background: var(--gradient-card);
+    box-shadow: var(--shadow-card);
+    color: var(--color-heading);
+    font: inherit;
+    text-align: left;
+    text-decoration: none;
+    background-image: none;
+    cursor: pointer;
+    transition: transform 280ms var(--ease-spring), border-color 200ms ease, box-shadow 220ms ease;
+  }
+  .category-card:hover {
+    border-color: var(--accent);
+    box-shadow: var(--shadow-lift);
+    text-decoration: none;
+  }
+  .category-icon, .hub-card-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 2.6rem;
+    height: 2.6rem;
+    margin-block-end: var(--space-2);
+    border-radius: 0.85rem;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: #fff;
+    font-size: 1.05rem;
+    font-weight: 900;
+    box-shadow: 0 10px 24px rgb(10 23 48 / 20%);
+    transition: transform 340ms var(--ease-spring);
+  }
+  .category-card:hover .category-icon,
+  .hub-card:hover .hub-card-icon { transform: rotate(-9deg) scale(1.16); }
+  .category-name { font-weight: 850; }
+  .category-count { color: var(--accent); font-size: 0.88rem; font-weight: 780; }
+  .hub-card::after {
+    background: radial-gradient(circle, color-mix(in srgb, var(--accent2) 36%, transparent), transparent 68%);
+  }
+  .hub-card:hover { border-color: var(--accent); }
+  .hub-card-meta { color: var(--accent); }
+  :global(.hub-cta) {
+    position: relative;
+    overflow: hidden;
+    margin-block-start: var(--space-8);
+    padding: clamp(var(--space-6), 5vw, var(--space-7)) var(--space-5);
+    text-align: center;
+    background: var(--gradient-hero);
+    border: 1px solid var(--color-border-strong);
+    border-radius: calc(var(--radius-lg) + 0.6rem);
+    box-shadow: var(--shadow-card);
+  }
+  :global(.hub-cta h2) { margin-block-start: 0; padding-inline-start: 0; }
+  :global(.hub-cta h2::before) { display: none; }
+  :global(.hub-cta .subheading) { margin-inline: auto; }
+  .hub-cta-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-3);
+    margin-block-start: var(--space-5);
+  }
+</style>
+
+
+

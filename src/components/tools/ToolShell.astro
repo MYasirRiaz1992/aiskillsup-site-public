@@ -1,0 +1,235 @@
+---
+/**
+ * ToolShell (Blueprint section 10).
+ *
+ * Mounts one Atlas tool package from src/tools/<slug>/ on its detail page.
+ * tool.html and tool.js are required; tool.css is optional. The selected
+ * markup, style and script are emitted only on that tool page. Missing or
+ * unsafe package files fail the build instead of publishing a broken tool.
+ */
+interface Props {
+  /** Published tool slug from frontmatter. */
+  slug: string;
+  /** Tool folder from frontmatter. The contract requires slug equality. */
+  toolFolder: string;
+  /** Tool title, used for the accessible region label. */
+  title: string;
+}
+
+const { slug, toolFolder, title } = Astro.props;
+const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+if (!slugPattern.test(slug)) {
+  throw new Error(`ToolShell: invalid tool slug "${slug}".`);
+}
+if (!slugPattern.test(toolFolder) || toolFolder !== slug) {
+  throw new Error(
+    `ToolShell: toolFolder "${toolFolder}" must equal the tool slug "${slug}".`,
+  );
+}
+
+const htmlFiles = import.meta.glob('../../tools/*/tool.html', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>;
+const cssFiles = import.meta.glob('../../tools/*/tool.css', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>;
+const jsFiles = import.meta.glob('../../tools/*/tool.js', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>;
+
+const packagePath = `../../tools/${toolFolder}`;
+const toolHtml = htmlFiles[`${packagePath}/tool.html`];
+const toolCss = cssFiles[`${packagePath}/tool.css`];
+const toolJs = jsFiles[`${packagePath}/tool.js`];
+
+if (toolHtml === undefined || toolHtml.trim() === '') {
+  throw new Error(
+    `ToolShell: missing or empty src/tools/${toolFolder}/tool.html for published tool "${slug}".`,
+  );
+}
+if (toolJs === undefined || toolJs.trim() === '') {
+  throw new Error(
+    `ToolShell: missing or empty src/tools/${toolFolder}/tool.js for published tool "${slug}".`,
+  );
+}
+if (new TextEncoder().encode(toolJs).byteLength > 100 * 1024) {
+  throw new Error(
+    `ToolShell: src/tools/${toolFolder}/tool.js is over the 100 KB tool script limit.`,
+  );
+}
+
+const forbiddenHtml: Array<[RegExp, string]> = [
+  [/<\s*(script|link|iframe|object|embed|base)\b/i, 'embedded resource tags'],
+  [/\son[a-z]+\s*=/i, 'inline event handlers'],
+  [/\b(?:href|src|action)\s*=\s*(['"])\s*javascript:/i, 'javascript: URLs'],
+  [/\bsrc\s*=\s*(['"])\s*(?:https?:)?\/\//i, 'external resource URLs'],
+];
+for (const [pattern, label] of forbiddenHtml) {
+  if (pattern.test(toolHtml)) {
+    throw new Error(
+      `ToolShell: src/tools/${toolFolder}/tool.html contains ${label}. See CONTRIBUTING.md.`,
+    );
+  }
+}
+
+if (toolCss !== undefined) {
+  if (/<\/style/i.test(toolCss)) {
+    throw new Error(
+      `ToolShell: src/tools/${toolFolder}/tool.css contains a closing style tag.`,
+    );
+  }
+  if (/@import\b|url\(\s*(['"]?)\s*(?:https?:)?\/\//i.test(toolCss)) {
+    throw new Error(
+      `ToolShell: src/tools/${toolFolder}/tool.css loads an external resource. See CONTRIBUTING.md.`,
+    );
+  }
+}
+
+const forbiddenJs: Array<[RegExp, string]> = [
+  [/<\/script/i, 'a closing script tag'],
+  [/^\s*import\s/m, 'module imports'],
+  [/\bimport\s*\(/, 'dynamic imports'],
+  [/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b/, 'network APIs'],
+  [/\b(?:eval|Function)\s*\(/, 'dynamic code execution'],
+];
+for (const [pattern, label] of forbiddenJs) {
+  if (pattern.test(toolJs)) {
+    throw new Error(
+      `ToolShell: src/tools/${toolFolder}/tool.js contains ${label}. See CONTRIBUTING.md.`,
+    );
+  }
+}
+---
+
+<section
+  class="tool-shell"
+  aria-label={`${title} tool`}
+  data-tool-shell={slug}
+  data-pagefind-ignore="all"
+>
+  {toolCss && <style is:inline set:html={toolCss} />}
+  <div class="tool-shell__mount" set:html={toolHtml} />
+  <noscript>
+    <p class="tool-shell__noscript">
+      This tool needs JavaScript to run. The instructions, formula and example
+      below are still available.
+    </p>
+  </noscript>
+  <script is:inline set:html={toolJs} />
+</section>
+
+<style>
+  .tool-shell {
+    position: relative;
+    min-width: 0;
+    margin-block: var(--space-5);
+    padding: clamp(var(--space-4), 3vw, var(--space-6));
+    overflow-wrap: anywhere;
+    background: var(--gradient-card);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lift);
+    overflow: hidden;
+  }
+
+  .tool-shell::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+    height: 4px;
+    background: var(--gradient-brand);
+  }
+
+  .tool-shell__mount {
+    min-width: 0;
+  }
+
+  .tool-shell__mount :global(input),
+  .tool-shell__mount :global(select),
+  .tool-shell__mount :global(textarea),
+  .tool-shell__mount :global(button) {
+    max-width: 100%;
+    font: inherit;
+  }
+
+  .tool-shell__mount :global(input),
+  .tool-shell__mount :global(select),
+  .tool-shell__mount :global(textarea) {
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+    color: var(--color-heading);
+  }
+
+  .tool-shell__mount :global(button) {
+    padding: var(--space-2) var(--space-4);
+    border: 0;
+    border-radius: 999px;
+    background: var(--gradient-brand);
+    color: var(--on-brand);
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: var(--glow-blue);
+  }
+
+  /* One action-button system for every free tool. Per-tool CSS stacks
+     the action buttons full width (display: block), which is the messy
+     pile in the screenshot. The shell now lays the direct action
+     buttons out in a neat wrapping row, one size and padding each.
+     The first action is the solid primary, except on live tools whose
+     first button is Clear or Try an example: those have no run action,
+     so every button stays secondary. Buttons nested deeper (the
+     scientific calculator keypad) keep the generic look above. */
+  .tool-shell__mount :global(.tool > button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.9rem;
+    margin: 0.25rem 0.5rem 0.75rem 0;
+    padding: 0.6rem 1.25rem;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 999px;
+    background: var(--color-glass);
+    color: var(--color-heading);
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: var(--shadow-card);
+    transition: transform 180ms var(--ease-out), box-shadow 180ms ease,
+      background-color 180ms ease, color 180ms ease;
+  }
+  .tool-shell__mount :global(.tool > button:first-of-type:not([id$="-clear"]):not([id$="-example"])) {
+    border-color: transparent;
+    background: var(--brand-blue);
+    background-image: none;
+    color: #fff;
+    box-shadow: var(--glow-blue);
+    padding-inline: 1.6rem;
+  }
+  .tool-shell__mount :global(.tool > button:hover) {
+    transform: translateY(-2px);
+    text-decoration: none;
+  }
+  .tool-shell__mount :global(.tool > button:active) {
+    transform: translateY(0);
+  }
+
+  .tool-shell__mount :global(textarea) {
+    width: 100%;
+  }
+
+  .tool-shell__noscript {
+    margin-block-end: 0;
+    color: var(--color-muted);
+  }
+</style>
+

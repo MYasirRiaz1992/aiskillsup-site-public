@@ -1,0 +1,255 @@
+---
+/**
+ * Code Playground editor. CodeMirror 6 editor, Run with
+ * Ctrl+Enter, console output, input box, examples, share link and
+ * download. Code runs only in the visitor's browser; nothing is
+ * sent to a server. Without JavaScript the plain textarea below
+ * still shows the code, and the Run buttons do nothing.
+ */
+import './playground.css';
+import { PLAYGROUND_LANGUAGES, type PlaygroundLanguageConfig } from '../../data/playground';
+
+interface Props {
+  config: PlaygroundLanguageConfig;
+}
+
+const { config } = Astro.props;
+const firstExample = config.examples[0];
+---
+
+<div class="pg" data-playground data-lang={config.id} data-file={config.fileName} data-mime={config.mimeType}>
+  <p class="pg-lede">{config.description}</p>
+
+  <ul class="pg-lang-nav" aria-label="Playground languages">
+    {
+      PLAYGROUND_LANGUAGES.map((entry) => (
+        <li>
+          <a href={entry.href} aria-current={entry.id === config.id ? 'page' : undefined}>
+            {entry.shortLabel}
+          </a>
+        </li>
+      ))
+    }
+  </ul>
+
+  <div class="pg-examples">
+    <span class="pg-examples-label" id="pg-examples-label">Try an example:</span>
+    {
+      config.examples.map((example) => (
+        <button
+          type="button"
+          class="pg-example"
+          data-pg-example={example.id}
+          aria-labelledby="pg-examples-label"
+        >
+          {example.label}
+        </button>
+      ))
+    }
+  </div>
+  {
+    config.examples.map((example) => (
+      <template data-pg-example-code={example.id}>{example.code}</template>
+    ))
+  }
+
+  <div class="pg-editor-wrap">
+    <div class="pg-editor-head">
+      <span>{config.label} editor</span>
+      <span>Ctrl+Enter (or Cmd+Enter) runs the code</span>
+    </div>
+    <div class="pg-editor" data-pg-editor></div>
+    <textarea
+      class="pg-fallback"
+      data-pg-fallback
+      aria-label={`${config.label} code`}
+      spellcheck="false"
+    >{firstExample.code}</textarea>
+  </div>
+
+  <div class="pg-actions">
+    <button type="button" class="btn btn-primary" data-pg-run>Run</button>
+    <button type="button" class="btn btn-ghost" data-pg-reset>Reset</button>
+    <button type="button" class="btn btn-ghost" data-pg-share>Copy share link</button>
+    <button type="button" class="btn btn-ghost" data-pg-download>Download file</button>
+  </div>
+  <p class="pg-status" data-pg-status aria-live="polite"></p>
+
+  <details class="pg-stdin" data-pg-stdin-wrap>
+    <summary>Input</summary>
+    <label class="visually-hidden" for="pg-stdin">Input for your code</label>
+    <textarea id="pg-stdin" data-pg-stdin spellcheck="false" placeholder="Type input here, one answer per line"></textarea>
+    <p class="pg-hint">{config.stdinHint}</p>
+  </details>
+
+  {
+    config.id === 'html-css-js' && (
+      <div class="pg-output-wrap">
+        <div class="pg-output-head">Preview</div>
+        <iframe
+          class="pg-preview"
+          data-pg-preview
+          sandbox="allow-scripts"
+          title="Preview of your web page"
+        />
+      </div>
+    )
+  }
+
+  <div class="pg-output-wrap">
+    <div class="pg-output-head">Output</div>
+    <pre class="pg-output" data-pg-output aria-live="polite"></pre>
+  </div>
+
+  <p class="pg-note">
+    Your code runs only in this browser. Python downloads its engine the
+    first time you press Run; JavaScript, HTML, SQL and TypeScript need no
+    download. A run stops after 5 seconds, and output is cut short at
+    8,000 characters. The share link keeps your code in the link itself,
+    so it works for short programs.
+  </p>
+</div>
+
+<script>
+  import { createPlaygroundEditor } from './editor';
+  import {
+    runJavaScriptCode,
+    runPythonCode,
+    runSqlCode,
+    runTypeScriptCode,
+  } from './engine';
+  import { decodePlaygroundShare, encodePlaygroundShare } from '../../data/playground';
+
+  const root = document.querySelector('[data-playground]');
+  if (root) {
+    const lang = root.getAttribute('data-lang') ?? 'javascript';
+    const fileName = root.getAttribute('data-file') ?? 'playground.txt';
+    const mimeType = root.getAttribute('data-mime') ?? 'text/plain';
+    const fallback = root.querySelector('[data-pg-fallback]');
+    const editorHost = root.querySelector('[data-pg-editor]');
+    const output = root.querySelector('[data-pg-output]');
+    const status = root.querySelector('[data-pg-status]');
+    const stdinBox = root.querySelector('[data-pg-stdin]');
+    const preview = root.querySelector('[data-pg-preview]');
+
+    let initialCode = fallback?.value ?? '';
+    let initialStdin = '';
+    if (window.location.hash.startsWith('#code=')) {
+      const shared = decodePlaygroundShare(window.location.hash);
+      if (shared) {
+        initialCode = shared.code;
+        initialStdin = shared.stdin ?? '';
+      }
+    }
+    if (stdinBox && initialStdin) stdinBox.value = initialStdin;
+
+    const editor = createPlaygroundEditor(editorHost, {
+      language: lang,
+      code: initialCode,
+      onRun: () => run(),
+    });
+    if (fallback) fallback.hidden = true;
+
+    const setStatus = (text, state = '') => {
+      if (!status) return;
+      status.textContent = text;
+      status.setAttribute('data-state', state);
+    };
+
+    const consoleForwarder =
+      '<script>(function(){var send=function(k,v){try{parent.postMessage({pgConsole:true,kind:k,value:String(v)},"*")}catch(e){}};["log","info","warn","error"].forEach(function(k){var old=console[k];console[k]=function(){var text=[].map.call(arguments,function(a){try{return typeof a==="object"?JSON.stringify(a):String(a)}catch(e){return String(a)}}).join(" ");send(k,text);if(old)old.apply(console,arguments)}});window.onerror=function(m){send("error",m)}})();<\\/script>';
+
+    const showHtmlPreview = (code) => {
+      if (!preview) return;
+      const doc = /<\/body>/i.test(code)
+        ? code.replace(/<\/body>/i, `${consoleForwarder}</body>`)
+        : `${code}\n${consoleForwarder}`;
+      preview.srcdoc = doc;
+    };
+
+    let running = false;
+    const run = async () => {
+      if (running) return;
+      running = true;
+      const code = editor.getCode();
+      const stdin = stdinBox?.value ?? '';
+      if (output) output.textContent = '';
+      setStatus('Running…', 'running');
+      const started = performance.now();
+      const callbacks = {
+        onOutput: (text) => {
+          if (output) output.textContent += text;
+        },
+        onStatus: (text) => setStatus(text, 'running'),
+      };
+      try {
+        if (lang === 'python') {
+          await runPythonCode(code, stdin, callbacks);
+        } else if (lang === 'sql') {
+          await runSqlCode(code, callbacks);
+        } else if (lang === 'typescript') {
+          await runTypeScriptCode(code, stdin, callbacks);
+        } else if (lang === 'html-css-js') {
+          showHtmlPreview(code);
+        } else {
+          await runJavaScriptCode(code, stdin, callbacks);
+        }
+        const seconds = ((performance.now() - started) / 1000).toFixed(1);
+        setStatus(lang === 'html-css-js' ? `Preview updated in ${seconds}s.` : `Finished in ${seconds}s.`);
+      } catch (error) {
+        setStatus('Run failed.', 'error');
+        if (output) {
+          output.textContent += `\nError: ${error instanceof Error ? error.message : String(error)}\n`;
+        }
+      } finally {
+        running = false;
+      }
+    };
+
+    window.addEventListener('message', (event) => {
+      if (!event.data?.pgConsole || !preview || event.source !== preview.contentWindow) return;
+      if (output) output.textContent += `${event.data.value}\n`;
+    });
+
+    root.querySelector('[data-pg-run]')?.addEventListener('click', run);
+    root.querySelector('[data-pg-reset]')?.addEventListener('click', () => {
+      const first = root.querySelector('template[data-pg-example-code]');
+      if (first) editor.setCode(first.textContent ?? '');
+      if (output) output.textContent = '';
+      setStatus('Reset to the first example.');
+      editor.focus();
+    });
+    root.querySelector('[data-pg-share]')?.addEventListener('click', async () => {
+      const hash = `#code=${encodePlaygroundShare({ code: editor.getCode(), stdin: stdinBox?.value ?? '' })}`;
+      const url = `${window.location.origin}${window.location.pathname}${hash}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        setStatus(hash.length > 4000 ? 'Link copied. It is long, so some apps may cut it short.' : 'Share link copied.');
+      } catch {
+        setStatus(`Copy did not work. Share this link by hand: ${url}`, 'error');
+      }
+    });
+    root.querySelector('[data-pg-download]')?.addEventListener('click', () => {
+      const blob = new Blob([editor.getCode()], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+      setStatus(`Downloaded ${fileName}.`);
+    });
+    root.querySelectorAll('[data-pg-example]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const template = root.querySelector(
+          `template[data-pg-example-code="${button.getAttribute('data-pg-example')}"]`,
+        );
+        if (!template) return;
+        editor.setCode(template.textContent ?? '');
+        if (output) output.textContent = '';
+        setStatus(`Loaded the “${button.textContent?.trim()}” example.`);
+        editor.focus();
+      });
+    });
+  }
+</script>

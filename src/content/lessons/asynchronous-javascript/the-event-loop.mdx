@@ -1,0 +1,194 @@
+---
+id: CRS-001002
+title: The Event Loop
+slug: the-event-loop
+description: Learn how the event loop works. See the call stack, the task queue, the microtask queue, and how the loop moves work between them.
+category: web-foundations
+topics: [javascript, async, event-loop, intermediate, web]
+entities: []
+priority: P1
+status: published
+datePublished: 2026-12-06
+dateModified: 2026-12-06
+author: muhammad-yasir-riaz
+faq:
+  - q: What is the call stack
+    a: The call stack is a list that records which function is running now. When a function is called, it goes on top, and when it returns, it comes off.
+  - q: What does the event loop do
+    a: The event loop checks whether the call stack is empty. If it is, it takes the first job from a queue and pushes it onto the stack to run.
+  - q: Why do promise callbacks run before timer callbacks
+    a: Promise callbacks go into the microtask queue, and the event loop empties the microtask queue before it takes the next job from the task queue.
+course: asynchronous-javascript
+order: 2
+previous: what-is-asynchronous-code
+next: callbacks-and-promise-chaining
+---
+
+import { Callout, KeyFacts, DataTable, FAQ, Quiz, ResourceCard, Checklist, YouTubeLite, CodeRunner } from '../../../components/content';
+
+Lesson 1 showed you that slow jobs run in the background while the program keeps working, and that the result arrives later. This lesson shows you the machinery that makes that happen. JavaScript has four parts that work together: the call stack, which runs your code one function at a time; the web APIs, which run slow jobs in the background; the queues, which hold finished jobs until they can run; and the event loop, which moves jobs from the queues onto the stack. Once you can picture those four parts, the order of any async program becomes a question you can answer by tracing, not by guessing.
+
+The picture is simple, and it explains a lot. A timer callback does not run when the timer finishes. It runs when the timer finishes and the stack is empty and the loop picks it up. A promise callback does not run the moment the promise settles. It runs when the loop empties the microtask queue, which happens before the next task from the task queue. That one rule explains why a promise with no wait still beats a timer with a delay of zero, and why a long loop can delay every callback in the program, even ones whose timers finished long ago.
+
+You already know from {{link:CRS-001001|What Is Asynchronous Code}} that JavaScript runs one piece of code at a time, and from {{link:CRS-000807|Event Delegation, Timers and the Browser Window}} that `setTimeout` starts a timer in the background. This lesson puts those facts into one picture, and the rest of the course builds on that picture: {{link:CRS-001003|Callbacks and Promise Chaining}} shows you how callbacks and promises feed the queues, and lesson 4 shows you how `await` pauses a function without stopping the loop.
+
+<KeyFacts facts={[
+  { label: 'Call stack', value: 'Runs your code, one function at a time' },
+  { label: 'Web APIs', value: 'Run slow jobs in the background, outside the thread' },
+  { label: 'Task queue', value: 'Holds finished timer and event callbacks, first in, first out' },
+  { label: 'Microtask queue', value: 'Holds finished promise callbacks, emptied before the next task' },
+  { label: 'Event loop', value: 'Moves a job from a queue onto the stack when the stack is empty' },
+]} />
+
+## Goal
+
+- You can name the four parts of the JavaScript runtime and say what each one does.
+- You can trace a program with timers and promises and predict the order of the output.
+- You can explain why promise callbacks run before timer callbacks.
+
+## Prerequisite check
+
+- You can predict the output order of a program with a timer. {{link:CRS-001001|What Is Asynchronous Code}} covers sync and async code and the two pass reading.
+- You can use `setTimeout` and promises. {{link:CRS-000807|Event Delegation, Timers and the Browser Window}} covers timers, and {{link:CRS-000907|Promises, Async and Await}} covers promises and `await`.
+
+## The idea
+
+**The call stack runs your code, one function at a time.** When JavaScript runs a program, it keeps a list called the call stack. Each time a function is called, it goes on top of the stack. When the function returns, it comes off the top. The function on top is the one running now, and there is only ever one function on top. That is what single threaded means: one stack, one function at a time. If a function calls another function, the first one waits on the stack while the second one runs. If a function never returns, the stack never empties, and nothing else can run, which is why an endless loop freezes the page.
+
+**Web APIs run slow jobs in the background, outside the thread.** The browser gives JavaScript extra tools that are not part of the language itself: timers, network requests, and DOM events. When your code calls `setTimeout`, JavaScript does not sit and wait. It hands the timer to the browser, which counts down in the background, and your code moves on at once. When the timer finishes, the browser puts the callback into a queue. The same happens with a network request: the browser fetches the data in the background and puts the callback in the queue when the response arrives. The waiting happens outside the thread, so the stack stays free for other work.
+
+**The task queue holds finished callbacks in the order they finish.** When a timer finishes, its callback goes into the task queue, which is also called the callback queue or the macrotask queue. When a click happens, its handler goes into the same queue. The queue is first in, first out: the callback that finished first waits at the front, and the event loop takes it first. A timer with a delay of zero still goes through the queue, which is why its callback runs after the synchronous lines, even though the delay is zero. The queue is the waiting room, and the event loop is the door.
+
+**The event loop has one job: when the stack is empty, take the first job from a queue and push it onto the stack.** The loop runs forever, checking the stack again and again. If the stack has work on it, the loop waits. If the stack is empty, the loop takes the next job from a queue and runs it. That simple rule is the whole secret of async JavaScript. Nothing runs while the stack is busy, which is why a long loop delays every callback, even ones whose timers finished long ago. And nothing is lost: every finished job waits in its queue until the loop picks it up.
+
+**The microtask queue jumps ahead of the task queue.** Promise callbacks do not go into the task queue. They go into a second queue called the microtask queue. After each task, and before the next task, the event loop empties the whole microtask queue. That means a promise callback always runs before the next timer callback, even if the timer finished first. It also means a microtask can add another microtask, and the loop will run that one too before it moves on. This rule explains the most surprising output order in async JavaScript, and the worked example below shows it in four lines.
+
+**Heavy work can leave the main thread with a web worker.** Some jobs are slow not because they wait, but because they compute: sorting a huge list, or processing a large image. That work sits on the stack and freezes the page, and no queue can help, because the work itself is the problem. A web worker moves that work to a second thread. Your code sends the worker a message with the data, the worker computes in the background, and it sends a message back with the result. The main thread stays free, the page stays responsive, and the result arrives like any other async job. Workers cannot touch the page directly, so they are for pure computation, not for changing what the user sees.
+
+<Callout type="tip" title="Trace the stack, the queues, and the loop">
+When an output order surprises you, draw the four parts on paper: the stack, the web APIs, the task queue, and the microtask queue. Walk through the program line by line, moving each job from one part to the next. The order will come out of the drawing, and you will see exactly where your first guess went wrong.
+</Callout>
+
+<DataTable caption="The four parts of the JavaScript runtime" columns={['Part', 'What it does', 'What goes in it']} rows={[
+  ['Call stack', 'Runs your code, one function at a time', 'Function calls, in the order they are made'],
+  ['Web APIs', 'Run slow jobs in the background', 'Timers, network requests, DOM events'],
+  ['Task queue', 'Holds finished callbacks, first in, first out', 'Timer callbacks, click handlers'],
+  ['Microtask queue', 'Holds finished promise callbacks, emptied first', 'Promise then and catch callbacks'],
+  ['Event loop', 'Moves a job onto the stack when it is empty', 'Takes from the microtask queue first, then the task queue'],
+]} align={['start', 'start', 'start']} source="This lesson" />
+
+## Worked example
+
+Here is a short program with a timer and a promise. Read it in two passes, then trace the queues. The timer callback goes into the task queue. The promise callback goes into the microtask queue. The loop empties the microtask queue first.
+
+```js
+console.log('A');
+setTimeout(() => console.log('B'), 0);
+Promise.resolve().then(() => console.log('C'));
+console.log('D');
+```
+
+Step 1: The first line prints "A" at once. Step 2: The `setTimeout` line hands a zero delay timer to the browser and returns at once. Step 3: The promise is already fulfilled, so its callback goes into the microtask queue at once. Step 4: The last line prints "D" at once. Step 5: The stack is now empty, so the loop empties the microtask queue first and prints "C". Step 6: Only then does the loop take the timer callback from the task queue and print "B". The promise beats the timer, even though the timer line came first.
+
+```text
+A
+D
+C
+B
+```
+
+Now watch what a blocking loop does to the queues. The timer finishes after 100 milliseconds, but its callback cannot run until the stack is empty, and the stack stays busy for a whole second.
+
+```js
+console.log('Start');
+setTimeout(() => console.log('Timer done'), 100);
+const end = Date.now() + 1000;
+while (Date.now() < end) {
+}
+console.log('End');
+```
+
+Step 1: The first line prints "Start" at once. Step 2: The timer starts in the background. Step 3: The loop spins for one second, and the stack stays busy the whole time. Step 4: The timer finishes after 100 milliseconds, and its callback waits in the task queue, but the loop cannot pick it up because the stack is not empty. Step 5: After one second the loop ends, the last line prints "End", the stack empties, and only then does the timer callback print "Timer done". A timer delay is a minimum wait, never a promise of exact timing.
+
+```text
+Start
+End
+Timer done
+```
+
+## Build it
+
+Run the code below in the CodeRunner. It mixes synchronous lines, timers, and a promise. Predict the order first, then press run and check it against your prediction.
+
+<CodeRunner language="javascript" code={`console.log('One');
+setTimeout(() => console.log('Two'), 0);
+Promise.resolve().then(() => console.log('Three'));
+setTimeout(() => console.log('Four'), 0);
+console.log('Five');`} />
+
+First, press run and read the output. "One" prints first, then "Five", then "Three" from the microtask queue, then "Two" and "Four" from the task queue in the order their timers finished. Second, change the second timer delay from 0 to 100, press run again, and check that "Four" now prints after "Two" with a visible pause. Third, add a second promise callback that prints "Six", press run again, and check that it prints right after "Three", before both timers. Fourth, add a blocking loop of half a second before the last line, press run again, and check that every callback waits until the loop ends.
+
+<Checklist title="Can you do each of these" items={[
+  { label: 'Name the four parts of the JavaScript runtime', note: 'Call stack, web APIs, queues, event loop' },
+  { label: 'Trace a program with timers and promises', note: 'Sync lines first, then microtasks, then tasks' },
+  { label: 'Explain why promise callbacks run before timer callbacks', note: 'The loop empties the microtask queue before the next task' },
+  { label: 'Explain why a timer delay is a minimum wait', note: 'The callback waits in the queue until the stack is empty' },
+]} />
+
+## Common mistakes
+
+**You think a timer with a delay of zero runs at once.** It does not. A zero delay timer still goes through the web APIs and the task queue, so its callback runs after the synchronous lines and after any microtasks. A delay of zero means "as soon as possible", and as soon as possible is after the stack empties and the microtask queue drains.
+
+**You think the event loop runs code in parallel.** It does not. The loop moves one job at a time onto the single stack. The background work happens in the web APIs, outside the thread, but your code itself always runs one function at a time. If two callbacks are ready, they run one after another, never at the same moment.
+
+**You forget that a long task delays every callback.** While your code sits on the stack, the loop cannot pick up anything from the queues, no matter how long those jobs have waited. A loop that runs for three seconds delays every timer, every click handler, and every promise callback by three seconds. Keep tasks short, and move heavy work to a web worker.
+
+## Practice
+
+**Exercise 1. Predict the order, then check it.** Read this program and write down the order you expect before you run it. Then run it in the console and compare.
+
+```js
+console.log('A');
+Promise.resolve().then(() => console.log('B'));
+setTimeout(() => console.log('C'), 0);
+Promise.resolve().then(() => console.log('D'));
+console.log('E');
+```
+
+Self check: the output should be A, E, B, D, C. The synchronous lines run first, then the microtask queue empties in order, B then D, and only then does the loop take the timer callback from the task queue. If you expected C before B, trace the queues again: microtasks always run before the next task.
+
+**Exercise 2. A timer that adds a microtask.** Write a program where a timer callback creates a promise and prints from its callback, and a second timer prints after it. Run it and check the order.
+
+Self check: the second timer should print after the promise callback, even though the second timer was set first. When the first timer callback runs, it adds a microtask, and the loop empties the microtask queue before it takes the next task from the task queue. That is the rule working one level deeper.
+
+## Quiz
+
+<Quiz question="What does the event loop do?" options={['It moves a job from a queue onto the stack when the stack is empty', 'It runs all callbacks at the same time', 'It stops the program while it waits', 'It creates new threads for every job']} answer={0} explanation="The loop checks whether the stack is empty. If it is, it takes the first job from a queue and pushes it onto the stack to run." />
+
+<Quiz question="Where does a timer callback wait?" options={['In the task queue', 'On the call stack', 'In the microtask queue', 'In the web APIs']} answer={0} explanation="When a timer finishes, the browser puts its callback into the task queue, where it waits until the loop picks it up." />
+
+<Quiz question="Where does a promise callback wait?" options={['In the microtask queue', 'In the task queue', 'On the call stack', 'In the web APIs']} answer={0} explanation="Promise callbacks go into the microtask queue, which the loop empties before it takes the next job from the task queue." />
+
+<Quiz question="What prints first in this program? console.log('A'); setTimeout(() => console.log('B'), 0); Promise.resolve().then(() => console.log('C'));" options={['A', 'B', 'C', 'B and C together']} answer={0} explanation="The synchronous line prints first. Then the microtask queue empties, so C prints, and only then does the loop take B from the task queue." />
+
+<Quiz question="Why does a long loop delay a timer callback?" options={['Because the stack stays busy and the loop cannot pick the callback up', 'Because the timer stops counting', 'Because the callback is deleted', 'Because the queue is full']} answer={0} explanation="The event loop only moves a job onto the stack when the stack is empty. While your loop runs, the stack is busy, so the callback waits in the queue." />
+
+## Go deeper
+
+<YouTubeLite id="8aGhZQkoFbQ" title="What the heck is the event loop anyway? | Philip Roberts | JSConf EU" channel="JSConf" length="Length not listed" why="The classic visual talk that shows the stack, the queue, and the loop with live drawings, so the picture sticks." />
+
+<YouTubeLite id="cCOL7MC4Pl0" title="Jake Archibald on the web browser event loop, setTimeout, micro tasks, requestAnimationFrame, ..." channel="JSConf" length="Length not listed" why="It shows tasks, microtasks, and rendering in order, so you see why promise callbacks run before timer callbacks." />
+
+<ResourceCard type="Guide" title="The event loop" href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Event_loop" description="The MDN page on the event loop explains the stack, the queues, and the loop with diagrams and short examples." source="MDN Web Docs" external={true} />
+
+## Recap
+
+The call stack runs your code one function at a time, web APIs run slow jobs in the background, and finished callbacks wait in queues until the event loop moves them onto the stack. Promise callbacks live in the microtask queue, which the loop empties before the next task, so they always run before timer callbacks. Next, {{link:CRS-001003|Callbacks and Promise Chaining}} shows you how callbacks and promises feed those queues.
+
+## Common questions
+
+<FAQ title="Common questions" items={[
+  { q: 'What is the call stack?', a: 'The call stack is a list that records which function is running now. When a function is called, it goes on top, and when it returns, it comes off.' },
+  { q: 'What does the event loop do?', a: 'The event loop checks whether the call stack is empty. If it is, it takes the first job from a queue and pushes it onto the stack to run.' },
+  { q: 'Why do promise callbacks run before timer callbacks?', a: 'Promise callbacks go into the microtask queue, and the event loop empties the microtask queue before it takes the next job from the task queue.' },
+]} />

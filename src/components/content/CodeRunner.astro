@@ -1,0 +1,122 @@
+---
+/** CodeRunner: small editable runner.
+    JavaScript runs in a sandboxed frame with no same-origin access,
+    a short time limit and console output only. HTML runs as a
+    sandboxed preview. Python and TypeScript do not load a heavy
+    engine on item pages: they open the same code in the Code
+    Playground, where the engine loads only on that page. */
+import './content.css';
+
+type RunnerLanguage = 'javascript' | 'python' | 'typescript' | 'html';
+interface Props {
+  code: string;
+  language?: RunnerLanguage;
+  title?: string;
+}
+const { code, language = 'javascript', title } = Astro.props;
+const label =
+  language === 'python'
+    ? 'Python'
+    : language === 'typescript'
+      ? 'TypeScript'
+      : language === 'html'
+        ? 'HTML'
+        : 'JavaScript';
+---
+
+<div class="cc cc-code cc-runner" data-cc-runner data-language={language}>
+  <div class="cc-code-head"><span>{title ?? `Try it: ${label}`}</span><span>{label}</span></div>
+  <textarea data-cc-source spellcheck="false" aria-label={`Edit the ${label} code`}>{code}</textarea>
+  <div class="cc-runner-bar">
+    {
+      language === 'python' || language === 'typescript' ? (
+        <button
+          type="button"
+          class="cc-btn cc-btn-primary"
+          data-cc-playground
+          data-cc-playground-lang={language}
+        >
+          Run in the Playground
+        </button>
+      ) : (
+        <button type="button" class="cc-btn cc-btn-primary" data-cc-run>Run</button>
+      )
+    }
+    <button type="button" class="cc-btn" data-cc-reset>Reset</button>
+  </div>
+  <div class="cc-output" data-cc-output role="status" aria-label="Code output"></div>
+  {
+    language === 'html' && (
+      <iframe
+        class="cc-preview"
+        data-cc-preview
+        sandbox="allow-scripts"
+        title="Preview of the code"
+        style="display:block;width:100%;min-height:16rem;border:0;background:#fff"
+      />
+    )
+  }
+  {
+    (language === 'python' || language === 'typescript') && (
+      <p class="cc-note" style="padding:0 1rem 1rem">
+        {label} runs in the Code Playground, so no heavy engine loads on this page.
+      </p>
+    )
+  }
+</div>
+<script>
+  document.querySelectorAll('[data-cc-runner]').forEach((box) => {
+    if (box.dataset.ready) return;
+    box.dataset.ready = '1';
+    const source = box.querySelector('[data-cc-source]');
+    const output = box.querySelector('[data-cc-output]');
+    const preview = box.querySelector('[data-cc-preview]');
+    const original = source.value;
+    let frame = null;
+    let timer = null;
+    const stop = () => { if (timer) clearTimeout(timer); frame?.remove(); frame = null; };
+    box.querySelector('[data-cc-reset]')?.addEventListener('click', () => {
+      stop(); source.value = original; output.textContent = '';
+      if (preview) preview.removeAttribute('srcdoc');
+    });
+    box.querySelector('[data-cc-playground]')?.addEventListener('click', () => {
+      const lang = box.dataset.language === 'typescript' ? 'typescript' : 'python';
+      const json = JSON.stringify({ code: source.value });
+      const hash = btoa(unescape(encodeURIComponent(json)))
+        .replaceAll('+', '-')
+        .replaceAll('/', '_')
+        .replace(/=+$/, '');
+      window.location.href = `/playground/${lang}/#code=${hash}`;
+    });
+    box.querySelector('[data-cc-run]')?.addEventListener('click', () => {
+      stop();
+      if (box.dataset.language === 'html') {
+        output.textContent = 'Preview updated below the output.';
+        preview.setAttribute('srcdoc', source.value);
+        return;
+      }
+      output.textContent = '';
+      frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.setAttribute('title', 'Code runner output frame');
+      frame.style.display = 'none';
+      const userCode = source.value.replace(/<\/script/gi, '<\\/script');
+      frame.srcdoc = '<script>(function(){var send=function(t,v){parent.postMessage({ccRunner:true,type:t,value:String(v)}, "*")};'
+        + '["log","info","warn","error"].forEach(function(k){console[k]=function(){send(k,[].map.call(arguments,function(a){try{return typeof a==="object"?JSON.stringify(a):String(a)}catch(e){return String(a)}}).join(" "))}});'
+        + 'window.onerror=function(m){send("error",m)};try{' + userCode + '}catch(e){send("error",e&&e.message?e.message:e)}'
+        + 'send("done","")})();<\/script>';
+      const onMessage = (event) => {
+        if (!frame || event.source !== frame.contentWindow || !event.data?.ccRunner) return;
+        if (event.data.type === 'done') { stop(); window.removeEventListener('message', onMessage); return; }
+        output.textContent += event.data.value + '\n';
+        if (output.textContent.length > 8000) { output.textContent = output.textContent.slice(0, 8000) + '\nOutput cut short.'; stop(); }
+      };
+      window.addEventListener('message', onMessage);
+      box.appendChild(frame);
+      timer = setTimeout(() => {
+        if (frame) output.textContent += 'Stopped after 3 seconds.\n';
+        stop(); window.removeEventListener('message', onMessage);
+      }, 3000);
+    });
+  });
+</script>

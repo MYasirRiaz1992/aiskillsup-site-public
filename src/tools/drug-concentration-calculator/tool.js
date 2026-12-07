@@ -1,0 +1,194 @@
+(function () {
+  'use strict';
+
+  function parseNum(raw, label) {
+    if (raw === undefined || raw === null) {
+      throw new Error(label + ' is empty. Type a number.');
+    }
+    var text = String(raw).trim();
+    if (text === '') {
+      throw new Error(label + ' is empty. Type a number.');
+    }
+    var num = Number(text);
+    if (isNaN(num)) {
+      throw new Error(label + ' is not a number. Type a number.');
+    }
+    if (num <= 0) {
+      throw new Error(label + ' must be above 0. Type a number above 0.');
+    }
+    return num;
+  }
+
+  function calcDrugConcentration(doseText, volumeText) {
+    var dose = parseNum(doseText, 'Dose in mg');
+    var volume = parseNum(volumeText, 'Volume in mL');
+    var conc = Math.round(dose / volume * 100) / 100;
+    return { dose: dose, volume: volume, conc: conc };
+  }
+
+  function resultText(outcome) {
+    var lines = [];
+    lines.push('Drug concentration');
+    lines.push('Dose: ' + outcome.dose + ' mg');
+    lines.push('Volume: ' + outcome.volume + ' mL');
+    lines.push('Concentration: ' + outcome.conc + ' mg per mL');
+    lines.push('Each mL of the mix holds ' + outcome.conc + ' mg of the drug.');
+    lines.push('The dose must be checked by a doctor or pharmacist before use.');
+    lines.push('This is for general information only. It is not medical advice. Talk to a doctor or pharmacist for personal health decisions.');
+    return lines.join('\n');
+  }
+
+  function chartRows(outcome) {
+    return [
+      { label: 'Concentration mg per mL', num: outcome.conc },
+      { label: 'Dose mg', num: outcome.dose }
+    ];
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { calcDrugConcentration: calcDrugConcentration, resultText: resultText, chartRows: chartRows, parseNum: parseNum };
+  }
+
+  if (typeof document === 'undefined') { return; }
+
+  function copyText(text, statusEl, doneMessage) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        statusEl.textContent = doneMessage;
+      }, function () {
+        statusEl.textContent = 'Copy did not work. Select the result and copy it by hand.';
+      });
+    } else {
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      document.body.appendChild(area);
+      area.select();
+      try {
+        document.execCommand('copy');
+        statusEl.textContent = doneMessage;
+      } catch (e) {
+        statusEl.textContent = 'Copy did not work. Select the result and copy it by hand.';
+      }
+      document.body.removeChild(area);
+    }
+  }
+
+  function downloadFile(text, filename) {
+    var blob = new Blob([text], { type: 'text/plain' });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  function renderChart(chartEl, outcome) {
+    var rows = chartRows(outcome);
+    var maxAmount = 0;
+    var i;
+    var row;
+    var label;
+    var barWrap;
+    var bar;
+    var num;
+    var pct;
+    for (i = 0; i < rows.length; i++) {
+      if (rows[i].num > maxAmount) { maxAmount = rows[i].num; }
+    }
+    if (maxAmount <= 0) { maxAmount = 1; }
+    chartEl.textContent = '';
+    for (i = 0; i < rows.length; i++) {
+      row = document.createElement('div');
+      row.setAttribute('class', 'dc-chart-row');
+      label = document.createElement('span');
+      label.textContent = rows[i].label + ': ' + rows[i].num;
+      barWrap = document.createElement('div');
+      barWrap.setAttribute('class', 'dc-chart-track');
+      bar = document.createElement('div');
+      bar.setAttribute('class', 'dc-chart-bar');
+      pct = Math.round(rows[i].num / maxAmount * 100);
+      if (pct < 0) { pct = 0; }
+      if (pct < 4 && rows[i].num > 0) { pct = 4; }
+      if (pct > 100) { pct = 100; }
+      bar.style.width = pct + '%';
+      num = document.createElement('span');
+      num.textContent = String(rows[i].num);
+      barWrap.appendChild(bar);
+      row.appendChild(label);
+      row.appendChild(barWrap);
+      row.appendChild(num);
+      chartEl.appendChild(row);
+    }
+  }
+
+  function init() {
+    var root = document.querySelector('[data-tool-shell="drug-concentration-calculator"]');
+    if (!root) { return; }
+    var doseInput = root.querySelector('#dc-dose');
+    var volumeInput = root.querySelector('#dc-volume');
+    var result = root.querySelector('#dc-result');
+    var error = root.querySelector('#dc-error');
+    var status = root.querySelector('#dc-status');
+    var chart = root.querySelector('#dc-chart');
+    if (!result || !error || !status || !chart) { return; }
+
+    function calcNow() {
+      error.textContent = '';
+      status.textContent = '';
+      var outcome;
+      try {
+        outcome = calcDrugConcentration(doseInput.value, volumeInput.value);
+      } catch (e) {
+        error.textContent = e.message;
+        result.textContent = '';
+        chart.textContent = '';
+        return;
+      }
+      result.textContent = resultText(outcome);
+      renderChart(chart, outcome);
+      status.textContent = 'Concentration calculated.';
+    }
+
+    function clearAll() {
+      doseInput.value = '';
+      volumeInput.value = '';
+      doseInput.focus();
+      result.textContent = '';
+      error.textContent = '';
+      status.textContent = '';
+      chart.textContent = '';
+    }
+
+    root.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') { clearAll(); return; }
+      if (event.key === 'Enter') { calcNow(); }
+    });
+
+    root.querySelector('#dc-calc').addEventListener('click', calcNow);
+    root.querySelector('#dc-clear').addEventListener('click', clearAll);
+    root.querySelector('#dc-example').addEventListener('click', function () {
+      doseInput.value = '500';
+      volumeInput.value = '100';
+      calcNow();
+    });
+    root.querySelector('#dc-copy').addEventListener('click', function () {
+      if (result.textContent === '') { status.textContent = 'Nothing to copy yet.'; return; }
+      copyText(result.textContent, status, 'Result copied.');
+    });
+    root.querySelector('#dc-download').addEventListener('click', function () {
+      if (result.textContent === '') { status.textContent = 'Nothing to download yet.'; return; }
+      downloadFile(result.textContent + '\n', 'drug-concentration-calculator-result.txt');
+      status.textContent = 'Result downloaded.';
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

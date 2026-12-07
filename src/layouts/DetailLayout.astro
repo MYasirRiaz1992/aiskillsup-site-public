@@ -1,0 +1,569 @@
+---
+/**
+ * Detail layout (Blueprint section 4, Rail v2 ). The only layout
+ * with a rail. Hubs and categories never use it, so they stay sidebar
+ * free. At 1280px and wider the grid is On this page, content, Rail.
+ * Between 1024px and 1279px it is content and Rail, with On this page
+ * inside the Rail. On phones the Rail is a bottom sheet when JavaScript
+ * is present and plain stacked content without it.
+ */
+import BaseLayout from './BaseLayout.astro';
+import type { BreadcrumbItem } from '../components/Breadcrumbs.astro';
+import Rail from '../components/detail/Rail.astro';
+import Toc, { type TocHeading } from '../components/detail/Toc.astro';
+import AboutMuhammad from '../components/AboutMuhammad.astro';
+import KeepExploring from '../components/auto-fetch/KeepExploring.astro';
+import NextPrevious from '../components/auto-fetch/NextPrevious.astro';
+import {
+  COLLECTION_LABELS,
+  detailSidebar,
+  loadPublishedContent,
+  type ContentItem,
+} from '../data/auto-fetch';
+import {
+  contentJsonLd,
+  type FaqEntry,
+  type JsonLdObject,
+  type SeoInput,
+  type SeoPageType,
+} from '../data/seo';
+import { SITE_ORIGIN } from '../data/site';
+
+interface Props {
+  title: string;
+  description?: string;
+  breadcrumbs?: BreadcrumbItem[];
+  /** Summary box text, the answer in 40 to 60 words. */
+  summary?: string;
+  /** Current published item, used for automatic surrounding blocks. */
+  currentItem?: ContentItem;
+  /** Markdown headings for On this page, depth 2 and 3. */
+  headings?: TocHeading[];
+  seo?: SeoInput;
+}
+
+const { title, description, breadcrumbs, summary, currentItem, headings, seo } = Astro.props;
+const origin = Astro.site?.origin ?? SITE_ORIGIN;
+const pageTypeByCollection: Record<string, SeoPageType> = {
+  tools: 'tool',
+  'ai-tools': 'ai-tool',
+  courses: 'course',
+  lessons: 'lesson',
+  news: 'news',
+  glossary: 'glossary',
+};
+let jsonLd: JsonLdObject[] = [];
+let detailSeo: SeoInput = { ...seo };
+if (currentItem) {
+  let courseTitle: string | undefined;
+  if (currentItem.collection === 'lessons') {
+    const courseSlug = currentItem.data.course;
+    const course = (await loadPublishedContent()).find(
+      (item) => item.collection === 'courses' && item.slug === courseSlug,
+    );
+    courseTitle = course?.title;
+  }
+  const schema = contentJsonLd(currentItem, origin, { courseTitle });
+  if (schema) jsonLd = [schema];
+  const faqData = currentItem.data.faq;
+  const visibleFaq =
+    seo?.faq ??
+    (Astro.slots.has('faq') && Array.isArray(faqData)
+      ? (faqData as FaqEntry[])
+      : undefined);
+  detailSeo = {
+    pageType: pageTypeByCollection[currentItem.collection] ?? 'article',
+    canonicalPath: currentItem.href,
+    datePublished: currentItem.datePublished,
+    dateModified: currentItem.dateModified,
+    authorSlug:
+      typeof currentItem.data.author === 'string'
+        ? currentItem.data.author
+        : undefined,
+    faq: visibleFaq,
+    ...seo,
+  };
+}
+const railBlocks = currentItem
+  ? detailSidebar(currentItem, await loadPublishedContent())
+  : undefined;
+const hasRail = Boolean(currentItem) || Astro.slots.has('sidebar');
+const tocHeadings = (headings ?? []).filter(
+  (heading) => heading.depth >= 2 && heading.depth <= 3,
+);
+// Pagefind: index the main column of published detail pages.
+// A draft currentItem must never enter the search index.
+const pagefindBody = !currentItem || currentItem.status === 'published';
+const pagefindItem =
+  currentItem && currentItem.status === 'published' ? currentItem : undefined;
+const pagefindDate = pagefindItem
+  ? new Date(pagefindItem.datePublished).toISOString().slice(0, 10)
+  : undefined;
+---
+
+<BaseLayout
+  title={title}
+  description={description}
+  breadcrumbs={breadcrumbs}
+  newsStripProvided={Astro.slots.has('news-strip')}
+  seo={detailSeo}
+  jsonLd={jsonLd}
+  pagefindBody={pagefindBody}
+  motion="calm"
+>
+  {Astro.slots.has('news-strip') && <slot name="news-strip" slot="news-strip" />}
+  <div
+    class:list={['detail-grid', { 'has-rail': hasRail, 'has-toc': tocHeadings.length > 0 }]}
+    data-detail-grid
+  >
+    {
+      hasRail && (
+        <div class="detail-toc-col">
+          <Toc headings={tocHeadings} idPrefix="detail" />
+        </div>
+      )
+    }
+    <article class="detail-main" data-detail-article>
+      <h1 data-pagefind-meta="title">{title}</h1>
+      {
+        pagefindItem && (
+          <span hidden data-pagefind-ignore>
+            <span data-pagefind-meta="section">
+              {COLLECTION_LABELS[pagefindItem.collection]}
+            </span>
+            <span data-pagefind-meta="category">{pagefindItem.category}</span>
+            <span data-pagefind-filter="section">
+              {COLLECTION_LABELS[pagefindItem.collection]}
+            </span>
+            <span data-pagefind-filter="category">
+              {pagefindItem.category}
+            </span>
+            {pagefindItem.topics.map((topic) => (
+              <span data-pagefind-filter="topic">{topic}</span>
+            ))}
+            {pagefindItem.entities.map((entity) => (
+              <span data-pagefind-filter="entity">{entity}</span>
+            ))}
+            {pagefindDate && (
+              <span data-pagefind-sort="date">{pagefindDate}</span>
+            )}
+          </span>
+        )
+      }
+      {
+        Astro.slots.has('summary') ? (
+          <div class="summary-box">
+            <slot name="summary" />
+          </div>
+        ) : (
+          summary && (
+            <p class="summary-box" data-pagefind-meta="description">
+              {summary}
+            </p>
+          )
+        )
+      }
+      {
+        Astro.slots.has('meta') && (
+          <p class="detail-meta" data-pagefind-ignore="all">
+            <slot name="meta" />
+          </p>
+        )
+      }
+      <slot />
+      <div data-pagefind-ignore="all">
+        {
+          Astro.slots.has('next-previous') ? (
+            <slot name="next-previous" />
+          ) : (
+            currentItem && <NextPrevious current={currentItem} />
+          )
+        }
+      </div>
+      {
+        Astro.slots.has('faq') && (
+          <section aria-label="Frequently asked questions">
+            <slot name="faq" />
+          </section>
+        )
+      }
+      <div data-pagefind-ignore="all">
+        {
+          Astro.slots.has('keep-exploring') ? (
+            <section aria-label="Keep exploring">
+              <slot name="keep-exploring" />
+            </section>
+          ) : (
+            currentItem && <KeepExploring current={currentItem} />
+          )
+        }
+      </div>
+      <aside aria-label="About the author" data-pagefind-ignore="all">
+        {Astro.slots.has('author') ? <slot name="author" /> : <AboutMuhammad compact />}
+      </aside>
+    </article>
+    {
+      hasRail && (
+        <>
+          <button
+            type="button"
+            class="rail-sheet-button"
+            aria-expanded="false"
+            aria-controls="detail-rail"
+            data-rail-open
+            hidden
+          >
+            Explore this page
+          </button>
+          <div class="rail-sheet-backdrop" data-rail-backdrop hidden />
+          <aside
+            class="detail-rail"
+            id="detail-rail"
+            aria-label="Explore this page"
+            data-pagefind-ignore="all"
+            data-rail-sheet
+          >
+            <div class="rail-sheet-head">
+              <span>Explore this page</span>
+              <button type="button" data-rail-close aria-label="Close explore panel">
+                Close
+              </button>
+            </div>
+            {currentItem && (
+              <Rail
+                current={currentItem}
+                blocks={railBlocks}
+                breadcrumbs={breadcrumbs}
+                headings={tocHeadings}
+              />
+            )}
+            {Astro.slots.has('sidebar') && <slot name="sidebar" />}
+          </aside>
+        </>
+      )
+    }
+  </div>
+  <script>
+    // Rail v2 behaviour: phone bottom sheet, Across site tabs and the
+    // On this page fallback for routes without supplied headings.
+    // Everything stays readable and reachable without this script.
+    function initRail() {
+      const grid = document.querySelector('[data-detail-grid]');
+      if (!grid || grid.dataset.railReady) return;
+      grid.dataset.railReady = 'true';
+
+      const article = grid.querySelector('[data-detail-article]');
+      const tocLists = grid.querySelectorAll('[data-toc-list]');
+      const firstList = tocLists[0];
+      if (article && firstList && firstList.children.length === 0) {
+        const found = [...article.querySelectorAll('h2[id], h3[id]')].filter(
+          (heading) => heading.textContent?.trim(),
+        );
+        if (found.length > 0) {
+          grid.classList.add('has-toc');
+          for (const list of tocLists) {
+            for (const heading of found) {
+              const item = document.createElement('li');
+              if (heading.tagName === 'H3') item.className = 'toc-sub';
+              const link = document.createElement('a');
+              link.href = `#${heading.id}`;
+              link.textContent = heading.textContent.trim();
+              item.append(link);
+              list.append(item);
+            }
+          }
+        }
+      }
+
+      // Scrollspy: mark the On this page link for the section
+      // in view, in both TOC copies. Calm by design: only a class and
+      // aria-current change, no animation and no smooth scrolling.
+      const tocLinks = [...grid.querySelectorAll('[data-toc-list] a[href^="#"]')];
+      if (article && tocLinks.length > 0 && 'IntersectionObserver' in window) {
+        const inView = new Map();
+        const setActive = (slug) => {
+          for (const link of tocLinks) {
+            const active = decodeURIComponent(link.getAttribute('href').slice(1)) === slug;
+            if (active) link.setAttribute('aria-current', 'true');
+            else link.removeAttribute('aria-current');
+          }
+        };
+        const pick = () => {
+          let best = null;
+          let bestTop = Infinity;
+          for (const [slug, top] of inView) {
+            if (top < bestTop) {
+              best = slug;
+              bestTop = top;
+            }
+          }
+          if (best) setActive(best);
+        };
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              const slug = entry.target.id;
+              if (entry.isIntersecting) inView.set(slug, entry.boundingClientRect.top);
+              else inView.delete(slug);
+            }
+            pick();
+          },
+          { rootMargin: '-96px 0px -70% 0px' },
+        );
+        for (const heading of article.querySelectorAll('h2[id], h3[id]')) {
+          observer.observe(heading);
+        }
+      }
+
+      const tabsRoot = grid.querySelector('[data-rail-tabs]');
+      if (tabsRoot) {
+        const tabs = [...tabsRoot.querySelectorAll('[data-rail-tab]')];
+        const panels = [...tabsRoot.querySelectorAll('[data-rail-panel]')];
+        const select = (index, focus = false) => {
+          tabs.forEach((tab, i) => {
+            tab.setAttribute('aria-selected', String(i === index));
+            tab.tabIndex = i === index ? 0 : -1;
+            if (panels[i]) panels[i].hidden = i !== index;
+          });
+          if (focus) tabs[index]?.focus();
+        };
+        tabs.forEach((tab, index) => {
+          tab.addEventListener('click', () => select(index));
+          tab.addEventListener('keydown', (event) => {
+            const last = tabs.length - 1;
+            if (event.key === 'ArrowRight') select(index === last ? 0 : index + 1, true);
+            else if (event.key === 'ArrowLeft') select(index === 0 ? last : index - 1, true);
+            else if (event.key === 'Home') select(0, true);
+            else if (event.key === 'End') select(last, true);
+            else return;
+            event.preventDefault();
+          });
+        });
+        select(0);
+      }
+
+      const openButton = grid.querySelector('[data-rail-open]');
+      const sheet = grid.querySelector('[data-rail-sheet]');
+      const backdrop = grid.querySelector('[data-rail-backdrop]');
+      const closeButton = grid.querySelector('[data-rail-close]');
+      if (!openButton || !sheet || !backdrop) return;
+      grid.classList.add('rail-js');
+      openButton.hidden = false;
+      const setOpen = (open) => {
+        sheet.classList.toggle('is-open', open);
+        backdrop.hidden = !open;
+        openButton.setAttribute('aria-expanded', String(open));
+        document.body.classList.toggle('rail-sheet-open', open);
+        if (open) closeButton?.focus();
+        else openButton.focus();
+      };
+      openButton.addEventListener('click', () => setOpen(true));
+      closeButton?.addEventListener('click', () => setOpen(false));
+      backdrop.addEventListener('click', () => setOpen(false));
+      sheet.addEventListener('click', (event) => {
+        if (event.target.closest('a[href^="#"]')) setOpen(false);
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && sheet.classList.contains('is-open')) {
+          setOpen(false);
+        }
+      });
+    }
+    initRail();
+    document.addEventListener('astro:page-load', initRail);
+  </script>
+</BaseLayout>
+
+<style>
+  .detail-grid {
+    display: grid;
+    gap: var(--space-6);
+    padding-block-start: var(--space-2);
+  }
+
+  .detail-main {
+    min-width: 0;
+    max-width: var(--reading-width);
+  }
+
+  /* Item layout v2: anchor jumps clear the sticky header. */
+  .detail-main :is(h2, h3)[id] {
+    scroll-margin-top: 5.5rem;
+  }
+
+  .detail-main > h1 {
+    margin-block-start: var(--space-2);
+  }
+
+  .summary-box {
+    position: relative;
+    padding: var(--space-5);
+    background: var(--gradient-hero);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+    font-size: 1.08rem;
+    color: var(--color-heading);
+    overflow: hidden;
+  }
+
+  .summary-box::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 4px;
+    background: var(--gradient-brand);
+  }
+
+  .detail-meta {
+    color: var(--color-muted);
+    font-size: 0.92rem;
+    font-weight: 600;
+  }
+
+  .detail-toc-col {
+    display: none;
+    min-width: 0;
+  }
+
+  .detail-rail {
+    min-width: 0;
+  }
+
+  .rail-sheet-button,
+  .rail-sheet-head,
+  .rail-sheet-backdrop {
+    display: none;
+  }
+
+  /* Phones: with JavaScript the Rail becomes a bottom sheet. Without
+     JavaScript it stays stacked under the article, fully reachable. */
+  @media (max-width: 63.99rem) {
+    :global(body.rail-sheet-open) {
+      overflow: hidden;
+    }
+
+    .rail-js .rail-sheet-button {
+      display: block;
+      position: fixed;
+      right: var(--space-4);
+      bottom: var(--space-4);
+      z-index: 55;
+      padding: 0.7rem 1.1rem;
+      border: 0;
+      border-radius: 999px;
+      background: var(--brand-blue);
+      color: var(--on-brand);
+      font-weight: 800;
+      box-shadow: var(--shadow-lift);
+      cursor: pointer;
+    }
+
+    .rail-js .rail-sheet-button:focus-visible,
+    .rail-sheet-head button:focus-visible {
+      outline: 2px solid var(--color-focus);
+      outline-offset: 2px;
+    }
+
+    .rail-js .detail-rail {
+      position: fixed;
+      inset-inline: 0;
+      bottom: 0;
+      z-index: 56;
+      max-height: 82dvh;
+      overflow-y: auto;
+      padding: var(--space-4) var(--space-5) var(--space-6);
+      border-radius: 1.4rem 1.4rem 0 0;
+      background: var(--color-surface);
+      box-shadow: var(--shadow-lift);
+      transform: translateY(105%);
+      visibility: hidden;
+      transition:
+        transform 240ms var(--ease-out),
+        visibility 240ms;
+    }
+
+    .rail-js .detail-rail.is-open {
+      transform: translateY(0);
+      visibility: visible;
+    }
+
+    .rail-js .rail-sheet-backdrop:not([hidden]) {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 54;
+      background: rgb(11 20 48 / 45%);
+    }
+
+    .rail-js .rail-sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-4);
+      margin-block-end: var(--space-5);
+      color: var(--color-heading);
+      font-weight: 850;
+    }
+
+    .rail-sheet-head button {
+      padding: 0.45rem 0.85rem;
+      border: 0;
+      border-radius: 999px;
+      background: var(--color-surface-2);
+      color: var(--color-link);
+      font-weight: 750;
+      cursor: pointer;
+    }
+  }
+
+  /* Content and Rail. The Rail is a slim 300px, sticky, with no box
+     and no divider. */
+  @media (min-width: 64rem) {
+    .detail-grid.has-rail {
+      grid-template-columns: minmax(0, 1fr) 18.75rem;
+      align-items: start;
+    }
+
+    .detail-rail {
+      position: sticky;
+      top: 6rem;
+      max-height: calc(100vh - 7rem);
+      overflow-y: auto;
+      padding-right: var(--space-1);
+      scrollbar-width: thin;
+    }
+  }
+
+  /* On this page, content and Rail. */
+  @media (min-width: 80rem) {
+    .detail-grid.has-rail.has-toc {
+      grid-template-columns: 11.5rem minmax(0, 1fr) 18.75rem;
+    }
+
+    .detail-grid.has-rail:not(.has-toc) {
+      grid-template-columns: minmax(0, 1fr) 18.75rem;
+    }
+
+    .detail-grid.has-toc .detail-toc-col {
+      display: block;
+      position: sticky;
+      top: 6rem;
+      max-height: calc(100vh - 7rem);
+      overflow-y: auto;
+      scrollbar-width: thin;
+    }
+
+    .detail-main {
+      margin-inline: auto;
+      width: 100%;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .rail-js .detail-rail {
+      transition: none;
+    }
+  }
+</style>

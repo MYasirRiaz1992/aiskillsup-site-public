@@ -1,0 +1,243 @@
+---
+id: CRS-001107
+title: Caching, Polling and Live Updates
+slug: caching-polling-and-live-updates
+description: Learn to keep answers fast and fresh. Cache data that changes slowly, poll the server for live data, and know when to fetch a fresh copy instead.
+category: web-foundations
+topics: [javascript, ajax, fetch, api, caching, intermediate, web]
+entities: []
+priority: P1
+status: published
+datePublished: 2026-12-06
+dateModified: 2026-12-06
+author: muhammad-yasir-riaz
+faq:
+  - q: What is a cache
+    a: A cache is a saved copy of an answer, kept so the next request for the same data can use the copy instead of asking the server again.
+  - q: How often should I poll
+    a: As slowly as the data allows. A chat may need a check every few seconds, and a weather page may need one every ten minutes, so match the timer to how fast the data changes.
+  - q: When should I never cache
+    a: Never cache data that must be fresh, like a price, a stock count, or a login state. A saved copy of that data can show a price that is no longer true.
+course: ajax-and-fetch-api
+order: 7
+previous: working-with-apis-and-uploads
+next: build-a-complete-api-powered-app
+---
+
+import { Callout, KeyFacts, DataTable, FAQ, Quiz, ResourceCard, Checklist, YouTubeLite, CodeRunner } from '../../../components/content';
+
+Fetching the same data again and again wastes time, and the user waits for an answer you already have. A cache is a saved copy of an answer, kept so the next request for the same data can use the copy instead of asking the server again. Live data has the opposite problem: a saved copy goes stale, and the page must ask again to stay fresh. This lesson shows you both sides: how to cache data that changes slowly, how to poll a server for live updates, and how to know when to fetch a fresh copy instead of the saved one.
+
+You already know how to send a GET request, read the status, and handle errors. Now you add the judgment that makes a request fast: when to reuse an answer, when to ask again, and how often to check for new data. The last lesson, {{link:CRS-001108|Build a Complete API Powered App}}, puts everything from this course together into one finished app.
+
+You already know how to send GET requests from {{link:CRS-001103|Making GET and POST Requests}}, how to set headers from {{link:CRS-001104|Headers, Request Options and Query Strings}}, and how to read status codes from {{link:CRS-001105|Status Codes, Errors and Timeouts}}. This lesson adds caching and polling on that base.
+
+<KeyFacts facts={[
+  { label: 'Cache', value: 'A saved copy of an answer, reused instead of a new request' },
+  { label: 'Cache-Control', value: 'A header that says how long an answer may be kept' },
+  { label: 'Fresh data', value: 'Fetch again when the user acts, the data changes, or time runs out' },
+  { label: 'Polling', value: 'Asking the server again on a timer for live updates' },
+  { label: 'Stop polling', value: 'Clear the timer when the page hides or the job is done' },
+]} />
+
+## Goal
+
+- You can explain what a cache is and why it makes a page faster.
+- You can save an answer and reuse it until it goes stale.
+- You can poll a server on a timer and stop the timer when the job is done.
+
+## Prerequisite check
+
+- You can send GET requests with fetch. {{link:CRS-001103|Making GET and POST Requests}} covers GET and POST and their status codes.
+- You can set headers and build a query string. {{link:CRS-001104|Headers, Request Options and Query Strings}} covers headers, options, and URLSearchParams.
+- You can read a status code and handle errors. {{link:CRS-001105|Status Codes, Errors and Timeouts}} covers status codes, errors, and timeouts.
+
+## The idea
+
+**A cache is a saved copy of an answer.** When your code fetches a user profile, it can save the answer in a variable, in a `Map`, or in the browser cache, and the next time the page needs that user, it reads the saved copy instead of asking the server again. The copy is instant, it costs no network, and it keeps the page fast. The risk is staleness: the copy may be older than the truth, and the page shows data that has changed. Every cache needs a rule for when the copy is too old to trust.
+
+**The server tells you how long an answer may be kept.** The `Cache-Control` header carries that rule. A value like `max-age=60` says the answer may be kept for 60 seconds, and after that the page must ask again. The browser reads that header and keeps the answer in its own cache, so a repeat request for the same URL may never leave the browser at all. Your own cache in code needs the same idea: save the time you fetched the answer, and check the age before you reuse it.
+
+**Fetch fresh when the user acts, when the data changes, or when time runs out.** A user who presses refresh wants a fresh answer, so a refresh always fetches. A user who saves a change wants to see the change, so a save fetches the new data. Data that changes fast, like a price or a stock count, must never be cached. Data that changes slowly, like a user profile or a list of categories, is safe to keep for a minute or two. The rule is simple: cache data that changes slowly, and fetch fresh data that must be true.
+
+**Polling asks the server again on a timer.** Some data is live: new messages, new scores, new orders. A page that shows live data asks the server again every few seconds with `setInterval`, and updates the page when the answer changes. The timer sets the pace, and the pace must fit the data: a chat may need a check every few seconds, and a weather page may need one every ten minutes. Polling too fast wastes requests and can get your page limited by the server. Polling too slowly shows stale data.
+
+**Always stop a timer when the job is done.** A timer that keeps running after the user leaves the page, or after the job finishes, wastes requests forever. Clear the interval when the page hides, when the user moves on, or when the data stops changing. A polling loop needs three parts: a start, a stop, and a reason to stop. Write the stop first, before you write the start, so the timer never runs away.
+
+<Callout type="tip" title="Cache data that changes slowly, poll data that changes fast">
+A user profile changes slowly, so cache it for a minute. A chat changes fast, so poll it every few seconds. A price must be true, so never cache it. Match the strategy to the data, and always let the user refresh for a fresh copy.
+</Callout>
+
+<DataTable caption="Three ways to keep data fast and fresh" columns={['Way', 'When to use it', 'When to fetch fresh']} rows={[
+  ['Browser cache', 'Answers the server says may be kept', 'When max-age runs out or the user refreshes'],
+  ['In memory cache', 'Data your code fetches often', 'When the saved copy is older than your limit'],
+  ['Polling', 'Live data that changes while you watch', 'On a timer, and stop when the job is done'],
+]} align={['start', 'start', 'start']} source="This lesson" />
+
+## Worked example
+
+First, an in memory cache with a `Map`. The first call fetches the user from the server, and the second call for the same user reads the saved copy. The cache keeps each answer for 60 seconds, and after that it fetches again.
+
+```js
+const cache = new Map();
+function fakeFetch(url) {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ id: 1, name: 'Leanne Graham' }),
+      });
+    }, 100);
+  });
+}
+async function loadUser(id) {
+  const saved = cache.get(id);
+  if (saved && Date.now() - saved.time < 60000) {
+    console.log('From cache: ' + saved.user.name);
+    return saved.user;
+  }
+  const response = await fakeFetch('/users/' + id);
+  if (!response.ok) {
+    throw new Error('Request failed: ' + response.status);
+  }
+  const user = await response.json();
+  cache.set(id, { user, time: Date.now() });
+  console.log('From server: ' + user.name);
+  return user;
+}
+loadUser(1).then(() => loadUser(1));
+```
+
+Step 1: `loadUser` checks the `Map` for a saved answer. Step 2: On the first call there is no saved answer, so it fetches from the server and saves the user with the current time. Step 3: On the second call the saved answer is only a moment old, so it prints from the cache and never touches the server. Step 4: After 60 seconds the saved answer is too old, and the next call fetches again.
+
+```text
+From server: Leanne Graham
+From cache: Leanne Graham
+```
+
+Now polling. The code asks the server for new messages every second, prints the count, and stops after three checks. In a real page the timer would run longer, and it would stop when the user leaves the page.
+
+```js
+function fakeFetchMessages() {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      resolve({ ok: true, status: 200, json: () => Promise.resolve([{ id: 1 }, { id: 2 }]) });
+    }, 100);
+  });
+}
+let checks = 0;
+const timer = setInterval(async () => {
+  checks++;
+  const response = await fakeFetchMessages();
+  const messages = await response.json();
+  console.log('Check ' + checks + ': ' + messages.length + ' messages');
+  if (checks >= 3) {
+    clearInterval(timer);
+    console.log('Polling stopped.');
+  }
+}, 1000);
+```
+
+Step 1: `setInterval` runs the function every 1000 milliseconds. Step 2: Each run fetches the messages and prints the count. Step 3: After the third check, `clearInterval` stops the timer, and the program prints that polling stopped. The stop is part of the loop, not an afterthought.
+
+```text
+Check 1: 2 messages
+Check 2: 2 messages
+Check 3: 2 messages
+Polling stopped.
+```
+
+## Build it
+
+Run the code below in the CodeRunner. It uses a fake fetch that counts how many times it was called, and a cache that keeps each answer for five seconds. The program loads the same user three times, and the fetch count shows how many times the server was really asked.
+
+<CodeRunner language="javascript" code={`let fetchCount = 0;
+function fakeFetch(url) {
+  fetchCount++;
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ id: 1, name: 'Leanne Graham' }),
+      });
+    }, 100);
+  });
+}
+const cache = new Map();
+async function loadUser(id) {
+  const saved = cache.get(id);
+  if (saved && Date.now() - saved.time < 5000) {
+    console.log('From cache: ' + saved.user.name);
+    return saved.user;
+  }
+  const response = await fakeFetch('/users/' + id);
+  if (!response.ok) {
+    throw new Error('Request failed: ' + response.status);
+  }
+  const user = await response.json();
+  cache.set(id, { user, time: Date.now() });
+  console.log('From server: ' + user.name);
+  return user;
+}
+loadUser(1).then(() => loadUser(1)).then(() => loadUser(1)).then(() => console.log('Fetch called ' + fetchCount + ' time(s)'));`} />
+
+First, press run and read the output. The user loads from the server once, then twice from the cache, and the fetch count prints 1. Second, change the cache limit from 5000 to 0, press run again, and check that the fetch count prints 3, because a limit of zero means every copy is stale at once. Third, change the limit back to 5000, press run again, and check that the fetch count prints 1 once more. Fourth, change the second call to load user 2, press run again, and check that the fetch count prints 2, because a different user is a different cache entry.
+
+<Checklist title="Can you do each of these" items={[
+  { label: 'Explain what a cache is', note: 'A saved copy of an answer, reused instead of a new request' },
+  { label: 'Save an answer and reuse it until it goes stale', note: 'Save the time with the data, and check the age' },
+  { label: 'Poll a server on a timer', note: 'setInterval to ask, clearInterval to stop' },
+  { label: 'Say when to fetch fresh', note: 'On refresh, on save, and when the data must be true' },
+]} />
+
+## Common mistakes
+
+**You cache data that must be fresh.** A price, a stock count, or a login state can change at any moment, and a saved copy can show a price that is no longer true. Code that caches a price for five minutes shows a wrong price for five minutes, and a user may buy at a price that no longer exists. Never cache data that must be true. Cache only data that changes slowly.
+
+**You poll too fast.** A timer of one second on data that changes once an hour sends 3,600 requests an hour for one new answer, and the server may limit your page for the waste. Code that polls every second for a weather forecast is a mistake. Match the timer to how fast the data changes, and stop the timer when the job is done.
+
+**You never clear the interval.** A timer that keeps running after the user leaves the page wastes requests forever, and a page with many timers can slow the whole browser. Code that starts a timer without a stop is a leak. Always write the stop with the start: clear the interval when the page hides, when the user moves on, or when the data stops changing.
+
+## Practice
+
+**Exercise 1. Cache a user for ten seconds.** Write an async function that loads the user with id 1, saves the answer with the current time, and reads the saved copy when the same user is asked again within ten seconds.
+
+Self check: load the user twice in a row and count how many times the fetch runs. The count should be 1, because the second load reads the cache. If the count is 2, check that you saved the answer in the `Map` before you returned it.
+
+**Exercise 2. Poll three times, then stop.** Write code that asks for new messages every second with `setInterval`, prints the count each time, and stops the timer after three checks with `clearInterval`.
+
+Self check: your program should print three checks and then stop. If it keeps printing, check that you called `clearInterval` with the timer and that the check count reaches 3.
+
+## Quiz
+
+<Quiz question="What is a cache?" options={['A saved copy of an answer, reused instead of a new request', 'A kind of database', 'A way to send a request', 'A status code']} answer={0} explanation="A cache is a saved copy of an answer, kept so the next request for the same data can use the copy instead of asking the server again." />
+
+<Quiz question="What does max-age in a Cache-Control header say?" options={['How long an answer may be kept', 'How big the answer is', 'How many users may ask', 'How fast the server is']} answer={0} explanation="Max-age says how long an answer may be kept, in seconds. After that time the page must ask again for a fresh copy." />
+
+<Quiz question="When should you fetch fresh instead of using the cache?" options={['When the user refreshes, saves a change, or the data must be true', 'Never, the cache is always right', 'Only when the network is down', 'Only on a Monday']} answer={0} explanation="Fetch fresh when the user acts, when the data changes, or when the data must be true. A refresh always fetches, and a save fetches the new data." />
+
+<Quiz question="What is polling?" options={['Asking the server again on a timer for live updates', 'Saving an answer in a Map', 'Sending a POST request', 'Reading a status code']} answer={0} explanation="Polling asks the server again every few seconds with setInterval, and updates the page when the answer changes. It is how a page shows live data." />
+
+<Quiz question="Why must you clear the interval when polling is done?" options={['Because a timer that keeps running wastes requests forever', 'Because the server asks you to', 'Because the page reloads', 'Because the cache fills up']} answer={0} explanation="A timer that keeps running after the user leaves the page or the job finishes wastes requests forever. Always write the stop with the start." />
+
+## Go deeper
+
+<YouTubeLite id="pZHq2U4RAvY" title="Two Minute Tech Tuesdays - Cache Variations" channel="Varnish Software" length="Length not listed" why="It explains how cached copies can differ for each user, so the caching rules from this lesson land in a real example." />
+
+<YouTubeLite id="8TBWJo094yA" title="Two-Minute Tech Tuesdays - Cache-Control Header" channel="Varnish Software" length="Length not listed" why="It explains the Cache-Control header, so the max-age rule from this lesson is clear." />
+
+<ResourceCard type="Guide" title="HTTP caching" href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching" description="The MDN guide for HTTP caching explains how the browser cache works, the Cache-Control header, and when an answer may be reused, with short examples." source="MDN Web Docs" external={true} />
+
+## Recap
+
+A cache is a saved copy of an answer, reused until it goes stale, and the cache header says how long an answer may be kept. Polling asks the server again on a timer for live data, and the timer must always have a stop. Next, {{link:CRS-001108|Build a Complete API Powered App}} puts everything from this course together into one finished app.
+
+## Common questions
+
+<FAQ title="Common questions" items={[
+  { q: 'What is a cache?', a: 'A cache is a saved copy of an answer, kept so the next request for the same data can use the copy instead of asking the server again.' },
+  { q: 'How often should I poll?', a: 'As slowly as the data allows. A chat may need a check every few seconds, and a weather page may need one every ten minutes, so match the timer to how fast the data changes.' },
+  { q: 'When should I never cache?', a: 'Never cache data that must be fresh, like a price, a stock count, or a login state. A saved copy of that data can show a price that is no longer true.' },
+]} />

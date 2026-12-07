@@ -1,0 +1,248 @@
+name: CI and deploy
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: checks-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Zone guard
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/zone-guard.mjs --branch "$HEAD_REF" --base "$BASE_SHA" --head "$HEAD_SHA"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Committer email check
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-committer-email.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run checks
+        run: npm run check
+
+  lighthouse:
+    name: Lighthouse budgets (warn)
+    # Warn mode on purpose: mobile performance in CI is noisy and no
+    # Lighthouse baseline has been measured for this site yet. The
+    # job prints scores and uploads the reports, but never blocks a
+    # merge. See CONTRIBUTING.md before promoting it to a
+    # blocking gate.
+    if: github.event_name == 'pull_request'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build site
+        run: npm run build
+
+      - name: Serve staging preview
+        run: |
+          set -euo pipefail
+          (npm run preview -- --host 127.0.0.1 --port 4321 > /tmp/astro-preview.log 2>&1 &)
+          for attempt in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:4321/; then
+              echo "Preview server is up."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Preview server did not start."
+          cat /tmp/astro-preview.log
+          exit 1
+
+      - name: Run Lighthouse
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          mkdir -p reports/lighthouse
+          for page in home: courses:courses chatgpt:ai-tools/chatgpt; do
+            name="${page%%:*}"
+            route="${page##*:}"
+            if [ -z "$route" ]; then url="http://127.0.0.1:4321/"; else url="http://127.0.0.1:4321/${route}/"; fi
+            npx -y lighthouse@12 "$url" \
+              --only-categories=performance,accessibility,best-practices,seo \
+              --chrome-flags="--headless --no-sandbox --disable-gpu" \
+              --output=json \
+              --output-path="reports/lighthouse/${name}.json" \
+              --quiet
+          done
+
+      - name: Check Lighthouse budgets
+        run: npm run check:lighthouse
+
+      - name: Upload Lighthouse reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-reports
+          path: reports/lighthouse
+          retention-days: 14
+
+  deploy:
+    name: Deploy staging to Cloudflare Pages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: cloudflare-pages-aiskillsup-site
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      deployments: write
+      pull-requests: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # The ruleset on main blocks direct pushes, but CI still blocks
+      # deploys whose push contains a commit that did not come from a
+      # merged pull request. Nobody pushes to main.
+      - name: Main commit provenance check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: node scripts/check-main-provenance.mjs --before "$BEFORE_SHA" --after "$AFTER_SHA"
+
+      - name: Committer email check
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: node scripts/check-committer-email.mjs --base "$BEFORE_SHA" --head "$AFTER_SHA"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run checks
+        run: npm run check
+
+      - name: Ensure Cloudflare Pages project exists
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets must both be set."
+            exit 1
+          fi
+          api_base="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects"
+          body_file="$(mktemp)"
+          trap 'rm -f "$body_file"' EXIT
+          print_api_errors() {
+            jq -c '.errors // .' "$body_file" 2>/dev/null || cat "$body_file"
+          }
+          status="$(curl -sS -o "$body_file" -w '%{http_code}' \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            -H 'Content-Type: application/json' \
+            "${api_base}/aiskillsup-site")"
+          if [ "$status" = "200" ]; then
+            echo "Cloudflare Pages project aiskillsup-site already exists."
+            exit 0
+          fi
+          if [ "$status" != "404" ]; then
+            echo "::error::Cloudflare API project lookup failed with HTTP ${status}:"
+            print_api_errors
+            exit 1
+          fi
+          echo "Cloudflare Pages project aiskillsup-site not found; creating it."
+          status="$(curl -sS -o "$body_file" -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            -H 'Content-Type: application/json' \
+            --data '{"name":"aiskillsup-site","production_branch":"main"}' \
+            "$api_base")"
+          if [ "$status" = "200" ] || [ "$status" = "201" ]; then
+            if jq -e '.success == true' "$body_file" >/dev/null; then
+              echo "Created Cloudflare Pages project aiskillsup-site."
+              exit 0
+            fi
+            echo "::error::Cloudflare API project creation returned HTTP ${status} without success:"
+            print_api_errors
+            exit 1
+          fi
+          if [ "$status" = "409" ]; then
+            status="$(curl -sS -o "$body_file" -w '%{http_code}' \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+              -H 'Content-Type: application/json' \
+              "${api_base}/aiskillsup-site")"
+            if [ "$status" = "200" ]; then
+              echo "Cloudflare Pages project aiskillsup-site already exists."
+              exit 0
+            fi
+          fi
+          echo "::error::Cloudflare API project creation failed with HTTP ${status}:"
+          print_api_errors
+          exit 1
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=aiskillsup-site --branch=main --commit-hash=${{ github.sha }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+

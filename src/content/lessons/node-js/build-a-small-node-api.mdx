@@ -1,0 +1,307 @@
+---
+id: CRS-003508
+title: Build a Small Node API
+slug: build-a-small-node-api
+description: Build a small notes API with plain Node.js. Add routes that list notes, add a note, and fetch one note by its id, with the notes saved in a JSON file.
+category: backend-development-and-apis
+topics: [nodejs, api, server, capstone]
+entities: [Node.js, JSON]
+priority: P1
+status: published
+datePublished: 2026-12-07
+dateModified: 2026-12-07
+author: muhammad-yasir-riaz
+course: node-js
+order: 8
+previous: working-with-json-data-in-node
+faq:
+  - q: What is an API
+    a: An API is a set of routes a program offers to other programs. A browser or a script sends a request to a route, and the API sends back data, usually as JSON.
+  - q: What is a route
+    a: A route is a path plus a method that a server knows how to answer. The path names the thing, like /notes, and the method says what to do, like GET to fetch or POST to add.
+  - q: Where does the API keep the notes
+    a: The API keeps the notes in a JSON file on disk, called notes.json. It reads the file when it starts, and it writes the file each time a note is added, so the notes survive a restart.
+---
+
+import { Callout, KeyFacts, DataTable, Checklist, CodeRunner, Quiz, YouTubeLite, ResourceCard, FAQ } from '../../../components/content';
+
+This is the last lesson, and it is the payoff. You will build a small notes API that puts together everything from this course: modules, files, JSON, and a server with routes. An API is a set of routes a program offers to other programs. A browser or a script sends a request to a route, and the API sends back data, usually as JSON. Your API will list notes, add a note, and fetch one note by its id, and it will keep the notes in a JSON file, so they survive a restart.
+
+The API uses plain Node.js only, with no extra libraries. That is on purpose. When you build it from small pieces you already understand, you can see how each piece works, and you can fix it when it breaks. The next courses build on this API: the {{link:CRS-0036|Express.js}} course gives it a cleaner shape, and the {{link:CRS-0037|REST API Design}} course shows you how to design it well.
+
+<KeyFacts facts={[
+  { label: 'API', value: 'A set of routes a program offers to other programs' },
+  { label: 'Routes', value: 'List notes, add a note, fetch one note by its id' },
+  { label: 'Data', value: 'Notes saved in a JSON file called notes.json' },
+  { label: 'Replies', value: 'JSON text, with a status code that says how it went' },
+  { label: 'You need', value: 'Servers, files, and JSON, from the last three lessons' },
+]} />
+
+## Goal
+
+- Build a small API with routes that list notes, add a note, and fetch one note by its id.
+- Explain in your own words what an API, a route, and a method are.
+- Test every route with curl and read the status code in each reply.
+
+## Prerequisite check
+
+You should know how to build a server with routes from the lesson {{link:CRS-003506|Building a Simple Server}}, how to read and write files from the lesson {{link:CRS-003505|Working with Files in Node JS}}, and how to work with JSON from the lesson {{link:CRS-003507|Working with JSON Data in Node}}. Check yourself with one quick test. Look at this short script and say what it prints.
+
+```js
+const notes = [
+  { id: 1, title: 'Buy milk', done: false },
+  { id: 2, title: 'Call Sam', done: true }
+];
+
+console.log(notes.length);
+console.log(notes[0].title);
+```
+
+If you said it prints `2` and then `Buy milk`, you are ready. Your API will hold its notes in a list just like this one, and it will save that list in a JSON file. The lesson {{link:CRS-001101|What Is AJAX}} shows how a browser calls an API for data, which is the other side of what you are about to build.
+
+## The idea
+
+### An API is routes for programs
+
+A web page is built for people. An API is built for programs. When a browser loads a page, it asks a server for HTML. When a program needs data, it asks an API for JSON. The shape is the same: a request goes out, a reply comes back. The difference is who reads the reply. Your notes API will answer three kinds of requests: a request to list all the notes, a request to add a new note, and a request to fetch one note by its id. Each kind is a route, and each route is a path plus a method. A browser can call the GET routes directly, and you will test the POST route with `curl`, because a browser address bar can only send GET requests.
+
+### Methods say what to do
+
+A method is the verb in a request: it says what the caller wants to do. GET means "send me this thing". POST means "take this new thing and store it". Your API uses both. A GET request to `/notes` asks for the whole list. A GET request to `/notes/1` asks for the note with id `1`. A POST request to `/notes` carries a new note in its body, and the API stores it and sends it back. The reply carries a status code that says how it went: `200` when a fetch worked, `201` when a new note was created, `400` when the request body was not valid JSON, and `404` when the note asked for does not exist. The lesson {{link:CRS-0010|Asynchronous JavaScript}} explains how Node.js handles requests without blocking, which is how your API can read a request body in pieces while it waits.
+
+### Data lives in a file
+
+Your API keeps its notes in a JSON file called `notes.json`, in the same folder as the server. When the server starts, it reads the file if it exists, and it starts with an empty list if it does not. Each time a note is added, the server writes the whole list back to the file, so the notes survive a restart. That is the whole storage plan: a file, a read at the start, and a write after each change. It is simple, and it is enough for a small API. A real app with many users would use a database instead, and the {{link:CRS-0032|SQL}} course shows you how that works, but a file is the right place to start.
+
+<DataTable
+  caption="The three routes of the notes API"
+  columns={['Route', 'Method', 'What it does']}
+  rows={[
+    ['/notes', 'GET', 'Lists all the notes as JSON'],
+    ['/notes/1', 'GET', 'Fetches the note with id 1, or 404 when it is missing'],
+    ['/notes', 'POST', 'Adds a new note from the request body, and answers 201'],
+    ['Any other path', 'Any method', 'Answers 404 with a short error message'],
+  ]}
+/>
+
+<Callout type="tip" title="Test each route with curl before you move on">
+  A route you have not tested is a route you do not know works. Test each route with curl, read the reply and the status code, and fix what is wrong before you add the next route.
+</Callout>
+
+## Worked example
+
+Here is the whole API in one file. Save it as `api.js` in your `node-course` folder. It is long, so read it in parts: the setup at the top, the two helper functions, and then the server with its routes.
+
+```js
+const fs = require('fs');
+const http = require('http');
+
+let notes = [];
+if (fs.existsSync('notes.json')) {
+  notes = JSON.parse(fs.readFileSync('notes.json', 'utf8'));
+}
+
+function saveNotes() {
+  fs.writeFileSync('notes.json', JSON.stringify(notes, null, 2));
+}
+
+function sendJson(res, status, value) {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(value));
+}
+
+const server = http.createServer((req, res) => {
+  if (req.url === '/notes' && req.method === 'GET') {
+    sendJson(res, 200, notes);
+  } else if (req.url.startsWith('/notes/') && req.method === 'GET') {
+    const id = Number(req.url.split('/')[2]);
+    const note = notes.find((n) => n.id === id);
+    if (note) {
+      sendJson(res, 200, note);
+    } else {
+      sendJson(res, 404, { error: 'Note not found' });
+    }
+  } else if (req.url === '/notes' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      try {
+        const data = JSON.parse(body);
+        const note = { id: notes.length + 1, title: data.title, done: false };
+        notes.push(note);
+        saveNotes();
+        sendJson(res, 201, note);
+      } catch (e) {
+        sendJson(res, 400, { error: 'Bad JSON' });
+      }
+    });
+  } else {
+    sendJson(res, 404, { error: 'Not found' });
+  }
+});
+
+server.listen(3000, () => {
+  console.log('Notes API running at http://localhost:3000');
+});
+```
+
+The setup loads the `fs` and `http` modules, then reads the notes file if it exists, or starts with an empty list if it does not. The `saveNotes` helper writes the list back to the file. The `sendJson` helper sets the status code and the content type to JSON, then ends the response with the value turned into JSON text. The server checks each request in turn. A GET to `/notes` sends the whole list. A GET to a path like `/notes/1` picks the id out of the path, looks for a note with that id, and sends it, or sends a `404` when it is missing. A POST to `/notes` collects the request body in pieces, parses it as JSON, builds a new note with the next id, saves the list, and sends the new note back with a `201`. A body that is not valid JSON gets a `400` instead. Any other path gets a `404`.
+
+Run the server from the folder that holds the file. If a `notes.json` file is already there from the last lesson, delete it first, so you start with an empty list.
+
+```bash
+node api.js
+```
+
+```text
+Notes API running at http://localhost:3000
+```
+
+Now test the routes with `curl`, in a second terminal. First, list the notes. The list is empty, so the reply is an empty list.
+
+```bash
+curl http://localhost:3000/notes
+```
+
+```text
+[]
+```
+
+Next, add a note. The `-X POST` flag sets the method to POST, the `-H` flag sets the content type to JSON, and the `-d` flag carries the new note as JSON text.
+
+```bash
+curl -X POST -H 'Content-Type: application/json' -d '{"title":"Buy milk"}' http://localhost:3000/notes
+```
+
+```text
+{"id":1,"title":"Buy milk","done":false}
+```
+
+The reply shows the new note with id `1` and `done` set to `false`. Now list the notes again, and fetch the note by its id.
+
+```bash
+curl http://localhost:3000/notes
+```
+
+```text
+[{"id":1,"title":"Buy milk","done":false}]
+```
+
+```bash
+curl http://localhost:3000/notes/1
+```
+
+```text
+{"id":1,"title":"Buy milk","done":false}
+```
+
+Finally, fetch a note that does not exist, and send a body that is not valid JSON, to see the two error replies.
+
+```bash
+curl http://localhost:3000/notes/9
+```
+
+```text
+{"error":"Note not found"}
+```
+
+```bash
+curl -X POST -H 'Content-Type: application/json' -d '{bad}' http://localhost:3000/notes
+```
+
+```text
+{"error":"Bad JSON"}
+```
+
+The first error carries a `404` status code, and the second carries a `400`. Both replies are JSON, so a program that calls your API can read the error and decide what to do next. Open `notes.json` in your editor after the tests, and you will see the note saved there in pretty JSON, which proves the data survives a restart.
+
+## Build it
+
+Now try it yourself. The example below is plain JavaScript that copies the lookup idea from this lesson. It defines a list of two notes, then it looks up a note by its id three times: once for a note that exists, once for the other note, and once for an id that is missing. Run it and read the output, then change the ids and run it again.
+
+<CodeRunner language="javascript" code={`const notes = [
+  { id: 1, title: 'Buy milk', done: false },
+  { id: 2, title: 'Call Sam', done: true }
+];
+
+function findNote(id) {
+  return notes.find((n) => n.id === id);
+}
+
+console.log(findNote(1).title);
+console.log(findNote(2).done);
+console.log(findNote(9));
+`} />
+
+<Checklist
+  title="Build steps"
+  items={[
+    'Read the findNote function and say what it gives back for the id 9.',
+    'Run the code and check the output shows Buy milk, then true, then undefined.',
+    'Change the ids in the calls and run it again.',
+    'Save the api.js server from this lesson, run it, and test all three routes with curl.',
+  ]}
+/>
+
+The output should show three lines. The first line is `Buy milk`, the title of the note with id `1`. The second line is `true`, the done flag of the note with id `2`. The third line is `undefined`, because no note has the id `9`. Those are the exact values the code prints, and you can check them against your own result. The last checklist step is the real test, so do it on your own computer before you finish the course.
+
+```text
+Buy milk
+true
+undefined
+```
+
+## Common mistakes
+
+### Mistake 1: forgetting to read the request body
+
+The most common API mistake is reading `req.body` as if the body were already there. In plain Node.js there is no `req.body`. The body arrives in pieces, and you must collect them with the `data` event and wait for the `end` event before you parse it. The fix is the pattern in the worked example: start with an empty string, add each piece to it, and parse only when the `end` event fires. If your POST route answers with an empty body or a crash, check that the parse sits inside the `end` handler.
+
+### Mistake 2: forgetting to save after adding
+
+Some learners add a note, see it in the list, and then find it gone after a restart, because they never wrote the list back to the file. The API holds its notes in memory, and memory is wiped when the server stops. The fix is to call `saveNotes` each time a note is added, before you send the reply. When a note vanishes after a restart, a missing save is the cause.
+
+### Mistake 3: sending a plain string instead of JSON
+
+Some learners answer a request with a plain string, and the program that called the API cannot read it as data. The fix is to send JSON in every reply: set the content type to `application/json`, and turn the value into JSON text with `JSON.stringify`, as the `sendJson` helper does. When a caller cannot read your reply, check the content type and the stringify step first.
+
+## Practice
+
+### Exercise 1: add two notes and list them
+
+Run the API, then add two notes with `curl`, one called `Buy milk` and one called `Call Sam`. List the notes and check the output. Check yourself: the list holds two notes, the first note has id `1`, the second note has id `2`, and both notes have `done` set to `false`.
+
+### Exercise 2: fetch a missing note and read the error
+
+Fetch the note with id `99` using `curl`, and read the reply and the status code. Then open `notes.json` in your editor and check that the notes you added are saved there. Check yourself: the missing note answers with a `404` status code and a JSON error, and the file holds the notes you added, so they survive a restart.
+
+## Quiz
+
+<Quiz question="What is an API?" options={['A set of routes a program offers to other programs', 'A kind of web page for people', 'A database on your computer', 'A tool that writes code for you']} answer={0} explanation="An API is a set of routes a program offers to other programs, and it sends back data, usually as JSON." />
+<Quiz question="What does a GET request to /notes return?" options={['The whole list of notes as JSON', 'One note only', 'A web page', 'An empty reply']} answer={0} explanation="A GET request to /notes asks for the whole list, and the API sends it back as JSON." />
+<Quiz question="What does a POST request to /notes do?" options={['It adds a new note from the request body', 'It deletes all the notes', 'It lists the notes', 'It stops the server']} answer={0} explanation="A POST request to /notes carries a new note in its body, and the API stores it and sends it back." />
+<Quiz question="Where does the API keep the notes?" options={['In a JSON file called notes.json', 'In the browser', 'In a variable that is never saved', 'On a web site']} answer={0} explanation="The API keeps the notes in a JSON file on disk, and it writes the file each time a note is added." />
+<Quiz question="Which status code means a new note was created?" options={['201', '200', '400', '404']} answer={0} explanation="The code 201 means a new thing was created, and the API sends it back after a successful POST." />
+
+## Go deeper
+
+<YouTubeLite id="_1xa8Bsho6A" title="Vanilla Node.js REST API | No Framework" channel="Traversy Media" length="Length not listed" why="Builds a REST API with plain Node.js and no framework, the same capstone task as this lesson." />
+<YouTubeLite id="X2bHZ7R_4Kk" title="How to create a web API with Node.js and Express [17 of 26]" channel="Microsoft Developer" length="Length not listed" why="Shows how a web API is created with Node.js, the next step after the vanilla API in this lesson." />
+
+<ResourceCard type="Guide" title="HTTP Methods" href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods" description="The MDN guide to HTTP methods, including GET and POST, the two methods this API uses." source="MDN Web Docs" external={true} />
+
+## Recap
+
+- An API is a set of routes a program offers to other programs, and it sends back JSON.
+- A route is a path plus a method, and the method says what the caller wants to do.
+- The notes live in a JSON file, read at the start and written after each change.
+
+You have finished the course. The next step is the {{link:CRS-0036|Express.js}} course, which gives this API a cleaner shape, and the {{link:CRS-0037|REST API Design}} course, which shows you how to design it well.
+
+## Common questions
+
+<FAQ items={[
+  { q: 'What is an API', a: 'An API is a set of routes a program offers to other programs. A browser or a script sends a request to a route, and the API sends back data, usually as JSON.' },
+  { q: 'What is a route', a: 'A route is a path plus a method that a server knows how to answer. The path names the thing, like /notes, and the method says what to do, like GET to fetch or POST to add.' },
+  { q: 'Where does the API keep the notes', a: 'The API keeps the notes in a JSON file on disk, called notes.json. It reads the file when it starts, and it writes the file each time a note is added, so the notes survive a restart.' },
+]} />

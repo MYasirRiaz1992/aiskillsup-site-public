@@ -1,0 +1,225 @@
+---
+id: CRS-001005
+title: Promise All and Friends
+slug: promise-all-and-friends
+description: Learn Promise.all, allSettled, race, and any. Run many promises at once, handle partial failure, and pick the first result that arrives.
+category: web-foundations
+topics: [javascript, async, promises, intermediate, web]
+entities: []
+priority: P1
+status: published
+datePublished: 2026-12-06
+dateModified: 2026-12-06
+author: muhammad-yasir-riaz
+faq:
+  - q: What does Promise.all do
+    a: Promise.all runs a list of promises together and gives you all their values in one array, in the same order as the list.
+  - q: When should I use Promise.allSettled instead of Promise.all
+    a: Use allSettled when you need every result even if some jobs fail, and use all when one failure should stop the whole set.
+  - q: What is the difference between Promise.race and Promise.any
+    a: Race settles with the first promise to settle, whether it succeeded or failed, and any settles with the first one to succeed.
+course: asynchronous-javascript
+order: 5
+previous: async-and-await-in-depth
+next: fetching-data-with-fetch
+---
+
+import { Callout, KeyFacts, DataTable, FAQ, Quiz, ResourceCard, Checklist, YouTubeLite, CodeRunner } from '../../../components/content';
+
+Lesson 4 showed you how to start two jobs at once and await them together. This lesson shows you the four methods that do the same thing for a whole list of jobs at once: `Promise.all`, `Promise.allSettled`, `Promise.race`, and `Promise.any`. Real programs rarely wait for one thing. A page loads the user, their posts, and their settings together. A dashboard loads five charts at once. A search page asks three services and shows the first answer that arrives. Each of those jobs needs a different rule for what happens when one of them fails, and that rule is what separates the four methods.
+
+The four methods share one idea: give them a list of promises, and they give you back one promise that settles by a rule you choose. `Promise.all` gives you all the values, and fails if any job fails. `Promise.allSettled` gives you every result, success or failure, and never fails itself. `Promise.race` settles with the first job to settle, success or failure. `Promise.any` settles with the first job to succeed, and fails only if every job fails. Pick the method that matches what your program should do when one job fails, and the rest of the code writes itself.
+
+You already know how to await a single promise from {{link:CRS-001004|Async and Await in Depth}}, and how chains work from {{link:CRS-001003|Callbacks and Promise Chaining}}. This lesson builds on both: the four methods return a single promise, so you await them or use `then` on them like any other promise. Lesson 6, {{link:CRS-001006|Fetching Data with Fetch}}, then uses `Promise.all` to load real data from a server.
+
+<KeyFacts facts={[
+  { label: 'Promise.all', value: 'All values in list order, fails if any job fails' },
+  { label: 'Promise.allSettled', value: 'Every result, success or failure, never fails itself' },
+  { label: 'Promise.race', value: 'Settles with the first job to settle, success or failure' },
+  { label: 'Promise.any', value: 'Settles with the first job to succeed, fails only if all fail' },
+  { label: 'Order', value: 'All and allSettled keep the order of the list, not the finish order' },
+]} />
+
+## Goal
+
+- You can name the four methods and say what each one does when a job fails.
+- You can use `Promise.all` to run a list of jobs together and read their values in order.
+- You can pick the right method for a partial failure, a timeout, and a first answer.
+
+## Prerequisite check
+
+- You can await a promise and handle errors with `try` and `catch`. {{link:CRS-001004|Async and Await in Depth}} covers async and await, sequence and parallel, and error handling.
+- You can chain promises with `then` and `catch`. {{link:CRS-001003|Callbacks and Promise Chaining}} covers chains and the four chain methods.
+- You know the three states of a promise. {{link:CRS-000907|Promises, Async and Await}} covers promises and their states.
+
+## The idea
+
+**`Promise.all` runs a list of jobs together and gives you all their values in one array.** Give it a list of promises, and it returns one promise that fulfills with an array of all the values, in the same order as the list. The order is the order of the list, not the order the jobs finish, so you can read the values by position and know which job each one came from. If any job fails, the whole `all` fails at once with that error, and the other values are lost, even the ones that already finished. That rule makes `all` the right choice when every value is needed and one failure means the whole job is useless, like loading a page that needs the user and their posts together. It makes `all` the wrong choice when some values are still useful after a failure, which is where `allSettled` comes in.
+
+**`Promise.allSettled` gives you every result, success or failure, and never fails itself.** Give it a list of promises, and it returns one promise that always fulfills with a list of result objects, one per job, in the same order as the list. Each result object has a `status` of "fulfilled" or "rejected", plus a `value` for a success or a `reason` for a failure. You loop through the results, use the values that arrived, and show a message for the ones that failed. That rule makes `allSettled` the right choice when you want every result even if some jobs fail, like loading five charts where four still show even if one fails. The worked example below shows the loop that reads the results.
+
+**`Promise.race` settles with the first job to settle, whether it succeeded or failed.** Give it a list of promises, and it returns one promise that settles the moment the first job settles. If that job succeeded, the race fulfills with its value. If it failed, the race rejects with its error. The other jobs keep running in the background, but their results are ignored. That rule makes `race` the right choice for a timeout: race the real job against a timer that rejects after five seconds, and whichever settles first wins. It makes `race` the wrong choice when you want the first success, because a fast failure wins the race and stops the wait, even if a slower job would have succeeded.
+
+**`Promise.any` settles with the first job to succeed, and fails only if every job fails.** Give it a list of promises, and it returns one promise that fulfills with the first value that arrives. Failures are ignored one by one, and only when every job has failed does `any` reject, with an error that lists all the failures. That rule makes `any` the right choice when several sources can answer the same question, like asking three services for the same data and showing the first answer that arrives. It makes `any` the wrong choice when you need all the values, because `any` stops at the first success and never waits for the rest.
+
+**The order of the list is the order of the results, never the finish order.** With `all` and `allSettled`, the results come back in the same order as the list you passed in, even if the last job finishes first. That is what makes the methods easy to use: you read the values by position, and position three is always the third job, no matter how fast it was. The worked example below shows three jobs that finish in reverse order, and the values still come back in list order, A, B, C. If you need the finish order instead, `race` and `any` give it to you, because they settle with the first job to settle.
+
+<Callout type="tip" title="Pick the method by what failure should do">
+When you choose between the four methods, ask one question: what should happen when one job fails? If one failure should stop the whole set, use `all`. If you need every result anyway, use `allSettled`. If the first result to arrive wins, use `race`. If the first success wins, use `any`. The answer to that question picks the method for you.
+</Callout>
+
+<DataTable caption="The four methods, side by side" columns={['Method', 'What you get', 'When it fails', 'Use it when']} rows={[
+  ['Promise.all', 'All values, in list order', 'Any job fails', 'Every value is needed'],
+  ['Promise.allSettled', 'Every result, success or failure', 'Never', 'Some values are still useful after a failure'],
+  ['Promise.race', 'The first result to settle', 'The first job to settle fails', 'You need a timeout'],
+  ['Promise.any', 'The first value to succeed', 'Every job fails', 'Several sources can answer the same question'],
+]} align={['start', 'start', 'start', 'start']} source="This lesson" />
+
+## Worked example
+
+Here is a program that runs three jobs together with `Promise.all`. The jobs finish in reverse order, but the values come back in list order, A, B, C.
+
+```js
+function wait(ms, value) {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(value), ms);
+  });
+}
+Promise.all([wait(300, 'A'), wait(200, 'B'), wait(100, 'C')])
+  .then((values) => console.log(values.join(' ')))
+  .catch((error) => console.log('Failed: ' + error.message));
+```
+
+Step 1: All three jobs start at once, so all three timers run together. Step 2: The job worth C finishes first, after 100 milliseconds, but `all` waits for the rest. Step 3: The job worth B finishes next, after 200 milliseconds, and `all` still waits. Step 4: The job worth A finishes last, after 300 milliseconds, and `all` fulfills with the values in list order, A, B, C. The whole set takes about 300 milliseconds, the time of the slowest job.
+
+```text
+A B C
+```
+
+Now the same shape with `allSettled`, where one job fails. The failure is reported, and the other two values still arrive.
+
+```js
+function wait(ms, value) {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(value), ms);
+  });
+}
+function fail(ms, message) {
+  return new Promise((resolve, reject) => {
+    setTimeout(() => reject(new Error(message)), ms);
+  });
+}
+Promise.allSettled([wait(200, 'A'), fail(100, 'B failed'), wait(300, 'C')])
+  .then((results) => {
+    for (const result of results) {
+      if (result.status === 'fulfilled') {
+        console.log('OK: ' + result.value);
+      } else {
+        console.log('Bad: ' + result.reason.message);
+      }
+    }
+  });
+```
+
+Step 1: All three jobs start at once. Step 2: The failing job settles first, after 100 milliseconds, but `allSettled` keeps waiting. Step 3: The other two jobs settle, and `allSettled` fulfills with three result objects, in list order. Step 4: The loop reads each result, prints the value for the two successes, and prints the error message for the failure. Nothing is lost.
+
+```text
+OK: A
+Bad: B failed
+OK: C
+```
+
+## Build it
+
+Run the code below in the CodeRunner. It loads a name and a city together with `Promise.all` and prints one profile line. Change one job so it rejects, press run again, and check what happens to the whole set.
+
+<CodeRunner language="javascript" code={`function loadName() {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve('Ana'), 200);
+  });
+}
+function loadCity() {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve('Lahore'), 300);
+  });
+}
+Promise.all([loadName(), loadCity()])
+  .then((values) => console.log(values[0] + ' lives in ' + values[1]))
+  .catch((error) => console.log('Failed: ' + error.message));`} />
+
+First, press run and read the output. "Ana lives in Lahore" prints after about a third of a second. Second, change `loadCity` so it rejects with the message "City failed", press run again, and check that the `catch` prints the error and the name is lost, even though it finished first. Third, change `Promise.all` to `Promise.allSettled` and add a loop that prints each result, press run again, and check that the name still arrives even though the city failed. Fourth, change `allSettled` back to `all`, fix the failing job, press run again, and check that the profile line is back.
+
+<Checklist title="Can you do each of these" items={[
+  { label: 'Name the four methods and say what each does when a job fails', note: 'All fails, allSettled never fails, race takes the first to settle, any takes the first to succeed' },
+  { label: 'Use Promise.all to run jobs together', note: 'Values come back in list order, not finish order' },
+  { label: 'Use allSettled for partial failure', note: 'Loop through the results and read status, value, and reason' },
+  { label: 'Pick the right method for a timeout and a first answer', note: 'Race for a timeout, any for the first success' },
+]} />
+
+## Common mistakes
+
+**You use `Promise.all` when some values are still useful after a failure.** With `all`, one failure loses every value, even the ones that already arrived. If your page can show four charts even when the fifth fails, use `allSettled` and loop through the results, showing the values that arrived and a message for the ones that did not.
+
+**You use `Promise.race` when you want the first success.** A race settles with the first job to settle, success or failure. If the fastest job fails, the race rejects at once, even if a slower job would have succeeded. When you want the first success, use `any`, which ignores failures until every job has failed.
+
+**You read the values in finish order instead of list order.** With `all` and `allSettled`, the results come back in the same order as the list you passed in, not the order the jobs finished. If you read position zero expecting the fastest job, you will get the first job in the list, which may be the slowest. Read the values by position, and the position always matches the list.
+
+## Practice
+
+**Exercise 1. Load three lists at once.** These three jobs do not depend on each other. Use `Promise.all` to run them together and print all three values in one line, in list order.
+
+```js
+function getName() {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve('Ana'), 300);
+  });
+}
+function getCity() {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve('Lahore'), 200);
+  });
+}
+function getScore() {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(42), 100);
+  });
+}
+```
+
+Self check: your program should print "Ana Lahore 42" after about a third of a second. The values must come back in list order, even though the score finishes first. If the output shows the score first, you are reading the finish order, not the list order.
+
+**Exercise 2. Keep the good results when one job fails.** Take the program from exercise 1, change the city job so it rejects with the message "City failed", and use `allSettled` so the name and the score still print.
+
+Self check: your program should print the name, then the error message for the city, then the score, in that order. The `allSettled` result objects have a `status` of "fulfilled" or "rejected", a `value` for a success, and a `reason` for a failure. Loop through them and print each one.
+
+## Quiz
+
+<Quiz question="What does Promise.all give you?" options={['All values in one array, in the same order as the list', 'The first value to arrive', 'Only the values that succeeded', 'The slowest value']} answer={0} explanation="Promise.all fulfills with an array of all the values, in the same order as the list, not the order the jobs finished." />
+
+<Quiz question="What happens when one job fails in Promise.all?" options={['The whole all fails with that error', 'The failed value is skipped', 'The other values still arrive', 'The all waits forever']} answer={0} explanation="If any job fails, the whole all fails at once with that error, and the other values are lost, even the ones that already finished." />
+
+<Quiz question="What does Promise.allSettled give you?" options={['Every result, success or failure, in list order', 'Only the values that succeeded', 'The first result to arrive', 'Nothing, it never settles']} answer={0} explanation="AllSettled always fulfills with a list of result objects, one per job, each with a status of fulfilled or rejected, plus a value or a reason." />
+
+<Quiz question="What does Promise.race settle with?" options={['The first promise to settle, success or failure', 'The first promise to succeed', 'All the values', 'The slowest promise']} answer={0} explanation="Race settles with the first job to settle, whether it succeeded or failed. A fast failure wins the race." />
+
+<Quiz question="When should you use Promise.any?" options={['When several sources can answer the same question and you want the first success', 'When you need all the values', 'When you need a timeout', 'When every job must succeed']} answer={0} explanation="Any settles with the first job to succeed and fails only if every job fails, so it fits several sources answering the same question." />
+
+## Go deeper
+
+<YouTubeLite id="DlTVt1rZjIo" title="Promise APIs + Interview Questions 🔥 | S.02 Ep.05 - Namaste JavaScript | all, allSettled, race, any" channel="Akshay Saini" length="Length not listed" why="It covers all four methods in one talk, with interview questions that show where each one fits." />
+
+<YouTubeLite id="bj7PTgllAl0" title="One failed promise can throw away all your good results" channel="Sigilipelli Mastery Path" length="Length not listed" why="It shows the allSettled fix for a failed promise, so you see why you choose one method over another." />
+
+<ResourceCard type="Guide" title="Promise.all()" href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all" description="The MDN page for Promise.all explains the list order rule and the one failure rule, with short examples you can run in the console." source="MDN Web Docs" external={true} />
+
+## Recap
+
+`Promise.all` gives you all the values in list order and fails if any job fails, while `allSettled` gives you every result and never fails itself. `Promise.race` settles with the first job to settle, and `Promise.any` settles with the first job to succeed. Next, {{link:CRS-001006|Fetching Data with Fetch}} uses `Promise.all` to load real data from a server.
+
+## Common questions
+
+<FAQ title="Common questions" items={[
+  { q: 'What does Promise.all do?', a: 'Promise.all runs a list of promises together and gives you all their values in one array, in the same order as the list.' },
+  { q: 'When should I use Promise.allSettled instead of Promise.all?', a: 'Use allSettled when you need every result even if some jobs fail, and use all when one failure should stop the whole set.' },
+  { q: 'What is the difference between Promise.race and Promise.any?', a: 'Race settles with the first promise to settle, whether it succeeded or failed, and any settles with the first one to succeed.' },
+]} />

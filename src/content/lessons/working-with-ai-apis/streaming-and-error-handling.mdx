@@ -1,0 +1,255 @@
+---
+id: CRS-002406
+title: Streaming and Error Handling
+slug: streaming-and-error-handling
+description: Learn to stream a reply so words appear as they arrive, and handle the errors an API returns with a safe retry and backoff.
+category: generative-ai-and-prompt-engineering
+topics: [streaming, server-sent-events, errors, retries, backoff, http-status]
+entities: [OpenAI, Chat Completions API, JSON, JavaScript]
+priority: P1
+status: published
+datePublished: 2026-12-06
+dateModified: 2026-12-06
+author: muhammad-yasir-riaz
+course: working-with-ai-apis
+order: 6
+previous: models-and-parameters
+next: tokens-cost-and-embeddings
+faq:
+  - q: What is the difference between a delta and a message
+    a: A message holds the full reply, and a delta holds one small piece of it. A streamed reply arrives as many deltas, and your code joins them into one text.
+  - q: Should I retry every error
+    a: No. Retry a 429 or a 500, which may pass on their own. Do not retry a 400 or a 401, because the request itself is wrong and the same call will fail again.
+  - q: How long should I wait between retries
+    a: Start short and double the wait each time. Wait 1 second, then 2, then 4. Stop after three or four tries and show the user a friendly message.
+---
+
+import { Callout, KeyFacts, DataTable, Checklist, CodeRunner, Quiz, YouTubeLite, ResourceCard, FAQ } from '../../../components/content';
+
+A normal chat call waits until the whole reply is ready, then sends it all at once. For a long reply, that wait can take many seconds, and the user stares at a blank screen. Streaming fixes that. With streaming, the reply arrives in small pieces called chunks, and your code shows each piece as it arrives. The user sees words appear one after another, like someone typing. This lesson teaches you to stream a reply, and to handle the errors that can interrupt any call.
+
+Errors are a normal part of working with APIs. A key can be wrong. A request can break a rule. The service can be busy. Your code must read the error, understand what it means, and act in the right way. Some errors mean "try again in a moment". Some mean "fix the request". Some mean "stop and tell the user". This lesson teaches you to tell them apart, and to retry the safe ones with a growing wait called backoff.
+
+Streaming and errors belong in one lesson because they meet in real apps: a stream can break halfway, and your code must notice, keep what arrived, and decide whether to try again. The code in this lesson uses sample data for the stream, because a live stream needs a real key, but the retry logic runs for real, and you will test it yourself.
+
+<KeyFacts facts={[
+  { label: 'What', value: 'Streaming sends the reply in small chunks so the user sees words as they arrive' },
+  { label: 'Chunks', value: 'Each chunk carries a delta with one piece of text, and the stream ends with a stop signal' },
+  { label: 'Retry', value: 'Retry a 429 or a 500, never a 400 or a 401' },
+  { label: 'Backoff', value: 'Wait 1 second, then 2, then 4, and stop after three or four tries' },
+  { label: 'Try it', value: 'The stream demo uses sample chunks, and the retry demo runs for real' },
+]} />
+
+## Goal
+
+- Turn on streaming with stream true and read the reply piece by piece.
+- Join the deltas from each chunk into one full reply text.
+- Read an error status and decide whether to retry or to stop.
+- Retry a failed call with backoff, and stop after three or four tries.
+
+## Prerequisite check
+
+You need the chat completions call from the fourth lesson and the options from the fifth lesson. You also need the fetch pattern from the third lesson, including the difference between a bad status and a dead network. The Asynchronous JavaScript course {{link:CRS-0010|Asynchronous JavaScript}} covers the loops and the await pattern this lesson uses.
+
+Open your terminal and run the command below to confirm Node.js is ready. If it prints `ready`, you are set.
+
+```bash
+node -e "console.log('ready')"
+```
+
+You do not need a real key for this lesson. The stream examples use sample chunks, and the retry examples use a small fake function that fails on purpose. The shapes match the real API, and the docs linked at the end show the real thing.
+
+## The idea
+
+### How streaming works
+
+To stream a reply, you add one field to the request body: `stream` set to `true`. The service then sends the reply back as a series of events, instead of one big response. Each event carries a chunk, and each chunk has a `delta` field, not a `message` field. The delta holds one small piece of the reply, such as a word or part of a word. Your code reads each delta, takes its `content` piece, and adds it to a growing text. Some chunks carry no text at all, such as the first one, which only names the role, and the last one, which only says the stream has stopped.
+
+The code below shows the shape. The body is the same as a normal chat call, plus `stream: true`. The response body is read as a stream of text, split into lines, and each line that starts with `data:` holds one chunk as JSON. The last line is `data: [DONE]`, which means the stream is finished. The official cookbook shows this same shape, and the docs linked at the end walk through it step by step.
+
+```js
+const body = {
+  model: "YOUR_MODEL_NAME",
+  messages: [
+    { role: "user", content: "Count to 5." }
+  ],
+  stream: true
+};
+
+const response = await fetch("https://api.example.com/v1/chat/completions", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    Authorization: "Bearer YOUR_API_KEY"
+  },
+  body: JSON.stringify(body)
+});
+```
+
+The address in this example is a sample address, not a real service. The shape is the real shape. When you stream for real, you read the response body line by line, parse each `data:` line as JSON, and take `choices[0].delta.content` from each chunk. Some chunks have no content, so your code skips those. When the line says `[DONE]`, the stream is over, and the joined text is the full reply.
+
+### Reading the error
+
+Every error from an API carries a status and a message. The status tells you the kind of error, and the message tells you the detail. The four statuses you will meet most are 400, 401, 404, and 429, plus 500 when the service itself fails. A 400 means your request is wrong: a missing field, a bad value, or a model name that does not exist. A 401 means your key is missing or wrong. A 404 means the address or the thing you asked for does not exist. A 429 means you asked too fast and hit a limit. A 500 means the service failed on its own side.
+
+The response body for an error usually holds an object with an `error` field, and that field holds a `message` and a `type`. Your code reads the status first, then reads the body, then prints the message. A clear error message is a gift: it tells you exactly what to fix. The JSON course {{link:CRS-0012|JSON}} covers the shape of these bodies, and the AJAX and Fetch API course {{link:CRS-0011|AJAX and Fetch API}} covers how fetch reports them.
+
+### Retrying with backoff
+
+Some errors pass on their own. A 429 means the service is busy, and a 500 means it failed for a moment. Both are worth one more try after a short wait. Other errors never pass on their own. A 400 means the request is wrong, and the same request will fail the same way every time. A 401 means the key is wrong, and retrying with the same key will fail again. So the rule is simple: retry a 429 or a 500, and never retry a 400 or a 401. Fix the request or the key instead.
+
+Backoff means the wait grows each time. Wait 1 second, then 2, then 4. That gives the service room to recover, and it stops your code from hammering a struggling service. Stop after three or four tries. If the call still fails, show the user a friendly message and log the error for yourself. A retry loop with no limit is a bug: it can run forever and flood the service with requests.
+
+<Callout type="warning" title="Never retry a 401">
+A 401 means the key is missing or wrong. Retrying the same call with the same key will fail again, and a fast retry loop can burn through your limit and lock the key. When you see 401, stop, check the key, and fix it before you send anything else.
+</Callout>
+
+<DataTable
+  caption="Common error statuses"
+  columns={['Status', 'What it means', 'What to do']}
+  rows={[
+    ['400', 'The request is wrong', 'Fix the request, do not retry'],
+    ['401', 'The key is missing or wrong', 'Fix the key, do not retry'],
+    ['404', 'The thing does not exist', 'Check the address, do not retry'],
+    ['429', 'Too many requests', 'Wait and retry with backoff'],
+    ['500', 'The service failed', 'Wait and retry with backoff'],
+  ]}
+  source="OpenAI API reference"
+/>
+
+## Worked example
+
+Imagine your chat app sends a question and streams the reply. The user sees the first words after about a second, and the rest follows word by word. Halfway through, the network drops. Your code notices the stream has stopped without a `[DONE]` line. It keeps the text that arrived, shows it with a note that the reply stopped early, and offers a retry button. The user presses it, and the code sends the request again, this time as a normal call without streaming, so the whole reply arrives in one piece. That is a good failure: the user sees what arrived, and the app recovers cleanly.
+
+Now imagine the same app without any error handling. The stream breaks, the code crashes, and the user sees a blank screen. Or the code retries a 401 in a loop, burning the limit and locking the key. The difference between the two apps is not the model or the design. It is the error handling. A few lines of code that read the status, choose retry or stop, and wait with backoff turn a fragile app into a steady one.
+
+The code below shows the retry helper you will use in the last lesson. It takes a function and a number of tries. It runs the function, and if the function throws, it waits and tries again, doubling the wait each time. If the tries run out, it throws the last error so the caller can show a friendly message. The wait in this demo is printed, not slept, so you can see the backoff numbers without waiting in real time. A real app waits for real, with a timer.
+
+```js
+function retry(fn, tries) {
+  let wait = 100;
+  for (let attempt = 1; attempt <= tries; attempt++) {
+    try {
+      return fn(attempt);
+    } catch (error) {
+      if (attempt === tries) {
+        throw error;
+      }
+      console.log("Attempt " + attempt + " failed, waiting " + wait + "ms");
+      wait = wait * 2;
+    }
+  }
+}
+```
+
+The Large Language Models course {{link:CRS-0022|Large Language Models}} explains what happens on the service side when a call fails. The JavaScript course {{link:CRS-0007|JavaScript}} covers the loop and the try and catch this helper uses. This lesson only asks you to sort errors into retry and stop, and to wait with backoff when you retry.
+
+## Build it
+
+Build the stream joiner and the retry helper yourself in the runner below. The `joinChunks` function takes a list of text pieces and returns one string. The `retry` function takes a function that fails twice and then works, and it tries up to three times. Press Run and check the output. The streamed text should read as one clean sentence, and the retry should print two waits and then the result.
+
+<CodeRunner
+  language="javascript"
+  title="Join a stream and retry a flaky call"
+  code={`function joinChunks(chunks) {
+  let text = "";
+  for (const chunk of chunks) {
+    text += chunk;
+  }
+  return text;
+}
+
+function retry(fn, tries) {
+  let wait = 100;
+  for (let attempt = 1; attempt <= tries; attempt++) {
+    try {
+      return fn(attempt);
+    } catch (error) {
+      if (attempt === tries) {
+        throw error;
+      }
+      console.log("Attempt " + attempt + " failed, waiting " + wait + "ms");
+      wait = wait * 2;
+    }
+  }
+}
+
+let calls = 0;
+function flakyCall(attempt) {
+  calls++;
+  if (attempt < 3) {
+    throw new Error("Service busy");
+  }
+  return "Hello";
+}
+
+console.log("Streamed text: " + joinChunks(["Photo", "syn", "thesis is ", "how plants ", "turn light ", "into food."]));
+console.log("Retry result: " + retry(flakyCall, 3));
+console.log("Total calls: " + calls);`}
+/>
+
+<Checklist
+  title="Build steps"
+  items={[
+    'Write a joinChunks function that adds each piece to one string.',
+    'Write a retry function that tries the given function up to three times.',
+    'Double the wait after each failure and print the wait.',
+    'Throw the last error when the tries run out.',
+    'Run the code and check the streamed text and the retry result.',
+  ]}
+/>
+
+If the output shows the full sentence, then two wait lines, then "Retry result: Hello" and "Total calls: 3", your code is right. If the streamed text has missing words, check that the loop adds every chunk, including the first. If the retry returns on the first try, check that the fake function throws for attempts 1 and 2 and only returns on attempt 3.
+
+## Common mistakes
+
+### Mistake 1: reading delta as message
+
+A streamed chunk has a `delta` field, not a `message` field. Code that reads `choices[0].message.content` from a chunk gets `undefined` for every piece, and the screen stays blank. Read `choices[0].delta.content` instead, and skip chunks where the content is missing. The first chunk often carries only the role, and the last chunk only says the stream has stopped.
+
+### Mistake 2: retrying a 400 or a 401
+
+A 400 means the request is wrong, and a 401 means the key is wrong. The same call will fail the same way every time, so retrying wastes your limit and your time. Read the status, fix the request or the key, and only then send again. Retry is for 429 and 500, which may pass on their own.
+
+### Mistake 3: retrying without a limit or a wait
+
+A retry loop with no limit can run forever, and a loop with no wait can flood the service with hundreds of calls in a second. Always set a maximum number of tries, three or four, and always wait between tries, doubling the wait each time. When the tries run out, stop and tell the user plainly that the call failed.
+
+## Practice
+
+### Exercise 1: join a streamed reply
+
+Write a list of chunks for the sentence "The capital of France is Paris." Split it into five pieces of your own choosing, and write a function that joins them into one string. Then add one chunk with an empty string in the middle, and check that the result is still correct. Check yourself: the joined text reads as one clean sentence, and the empty chunk changes nothing.
+
+### Exercise 2: sort the errors
+
+Write a function that takes a status number and returns one of three words: "retry", "fix", or "stop". Return "retry" for 429 and 500, "fix" for 400 and 401, and "stop" for anything else. Test it with 400, 401, 404, 429, and 500. Check yourself: 429 and 500 return retry, 400 and 401 return fix, and 404 returns stop.
+
+## Quiz
+
+<Quiz question="What field carries each piece of a streamed reply?" options={['choices 0 delta content', 'choices 0 message content', 'response.body', 'headers.delta']} answer={0} explanation="Streamed chunks carry a delta field with one small piece of text, not a message field." />
+<Quiz question="How do you know a stream is finished?" options={['A line that says data: [DONE]', 'The status becomes 200', 'The first chunk arrives', 'The key expires']} answer={0} explanation="The stream ends with a data: [DONE] line, after which no more chunks arrive." />
+<Quiz question="Which errors are worth retrying?" options={['429 and 500', '400 and 401', '400 and 404', '401 and 404']} answer={0} explanation="A 429 or a 500 may pass on their own. A 400 or a 401 means the request or the key is wrong." />
+<Quiz question="What is backoff?" options={['Waiting longer after each failed try', 'Sending the request faster', 'Trying a different model', 'Deleting the key']} answer={0} explanation="Backoff doubles the wait each time, such as 1 second, then 2, then 4." />
+<Quiz question="What should you do when the tries run out?" options={['Stop and show a friendly message', 'Keep trying forever', 'Send the request ten more times', 'Delete the conversation']} answer={0} explanation="A retry loop needs a limit. When it runs out, stop and tell the user plainly." />
+
+## Go deeper
+
+<YouTubeLite id="wBuULAoJxok" title="OpenAI Responses API Tutorial: Streaming, Tools & AI Agents" channel="Leon van Zyl" length="Length not listed" why="Shows a streamed reply arriving piece by piece instead of all at once." />
+<YouTubeLite id="Q5QPy-C1Jeo" title="How to Diagnose and Resolve Common OpenAI API Issues for Reliable Integration" channel="Mathew K Analytics" length="Length not listed" why="Walks through the common errors an API call returns and how to fix each one." />
+
+<ResourceCard type="Guide" title="How to stream completions" href="https://developers.openai.com/cookbook/examples/how_to_stream_completions" description="The official walkthrough of streaming, with chunk shapes and timing." source="OpenAI Cookbook" external={true} />
+
+## Recap
+
+- Streaming sends the reply as deltas, and your code joins them into one text.
+- A 429 or a 500 is worth a retry, and a 400 or a 401 means fix the request or the key.
+- Retry with backoff, stop after three or four tries, and tell the user plainly when it fails.
+
+## Common questions
+
+<FAQ items={[
+  { q: 'What is the difference between a delta and a message', a: 'A message holds the full reply, and a delta holds one small piece of it. A streamed reply arrives as many deltas, and your code joins them into one text.' },
+  { q: 'Should I retry every error', a: 'No. Retry a 429 or a 500, which may pass on their own. Do not retry a 400 or a 401, because the request itself is wrong and the same call will fail again.' },
+  { q: 'How long should I wait between retries', a: 'Start short and double the wait each time. Wait 1 second, then 2, then 4. Stop after three or four tries and show the user a friendly message.' },
+]} />

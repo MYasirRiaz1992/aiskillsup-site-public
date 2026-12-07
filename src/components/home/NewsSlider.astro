@@ -1,0 +1,555 @@
+---
+/**
+ * NewsSlider (home "Today in AI" section).
+ *
+ * A compact carousel of the latest published news, fed by the existing
+ * auto-fetch data (latestNews). No news item is invented here: every
+ * card comes from a published news entry and links to its news page.
+ *
+ * Behaviour: 3 cards visible on desktop, 2 on tablet, 1 on mobile.
+ * Auto-advance every 6 seconds, paused on hover/focus, resumed on
+ * leave/blur, and only while the slider is in view. Arrows, dots,
+ * swipe and keyboard arrows are all wired up. Reduced motion
+ * disables the timer and the slide animation.
+ * Every slide has the same fixed height with clamped text, so the
+ * section never shifts layout while sliding.
+ */
+import type { ContentItem } from '../../data/auto-fetch';
+
+interface Props {
+  items: ContentItem[];
+}
+
+const { items } = Astro.props;
+
+const formatDate = (value: Date | string) => {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return { label: '', iso: undefined as string | undefined };
+  return {
+    label: date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+    iso: date.toISOString().slice(0, 10),
+  };
+};
+
+const cards = items.map((item) => {
+  const newsCategory =
+    typeof item.data.newsCategory === 'string' && item.data.newsCategory.trim()
+      ? item.data.newsCategory
+      : item.category;
+  const published = formatDate(item.datePublished);
+  return { item, newsCategory, published };
+});
+---
+
+<div
+  class="news-slider"
+  data-news-slider
+  role="region"
+  aria-label="Latest AI news"
+>
+  <div class="news-slider-viewport" data-news-viewport>
+    <div class="news-slider-track" data-news-track>
+      {
+        cards.map(({ item, newsCategory, published }) => (
+          <article class="news-slide">
+            <p class="news-slide-meta">
+              <span class="news-slide-category">{newsCategory}</span>
+              {published.label && (
+                <time datetime={published.iso}>{published.label}</time>
+              )}
+            </p>
+            <h3 class="news-slide-title">
+              <a href={item.href}>{item.title}</a>
+            </h3>
+            <p class="news-slide-excerpt">{item.description}</p>
+          </article>
+        ))
+      }
+    </div>
+  </div>
+
+  <div class="news-slider-controls">
+    <button
+      type="button"
+      class="news-slider-arrow"
+      data-news-prev
+      aria-label="Previous news"
+    >
+      <span aria-hidden="true">←</span>
+    </button>
+    <div class="news-slider-dots" data-news-dots role="group" aria-label="Choose news page">
+      {
+        cards.map((_, index) => (
+          <button
+            type="button"
+            class="news-slider-dot"
+            data-news-dot={index}
+            aria-label={`Go to news page ${index + 1}`}
+            aria-current={index === 0 ? 'true' : 'false'}
+          />
+        ))
+      }
+    </div>
+    <button
+      type="button"
+      class="news-slider-arrow"
+      data-news-next
+      aria-label="Next news"
+    >
+      <span aria-hidden="true">→</span>
+    </button>
+  </div>
+
+  <p class="visually-hidden" data-news-status aria-live="polite"></p>
+</div>
+
+<script>
+  document.querySelectorAll('[data-news-slider]').forEach((slider) => {
+    const viewport = slider.querySelector('[data-news-viewport]');
+    const track = slider.querySelector('[data-news-track]');
+    const slides = Array.from(track.querySelectorAll('.news-slide'));
+    const prevButton = slider.querySelector('[data-news-prev]');
+    const nextButton = slider.querySelector('[data-news-next]');
+    const dotsBox = slider.querySelector('[data-news-dots]');
+    const dots = Array.from(dotsBox.querySelectorAll('[data-news-dot]'));
+    const status = slider.querySelector('[data-news-status]');
+    const controls = slider.querySelector('.news-slider-controls');
+    const total = slides.length;
+    if (!viewport || !track || total === 0) return;
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const tablet = window.matchMedia('(min-width: 640px)');
+    const AUTO_ADVANCE_MS = 6000;
+    const SWIPE_MIN_PX = 40;
+
+    let index = 0;
+    let timer = null;
+    let paused = false;
+    // The auto-advance timer runs only while the slider is on
+    // screen: a below-fold slider costs nothing until the visitor
+    // scrolls to it.
+    let inView = false;
+
+    function visibleCount() {
+      if (desktop.matches) return 3;
+      if (tablet.matches) return 2;
+      return 1;
+    }
+
+    function pageCount() {
+      return Math.max(1, total - visibleCount() + 1);
+    }
+
+    function clampIndex(value) {
+      const pages = pageCount();
+      if (value < 0) return pages - 1;
+      if (value >= pages) return 0;
+      return value;
+    }
+
+    // Distance in px the track moves per page (one slide width plus
+    // the track gap). Measured once per layout change and cached:
+    // render() used to read getComputedStyle + getBoundingClientRect
+    // on every slide change, which forced a layout on every step.
+    let slideStep = 0;
+    let measureRaf = 0;
+
+    function measure() {
+      const gap = parseFloat(getComputedStyle(track).columnGap || '0') || 0;
+      const visible = visibleCount();
+      const trackWidth = track.clientWidth;
+      slideStep = (trackWidth - gap * (visible - 1)) / visible + gap;
+    }
+
+    function render() {
+      const visible = visibleCount();
+      const pages = pageCount();
+      index = Math.min(index, pages - 1);
+      track.style.transform = `translateX(-${index * slideStep}px)`;
+      dots.forEach((dot, dotIndex) => {
+        const active = dotIndex === index;
+        dot.classList.toggle('is-active', active);
+        dot.setAttribute('aria-current', active ? 'true' : 'false');
+        dot.hidden = dotIndex >= pages;
+      });
+      const first = total === 0 ? 0 : index + 1;
+      const last = Math.min(total, index + visible);
+      status.textContent = `Showing news ${first} to ${last} of ${total}`;
+      if (controls) controls.hidden = pages <= 1;
+    }
+
+    function goTo(value) {
+      index = clampIndex(value);
+      render();
+    }
+
+    function next() {
+      goTo(index + 1);
+    }
+
+    function prev() {
+      goTo(index - 1);
+    }
+
+    function stopTimer() {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    }
+
+    function startTimer() {
+      stopTimer();
+      if (reducedMotion || paused || document.hidden || !inView || pageCount() <= 1) return;
+      timer = window.setInterval(next, AUTO_ADVANCE_MS);
+    }
+
+    function pause() {
+      paused = true;
+      stopTimer();
+    }
+
+    function resume() {
+      paused = false;
+      startTimer();
+    }
+
+    prevButton.addEventListener('click', () => {
+      prev();
+      startTimer();
+    });
+    nextButton.addEventListener('click', () => {
+      next();
+      startTimer();
+    });
+    dots.forEach((dot, dotIndex) => {
+      dot.addEventListener('click', () => {
+        goTo(dotIndex);
+        startTimer();
+      });
+    });
+
+    slider.addEventListener('mouseenter', pause);
+    slider.addEventListener('mouseleave', resume);
+    slider.addEventListener('focusin', pause);
+    slider.addEventListener('focusout', resume);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopTimer();
+      else startTimer();
+    });
+
+    slider.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        prev();
+        startTimer();
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        next();
+        startTimer();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        goTo(0);
+        startTimer();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        goTo(pageCount() - 1);
+        startTimer();
+      }
+    });
+
+    let touchStartX = null;
+    viewport.addEventListener('pointerdown', (event) => {
+      touchStartX = event.clientX;
+    });
+    viewport.addEventListener('pointerup', (event) => {
+      if (touchStartX === null) return;
+      const deltaX = event.clientX - touchStartX;
+      touchStartX = null;
+      if (Math.abs(deltaX) < SWIPE_MIN_PX) return;
+      if (deltaX < 0) next();
+      else prev();
+      startTimer();
+    });
+    viewport.addEventListener('pointercancel', () => {
+      touchStartX = null;
+    });
+
+    // One rAF-throttled measure + render per resize burst, instead
+    // of a layout-reading render on every resize event.
+    function onResize() {
+      if (measureRaf) return;
+      measureRaf = window.requestAnimationFrame(() => {
+        measureRaf = 0;
+        measure();
+        render();
+      });
+    }
+
+    window.addEventListener('resize', onResize);
+    desktop.addEventListener('change', onResize);
+    tablet.addEventListener('change', onResize);
+
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver(
+        (entries) => {
+          inView = entries.some((entry) => entry.isIntersecting);
+          if (inView) startTimer();
+          else stopTimer();
+        },
+        { threshold: 0.05 },
+      ).observe(slider);
+    } else {
+      inView = true;
+    }
+
+    measure();
+    render();
+    startTimer();
+  });
+</script>
+
+<style>
+  .news-slider {
+    position: relative;
+  }
+
+  .news-slider-viewport {
+    overflow: hidden;
+    /* Fixed compact height, reserved up front: the tallest clamped
+       card is 13.5rem, so the section never shifts while sliding. */
+    min-height: 13.5rem;
+    touch-action: pan-y;
+  }
+
+  .news-slider-track {
+    display: flex;
+    gap: var(--space-4);
+    transition: transform 420ms var(--ease-out);
+    will-change: transform;
+  }
+
+  .news-slide {
+    flex: 0 0 100%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    height: 13.5rem;
+    min-height: 13.5rem;
+    padding: var(--space-4) var(--space-5);
+    background: var(--gradient-card);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+    position: relative;
+    transition: transform 220ms var(--ease-out), box-shadow 220ms ease, border-color 220ms ease;
+  }
+
+  .news-slide::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+    height: 3px;
+    background: var(--gradient-brand);
+  }
+
+  .news-slide:hover {
+    transform: translateY(-3px);
+    border-color: var(--color-border-strong);
+    box-shadow: var(--shadow-lift);
+  }
+
+  .news-slide-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0;
+    color: var(--color-muted);
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+
+  .news-slide-category {
+    padding: 0.12rem 0.6rem;
+    border-radius: 999px;
+    background: var(--color-surface-2);
+    color: var(--brand-violet);
+    border: 1px solid var(--color-border);
+  }
+
+  .news-slide-title {
+    margin: 0;
+    padding: 0;
+    background: none;
+    color: var(--color-heading);
+    font-size: 1.05rem;
+    line-height: 1.35;
+    animation: none;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .news-slide-title::before {
+    display: none;
+  }
+
+  .news-slide-title a {
+    color: var(--color-heading);
+    text-decoration: none;
+    background-image: linear-gradient(90deg, var(--brand-blue), var(--brand-violet));
+    background-repeat: no-repeat;
+    background-position: 0 100%;
+    background-size: 0% 0.14em;
+    transition: color 180ms ease, background-size 320ms var(--ease-out);
+  }
+
+  .news-slide-title a:hover,
+  .news-slide-title a:focus-visible {
+    color: var(--brand-violet);
+    background-size: 100% 0.14em;
+  }
+
+  .news-slide-excerpt {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: 0.95rem;
+    line-height: 1.55;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .news-slider-controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-4);
+    margin-block-start: var(--space-4);
+  }
+
+  .news-slider-arrow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* 44px touch target (PageSpeed target-size). */
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 999px;
+    border: 1px solid var(--color-border-strong);
+    background: var(--color-surface);
+    color: var(--color-heading);
+    font-size: 1.15rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 180ms ease, border-color 180ms ease, transform 180ms var(--ease-out);
+  }
+
+  .news-slider-arrow:hover {
+    background: var(--color-surface-2);
+    border-color: var(--brand-blue);
+    transform: translateY(-1px);
+  }
+
+  .news-slider-arrow:focus-visible,
+  .news-slider-dot:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  .news-slider-dots {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  /* 44px tall hit area per dot (PageSpeed target-size): the button
+     is 44px tall and 28px wide, and the visible dot is drawn with
+     ::before, so the look stays a small dot while the target is
+     thumb-sized. 28px wide is the widest that fits all 9 page dots
+     beside each other on a 360px phone; the 0.5rem flex gap keeps
+     8px between neighbouring targets. On phones the dots sit on
+     their own centred line under the arrows (see the media query
+     below), so nothing overflows. */
+  .news-slider-dot {
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .news-slider-dot::before {
+    content: "";
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 999px;
+    background: var(--color-border-strong);
+    transition: width 220ms var(--ease-out), background 180ms ease;
+  }
+
+  .news-slider-dot.is-active::before {
+    width: 1.6rem;
+    background: var(--gradient-brand);
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  @media (min-width: 640px) {
+    .news-slide {
+      flex-basis: calc((100% - var(--space-4)) / 2);
+    }
+  }
+
+  /* Phones: the dots take their own centred line under the arrows,
+     so 9 dots at 28px plus the arrows never overflow a 360px
+     screen. Desktop and tablet keep everything on one line. */
+  @media (max-width: 639px) {
+    .news-slider-controls {
+      flex-wrap: wrap;
+    }
+
+    .news-slider-dots {
+      flex: 1 1 100%;
+      order: 3;
+      justify-content: center;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .news-slide {
+      flex-basis: calc((100% - var(--space-4) * 2) / 3);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .news-slider-track,
+    .news-slide,
+    .news-slide-title a,
+    .news-slider-arrow,
+    .news-slider-dot {
+      transition: none;
+      animation: none;
+    }
+
+    .news-slide:hover {
+      transform: none;
+    }
+  }
+</style>
