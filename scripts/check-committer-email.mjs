@@ -45,10 +45,13 @@ if (checkAll) {
 }
 
 function gitLog(rangeArg) {
-  // One commit per line: sha, author email, committer email.
+  // One commit per line: sha, author email, committer email, subject.
+  // The subject is needed to recognise GitHub's own test-merge commits
+  // (see the filter below): their author is the pull request author's
+  // public email, which is not a commit anyone wrote.
   const out = execFileSync(
     'git',
-    ['log', '--format=%H %ae %ce', rangeArg],
+    ['log', '--format=%H %ae %ce %s', rangeArg],
     { encoding: 'utf-8' },
   );
   return out
@@ -56,8 +59,13 @@ function gitLog(rangeArg) {
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
-      const [sha, authorEmail, committerEmail] = line.split(' ');
-      return { sha, authorEmail, committerEmail };
+      const [sha, authorEmail, committerEmail, ...subjectParts] = line.split(' ');
+      return {
+        sha,
+        authorEmail,
+        committerEmail,
+        subject: subjectParts.join(' '),
+      };
     });
 }
 
@@ -78,13 +86,26 @@ try {
   process.exit(1);
 }
 
-const bad = commits.filter(
+// GitHub creates a test-merge commit for every pull request checkout
+// (refs/pull/N/merge, subject "Merge <head> into <base>", committer
+// noreply@github.com, author the pull request author's public email).
+// That commit is never landed in history — a squash merge lands only the
+// branch commits — so it must not fail the check. Real merge commits
+// landed on main are judged by the provenance check instead.
+const checked = commits.filter(
+  (c) => !(
+    c.committerEmail === 'noreply@github.com'
+    && (c.subject ?? '').startsWith('Merge ')
+  ),
+);
+
+const bad = checked.filter(
   (c) => !isNoreply(c.authorEmail) || !isNoreply(c.committerEmail),
 );
 
 if (bad.length > 0) {
   console.error(
-    `Committer email check failed: ${bad.length} of ${commits.length} commit(s) use a non-noreply email.`,
+    `Committer email check failed: ${bad.length} of ${checked.length} commit(s) use a non-noreply email.`,
   );
   for (const c of bad) {
     // Show the email domain only, never a full personal address.
@@ -101,5 +122,5 @@ if (bad.length > 0) {
 }
 
 console.log(
-  `Committer email check passed: ${commits.length} commit(s) checked, all noreply addresses.`,
+  `Committer email check passed: ${checked.length} commit(s) checked, all noreply addresses.`,
 );
