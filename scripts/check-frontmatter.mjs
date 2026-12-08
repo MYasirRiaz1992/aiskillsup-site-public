@@ -29,7 +29,10 @@ const collections = {
   },
   'ai-tools': {
     extensions: new Set(['.md', '.mdx']),
-    required: ['vendor', 'officialUrl', 'pricing', 'platforms', 'factsCheckedOn', 'kind'],
+    // officialUrl is required only for kind: tool, not for kind: list or
+    // comparison (those pages have no single official site). See
+    // validateCollectionFields below; it checks officialUrl only for tools.
+    required: ['vendor', 'pricing', 'platforms', 'factsCheckedOn', 'kind'],
     fields: ['vendor', 'officialUrl', 'pricing', 'platforms', 'factsCheckedOn', 'alternatives', 'kind'],
   },
   courses: {
@@ -370,7 +373,14 @@ function validateCollectionFields(collection, data, file) {
       break;
     case 'ai-tools': {
       requireString(data, 'vendor', file);
-      if (!isValidUrl(data.officialUrl)) addError(file, 'officialUrl must be a valid http(s) URL');
+      // officialUrl is required only for a single tool page. List and
+      // comparison pages have no single official site, so they must not
+      // carry a placeholder officialUrl.
+      if (data.kind === 'tool' && !isValidUrl(data.officialUrl)) {
+        addError(file, 'officialUrl must be a valid http(s) URL');
+      } else if (data.officialUrl !== undefined && !isValidUrl(data.officialUrl)) {
+        addError(file, 'officialUrl must be a valid http(s) URL');
+      }
       if (!isPlainObject(data.pricing) || typeof data.pricing.free !== 'boolean') {
         addError(file, 'pricing must be an object with boolean pricing.free');
       } else {
