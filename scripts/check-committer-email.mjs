@@ -41,7 +41,18 @@ if (checkAll) {
   // There is no base, so check the whole history being pushed.
   range = head;
 } else {
-  range = head;
+  // No base given: check only the HEAD commit, as the usage comment
+  // says. `git log HEAD` would re-judge the whole history on every
+  // run, so one old bad commit would block every deploy forever.
+  // A repo with a single commit has no HEAD~1; fall back to HEAD then.
+  let hasParent = false;
+  try {
+    execFileSync('git', ['rev-parse', '--verify', `${head}~1`], { encoding: 'utf-8' });
+    hasParent = true;
+  } catch {
+    hasParent = false;
+  }
+  range = hasParent ? `${head}~1..${head}` : head;
 }
 
 function gitLog(rangeArg) {
