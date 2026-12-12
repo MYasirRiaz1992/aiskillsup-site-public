@@ -1,0 +1,176 @@
+---
+id: BLG-30321
+title: "KV cache and inference speed: why first tokens are slow"
+slug: kv-cache-and-inference-speed-why-first-tokens-are-slow
+description: "Why the first token is slow: KV cache and inference speed, prefill versus decode, memory growth, prefix caching and simple ways to cut waiting time."
+category: AI Concepts
+subcategory: LLMs and Tokens
+topics: [kv-cache, inference, llm, tokens, latency]
+entities: [kv-cache, vllm, hugging-face-transformers]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: muhammad-yasir-riaz
+articleType: Explainer
+mainPhrase: kv cache inference speed first token
+level: Intermediate
+readingMinutes: 12
+indexFrom: 2027-01-01
+checkedOn: 2026-12-13
+faq:
+  - q: "Why is the first token slower than the tokens after it?"
+    a: "Before the first new token can appear, the model must read the whole prompt and build stored key and value data for every prompt token. That phase is prefill. Later tokens reuse the stored data, so each later step only adds one new token."
+  - q: "What does KV cache mean in plain words?"
+    a: "It is stored working memory for a conversation. For each token already processed, the model keeps key data and value data from its attention layers, so new tokens can look back without rebuilding that data."
+  - q: "Does a longer prompt always make the first token slower?"
+    a: "In general, yes, all else being equal. More prompt tokens mean more prefill work and more stored data to write. Queueing, batching, hardware and prefix caching can change what you feel."
+  - q: "What is the difference between time to first token and tokens per second?"
+    a: "Time to first token measures the wait before any answer text appears. Tokens per second measures how fast text flows after generation starts. A service can be quick on one and slow on the other."
+  - q: "How can I make a local model feel faster?"
+    a: "Use a shorter prompt and chat history, turn on streaming, and try a smaller or more compressed model. Those steps cut prefill work, memory use, or the felt wait, though quality can change."
+---
+
+The first token is often slow because the model must read your whole prompt before it can write anything back. It processes every prompt token, builds internal notes for each one, and only then predicts the first new token. That reading phase is called prefill. After that comes decode, where the model adds one token at a time and reuses the notes it already made. Those stored notes are the KV cache, short for key value cache.
+
+So a long prompt or chat history can make you wait before words appear, even when the reply then streams quickly. The cache is not the villain: it stops later tokens rereading everything. The wait comes from building it, its memory cost, and other requests sharing the machine.
+
+<KeyFacts facts={[
+  { label: 'Prefill', value: 'The model reads the full prompt and builds the KV cache before the first new token.' },
+  { label: 'Decode', value: 'The model writes one token at a time and reuses the cache instead of rebuilding it.' },
+  { label: 'Time to first token', value: 'The wait before any answer text appears. Long prompts usually raise it.' },
+  { label: 'Memory cost', value: 'The cache grows with context length, batch size, layers and stored precision.' },
+]} />
+
+## Inference has two phases, and they feel different
+
+Inference means using a trained model to answer, unlike training, where it learns from data; see {{link:BLG-30119|training vs inference}}. Prompt and reply form one sequence of {{link:BLG-30111|tokens}}, chunks of text that may be whole words or parts of words. The model predicts one token, adds it, then predicts the next, always looking back and never ahead. This design sits inside {{link:BLG-30310|transformers}}.
+
+In prefill, the model takes in prompt tokens together and stores key and value data for each one in each layer. Only then can it predict the first new token, so nothing can be shown before that point. In decode, it handles one new token at a time, appends fresh key and value data to the cache, and uses the full cache to predict the next token. Older data stays unchanged. Think of prefill as reading the question and writing notes, and decode as writing the answer while glancing at those notes.
+
+
+<DataTable
+  caption="Prefill and decode compared"
+  columns={['Phase', 'What the model processes', 'What you notice']}
+  rows={[
+    ['Prefill', 'All prompt tokens, building the cache', 'Waiting with no answer text yet'],
+    ['Decode', 'One new token at a time, reusing the cache', 'Text appearing token by token'],
+    ['Long prompt effect', 'More prefill work and a larger cache', 'Slower first token in general'],
+    ['Long reply effect', 'More decode steps, cache keeps growing', 'Longer total time even if flow feels steady'],
+  ]}
+/>
+
+## What K and V mean in plain words
+
+Inside each layer, attention lets the current token gather information from earlier tokens, such as the name a pronoun refers to. The query is like a question from the current token: what am I looking for? The key, or K, is like a label on each earlier token. The value, or V, is the content passed along when an earlier token matters. The model compares query with keys to set weights, then mixes values by those weights.
+
+The key point for speed is that K and V for a token depend on that token and the tokens before it. Later tokens do not change stored K and V for earlier tokens, because earlier tokens were never allowed to look into the future. Hugging Face makes this point in its [caching guide for Transformers](https://huggingface.co/docs/transformers/v4.55.4/cache_explanation): past keys and values can be cached and reused, while only the newest token needs a fresh query. That fact makes the cache possible. Each layer keeps its own keys and values, so a model with many layers stores many sets of notes for the same token.
+
+## Why the cache avoids recomputing past tokens
+
+Without a cache, each new token would need key and value data for all earlier tokens rebuilt again, repeating almost the same work thousands of times. With a cache, each token pays its building cost once. Attention still reads the growing store each step, so decode can get heavier as context grows, but reading notes is far cheaper than rewriting them before every word. Note the two comparisons: against recomputing, caching saves a lot; against a short chat, a long chat still carries more data.
+
+
+## Why long prompts delay the first token
+
+Time to first token is the delay between sending a request and seeing the first answer text. Your request may wait in a queue. The prompt must be split into tokens. The model must run prefill over the full prompt. Only then does the first token exist.
+
+Prefill work grows with prompt length. A short question may hold a few dozen tokens, including hidden system instructions. A pasted report, retrieved documents and long history can reach many thousands. Each token passes through every layer and leaves data in the cache. The model cannot skip part of the prompt and still claim to have used it. Chat history is a quiet culprit: many tools resend much of it with each message, so message forty can feel slower than message three even when your new message is short. A fresh chat often feels faster for exactly this reason.
+
+
+A large {{link:BLG-30112|context windows}} allowance means the model can accept a long prompt, not that it is free. Capacity and speed differ.
+
+## Time to first token is not tokens per second
+
+Time to first token covers the silent start. Tokens per second covers flow after text appears. Fast prefill with slow decode trickles after a quick start; slow prefill with fast decode floods after a blank wait.
+
+Streaming changes what you perceive, not total work: tokens reach your screen as produced instead of after the full reply. Check both tools stream before comparing them. Total time is roughly the first token wait plus time for the rest, so a short answer, when one will do, is a real speed tool.
+
+## The memory cost grows in four directions
+
+The cache usually lives in fast memory beside the processor running the model, sharing space with the model weights. When it fills, a serving system must run fewer requests, make new ones wait, accept less text, or move data to slower memory. Each choice appears as delay somewhere.
+
+Cache size grows with context length, with batch size (each active chat carries its own cache), and with layer count, since each layer stores its own keys and values. It also depends on key value head count, head size, and bytes per stored number.
+
+### Worked example with example maths only
+
+These numbers are illustrative example maths, chosen to show the arithmetic. They are not a live benchmark and do not describe any named product. Suppose a model has 32 layers, stores 8 key value heads per layer, each head holds 128 numbers, and each number takes 2 bytes. Both K and V are stored, giving a factor of 2 for the pair.
+
+Per token, cache size is 2 times 32 times 8 times 128 times 2 bytes. Step by step: 2 times 32 is 64, 64 times 8 is 512, 512 times 128 is 65,536, and 65,536 times 2 is 131,072 bytes, or 128 kibibytes per token. At 4,000 tokens, prompt and reply together, the cache is 131,072 times 4,000, which is 524,288,000 bytes, or 500 mebibytes. At 8,000 tokens it doubles to about 1,000 mebibytes for one request. Four such requests at 4,000 tokens each would hold about 2,000 mebibytes of cache together, before model weights and other overhead.
+
+For waiting time, suppose prefill runs at 2,000 tokens per second and decode at 50. A 6,000 token prompt takes 6,000 divided by 2,000, or 3 seconds before the first token, ignoring queueing. A 200 token reply takes 200 divided by 50, or 4 seconds. Real rates vary, so this is arithmetic practice, not a prediction.
+
+## Latency and throughput pull in opposite directions
+
+Latency is how long your request takes. Throughput is total work completed across all requests. Batching several users into shared steps raises throughput because hardware stays busy, but your request may wait to join a batch or share each step, raising your latency. A busy service can thus be efficient for its operator and frustrating for you, and speed varies by time of day. Batching also holds more caches at once, so one long prompt can take space that could serve several short chats.
+
+
+## Prefix caching reuses shared beginnings
+
+Many requests share the same beginning: an identical system prompt, standing instructions, or a document questioned again and again. Those opening tokens would produce the same keys and values each time, so rebuilding them wastes time and memory.
+
+Prefix caching stores cache blocks for a shared beginning and reuses them when a new request starts the same way, so prefill only covers what differs. The vLLM [automatic prefix caching design notes](https://docs.vllm.ai/en/v0.8.2/design/automatic_prefix_caching.html#design-automatic-prefix-caching) describe blocks identified by their tokens plus the prefix before them, with shared blocks pointing to the same physical memory, so a shared system prompt needs no recomputation. Limits matter: the match must be token for token at the start, and older blocks are evicted when memory fills. Related PagedAttention splits caches into blocks allocated as sequences grow, instead of reserving one large stretch per request, which reduces wasted space.
+
+
+
+## Smaller caches by design
+
+In classic multi head attention, every query head has its own key head and value head. Grouped query attention, or GQA, lets groups of query heads share one key head and one value head. Fewer key value heads means less stored data per token in every layer, so the cache shrinks in proportion to the sharing. The model must be designed or adapted for that sharing, and quality must be checked rather than assumed.
+
+Precision is the other lever. Fewer bytes per stored number shrinks the cache in proportion: in the example, 1 byte instead of 2 would halve it to 65,536 bytes per token. Rounding must be managed carefully, since errors can affect quality. Hugging Face documents quantized cache options using lower precision. Weight compression is separate: it shrinks the model and frees room for cache, as in {{link:BLG-30313|quantization}}.
+
+
+<Callout type="tip" title="Diagnose the wait before you change tools">
+  Note where the delay sits. A long blank pause points at prefill, queueing or a huge prompt. Text that starts at once but crawls points at decode. Name the phase first, then change one thing and measure again with the same prompt.
+</Callout>
+
+## Practical ways to cut the wait
+
+Start with the prompt. Remove text the model does not need, summarise long documents once and reuse the summary, and keep standing instructions short and stable, which also helps prefix caching. Start a fresh chat for a new task. Each step cuts prefill directly. Methods such as {{link:BLG-30322|speculative decoding}} instead speed decode; they do not remove prefill for a long prompt.
+
+Ask for shorter answers when they serve the purpose, and turn on streaming. It shows progress and reveals a wrong direction early, so you can stop and fix the prompt.
+
+On your own computer, a smaller or more compressed model means lighter prefill, a smaller cache and more memory room. Try sizes in [Ollama](/ai-tools/ollama/) or [LM Studio](/ai-tools/lm-studio/) with one fixed prompt, watching the first token wait separately from the flow after it. Keep model plus cache in fast memory, and set context length to the smallest size that fits your real work with a little headroom.
+
+
+## Common mistakes
+
+### Blaming the cache for the slow first token
+
+The cache makes later tokens affordable. The slow start comes from building it during prefill, plus any queueing. Removing the cache would make every token pay for the full history again. Look at prompt length, history length and load first.
+
+### Judging speed by one number
+
+Tokens per second hides the wait before text appears, and time to first token hides a slow flow afterwards. Report both, with prompt and reply lengths beside them, using the same prompt and streaming setting for any comparison.
+
+### Pasting everything because the window allows it
+
+A large context window is permission, not advice. Every extra token adds prefill work and cache memory. Paste relevant sections, keep instructions stable at the top, and let summaries carry the rest.
+
+## Frequently asked questions
+
+### Why is the first token slower than the tokens after it?
+
+Before the first new token can appear, the model must read the whole prompt and build stored key and value data for every prompt token. That phase is prefill. Later tokens reuse the stored data, so each later step only adds one new token.
+
+### What does KV cache mean in plain words?
+
+It is stored working memory for a conversation. For each token already processed, the model keeps key data and value data from its attention layers, so new tokens can look back without rebuilding that data.
+
+### Does a longer prompt always make the first token slower?
+
+In general, yes, all else being equal. More prompt tokens mean more prefill work and more stored data to write. Queueing, batching, hardware and prefix caching can change what you feel.
+
+### What is the difference between time to first token and tokens per second?
+
+Time to first token measures the wait before any answer text appears. Tokens per second measures how fast text flows after generation starts. A service can be quick on one and slow on the other.
+
+### How can I make a local model feel faster?
+
+Use a shorter prompt and chat history, turn on streaming, and try a smaller or more compressed model. Those steps cut prefill work, memory use, or the felt wait, though quality can change.
+
+## Go deeper
+
+Browse [AI Concepts](/blog/category/ai-concepts/), keep the [glossary](/glossary/) open for attention, latency and throughput, and revisit {{link:BLG-30310|transformers}}. Locally, compare small and large models in [Ollama](/ai-tools/ollama/) with one fixed long prompt.
+
+Facts were checked on 2026-12-13 against the Hugging Face Transformers caching documentation and the vLLM automatic prefix caching design notes linked above. Worked numbers are illustrative example maths, not measurements of any named product.
