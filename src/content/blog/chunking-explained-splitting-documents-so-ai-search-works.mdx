@@ -1,0 +1,222 @@
+---
+id: BLG-30317
+title: "Chunking explained: splitting documents so AI search works"
+slug: chunking-explained-splitting-documents-so-ai-search-works
+description: "Chunking splits documents into small pieces so AI search can find the right passage. Learn chunk size, overlap, metadata and how to test your choices."
+category: AI Concepts
+subcategory: Embeddings and RAG
+topics: [chunking, rag, embeddings, vector-search, document-search]
+entities: [langchain, llamaindex, pinecone, qdrant, weaviate, elasticsearch]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: muhammad-yasir-riaz
+articleType: Explainer
+mainPhrase: chunking documents ai search rag
+level: Beginner
+readingMinutes: 18
+indexFrom: 2027-01-01
+checkedOn: 2026-12-13
+faq:
+  - q: "What is chunking in AI search?"
+    a: "Chunking is the step that splits a long document into smaller pieces before those pieces are stored and searched. Each piece is small enough to match one question closely, yet large enough to keep its meaning clear."
+  - q: "How big should a chunk be?"
+    a: "There is no single best size. Start with a size that holds one complete idea, often a few short paragraphs, then test real questions. Smaller chunks match questions more precisely, while larger chunks keep more context around the answer."
+  - q: "What is chunk overlap and why does it help?"
+    a: "Overlap means the end of one chunk is repeated at the start of the next chunk. It helps when an important sentence would otherwise be cut in half. A common starting point is an overlap of about 10 to 20 percent of the chunk size."
+  - q: "What metadata should each chunk carry?"
+    a: "Useful metadata includes the document title, the heading path, the source name or link, the page number when there is one, the date of the document, and who is allowed to see it. Metadata helps with filtering, citations and access control."
+  - q: "How do I know if my chunking is working?"
+    a: "Test it with real questions that your readers will ask. For each question, check whether the right passage is found, whether the answer uses it correctly, and whether the citation points to the right place. Fix the splits where the right passage is missed or cut apart."
+---
+
+Chunking means splitting a long document into smaller pieces before an AI system stores and searches it. Each piece, called a chunk, should hold one clear idea. When a reader asks a question, the system searches the chunks, finds the few pieces that match best, and gives those pieces to the model so it can answer with facts from your documents instead of guessing.
+
+Good chunking is the quiet reason some AI search tools feel accurate and others feel vague. If the pieces are too large, the right answer hides inside a wall of unrelated text. If the pieces are too small, the answer arrives without the sentence that explains it. This article shows how to choose chunk size, overlap and metadata, how to handle tables, code and PDF files, and how to test your choices with real questions before you trust the system.
+
+<KeyFacts facts={[
+  { label: 'What chunking does', value: 'Splits documents into small pieces that AI search can find and cite.' },
+  { label: 'Main choices', value: 'Chunk size, overlap, split points and metadata for every piece.' },
+  { label: 'Starting overlap', value: 'About 10 to 20 percent of the chunk size, then test and adjust.' },
+  { label: 'Best test', value: 'Real questions from real readers, checked against the right passage.' },
+]} />
+
+## What chunking means in plain words
+
+Think of a staff handbook with two hundred pages. A new worker asks how many days of sick leave they can take. The answer sits in one short section on page forty. The AI system should find that section, not the whole handbook and not a single stray sentence.
+
+Chunking prepares the handbook for that moment. Software reads the document, cuts it into pieces at sensible points, and stores each piece with a label that says where it came from. Later, a question is matched against the pieces. The best matching pieces are passed to the model, and the model writes an answer based on them.
+
+This pattern sits inside a larger method. First the document is split into chunks. Then each chunk is turned into numbers that capture its meaning, which is the job of {{link:BLG-30115|embeddings}}. Those numbers are stored in a special store built for meaning based search, explained in {{link:BLG-30117|vector databases}}. At question time the system retrieves the closest chunks and the model answers from them. That full pattern is called {{link:BLG-30116|RAG}}, short for retrieval augmented generation. Chunking is the first step, and mistakes here follow the system everywhere, because search can only find what the splits kept together.
+
+### Why whole documents fail as search units
+
+Storing a whole document as one unit sounds simple, and it fails in a predictable way. A long document covers many topics, so its meaning is an average of everything inside it. A question about sick leave then matches weakly, because most of the handbook is about other things. Even when the document is found, the model receives far more text than it needs. The useful lines compete with pages of noise, and the answer can drift toward the wrong section.
+
+Size limits add a second problem. Models read a limited amount of text at once, measured in {{link:BLG-30111|tokens}}, and that limit is called the {{link:BLG-30112|context window}}. A whole handbook may not fit at all. Even when it fits, filling the window with one document leaves no room for other sources, instructions or the conversation itself. Small, well chosen chunks solve both problems at once. The match is sharper, and only the needed text is sent.
+
+### Where chunking sits beside other search methods
+
+Chunking serves meaning based search, but strong systems often combine methods. Keyword search is still better at exact names, codes and rare words. Meaning based search is better when the reader uses different words from the document. Combining the two is called {{link:BLG-30318|hybrid search}}, and it works on chunks just the same. Each chunk can be found by its words, by its meaning, or by both. The [Elasticsearch guide to hybrid search](https://www.elastic.co/guide/en/elasticsearch/reference/8.18/semantic-text-hybrid-search.html) describes this pairing of keyword and semantic search in a production search engine, and the same lesson applies at small scale. Better chunks improve every method that searches them.
+
+## Chunk size: the main trade off
+
+Chunk size is usually measured in tokens or characters. Token based sizing is common because models and embedding tools count tokens, so the size you set matches the limits you must respect. Character counts are simpler to reason about for plain text. Either way, the real question is the same. How much text should one piece hold so that it answers one question well?
+
+Small chunks match questions precisely. A chunk about sick leave contains only sick leave, so a sick leave question scores it highly. Small chunks also make citations clean, because the cited passage is short and clearly on topic. The risk is lost context. A chunk that says approval is required, without saying approval for what, or from whom, can mislead the model and the reader.
+
+Large chunks keep context. Conditions, exceptions and definitions stay beside the main point. The risk is dilution. A large chunk about all leave types matches many questions a little and no question strongly. It also uses more of the context window each time it is retrieved, so fewer sources can be shown to the model at once.
+
+The official [LangChain chunking guide](https://docs.langchain.com/oss/python/langchain/chunking) states this trade off directly. Small and focused chunks give precise retrieval, while larger chunks preserve context. The guide also suggests sizing by tokens and testing against your own content, which is the honest answer to the question of best size. Your documents decide. A page of short questions and answers wants small chunks. A legal policy where every clause depends on the one before it wants larger ones.
+
+<DataTable
+  caption="Chunk size choices and what they suit"
+  columns={['Choice', 'Strength', 'Risk', 'Suits']}
+  rows={[
+    ['Small chunks', 'Precise matches and clean citations', 'Context can be cut away', 'Questions and answers, short notes, product facts'],
+    ['Medium chunks', 'One idea with its supporting lines', 'Needs testing to tune', 'Handbooks, guides, help centre articles'],
+    ['Large chunks', 'Full context and conditions kept together', 'Weak matches and crowded context window', 'Policies, contracts, long explanations'],
+  ]}
+/>
+
+A practical starting point for handbook style text is a chunk that holds a few short paragraphs, roughly one sub topic. Then you test. If answers miss conditions, grow the chunks or add overlap. If search returns broad and fuzzy matches, shrink them. Treat the first size as a guess that testing will correct, not as a final answer.
+
+## Overlap: repeating a little to protect meaning
+
+Overlap means neighbouring chunks share some text. The last lines of one chunk appear again at the start of the next. This protects meaning at the cut point. Suppose a section ends with a condition and the next section begins with the rule that depends on it. Without overlap, a chunk may hold the rule alone. With overlap, at least one chunk holds both.
+
+The LangChain guide gives a useful starting point. An overlap of about 10 to 20 percent of the chunk size is a common first setting. So a chunk of five hundred tokens might repeat fifty to one hundred tokens from its neighbour. That is enough to carry a sentence or two across the boundary without doubling your storage.
+
+Overlap has costs, and they grow quietly. Stored text increases, search can return two near identical chunks, and the model may see the same lines twice while another useful source is pushed out. Too much overlap turns precise chunks into blurry ones. Use overlap as insurance for boundary sentences, not as a substitute for sensible split points. If your documents have clear headings, good splits at those headings may need only a small overlap, or none at all.
+
+<Callout type="tip" title="Split on meaning first, size second">
+  Headings, paragraphs and lists already show where ideas begin and end. Cut there first. Use a size limit only as a safety net for pieces that grow too long. A chunk that follows the document structure almost always beats a chunk cut at a fixed character count.
+</Callout>
+
+## Split on structure before you split on size
+
+Documents carry a map of their own meaning. Headings name the topic. Paragraphs separate ideas. Lists group related points. A good splitter reads that map before it counts characters.
+
+One widely used method works in steps. It first tries to split at large boundaries such as headings and blank lines between paragraphs. If a piece is still too large, it splits that piece at smaller boundaries such as sentences, and only then at words. The LangChain guide describes this recursive approach, moving from paragraphs to sentences to words, so cuts land at the most natural point available. The result is chunks that respect the writing instead of slicing through the middle of a thought.
+
+### Headings and heading paths
+
+A heading is part of the meaning of every line under it. A paragraph that says submit the form within seven days means little until you know the heading says expense claims. Keep the heading with the chunk, either inside the text or in its metadata, and ideally in both places. The full heading path matters in deep documents. A path such as Leave, then Sick leave, then Reporting absence tells the model and the reader exactly where the passage lives. When two sections share a heading name, the path is what keeps them apart.
+
+### Tables, code and lists
+
+Tables break badly when they are cut row by row without their headers. A row that reads thirty days, manager approval, is useless without the column names that explain it. Keep small tables whole inside one chunk. For large tables, repeat the header row with each group of rows, or turn each row into a short sentence that names its columns. The goal is simple. Any retrieved piece should make sense on its own.
+
+Code needs the same care. Split at function or class boundaries where you can, and keep comments with the code they explain. A chunk that holds half a function teaches the model half a method. Lists are gentler. A short list belongs with the sentence that introduces it, because the items rarely stand alone. If a list is long, split it into groups and repeat the introducing line with each group.
+
+### PDF files and messy sources
+
+PDF files hide their structure. Headings may be only larger text. Columns can scramble reading order. Page headers and footers repeat on every page and pollute chunks with the document title and page numbers. Before chunking a PDF, extract the text and read a sample with your own eyes. Check that headings survived, that tables stayed in order, and that repeated headers are removed. Many search quality problems blamed on the model are really extraction problems that happened before chunking began.
+
+Scanned pages add one more step, since the text must be read from images first. Errors there flow into every chunk. If a source matters, spot check the extracted text against the original page, especially for numbers, dates and names. A chunk cannot be more accurate than the text it was cut from.
+
+## Metadata: the label on every chunk
+
+Metadata is the information stored beside a chunk rather than inside it. It does not change the meaning of the text. It changes what the system can do with the text. Good metadata lets search filter before it matches, lets answers cite their sources, and lets access rules travel with every piece.
+
+A solid set of fields is short. Store the document title. Store the heading path. Store the source, such as a file name or a web address. Store the page number when the source has pages. Store the date the document was written or last updated, so old guidance can be filtered out or flagged. Store who may see the chunk, which the privacy section below explains. Some teams also store the language, the author and a version number. Add fields only when a real need exists, because every field must be filled correctly for every chunk, every time documents change.
+
+Metadata also improves matching itself. A question about the 2026 leave policy should not retrieve the 2024 policy. With a date field, search can prefer or require current chunks. A question from the finance team can be limited to finance documents. Filtering first and matching second gives cleaner results than matching everything and hoping.
+
+## Parent and child chunks in plain words
+
+There is a neat trick that softens the size trade off. Store two sizes at once. Small child chunks are used for searching, because they match questions precisely. Each child points to a larger parent chunk that holds the surrounding section. When a child matches, the system sends the parent to the model, so the answer gets full context.
+
+Think of it as an index card that points to a full page. The card is easy to find. The page is what you actually read. This approach costs more storage and more building work, and it needs care so the parent is not so large that it floods the context window. For handbooks and policies where precision and context both matter, it is often worth it. For a small help centre, plain medium chunks with a little overlap may serve just as well. Choose the simplest design that passes your tests.
+
+Tools in this space handle these patterns for you once you set the rules. Builders often reach for [LangChain](/ai-tools/langchain/) or [LlamaIndex](/ai-tools/llamaindex/) to split and load documents, and store the chunks in a vector database such as [Pinecone](/ai-tools/pinecone/), [Qdrant](/ai-tools/qdrant/) or [Weaviate](/ai-tools/weaviate/). Readers who want the experience without building anything can try [NotebookLM](/ai-tools/notebooklm/), which lets you ask questions over your own sources. Whatever the tool, the chunking choices remain yours, and they shape every answer.
+
+## Worked example: splitting a handbook section
+
+Here is a small example using an invented staff handbook section. The section reads as follows. Under the heading Sick leave, the text says staff may take up to ten paid sick days each year. For absence longer than three days in a row, a medical note is required. Staff must inform their manager before the start of the working day. Unused sick days do not carry into the next year. Under the next heading, Annual leave, the text says staff receive twenty five days of annual leave each year, requests need two weeks of notice, and up to five unused days may carry into the next year with manager approval.
+
+A careless fixed size splitter might cut after the words medical note is required, then start the next chunk mid topic, and later merge the end of sick leave with the start of annual leave into one mixed chunk. A question about carrying days into the next year could then retrieve the mixed chunk and produce an answer that confuses the two rules. Sick days never carry over. Annual leave days sometimes do. That difference is exactly the kind of detail readers ask about.
+
+A structure aware split makes two chunks instead. Chunk one holds the Sick leave heading and its four sentences. Its metadata records the title Staff Handbook, the heading path Leave and then Sick leave, the source file name, the page number, the document date and the staff access group. Chunk two holds the Annual leave heading and its sentences, with its own heading path. Each chunk answers its own questions cleanly, and each citation points to the right section.
+
+Now imagine a reader asks the system a question. The prompt sent to the model might look like this.
+
+```text
+Answer using only the passages below. Cite the section name for each fact.
+
+Passage 1, Staff Handbook, Leave, Sick leave:
+Staff may take up to ten paid sick days each year. For absence longer
+than three days in a row, a medical note is required. Staff must inform
+their manager before the start of the working day. Unused sick days do
+not carry into the next year.
+
+Question: Can I carry unused sick days into next year?
+```
+
+The following output is illustrative, written to show the shape of a good answer rather than copied from a live system.
+
+```text
+No. Unused sick days do not carry into the next year.
+Source: Staff Handbook, Leave, Sick leave.
+```
+
+Notice what made this work. The right chunk was found because it contained only sick leave. The answer was complete because the chunk kept the carry over rule beside the rest of the section. The citation was exact because the heading path travelled with the chunk. None of that required a bigger model. It required better pieces.
+
+## How to evaluate chunking with real questions
+
+Guessing ends where testing begins. Write down the questions your readers truly ask, in their own words, including the awkward ones. Twenty honest questions teach more than two hundred invented ones. For each question, note the passage that should answer it. That note is your answer key.
+
+Then run each question through search and check three things. First, was the right chunk retrieved at all? Second, did the final answer use it correctly, with conditions and exceptions intact? Third, does the citation point to the right document and section? Score each question plainly as pass or fail, and read the failures before changing anything. Failures usually fall into a few patterns. The right chunk was cut so the key sentence sat in a neighbour. The chunk was so large that a similar section outscored it. The heading was missing, so two sections looked alike. The document itself was out of date.
+
+Change one setting at a time. Adjust size, or overlap, or split rules, then run the same questions again. Changing everything at once hides which change helped. Keep the question set fixed while you tune, and add new questions as real readers reveal new needs. When the same set passes steadily, your chunking is doing its job. Repeat the test whenever documents change shape, because a new template can break splits that worked for years.
+
+## Privacy and access control travel with the chunk
+
+Chunking copies your documents into a new store, and that copy needs the same protection as the original. If a salary policy is visible only to managers, its chunks must carry that rule. Access control belongs on every chunk, checked at search time, so a reader never receives a passage they could not open in the source. Filtering after the answer is written is too late, because the model has already seen the text.
+
+The same care applies to personal data. Names, addresses and case details inside chunks will surface in answers if search retrieves them. Decide before you index whether such documents belong in the system at all. Where they do belong, limit who can query them, log access, and make sure deleting a source document also deletes its chunks. Old chunks of a removed document are a quiet risk, because the original is gone while the copy keeps answering questions.
+
+Dates deserve a place in this thinking too. An out of date chunk is not private, but it can still cause harm when it states an old rule with confidence. Keep document dates in metadata, prefer current chunks in search, and remove or mark superseded versions. Readers trust cited answers. That trust is earned by keeping the store clean.
+
+## Common mistakes
+
+### Cutting at a fixed character count
+
+Fixed cuts ignore headings, paragraphs and sentences, so chunks begin and end mid thought. The model then answers from fragments. Split on structure first and use size only as a limit for pieces that run long. Your documents already show where ideas end. Let the splitter follow them.
+
+### Forgetting headings and metadata
+
+A chunk without its heading loses half its meaning, and a chunk without source details cannot be cited or filtered. Readers cannot check the answer, and old or restricted passages slip into results. Attach the title, heading path, source, date and access group to every chunk from the first day. Adding metadata later means rebuilding the whole store.
+
+### Tuning by feel instead of questions
+
+A demo with three easy questions proves almost nothing. Real readers ask about exceptions, edge cases and exact numbers. Build a fixed set of real questions with known right passages, and judge every change against that set. If a change does not raise the pass rate, it is decoration, however clever it sounds.
+
+## FAQ
+
+### What is chunking in AI search?
+
+Chunking is the step that splits a long document into smaller pieces before those pieces are stored and searched. Each piece is small enough to match one question closely, yet large enough to keep its meaning clear.
+
+### How big should a chunk be?
+
+There is no single best size. Start with a size that holds one complete idea, often a few short paragraphs, then test real questions. Smaller chunks match questions more precisely, while larger chunks keep more context around the answer.
+
+### What is chunk overlap and why does it help?
+
+Overlap means the end of one chunk is repeated at the start of the next chunk. It helps when an important sentence would otherwise be cut in half. A common starting point is an overlap of about 10 to 20 percent of the chunk size.
+
+### What metadata should each chunk carry?
+
+Useful metadata includes the document title, the heading path, the source name or link, the page number when there is one, the date of the document, and who is allowed to see it. Metadata helps with filtering, citations and access control.
+
+### How do I know if my chunking is working?
+
+Test it with real questions that your readers will ask. For each question, check whether the right passage is found, whether the answer uses it correctly, and whether the citation points to the right place. Fix the splits where the right passage is missed or cut apart.
+
+## Go deeper
+
+Chunking connects to every part of AI search, so read around it. Start with {{link:BLG-30115|embeddings}} to see how chunks become searchable numbers, then {{link:BLG-30116|RAG}} for the full answer pattern, {{link:BLG-30117|vector databases}} for storage, and {{link:BLG-30318|hybrid search}} for pairing keyword and meaning based search. The ideas of {{link:BLG-30111|tokens}} and {{link:BLG-30112|context windows}} explain why chunk size limits exist at all. Browse more explainers in [AI Concepts](/blog/category/ai-concepts/), check short meanings in the [glossary](/glossary/), and compare building tools such as [LangChain](/ai-tools/langchain/) and [LlamaIndex](/ai-tools/llamaindex/) when you are ready to build.
+
+Facts in this article were checked on 2026-12-13 against the official LangChain chunking guide and the Elasticsearch hybrid search guide linked above.
