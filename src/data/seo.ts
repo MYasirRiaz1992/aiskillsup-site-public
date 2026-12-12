@@ -48,6 +48,8 @@ export interface SeoInput {
   datePublished?: Date | string;
   dateModified?: Date | string;
   authorSlug?: string;
+  /** Robots meta override, for example scheduled indexing (blog B4). */
+  robots?: string;
 }
 
 export function absoluteUrl(pathOrUrl: string, origin = SITE_ORIGIN): string {
