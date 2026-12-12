@@ -162,6 +162,25 @@ const compare = defineCollection({
   schema: z.object({ ...common }),
 });
 
+const blog = defineCollection({
+  loader: glob({ pattern: '**/*.{md,mdx}', base: './src/content/blog' }),
+  schema: z.object({
+    ...common,
+    // Blog articles always sit in one taxonomy category and one
+    // sub-category (src/data/blog-taxonomy.ts), so subcategory is
+    // required here even though common makes it optional.
+    subcategory: z.string(),
+    articleType: z.string(),
+    mainPhrase: z.string().optional(),
+    level: z.string().optional(),
+    readingMinutes: z.number().int().optional(),
+    // Scheduled indexing (brief B4): before this date the article
+    // is noindex and stays out of the sitemap.
+    indexFrom: z.coerce.date().optional(),
+    checkedOn: z.coerce.date().optional(),
+  }),
+});
+
 const useCases = defineCollection({
   loader: glob({ pattern: '**/*.{md,mdx}', base: './src/content/use-cases' }),
   schema: z.object({ ...common }),
@@ -184,4 +203,6 @@ export const collections = {
   resources,
   compare,
   'use-cases': useCases,
+  blog,
 };
+
