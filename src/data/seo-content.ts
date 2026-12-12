@@ -16,6 +16,7 @@ import {
 import { chunkEntries, type SitemapEntry } from './seo';
 import { categorySection } from './category-routes';
 import { categorySlug } from './detail-routes';
+import { awaitingIndex } from './index-from.mjs';
 
 export const STATIC_SITEMAP_ENTRIES: SitemapEntry[] = [
   { path: '/' },
@@ -69,16 +70,11 @@ export function sitemapSections(items: ContentItem[]): SitemapSection[] {
   // Scheduled indexing (blog brief B4): an article whose indexFrom
   // date is still in the future stays out of the sitemap. The full
   // release plan logic lands with B4; this keeps the promise now.
-  const now = Date.now();
-  const published = items.filter((item) => {
-    if (item.status !== 'published') return false;
-    const indexFrom = item.data.indexFrom;
-    if (indexFrom) {
-      const time = new Date(indexFrom as string).getTime();
-      if (Number.isFinite(time) && time > now) return false;
-    }
-    return true;
-  });
+  const published = items.filter(
+    (item) =>
+      item.status === 'published' &&
+      !awaitingIndex(item.data.indexFrom as string | undefined),
+  );
   const sections: { section: string; entries: SitemapEntry[] }[] = [
     { section: 'pages', entries: STATIC_SITEMAP_ENTRIES },
     ...COLLECTION_NAMES.map((collection: CollectionName) => {
@@ -121,4 +117,5 @@ export function sitemapSections(items: ContentItem[]): SitemapSection[] {
 export async function loadSitemapSections(): Promise<SitemapSection[]> {
   return sitemapSections(await loadPublishedContent());
 }
+
 
