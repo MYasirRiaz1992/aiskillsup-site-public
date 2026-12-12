@@ -1,0 +1,183 @@
+---
+id: BLG-50289
+title: "Nginx config basics: server blocks, redirects and HTTPS redirects"
+slug: nginx-config-basics-server-blocks-redirects-and-https-redirects
+description: "Learn nginx server block config with a worked example, safe redirects and an HTTPS redirect pattern, plus the test and reload routine that avoids downtime."
+category: Free Online Tools
+subcategory: Developer Tools
+topics: [nginx, web-servers, https, redirects]
+entities: [nginx, https]
+priority: P2
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: muhammad-yasir-riaz
+articleType: Guide
+mainPhrase: nginx server block config example
+level: Beginner
+readingMinutes: 10
+indexFrom: 2027-01-01
+checkedOn: 2026-12-13
+faq:
+  - q: "What is an Nginx server block?"
+    a: "It is the section of config that defines one website. It sets the domain names it answers for, the folder or app it serves, and how requests are handled."
+  - q: "How do I redirect HTTP to HTTPS in Nginx?"
+    a: "Add a server block listening on port 80 for your domain that returns a 301 redirect to the https address, keeping the path. Serve the real site from a separate block on port 443."
+  - q: "Should I use return or rewrite for redirects?"
+    a: "Prefer return for simple redirects. It is clear and fast. Save rewrite for cases where the new address needs pattern matching on the old path."
+  - q: "How do I apply a config change safely?"
+    a: "Test the config first, then reload. The test catches syntax errors while the old config keeps serving. Reload applies the new config without dropping live connections."
+  - q: "Why does my site show the wrong website?"
+    a: "Usually the server_name does not match the domain you requested, so Nginx falls back to the default server block. Check the name, the DNS records and which block is marked default."
+---
+
+Nginx is a web server and reverse proxy. A web server delivers files to browsers. A reverse proxy sits in front of an application and passes requests to it. Nginx does both jobs well, which is why it fronts so many websites. Its config is built from blocks. The server block is the unit you will write most often, because one server block defines one website. Our {{link:TLS-0172|Nginx config generator}} drafts these blocks for you, and this guide explains each line so you can adapt the result safely.
+
+Every request arrives with a host name, such as sample-shop.test in the examples here. Nginx compares that name with the server_name line in each server block. The matching block handles the request. If nothing matches, the default block for that port answers. That matching rule explains most beginner confusion. When the wrong site appears, the name you asked for did not match the block you expected. Keep that picture in mind and the rest of the config reads clearly.
+
+<KeyFacts facts={[
+  { label: 'Server block job', value: 'One server block defines one website and its domain names.' },
+  { label: 'Port 80 and 443', value: 'Port 80 serves HTTP. Port 443 serves HTTPS with a certificate.' },
+  { label: 'Redirect tool', value: 'The return directive sends clean permanent or temporary redirects.' },
+  { label: 'Safe change routine', value: 'Test the config first, then reload. Never restart blind.' },
+  { label: 'Default block', value: 'Unmatched names fall to the default block for that port.' },
+]} />
+
+## The anatomy of a server block
+
+A server block holds directives. A directive is one instruction, ending with a semicolon. The listen directive sets the port. The server_name directive lists the domains. The root directive sets the folder for static files. The index directive names the file served for a folder request. Location blocks inside the server block handle specific paths, such as images or an application route.
+
+Order inside the block is flexible, but a steady order helps readers. Listen first, then names, then root, then locations. Comments start with a hash, so you can label each site file. On many systems each site lives in its own file, and the main config includes them all. One file per site keeps changes small and reviews easy. When a site misbehaves, you open one file, not a giant shared one.
+
+File permissions matter here too. Nginx worker processes run as a limited user and must read your site files. Folders at 755 and files at 644, as explained in {{link:BLG-50286|chmod 755 and 644 permissions decoded}}, let the server read pages while only you can change them. A permission error in the Nginx log often traces back to a folder the worker cannot enter.
+
+## A worked example: one site with an HTTPS redirect
+
+Here is a complete pattern for one site. The first block listens on port 80 and redirects every request to HTTPS. The second block listens on port 443, presents the certificate and serves the site. The domain is the sample name sample-shop.test. Replace it with your real domain and your real certificate paths when you use this.
+
+```nginx
+server {
+    listen 80;
+    server_name sample-shop.test www.sample-shop.test;
+    return 301 https://sample-shop.test$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name sample-shop.test;
+
+    ssl_certificate /etc/ssl/sample-shop.test/fullchain.pem;
+    ssl_certificate_key /etc/ssl/sample-shop.test/privkey.pem;
+
+    root /var/www/sample-shop.test;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    location /images/ {
+        expires 30d;
+        add_header Cache-Control "public";
+    }
+}
+```
+
+Read the first block closely. It does not serve files at all. It answers every HTTP request with a 301 redirect. Status 301 means the move is permanent, so browsers and search engines update their records. The target keeps the original path and query through the request_uri variable. A visitor asking for an old page lands on the same page over HTTPS, not on the home page. That detail preserves bookmarks and search rankings.
+
+The second block does the real work. The listen line adds ssl, which turns on encrypted connections. The two certificate lines point to the certificate chain and the private key. The private key file must stay secret, with tight permissions such as 600, and it must never enter a Git repository. Our guide on {{link:BLG-50287|gitignore templates for secrets and build files}} shows how to keep key files out of history.
+
+The location block for the root path uses try_files. It looks for a file matching the address, then a folder matching the address, then returns a 404 not found response. That pattern suits static sites. The images location adds a cache lifetime, so browsers keep images for 30 days instead of asking again on every visit. Small touches like that make a site feel fast without any application changes.
+
+<Callout type="tip" title="Redirect to one canonical name">
+  Pick one main name, with or without www, and redirect every other version to it. One canonical address keeps cookies, analytics and search records consistent.
+</Callout>
+
+## Redirects done well
+
+Redirects move visitors from an old address to a new one. Use 301 for permanent moves, such as HTTP to HTTPS or a renamed page. Use 302 for temporary moves, such as a maintenance page you will remove. Search engines treat the two differently, so choose with intent. A temporary redirect left in place for a year sends mixed signals.
+
+The return directive is the clean tool for simple redirects. It states the status and the target in one line. The rewrite directive can match patterns and rebuild addresses, which suits complex migrations. It is also easier to get wrong, and a bad rewrite can loop forever. Reach for return first. Use rewrite only when the target truly depends on pattern matching.
+
+Our {{link:TLS-0067|htaccess redirect generator}} builds the Apache version of these rules. Comparing the two formats teaches the shared idea. Every server needs the same decisions. Which old address, which new address, and is the move permanent. Only the syntax changes. If you migrate a site between servers, translate the decisions, not just the lines.
+
+Test every redirect after you add it. Request the old address and confirm the status and the destination. A command line check shows the response headers, including the location line. The [MDN guide to HTTP redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Redirections) explains each status code in plain language. Keep a short list of your redirects in the site file as comments, so the next editor knows why each one exists.
+
+## Serving an application behind Nginx
+
+Many sites run an application process, such as a Node or Python app, on a local port. Nginx then acts as a reverse proxy. It accepts public requests, including HTTPS, and passes them to the app over plain HTTP on the same machine. The app never faces the internet directly. That separation lets Nginx handle encryption, caching and connection limits while the app focuses on logic.
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+The proxy_pass line names the app address. Port 3000 here matches the container port in our {{link:BLG-50288|Docker Compose beginner guide}}, where the web service publishes that port for local work. The header lines pass useful facts to the app. Host preserves the domain the visitor asked for. The forwarded headers record the real visitor address and the original scheme, so the app can log correctly and build correct links. Without them, every visitor looks like the local machine, and logs lose their value.
+
+Bind the app to the local address only, as in the example. If the app listens on all interfaces, visitors may reach it directly and skip Nginx protections. The proxy should be the only public door. That one habit prevents a whole class of accidental exposure.
+
+## Security headers and sensible defaults
+
+Response headers can tell browsers to behave more safely. A header can require HTTPS on future visits. Another can stop the page being framed by other sites. Another can limit which sources may load scripts. Our {{link:TLS-0240|security headers reference}} lists the common headers and safe starting values. Add them one at a time and test the site after each, because a strict policy can block your own assets if a source is missing.
+
+Start with the easy wins. Turn off the version display so error pages reveal less. Set a reasonable limit on request body size if your site accepts uploads, so huge requests fail early. Keep Nginx updated through your system packages. None of this replaces careful application code, but together these defaults shrink the surface an attacker can probe. The [MDN web security guide](https://developer.mozilla.org/en-US/docs/Web/Security) explains the browser side of these headers in depth.
+
+Certificates deserve a routine. Use an automated issuer where you can, so renewal happens before expiry. An expired certificate shows every visitor a warning page, which costs trust at once. Note the expiry date in your calendar even with automation, and test the renewal path once. A calm check beats a midnight repair.
+
+<DataTable
+  caption="Nginx directives beginners use most"
+  columns={['Directive', 'Where it sits', 'What it controls']}
+  rows={[
+    ['listen', 'Server block', 'Port and whether the connection uses TLS'],
+    ['server_name', 'Server block', 'Domain names this block answers for'],
+    ['root', 'Server or location', 'Folder that holds static files'],
+    ['index', 'Server or location', 'File served for a folder request'],
+    ['try_files', 'Location block', 'File lookup order before a 404 response'],
+    ['return', 'Server or location', 'Redirects and simple fixed responses'],
+    ['proxy_pass', 'Location block', 'Application address behind the proxy'],
+    ['add_header', 'Server or location', 'Extra response headers for browsers'],
+  ]}
+/>
+
+## Test, reload and read the logs
+
+Never restart Nginx blind. The safe routine has two steps. First test the config. The test parses every file and reports errors with line numbers, while the running server keeps serving the old config. Then reload, which applies the new config to new connections and lets old ones finish. Visitors see no gap.
+
+```bash
+sudo nginx -t
+sudo systemctl reload nginx
+sudo tail -f /var/log/nginx/error.log
+```
+
+If the test fails, fix the named line and test again. Common causes are a missing semicolon, a wrong file path, or a certificate file that does not exist yet. The error log is your next friend. It records permission problems, missing files and upstream failures in plain lines with times. Read the newest entries first. Most faults name their own cause once you look.
+
+Keep config files in version control, without secrets. The site files, redirect lists and header choices belong in Git, so changes are reviewed and reversible. Certificate keys and env files stay out, guarded by the ignore rules from the gitignore guide. That split gives you history where it helps and secrecy where it matters.
+
+## Common mistakes
+
+The first mistake is editing the live config and restarting without a test. A typo then takes the site down. Test first, reload second, every time.
+
+The second mistake is a server_name that does not match the real domain. Requests fall to the default block and show the wrong site. Check spelling, check DNS, and check which block is default.
+
+The third mistake is redirecting to the home page instead of the same path. Visitors lose the page they wanted. Keep the request path in the target, as the worked example shows.
+
+The fourth mistake is exposing the application port to the public. The proxy should be the only door. Bind the app locally or publish it only on the loopback address.
+
+The fifth mistake is forgetting certificate renewal. Automation plus a calendar note prevents the warning page that scares visitors away.
+
+The sixth mistake is copying config from a tutorial without reading it. Paths, names and ports differ on your server. Adapt every line, then test. Our {{link:TLS-0172|Nginx config generator tool}} gives you a clean draft, and this guide gives you the reading skill to own it.
+
+## A steady routine for your first site
+
+Write one site file. Add the HTTP redirect block and the HTTPS block. Test and reload. Request the HTTP address and confirm the redirect. Request the HTTPS address and confirm the page. Check the logs. Then add headers one at a time, testing after each. That slow loop builds a config you understand, instead of a pile of copied lines you fear to touch.
+
+Browse the [free tools](/free-tools/) page for the generators used in this series, and keep the [blog home](/blog/) for the reading order. Pair this guide with {{link:BLG-50285|subnet and CIDR maths}} when you plan the network behind the server, so addresses and names stay tidy as you grow.
+
+## Go deeper
+
+Draft your next block with the {{link:TLS-0172|Nginx config generator}}, translate old rules with the {{link:TLS-0067|htaccess redirect generator}}, and pick safe values from the {{link:TLS-0240|security headers reference}}. Then read {{link:BLG-50288|Docker Compose services and volumes}} for the application side and {{link:BLG-50286|chmod permissions decoded}} for the file side. More guides live on the [blog home](/blog/), and every tool sits under [free tools](/free-tools/).
