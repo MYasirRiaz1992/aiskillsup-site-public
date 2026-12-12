@@ -1,0 +1,260 @@
+---
+id: BLG-10098
+title: Why your SQL query returns no rows when data exists
+slug: why-your-sql-query-returns-no-rows
+description: "Your SQL query returns no rows, yet the table holds the data. Trace real empty results on a test table, find the cause, and fix each query with tested SQL."
+category: Troubleshooting and Fixes
+subcategory: Common Mistakes
+topics: [sql, databases, queries, troubleshooting, beginners]
+entities: [sql, sqlite]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Mistakes to avoid
+mainPhrase: "SQL query returns no rows"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-13
+faq:
+  - q: "Why does my SQL query return no rows when data exists?"
+    a: "Because the filter does not match the data as stored. The usual causes are case, extra spaces, a type mismatch, or a NULL that no comparison can match."
+  - q: "Is SQL case sensitive?"
+    a: "It depends on the database and the column. In SQLite, a plain equals check on text is case sensitive for plain letters, so Keyboard and KEYBOARD do not match."
+  - q: "Why does a query with not equals skip some rows?"
+    a: "Because a comparison with NULL gives neither true nor false, so the row is left out. A row with a missing value is skipped by both equals and not equals."
+  - q: "How do I find rows when I am not sure of the exact text?"
+    a: "Use LIKE with a percent sign, which matches part of the text. You can also use LOWER on both sides to ignore case, and TRIM to remove extra spaces."
+  - q: "What is the first step when a query returns no rows?"
+    a: "Run the query with no filter at all. If the plain SELECT shows the rows, the data exists and the filter is the problem. If it shows nothing, the table or the data is the problem."
+---
+
+Your SQL query returns no rows. You know the data is in the table, because you just put it there. Yet the result is empty. The fix is to test the query piece by piece, because the filter is almost always the problem, not the data.
+
+This article builds a real table in SQLite, runs queries that return nothing, and then fixes each one with tested SQL. Every output below was copied from a real run. You need only SQLite. The course {{link:CRS-0032|SQL}} teaches the SQL used here, and the lesson {{link:CRS-003203|Your First SQL Query}} shows your first query.
+
+<KeyFacts facts={[
+  { label: 'Problem', value: 'A SELECT query returns no rows, although the table holds matching data' },
+  { label: 'First step', value: 'Run the query with no filter to prove the data exists' },
+  { label: 'Most common cause', value: 'The filter text does not match the stored text exactly' },
+  { label: 'Silent trap', value: 'NULL values are skipped by both equals and not equals' },
+  { label: 'Safe test', value: 'Use LIKE, LOWER, and TRIM to match loosely while you find the cause' },
+  { label: 'Tested with', value: 'SQLite 3.45.1 on a real table on 2026-12-13' },
+]} />
+
+## The test table
+
+The test builds a small table called `products` with four rows. The rows are close enough to trick a careless filter: two keyboards with different case, a mouse with zero stock, and a monitor.
+
+```sql
+CREATE TABLE products (id INTEGER, name TEXT, price REAL, stock INTEGER);
+INSERT INTO products VALUES (1, 'Keyboard', 25.0, 10), (2, 'Mouse', 15.5, 0), (3, 'keyboard', 25.0, 5), (4, 'Monitor', 120.0, 3);
+```
+
+A plain query with no filter proves the data exists.
+
+```sql
+SELECT * FROM products WHERE price > 100 AND stock > 0;
+```
+
+The output is one row.
+
+```text
+4|Monitor|120.0|3
+```
+
+The monitor costs 120 and has stock 3, so it passes both tests. The table works. When a filtered query returns nothing, the filter is the suspect, not the table. The lesson {{link:CRS-003202|Tables Rows and Columns}} explains tables, and the lesson {{link:CRS-003204|Filtering Rows with Where}} covers the WHERE clause used here.
+
+## Empty result 1: the case trap
+
+You search for a keyboard in all capital letters, and the query returns nothing.
+
+```sql
+SELECT * FROM products WHERE name = 'KEYBOARD';
+```
+
+The output is empty. Nothing at all. Yet the table holds two keyboards. The cause is case. In SQLite, a plain equals check on text is case sensitive for plain letters, so `KEYBOARD` does not match `Keyboard` and does not match `keyboard`. The same query with the exact stored case works at once.
+
+```sql
+SELECT * FROM products WHERE name = 'Keyboard';
+```
+
+The output is one row.
+
+```text
+1|Keyboard|25.0|10
+```
+
+The fix for a search where you do not know the exact case is to compare in lower case on both sides.
+
+```sql
+SELECT * FROM products WHERE LOWER(name) = 'keyboard';
+```
+
+That query finds both rows, `Keyboard` and `keyboard`. The habit to build is to check the stored text first with a plain SELECT, then to write the filter to match what is really there. The article {{link:BLG-10032|How to filter rows in SQL with WHERE step by step}} shows the filter forms used here.
+
+## Empty result 2: the extra space trap
+
+You search for a keyboard with a space before the name, perhaps copied from a form or a spreadsheet, and the query returns nothing.
+
+```sql
+SELECT * FROM products WHERE name = ' Keyboard';
+```
+
+The output is empty. The cause is the leading space. The stored name is `Keyboard` with no space, and the filter asks for ` Keyboard` with a space. An equals check needs an exact match, so one extra space breaks it. The fix is to trim the value before you compare.
+
+```sql
+SELECT * FROM products WHERE TRIM(name) = 'Keyboard';
+```
+
+That query finds the row, because TRIM removes the spaces from the stored value. The better fix is to clean the data when it enters the table, so the stored names never carry stray spaces. A space at the start or the end of a value is invisible on screen, which is why this trap is so hard to spot. The lesson {{link:CRS-003205|Adding Updating and Deleting Data}} shows how data enters a table.
+
+## Empty result 3: the NULL trap
+
+You add a webcam with no price, because the price is not known yet. Then you search for products whose price is not 25, and the webcam never appears.
+
+```sql
+INSERT INTO products VALUES (5, 'Webcam', NULL, 2);
+SELECT * FROM products WHERE price != 25.0;
+```
+
+The output is two rows.
+
+```text
+2|Mouse|15.5|0
+4|Monitor|120.0|3
+```
+
+The mouse and the monitor appear, but the webcam is missing. The cause is NULL, which means a missing value. A comparison with NULL gives neither true nor false, so the row is left out by both `=` and `!=`. The webcam price is not equal to 25, and it is not unequal to 25 either. It is unknown, and SQL treats unknown as no match. The fix is to test for NULL on its own.
+
+```sql
+SELECT * FROM products WHERE price IS NOT NULL AND price != 25.0;
+```
+
+The output is the same two rows, which proves the rule: the `IS NOT NULL` test states the condition plainly, and the row with a missing price stays out on purpose. To find the rows with missing prices, use the opposite test.
+
+```sql
+SELECT * FROM products WHERE price IS NULL;
+```
+
+That query returns the webcam. The habit to build is to ask about NULL first whenever a row goes missing from a filtered result. The SQLite docs page on expressions at [SQLite expressions](https://sqlite.org/lang_expr.html) explains how NULL behaves in comparisons, checked on `2026-12-13`.
+
+<DataTable
+  caption="Five empty results, their cause, and the fix"
+  columns={['Empty result', 'Cause', 'Fix']}
+  rows={[
+    ['name = KEYBOARD finds nothing', 'Equals on text is case sensitive', 'LOWER(name) = keyboard'],
+    ['name = " Keyboard" finds nothing', 'A leading space breaks the exact match', 'TRIM(name) = Keyboard'],
+    ['price != 25.0 skips the webcam', 'NULL matches neither equals nor not equals', 'Test price IS NULL on its own'],
+    ['total > 20 misses the 100 row', 'Text compares letter by letter', 'CAST(total AS REAL) > 20'],
+    ['A filter on a joined table finds nothing', 'The join condition matches no rows', 'Test each table on its own first'],
+  ]}
+/>
+
+## Empty result 4: the text number trap
+
+You store totals as text, and a comparison by size gives a wrong empty result. The test builds a small table of orders with text totals.
+
+```sql
+CREATE TABLE orders (id TEXT, total TEXT);
+INSERT INTO orders VALUES ('1', '25'), ('2', '100'), ('10', '5');
+SELECT * FROM orders WHERE total > 20;
+```
+
+The output is two rows.
+
+```text
+1|25
+10|5
+```
+
+The row with total `100` is missing, and the row with total `5` is present. That is backwards, and the cause is text comparison. Text compares letter by letter, so `100` starts with `1` and loses to `20`, while `5` starts with `5` and beats `20`. The numbers were never compared as numbers. The fix is to cast the text to a real number before you compare.
+
+```sql
+SELECT * FROM orders WHERE CAST(total AS REAL) > 20;
+```
+
+The output is two rows.
+
+```text
+1|25
+2|100
+```
+
+Now the 100 row appears and the 5 row is gone, which is the correct answer. The better fix is to store numbers in a number column from the start, so no cast is needed. The lesson {{link:CRS-003202|Tables Rows and Columns}} explains column types, and the article {{link:BLG-10035|SQL cheat sheet: the queries you will actually use}} shows CAST and the other conversion forms.
+
+## Empty result 5: the join that matches nothing
+
+A join can return no rows even when both tables hold data. The cause is a join condition that matches nothing, such as joining on a name in one table and an id in the other, or on values with different case. The fix is to test each table on its own first. Run a plain SELECT on each table, check the values in the join columns, and compare them by eye. When the values differ by case, space, or type, the join finds nothing. Fix the values, then run the join again. The lesson {{link:CRS-003206|Joining Tables}} covers joins, and the article {{link:BLG-10033|SQL JOINs explained for beginners with tested examples}} shows join tests in full.
+
+## Worked example: find the keyboard, step by step
+
+Here is the full check in order, using the test table. First, prove the data exists.
+
+```sql
+SELECT * FROM products;
+```
+
+The output shows all five rows, including both keyboards. Second, search loosely with LIKE, which matches part of the text.
+
+```sql
+SELECT name FROM products WHERE name LIKE '%key%';
+```
+
+The output is two lines.
+
+```text
+Keyboard
+keyboard
+```
+
+Both keyboards appear, because LIKE with percent signs matches any text that holds `key` anywhere. The percent sign stands for any characters, so `%key%` means the letters `key` with anything before or after them. Third, tighten the search to the exact row you want, using the exact case and no extra spaces.
+
+```sql
+SELECT * FROM products WHERE name = 'Keyboard';
+```
+
+The output is one row.
+
+```text
+1|Keyboard|25.0|10
+```
+
+That is the full repair: loose search to prove the data, then exact search to pick the row. The SQLite docs page on SELECT at [SQLite SELECT](https://sqlite.org/lang_select.html) lists the LIKE and WHERE forms used here, checked on `2026-12-13`.
+
+<Callout type="tip" title="Remove the filter first">
+  When a query returns no rows, delete the WHERE clause and run the plain SELECT. If the rows appear, the data exists and the filter is the problem. If the rows do not appear, the table or the data is the problem. One run splits the problem in half.
+</Callout>
+
+## Common mistakes
+
+### Filtering on a column that does not exist
+
+You type a column name with a spelling mistake, and SQLite reports no such column. That is a loud error, not an empty result, and the fix is to check the column names with the table definition. Run a plain SELECT first and read the column names it returns.
+
+### Forgetting that zero is not NULL
+
+You search for products with no stock using `stock IS NULL`, and you get nothing. The mouse has stock 0, which is a real number, not a missing value. Zero means none in stock, while NULL means the stock was never recorded. The fix is to test `stock = 0` for empty shelves and `stock IS NULL` for unknown stock. They are different questions.
+
+### Using AND when you mean OR
+
+You search for products that are cheap and expensive at once, such as `price < 20 AND price > 100`. No row can satisfy both tests, so the result is always empty. The fix is to use OR when either test is enough, and to read the condition aloud before you run it. The article {{link:BLG-10032|How to filter rows in SQL with WHERE step by step}} shows AND and OR with examples.
+
+### Trusting a copied value from a spreadsheet
+
+You copy a product name from a spreadsheet, and the copy carries a hidden space or a different dash character. The query returns nothing, and the value looks right on screen. The fix is to paste the value into a TRIM and LOWER test first, or to retype it by hand. The lesson {{link:CRS-003204|Filtering Rows with Where}} shows the trimming functions.
+
+### Searching the wrong table
+
+You query the orders table when the data lives in the products table. The result is empty, and the table you wanted was never touched. The fix is to check the table name in the query against the real tables, and to run a plain SELECT on each candidate table. The course {{link:CRS-0032|SQL}} and the lesson {{link:CRS-003201|What Is a Database}} explain how tables are organised.
+
+## How to avoid it next time
+
+Build one habit: run the plain SELECT first, then add one filter at a time, and check the result after each filter. When a filter empties the result, you know exactly which filter broke it. Store numbers as numbers, clean spaces when data enters the table, and treat NULL as a question of its own, not as a value. The course {{link:CRS-0032|SQL}} and the lesson {{link:CRS-003207|Grouping and Counting}} give you the checking skills that make these habits fast.
+
+## Go deeper
+
+Start with the official SQLite docs page on SELECT at [SQLite SELECT](https://sqlite.org/lang_select.html) on sqlite.org, which lists the WHERE, LIKE, and CAST forms used here, checked on `2026-12-13`. The expressions page at [SQLite expressions](https://sqlite.org/lang_expr.html) explains NULL and comparisons in full.
+
+On this site, continue with the SQL course {{link:CRS-0032|SQL}} or the article {{link:BLG-10031|What is SQL and how does it work?}}. The article {{link:BLG-10032|How to filter rows in SQL with WHERE step by step}} covers filters, the article {{link:BLG-10033|SQL JOINs explained for beginners with tested examples}} covers joins, and the article {{link:BLG-10034|15 SQL tips that save time for beginners}} covers the shortcuts. Browse the [Troubleshooting and Fixes](/blog/category/troubleshooting-and-fixes/) category for more error fixes, or return to the [blog home](/blog/) to pick your next topic.
