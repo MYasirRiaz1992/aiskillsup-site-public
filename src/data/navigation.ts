@@ -16,6 +16,7 @@ export const primaryNav: NavLink[] = [
   { label: 'Prompts', href: '/prompts/' },
   { label: 'Guides', href: '/guides/' },
   { label: 'News', href: '/news/' },
+  { label: 'Blog', href: '/blog/' },
 ];
 
 /** Items under the "More" menu (Blueprint section 9; Community is later). */
@@ -56,3 +57,4 @@ export const authorLink: NavLink = {
   label: 'Muhammad Yasir Riaz',
   href: '/author/muhammad-yasir-riaz/',
 };
+
