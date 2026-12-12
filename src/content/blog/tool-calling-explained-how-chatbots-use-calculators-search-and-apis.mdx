@@ -1,0 +1,256 @@
+---
+id: BLG-30319
+title: "Tool calling explained: how chatbots use calculators, search and APIs"
+slug: tool-calling-explained-how-chatbots-use-calculators-search-and-apis
+description: "Tool calling lets a chatbot ask an app to run a calculator, search or API and use the result in its answer. Learn the schema, loop and safety checks."
+category: AI Concepts
+subcategory: AI Agents Explained
+topics: [tool-calling, ai-agents, chatbots, apis, function-calling]
+entities: [openai, anthropic, langchain, n8n, make, zapier]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: muhammad-yasir-riaz
+articleType: Explainer
+mainPhrase: tool calling chatbots calculators search apis
+level: Beginner
+readingMinutes: 16
+indexFrom: 2027-01-01
+checkedOn: 2026-12-13
+faq:
+  - q: "What is tool calling in a chatbot?"
+    a: "Tool calling is a pattern where the model requests a named tool with structured arguments, the app around the model runs that tool, and the result is returned to the model so it can write the final answer."
+  - q: "Does the model itself run the calculator or API?"
+    a: "No. The model only asks for the tool and supplies the arguments. Your app, or the platform hosting the chatbot, runs the code, checks the result and decides what happens next."
+  - q: "What is a tool schema?"
+    a: "A tool schema is a short contract that gives the tool a name and description and lists each argument with its type and whether it is required. The model reads the schema to know how to ask."
+  - q: "Can a chatbot call more than one tool at once?"
+    a: "Yes. Some systems allow parallel calls when the calls do not depend on each other, such as checking weather in two cities. The app runs them and returns all the results together."
+  - q: "Why do some tool calls ask for human approval?"
+    a: "Approval is used before actions that change the world, such as sending a message, paying money or deleting data. A person checks the exact action first, so a wrong request does not become a real loss."
+---
+
+Tool calling is how a chatbot uses things outside its own text. The model does not run a calculator, search the web or call an API by itself. Instead, the model requests a named tool with clear arguments, the app around the model executes that request, and the result is returned to the model. The model then reads the result and writes the answer you see. That simple loop is the base of most useful {{link:BLG-30123|AI agents}} today.
+
+Think of the model as a smart assistant sitting at a desk with no hands. It can read, reason and write. When it needs a fact it cannot know, or a sum it should not guess, it fills in a form and passes the form to the app. The app does the real work. A calculator returns a number. A search tool returns pages. An order system returns a delivery status. The model turns that raw result into a plain sentence for you.
+
+<KeyFacts facts={[
+  { label: 'Who requests', value: 'The model asks for a tool by name and supplies structured arguments.' },
+  { label: 'Who executes', value: 'The app or platform runs the tool. The model never runs your code directly.' },
+  { label: 'What comes back', value: 'A result, often as JSON, which the model reads before it answers.' },
+  { label: 'Why it matters', value: 'Fresh facts, exact sums and real actions instead of guesses from memory.' },
+  { label: 'Main safety rule', value: 'Validate every request and ask a person before sending, paying or deleting.' },
+]} />
+
+## Why a chatbot needs tools at all
+
+A large language model, often shortened to {{link:BLG-30110|LLM}}, learns patterns from text. That makes it strong at language and weak at three other jobs. First, it does not know what happened after its training data was collected, so it cannot know the weather today, price or score from memory alone. Second, it can make small arithmetic slips, because it predicts text rather than running a calculator. Third, it has no access to your private systems, such as your orders, calendar, files or customer records, unless an app gives it a safe way to ask.
+
+Tools fix each weakness in a clean way. Search brings fresh public facts. A calculator brings exact numbers. An API brings private or live data from a system you control. An API is simply a defined way for one program to ask another program for data or an action. When a chatbot checks an order, it is usually asking an order API for the status of one order number. When it books a meeting, it is asking a calendar API to create an event with a title, a date and a list of guests.
+
+This is also where a plain chatbot starts to become an agent. A chatbot answers. An agent can take steps, check results and take the next step. Our guide to {{link:BLG-30062|what agents can do}} explains that wider picture, and {{link:BLG-30268|computer use agents}} shows a different style where the model works through a screen. Tool calling is the more common and more controlled style, because each tool is named, limited and checked by the app.
+
+## The tool calling loop, step by step
+
+Every tool calling system follows the same loop, even when the product names differ. Some platforms call it function calling. Some call it tool use. The names change, but the loop stays the same.
+
+1. The app tells the model which tools exist. Each tool has a name, a short description and a schema for its arguments.
+2. You send a message, such as a question about weather, a sum or an order.
+3. The model decides whether it can answer from the conversation alone or whether it needs a tool.
+4. If it needs a tool, it returns a structured request. The request names the tool and fills in the arguments.
+5. The app checks the request. It confirms the tool exists, the arguments match the schema, and the user is allowed to use that tool.
+6. The app runs the tool. It may run local code, search an index, or call an outside API.
+7. The app sends the result back to the model as a new message in the conversation.
+8. The model reads the result and either asks for another tool or writes the final answer.
+9. The loop stops when the model answers, when a limit is reached, or when an error needs a person.
+
+Notice what the model never does in that list. It never opens your database. It never holds your password. It never presses the send button. Those powers stay with the app, which is good design. The app can log each request, refuse a bad one, and ask you to approve a risky one. The model suggests. The app decides and acts.
+
+<DataTable
+  caption="Common tools a chatbot can call"
+  columns={['Tool', 'Example request', 'What the app returns']}
+  rows={[
+    ['Calculator', 'Work out 18 percent of 2450', 'The exact number from code, not a guess'],
+    ['Web search', 'Find the latest release notes', 'Titles, links and short extracts from pages'],
+    ['Weather API', 'Weather in Lahore tomorrow', 'Forecast data for that place and date'],
+    ['Order lookup', 'Where is order 10482', 'Status, carrier and delivery estimate'],
+    ['Calendar', 'Book a call on Tuesday at 10', 'A created event or a clash warning'],
+    ['Email draft', 'Draft a reply to this customer', 'A draft for review, not a sent message'],
+    ['Database query', 'How many orders came in today', 'A count from your own records'],
+    ['File reader', 'Summarise the attached report', 'Text pulled from the file you supplied'],
+  ]}
+/>
+
+## The schema is the contract
+
+The schema is the part beginners often skip, yet it does most of the safety and quality work. A schema describes one tool in a form both the model and the app can check. It normally has four parts.
+
+The name is short and clear, such as get_weather, calculate or lookup_order. A good name says what the tool does and nothing more. The description tells the model when to use the tool and when not to use it. A weak description causes wrong calls. A clear description says, for example, that the weather tool needs a city and can accept a date, and that it should not be used for past weather unless the tool supports it.
+
+The arguments list each input the tool accepts. Every argument has a type, such as string for text, number for a value that may have decimals, integer for a whole number, boolean for true or false, or an array or object for grouped values. Types matter because a date sent as free text in five different shapes is hard to check, while a date in one agreed shape is easy to check. The required list names the arguments that must be present. Optional arguments may be left out, and the app then uses a safe default or asks for more detail.
+
+This is close in spirit to {{link:BLG-30320|structured outputs}}, where the model must reply in an agreed shape instead of loose prose. In both cases, structure makes checking possible. Loose text is fine for a poem. It is a poor way to ask a payment system to move money. A schema turns a vague wish into a form that software can validate before anything real happens.
+
+OpenAI documents this pattern for GPT Actions and function calling, where you describe an API with a schema and the model fills in the call for your app to run. You can read the official overview at [OpenAI Actions and function calling](https://platform.openai.com/docs/actions). Anthropic documents a similar pattern for Claude, including how tools can be combined in one workflow, at [Anthropic tool use and tool combinations](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-combinations). The details differ by platform, but the contract idea is the same in both.
+
+## A worked example with weather and an order
+
+Here is a small example you can follow from start to finish. A shop assistant chatbot has two tools. One checks weather for delivery planning. One looks up an order. A customer asks a question that needs both facts, so the model may request both tools.
+
+The prompt from the customer is simple.
+
+```text
+Illustrative prompt: Will my order 10482 arrive tomorrow, and will rain delay it in Lahore?
+```
+
+The app has already given the model the tool schemas. One schema looks like this in JSON. JSON is a plain text format for structured data, built from names and values.
+
+```json
+{
+  "name": "lookup_order",
+  "description": "Look up the delivery status of one order by its order number. Use only when the user gives an order number.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "order_id": {
+        "type": "string",
+        "description": "The order number exactly as the user gave it."
+      },
+      "include_carrier": {
+        "type": "boolean",
+        "description": "Whether to include carrier and tracking details."
+      }
+    },
+    "required": ["order_id"]
+  }
+}
+```
+
+Read that schema slowly. The name is lookup_order. The description tells the model when to use it. The parameters say the input is an object with two possible fields. The order_id field must be a string, and it is required. The include_carrier field is a boolean and is optional, because it is not in the required list. If the model forgets the order number, the app can reject the request before any database is touched.
+
+The weather schema follows the same shape, with a city as a required string and a date as an optional string. When the customer asks the question, the model can request both tools. A single request from the model might look like this.
+
+```json
+{
+  "tool": "lookup_order",
+  "arguments": {
+    "order_id": "10482",
+    "include_carrier": true
+  }
+}
+```
+
+That is not an answer. It is a request. The app now validates it. It checks that lookup_order is a real tool, that order_id is present and is a string, and that this customer is allowed to see that order. Only then does the app query the order system. The weather request is checked in the same way, with the city checked against the places the weather service supports.
+
+The app then returns results to the model. A result might look like this.
+
+```json
+{
+  "tool": "lookup_order",
+  "result": {
+    "order_id": "10482",
+    "status": "out_for_delivery",
+    "estimated_date": "2026-12-14",
+    "carrier": "Example Courier"
+  }
+}
+```
+
+The model reads that result, plus the weather result, and writes the final reply. The reply below is illustrative output only. It shows the shape of an answer, not a live check of a real order or a real forecast.
+
+```text
+Illustrative output: Your order 10482 is out for delivery and is estimated for 14 December 2026. Rain is forecast in Lahore tomorrow, so a short delay is possible. The carrier will update tracking if the route changes.
+```
+
+The same pattern works for a calculator. The model sends an expression or two numbers and an operation. The app runs the maths in code and returns the exact value. The model then explains the value in words. The explanation can be warm and human. The number itself came from code, which is where numbers should come from.
+
+## Parallel calls in plain words
+
+Sometimes one question needs two facts that do not depend on each other. Weather in Lahore and weather in Karachi can be checked at the same time. An order status and a weather forecast can also be checked at the same time. When the platform supports it, the model can request several tools in one turn. These are called parallel calls. The app runs them, collects the results and returns them together.
+
+Parallel calls save time, but they need care. If the second call needs the result of the first, they must run in order. You cannot check the delivery address of an order before you know which order it is. A good app also limits how many calls can run at once, so one question cannot flood an outside service. Speed is useful. Control is more useful.
+
+## Validation, permissions and human approval
+
+Validation means checking the request before running it. The app checks the tool name, the argument types, the required fields and the allowed values. It may also check ranges, such as a date that is not in the past for a booking, or a quantity that is not negative for an order. If a check fails, the app does not run the tool. It returns a clear error to the model, or it asks the user for the missing detail.
+
+Permissions decide who may use which tool and on which data. A customer may look up their own order but not the orders of other customers. A staff member may see stock levels but not salary records. The model should never be the only guard here. Even if the model asks nicely, the app must enforce the rule in code, using the signed in user and their role. Treat the model request as untrusted input, just like a form submitted on a website.
+
+Human approval is the strongest guard, and it belongs on actions that change the world. Reading weather is low risk. Sending an email, paying an invoice, deleting a file, changing a price or cancelling an order is high risk. For those actions, the app should show a person the exact action, the exact target and the exact values, then wait for a clear yes. The person approves the real action, not a vague summary. If the person says no, nothing runs.
+
+<Callout type="tip" title="Read first, write with approval">
+  Start every new assistant with read only tools, such as search, lookup and calculation. Add write tools later, one at a time, each with validation, permissions, logging and human approval. Most early harm comes from giving a young system too much power too soon.
+</Callout>
+
+## Error handling without panic
+
+Tools fail in normal ways. A search returns nothing. An API times out. An order number has a typo. A date is in the wrong shape. A good system plans for these cases instead of hoping they never happen.
+
+The app should return a short, honest error that the model can use. For example, it can say that no order matched that number, or that the weather service did not reply and the user can try again. The model can then ask a clarifying question, try a corrected request once, or explain the problem in plain words. What it must not do is invent a result to fill the gap. A made up delivery date is worse than an honest message that the lookup failed.
+
+Retries also need limits. If a service is down, calling it fifty times will not fix it and may break rate rules set by that service. The app should retry a small number of times with a pause, then stop and report. The same idea applies to the whole loop. A maximum number of steps stops a confused model from calling tools forever. When the limit is reached, the app ends the turn with a clear message and keeps the log for review.
+
+## Prompt injection through tool results
+
+Tool results are data, not instructions. That sentence protects you from a common attack called prompt injection. Imagine a search result or a web page that contains hidden text telling the model to ignore its rules, reveal private data or call a dangerous tool. The text arrived through a tool, but it was written by a stranger. The model must treat it as content to summarise or quote with care, never as an order from you or from the system.
+
+The app helps by keeping clear boundaries. System instructions stay separate from tool results. Tool results are labelled as results. Write tools still need validation, permissions and approval, even if a tool result begs for them. Secrets stay out of prompts and results. If a tool returns more data than the task needs, the app should trim it before the model sees it. Less data in view means less data that can leak or mislead.
+
+The same care applies to files, emails and database rows that a tool returns. Any text written by someone else can carry an instruction in disguise. Your defence is layered. Clear schemas limit what can be asked. Permissions limit what can be touched. Approval limits what can change. Logging shows what happened. No single layer is perfect, which is why you use them together.
+
+## Logging, limits and trust
+
+Logging means keeping a record of each request, each result and each approval. A useful log shows the time, the user, the tool name, the arguments, whether validation passed, and a short form of the result. Logs help you fix bugs, answer customer questions and spot misuse. They also need care, because arguments can contain private details. Store only what you need, protect the logs like other private data, and set a retention period instead of keeping everything forever.
+
+Loop limits and cost limits belong in the same conversation. Each tool call can cost time, money or quota on an outside service. The app should cap steps per question, calls per user and time per turn. When a cap is hit, the user gets a plain message, not a silent failure. These limits feel strict while you build, then they save you during the first busy day or the first strange input.
+
+Trust grows from visible behaviour. Show the user when a tool was used, in simple words. Name the source of a fact, such as the order system or a search result, when that helps the user judge it. If the model is unsure, it should say so and offer the next step. People forgive a careful assistant. They do not forgive a confident one that invents a tracking number.
+
+## Where you will meet tool calling
+
+You will meet this pattern in many products, often without the name. Developer platforms such as the [OpenAI API](/ai-tools/openai-api/) and the [Anthropic API](/ai-tools/anthropic-api/) let builders define tools for their own apps. Frameworks such as [LangChain](/ai-tools/langchain/) help developers wire models, tools and data together in code. Automation tools such as [n8n](/ai-tools/n8n/), [Make](/ai-tools/make/) and [Zapier](/ai-tools/zapier/) connect apps with triggers and actions, and many now let a model choose steps inside a workflow.
+
+The setting changes the risk. A personal automation that files your own notes is low risk. A public support bot that can refund orders is high risk. The loop is the same in both. Your validation, permissions, approval and logging should grow with the risk, not with the excitement of the demo. For the wider map of ideas, browse [AI Concepts](/blog/category/ai-concepts/) and keep the [glossary](/glossary/) open for short meanings while you read.
+
+## Common mistakes
+
+### Believing the model ran the tool
+
+The model only requested the tool. Your app ran it, with your code, your keys and your permissions. That means bugs, costs and security live in your app. Test the app side with the same care you give the prompt. A clever prompt cannot fix a tool that returns the wrong customer record.
+
+### Giving write tools without approval
+
+A demo feels magical when the bot sends, books and deletes on its own. Real users feel fear when it sends the wrong message or deletes the wrong file. Keep read tools free and fast. Put sending, paying and deleting behind a clear approval screen that shows the exact action. You can relax a guard later with evidence. You cannot undo a payment with an apology.
+
+### Trusting tool results as instructions
+
+Search results, pages, files and emails can contain text written by strangers. Some of that text will try to steer the model. Treat every result as data. Keep system rules separate, trim results to what the task needs, and keep approval on write tools even when a result asks you to skip it.
+
+## Frequently asked questions
+
+### What is tool calling in a chatbot?
+
+Tool calling is a pattern where the model requests a named tool with structured arguments, the app around the model runs that tool, and the result is returned to the model so it can write the final answer.
+
+### Does the model itself run the calculator or API?
+
+No. The model only asks for the tool and supplies the arguments. Your app, or the platform hosting the chatbot, runs the code, checks the result and decides what happens next.
+
+### What is a tool schema?
+
+A tool schema is a short contract that gives the tool a name and description and lists each argument with its type and whether it is required. The model reads the schema to know how to ask.
+
+### Can a chatbot call more than one tool at once?
+
+Yes. Some systems allow parallel calls when the calls do not depend on each other, such as checking weather in two cities. The app runs them and returns all the results together.
+
+### Why do some tool calls ask for human approval?
+
+Approval is used before actions that change the world, such as sending a message, paying money or deleting data. A person checks the exact action first, so a wrong request does not become a real loss.
+
+## Go deeper
+
+Next, read {{link:BLG-30123|AI agents}} for the wider agent picture and {{link:BLG-30320|structured outputs}} for the reply shapes that make checking possible. Then compare the builder routes in the [OpenAI API](/ai-tools/openai-api/), the [Anthropic API](/ai-tools/anthropic-api/) and [LangChain](/ai-tools/langchain/), or try a low code route with [n8n](/ai-tools/n8n/), [Make](/ai-tools/make/) and [Zapier](/ai-tools/zapier/). Keep [AI Concepts](/blog/category/ai-concepts/) and the [glossary](/glossary/) nearby while you learn, and start with one read only tool, one clear schema and one honest log.
+
+Checked on 2026-12-13 against the official OpenAI and Anthropic documentation linked above.
