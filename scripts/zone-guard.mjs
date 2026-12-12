@@ -16,6 +16,7 @@ const zones = {
       'redirects/',
       'scripts/',
       'src/components/',
+      'src/content/blog/',
       'src/content/career-hub/',
       'src/content/guides/',
       'src/content/pages/',
@@ -44,6 +45,7 @@ const zones = {
   },
   atlas: {
     prefixes: [
+      'src/content/blog/',
       'src/content/cheat-sheets/',
       'src/content/projects/',
       'src/content/tools/',
@@ -53,6 +55,7 @@ const zones = {
   },
   quill: {
     prefixes: [
+      'src/content/blog/',
       'src/content/courses/',
       'src/content/learn/',
       'src/content/lessons/',
@@ -63,6 +66,7 @@ const zones = {
   pen: {
     prefixes: [
       'src/content/ai-tools/',
+      'src/content/blog/',
       'src/content/compare/',
       'src/content/glossary/',
       'src/content/news/',
@@ -178,3 +182,4 @@ if (outside.length) {
 }
 
 console.log(`Zone guard passed for ${prefix}: ${normalizedFiles.length} changed file(s) inside the zone.`);
+
