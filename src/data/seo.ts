@@ -365,6 +365,7 @@ export function contentJsonLd(
     case 'cheat-sheets':
     case 'prompts':
     case 'roadmaps':
+    case 'blog':
       return baseContentJsonLd('Article', item, origin);
     default:
       return baseContentJsonLd('WebPage', item, origin);
@@ -552,3 +553,4 @@ export function llmsTxt(input: {
   ];
   return lines.join('\n');
 }
+
