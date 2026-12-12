@@ -31,12 +31,101 @@ export function assertUniqueDetailRoute(
   seen.add(route);
 }
 
+/**
+ * Whole slug tokens whose correct label is not plain title case:
+ * acronyms stay uppercase (SEO, not Seo; AI, not Ai) and brands
+ * keep their own spelling (WordPress, ChatGPT). Matching is by
+ * whole token only, so "ai" inside another word is never touched,
+ * and plain words like "git" stay "Git".
+ */
+const LABEL_WORDS: Record<string, string> = {
+  ai: 'AI',
+  api: 'API',
+  apis: 'APIs',
+  ar: 'AR',
+  aws: 'AWS',
+  cd: 'CD',
+  chatgpt: 'ChatGPT',
+  ci: 'CI',
+  cli: 'CLI',
+  cms: 'CMS',
+  cpu: 'CPU',
+  crm: 'CRM',
+  css: 'CSS',
+  css3: 'CSS3',
+  csv: 'CSV',
+  devops: 'DevOps',
+  dns: 'DNS',
+  faq: 'FAQ',
+  faqs: 'FAQs',
+  gcp: 'GCP',
+  git: 'Git',
+  github: 'GitHub',
+  gpt: 'GPT',
+  gpu: 'GPU',
+  html: 'HTML',
+  html5: 'HTML5',
+  http: 'HTTP',
+  https: 'HTTPS',
+  ide: 'IDE',
+  iot: 'IoT',
+  ip: 'IP',
+  it: 'IT',
+  javascript: 'JavaScript',
+  jquery: 'jQuery',
+  js: 'JS',
+  json: 'JSON',
+  jwt: 'JWT',
+  llm: 'LLM',
+  llms: 'LLMs',
+  mdx: 'MDX',
+  ml: 'ML',
+  mongodb: 'MongoDB',
+  mysql: 'MySQL',
+  nextjs: 'Next.js',
+  nlp: 'NLP',
+  nodejs: 'Node.js',
+  npm: 'NPM',
+  oauth: 'OAuth',
+  openai: 'OpenAI',
+  os: 'OS',
+  pdf: 'PDF',
+  php: 'PHP',
+  postgresql: 'PostgreSQL',
+  ram: 'RAM',
+  rss: 'RSS',
+  saas: 'SaaS',
+  sdk: 'SDK',
+  seo: 'SEO',
+  sql: 'SQL',
+  ssd: 'SSD',
+  ssl: 'SSL',
+  ts: 'TS',
+  typescript: 'TypeScript',
+  ui: 'UI',
+  url: 'URL',
+  urls: 'URLs',
+  ux: 'UX',
+  vpn: 'VPN',
+  vr: 'VR',
+  vscode: 'VS Code',
+  vuejs: 'Vue.js',
+  wordpress: 'WordPress',
+  xml: 'XML',
+  youtube: 'YouTube',
+};
+
 export function categoryLabel(category: string): string {
   return category
-    .split('-')
-    .map((word) =>
-      word === 'and' ? 'and' : word.charAt(0).toUpperCase() + word.slice(1),
-    )
+    .split(/[-\s]+/)
+    .filter(Boolean)
+    .map((word) => {
+      const lower = word.toLowerCase();
+      if (lower === 'and') return 'and';
+      return (
+        LABEL_WORDS[lower] ?? word.charAt(0).toUpperCase() + word.slice(1)
+      );
+    })
     .join(' ');
 }
 
