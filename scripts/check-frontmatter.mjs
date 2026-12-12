@@ -85,6 +85,11 @@ const collections = {
   },
   compare: { extensions: new Set(['.md', '.mdx']), required: [], fields: [] },
   'use-cases': { extensions: new Set(['.md', '.mdx']), required: [], fields: [] },
+  blog: {
+    extensions: new Set(['.md', '.mdx']),
+    required: ['articleType'],
+    fields: ['articleType', 'mainPhrase', 'level', 'readingMinutes', 'indexFrom', 'checkedOn'],
+  },
 };
 
 const commonRequired = [
@@ -441,6 +446,19 @@ function validateCollectionFields(collection, data, file) {
       requireString(data, 'shortDefinition', file);
       optionalStringArray(data, 'related', file);
       break;
+    case 'blog':
+      requireString(data, 'articleType', file);
+      requireString(data, 'subcategory', file);
+      if (data.readingMinutes !== undefined && !Number.isInteger(data.readingMinutes)) {
+        addError(file, 'readingMinutes must be an integer when present');
+      }
+      if (data.indexFrom !== undefined && !isValidDate(data.indexFrom)) {
+        addError(file, 'indexFrom must be a valid YYYY-MM-DD date when present');
+      }
+      if (data.checkedOn !== undefined && !isValidDate(data.checkedOn)) {
+        addError(file, 'checkedOn must be a valid YYYY-MM-DD date when present');
+      }
+      break;
     case 'resources':
       if (!isValidUrl(data.externalUrl)) addError(file, 'externalUrl must be a valid http(s) URL');
       if (!isValidDate(data.verifiedOn)) addError(file, 'verifiedOn must be a valid YYYY-MM-DD date');
@@ -565,4 +583,5 @@ if (errors.length) {
 }
 
 console.log(`Frontmatter lint passed for ${files.length} content file(s).`);
+
 
