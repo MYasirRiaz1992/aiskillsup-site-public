@@ -19,7 +19,8 @@ export type HubKey =
   | 'cheat-sheets'
   | 'projects'
   | 'career-hub'
-  | 'resources';
+  | 'resources'
+  | 'blog';
 
 export interface HubDefinition {
   key: HubKey;
@@ -219,6 +220,18 @@ export const HUBS: Record<HubKey, HubDefinition> = {
     emptyText: 'Resources are being gathered. Explore guides and glossary while they arrive.',
     countNoun: 'resource',
   },
+  blog: {
+    key: 'blog',
+    title: 'Blog',
+    eyebrow: 'Articles that solve real problems',
+    lede: 'Practical articles on AI tools, coding, prompts, careers and free tools, written in clear words and linked to working tools and courses.',
+    description: 'The AISkillsUp Academy blog: practical articles on AI tools, coding, prompts, careers and free online tools.',
+    collections: ['blog'],
+    related: ['guides', 'courses', 'ai-tools', 'news'],
+    accent: '#2563eb', accent2: '#0891b2', icon: '✦',
+    emptyText: 'The first blog articles are being written and checked. Explore guides and courses while they arrive.',
+    countNoun: 'article',
+  },
 };
 
 export const HUB_KEYS = Object.keys(HUBS) as HubKey[];
@@ -233,4 +246,5 @@ export function countText(count: number, noun: string, published = false): strin
   const word = count === 1 ? noun : pluralNoun(noun);
   return published ? `${count} published ${word}` : `${count} ${word}`;
 }
+
 
