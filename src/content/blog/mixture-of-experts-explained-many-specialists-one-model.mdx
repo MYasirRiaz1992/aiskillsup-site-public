@@ -1,0 +1,226 @@
+---
+id: BLG-30311
+title: "Mixture of experts explained: many specialists, one model"
+slug: mixture-of-experts-explained-many-specialists-one-model
+description: "Mixture of experts explained in plain words: routing, active parameters, memory cost and why a huge model size claim can mislead you."
+category: AI Concepts
+subcategory: Machine Learning
+topics: [mixture-of-experts, routing, active-parameters, transformers, model-size]
+entities: [switch-transformer, deepseek-v3, mistral-ai]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: muhammad-yasir-riaz
+articleType: Explainer
+mainPhrase: "mixture of experts explained model"
+level: Beginner
+readingMinutes: 18
+indexFrom: 2027-01-01
+checkedOn: 2026-12-13
+faq:
+  - q: "What is a mixture of experts model in simple words?"
+    a: "It is one model that holds many specialist blocks called experts. For each token, a small router picks only a few experts to do the work. The rest stay idle for that token."
+  - q: "What do total parameters and active parameters mean?"
+    a: "Total parameters count every weight stored in the model. Active parameters count only the weights used for one token. In a mixture of experts model the active count is much smaller than the total count."
+  - q: "Does a bigger total size always mean a smarter model?"
+    a: "No. Total size alone tells you little. You also need the active count, the training data, the training quality and test results on tasks you care about."
+  - q: "Why does a mixture of experts model still need so much memory?"
+    a: "All experts must be stored somewhere ready for use, even though only a few run for each token. Memory follows the total size. Compute per token follows the active size more closely."
+  - q: "What can go wrong with routing?"
+    a: "The router can send too many tokens to a few popular experts and starve the rest. It can also pick a weak expert for a token. Good training adds rules that spread the load more evenly."
+---
+
+A mixture of experts model is one model with many specialist blocks inside it, and only a few of those blocks work on each token. A small part called the router chooses which specialists to use, token by token and layer by layer. That one design choice explains the strange size claims you see in model news, where a model can sound huge and still run at the cost of a much smaller one.
+
+This article explains the idea in plain words. You will learn what an expert really is, how routing works, what total and active parameters mean, why memory stays high, and how to read a size claim without being misled. If the word transformer is still new to you, start with {{link:BLG-30310|transformers explained: attention, the idea behind modern AI}} and then come back here.
+
+<KeyFacts facts={[
+  { label: 'Core idea', value: 'Many expert blocks live in one model. Only a few run for each token.' },
+  { label: 'Router job', value: 'Score the experts for a token and pick the best few.' },
+  { label: 'Total parameters', value: 'Every weight stored in the model, including idle experts.' },
+  { label: 'Active parameters', value: 'Only the weights used to process one token.' },
+  { label: 'Main catch', value: 'Memory follows total size, even when compute follows active size.' },
+]} />
+
+## The problem mixture of experts tries to solve
+
+A normal language model uses the same weights for every token. Researchers call that kind of model dense, because all of it is active all of the time. Dense models are simple to build and simple to run. They also scale in a blunt way. If you want more capacity, you add more parameters, and then every token pays the cost of the larger model.
+
+That cost adds up fast. Training gets slower. Serving answers gets slower. Each token needs more maths, so each answer costs more time and more money. For a long time the field accepted that trade, because bigger dense models usually got better. Our article on {{link:BLG-30316|scaling laws and why bigger models kept getting better}} explains why size helped so much and where that logic starts to strain.
+
+Mixture of experts asks a sharper question. Does every token really need the whole model? A token in a maths question and a token in a poem may need different skills. A token in code and a token in a legal contract may need different patterns. If the model held many specialists and used only the right ones, it could store far more knowledge while keeping the work per token modest.
+
+The Switch Transformer paper puts the contrast plainly. In its abstract, the authors note that models usually reuse the same parameters for all inputs, while mixture of experts selects different parameters for each incoming example, giving a sparsely activated model with a constant computational cost. You can read that abstract in the [Switch Transformers paper on arXiv](https://arxiv.org/abs/2101.03961). Sparse here simply means only part of the model is active at once.
+
+## What an expert actually is
+
+The word expert invites a wrong picture. There is no tiny person inside the model who knows French or maths. An expert is a block of weights, most often a feed forward block of the kind already used inside a transformer layer. In a dense transformer, each layer has one such block and every token passes through it. In a mixture of experts layer, that single block is replaced by many blocks side by side.
+
+Each expert starts as random weights and learns during training. No one assigns topics by hand. The router and the experts learn together, so patterns can emerge on their own. One expert may end up handling tokens that look like code more often. Another may see more tokens from certain languages or styles. These patterns are learned habits, not job titles, and they can be messy. Two experts may overlap a lot. One expert may handle a mix that no human would name neatly.
+
+Attention usually stays shared. The part of the layer that lets tokens look at each other still runs for every token. The sparse part is mainly the feed forward stage. So the model is not split into separate full models. It is one shared backbone with many alternative blocks at certain stages. That is why the title of this article says many specialists, one model.
+
+Some designs add a shared expert that runs for every token, plus routed experts that run only when chosen. The DeepSeek V3 report describes that style in its design, with shared and routed experts in its mixture layers. You do not need the fine detail to follow the main idea. Shared parts give common skill. Routed parts give extra capacity that is used only when the router asks for it.
+
+## How routing works, step by step
+
+Routing is the decision step. It happens again and again, at each mixture layer, for each token. The router is small compared with the experts. Its job is not to answer the question. Its job is to choose who should work on this token at this layer.
+
+### Step 1: score every expert
+
+The token arrives at the layer as a list of numbers that carries its meaning in context. The router compares that list with a learned pattern for each expert and produces a score for each one. A high score means this expert looks like a good match for this token. A low score means it looks like a poor match.
+
+### Step 2: keep only the top few
+
+The model then keeps only the highest scores. If it keeps one expert, people call that top 1 routing. If it keeps two, that is top 2 routing, and so on. The letter k is often used for how many are kept, so you may see the phrase top k routing in papers. In plain words it just means keep the best k and ignore the rest for this token.
+
+Switch Transformer simplified this choice to a single expert per token, which made training more stable and the maths cheaper. Other models keep more than one. The DeepSeek V3 report, for example, states that 8 routed experts are activated for each token in its mixture layers, alongside a shared expert. The right number is a design trade. Keeping more experts gives each token more capacity and more chances to find a good match. It also raises compute per token and makes serving harder.
+
+### Step 3: run the chosen experts and blend the results
+
+The chosen experts each process the token. Their outputs are then blended, usually with weights based on the router scores. An expert with a higher score can count for more in the blend. Experts that were not chosen do no work for this token at this layer. They simply wait for a token that suits them better.
+
+### Step 4: move to the next layer and choose again
+
+The blended result moves on through the model. At the next mixture layer, routing happens again from scratch. The same token may go to a different set of experts there. So there is no single path for a whole sentence. Each token takes its own path at each layer, and the paths weave together through the shared attention stages.
+
+<DataTable
+  caption="Dense models and mixture of experts models compared"
+  columns={['Question', 'Dense model', 'Mixture of experts model']}
+  rows={[
+    ['Which weights run for a token', 'All of them', 'Shared parts plus a few chosen experts'],
+    ['What total size means', 'Stored size and active size are the same', 'Stored size is far larger than active size'],
+    ['Compute per token', 'Grows with the whole model', 'Grows mainly with the active part'],
+    ['Memory needed', 'Follows the model size', 'Still follows the total size'],
+    ['Main extra risk', 'Cost of using everything always', 'Routing errors and uneven expert load'],
+  ]}
+/>
+
+## A worked example: routing one short sentence
+
+Let us walk through a tiny invented model so the steps feel concrete. The numbers in this example are illustrative only. They are not taken from any real model, and they exist just to show the shape of the process.
+
+Imagine a model with 8 experts in a layer and top 2 routing. Imagine also that the shared parts hold 2 billion parameters and each expert holds 1 billion parameters in that layer count for the sake of the example. The total stored size in this toy picture is 10 billion parameters. For one token, the active size is the shared 2 billion plus 2 chosen experts at 1 billion each, which is 4 billion. Same model, two very different numbers, and both numbers are honest if they are labelled well.
+
+Now take the sentence: The cat sat on the mat and solved the equation. The model does not route the whole sentence to one expert. It routes token by token. At one layer, a token linked to the animal part of the sentence might score highest with experts 3 and 5. A token linked to the maths part might score highest with experts 1 and 7. A plain joining word might go to experts that handle common grammar patterns often.
+
+Notice what did not happen. No expert read the sentence and claimed the whole job. No expert was named the cat expert or the maths expert by a person. The router only compared number patterns and picked the best matches it had learned. At the next layer the choices can change again, because the token meaning has been updated by attention and by the experts that just ran.
+
+This example also shows why two users can get different costs from the same model in a loose sense, even though the active count per token is fixed by design. The path changes, but the number of experts per token stays the same. What changes with real serving is where those experts live on hardware and how busy they are, which we cover below.
+
+<Callout type="tip" title="Read both numbers, every time">
+  When a model announcement gives a size, ask two questions. How many parameters are stored in total? How many are active for each token? If only one number is given for a mixture of experts model, the claim is incomplete.
+</Callout>
+
+## Total parameters versus active parameters
+
+This is the heart of the topic, and the source of most confusion. Total parameters count every weight in the model. That includes every expert, even the ones that sit idle for a given token. Active parameters count only the weights that take part in processing one token. That includes shared parts and the chosen experts, and it leaves out the idle experts.
+
+In a dense model the two numbers match, so people got used to treating size as one simple fact. In a mixture of experts model they split apart, sometimes by a lot. A real example makes the gap clear. The DeepSeek V3 technical report states that the model has 671B total parameters with 37B activated for each token. You can check those figures in the [DeepSeek V3 technical report](https://doi.org/10.48550/arXiv.2412.19437). Read that claim slowly. The stored model is enormous. The work for one token is closer to a far smaller dense model, though the quality does not have to match a dense model of that smaller size, because the router can draw on a huge pool of stored skill across different tokens.
+
+That last point matters. Active size hints at cost per token. It does not set a hard ceiling on quality. A token uses only a few experts, but different tokens use different experts, so across a long answer the model can draw on much of its stored knowledge. This is the real promise of the design. More stored capacity, without paying full dense cost on every token.
+
+It is also why simple rankings by size break down. A dense model and a mixture model with the same total size are not doing the same work per token. A dense model and a mixture model with the same active size do not store the same amount of skill. Any fair comparison needs both numbers, plus test results, plus speed and price in real use. Tools in our directory, such as [DeepSeek](/ai-tools/deepseek/) and [Mistral AI](/ai-tools/mistral-ai/), are easier to judge when you keep that habit.
+
+## Why size claims mislead, even without lies
+
+Marketing loves one big number. Mixture of experts gives marketing two numbers to choose from, and the bigger one sounds better. A headline can stress total size and let readers assume every token uses all of it. Another headline can stress low active size and let readers assume the model is cheap to store and easy to run at home. Both impressions can be wrong while both numbers are true.
+
+There is a second trap. Expert counts can be dressed up as model counts. A name that suggests eight models glued together can make readers picture eight full chatbots voting on each answer. That picture is wrong. The experts are blocks inside layers, attention is shared, and routing happens per token per layer. The model is one system, not a panel of separate assistants. It also has little to do with {{link:BLG-30319|tool calling, where a chatbot uses calculators, search and APIs}}, which is about actions outside the model rather than blocks inside it.
+
+A third trap is comparing quality by size alone across model families. Training data, training steps, data quality, and later tuning all shape quality. Two models with similar active counts can behave very differently. Two models with similar total counts can cost very different amounts to serve. Size is a clue, never a verdict.
+
+When you read a launch post, look for four things. First, total parameters. Second, active parameters per token. Third, how many experts exist and how many run per token, if the maker shares it. Fourth, test results and serving price or speed. If a post gives only the largest number it can find, treat the post as an advert and look for the technical report or model card.
+
+## The memory bill does not shrink
+
+Here is the catch that surprises people most. Sparse compute does not mean sparse storage. Every expert must be stored and ready, because the next token might need any of them. If the total model is huge, the memory needed to hold it is huge, even though each token touches only part of it.
+
+Think of a large workshop. Only a few benches are in use at any moment, so the work at each bench is cheap. But the building still has to hold every bench and every tool. Rent follows the size of the building. In model terms, memory follows total size, while maths per token follows active size more closely.
+
+This shapes who can run a model and where. A mixture model can be fast per token on the right hardware and still be far too large for a home computer. It can also need many graphics cards just to hold the weights, before speed even enters the picture. People who shrink models for local use often turn to {{link:BLG-30313|quantization, which shrinks models so they run in more places}}, but that helps dense and mixture models alike and it does not erase the total size gap.
+
+Serving adds another twist. In a busy service, many users send tokens at once. Different tokens choose different experts, so across a large batch many experts may be busy at the same time. The system must move tokens to the hardware that holds their chosen experts, then gather the results. That movement takes time and careful engineering. A model that looks cheap per token on paper can still be hard to serve well. Our piece on {{link:BLG-30339|inference cost and why answers have a price per token}} covers the wider cost picture, and {{link:BLG-30321|the KV cache and inference speed}} explains a different part of why answers take the time they take.
+
+## Load balancing: keeping experts from starving or swamping
+
+Routing can fail in a quiet way. Early in training, a few experts may win slightly more often by chance. Winning experts then get more training, which makes them better, which makes the router pick them even more. The rich get richer. Other experts get few tokens, learn little, and stay weak. In the worst case most of the stored capacity is wasted because the router rarely uses it.
+
+The opposite problem also hurts. If too many tokens rush to one expert at serving time, that expert becomes a bottleneck while other hardware sits idle. Queues form. Answers slow down. Some systems cap how many tokens an expert may take in a batch, and tokens beyond the cap may skip the expert stage or wait. Each fix has a cost.
+
+So training adds pressure to spread the load. One classic method adds a small extra loss term that rewards even use of experts. The Switch Transformer work addressed training instability and routing design as central problems, not side details. Newer designs use other balancing methods. The DeepSeek V3 report, for instance, describes an auxiliary loss free strategy for load balancing, in its own words. The methods differ, but the goal is the same. Use the whole pool of experts, keep any one expert from drowning, and do it without hurting quality too much.
+
+Balance is a tension, not a solved checkbox. Perfectly even use sounds fair, but tokens are not all alike, and forcing even use can send a token to a worse expert. Too little pressure wastes capacity. Too much pressure fights the router. Good results come from tuning that tension with care, which is one reason mixture models are harder to train well than dense models of similar active size.
+
+## Limits and honest trade offs
+
+Mixture of experts is a powerful idea, not a free lunch. Routing errors are real. The router makes a quick choice based on learned patterns, and sometimes the best expert for a token is not chosen. With top 1 routing there is no second chance at that layer. With more experts per token the risk softens, but cost rises.
+
+Training can be less stable. The router choice is a hard pick among experts, which makes learning signals awkward to pass around. Papers on this design spend much of their effort on stability tricks for a reason. A dense model is blunter but calmer.
+
+Fine tuning also gets trickier. When you adapt a mixture model to a narrow job, only the experts that your data routes to will learn much. Experts that your data rarely touches may keep old habits that surprise you later on wider inputs. This is a different challenge from adding small adapters, which our article on {{link:BLG-30314|LoRA and cheap fine tuning with small adapters}} explains, and from shrinking a big model into a small one, which {{link:BLG-30312|distillation, where small models learn from big ones}} covers. Each method attacks cost from a different angle, and they can be combined, but none of them removes the need to test the final model on your real tasks.
+
+There is also a knowledge limit. Experts store patterns from training data. Routing does not add fresh facts, and it does not check truth. A mixture model can still state false things with confidence. More stored capacity can help, but it is not a guarantee of accuracy, and it is not a substitute for sources you can check.
+
+<DataTable
+  caption="How to read a mixture of experts size claim"
+  columns={['Claim you see', 'What it really tells you', 'What to ask next']}
+  rows={[
+    ['Huge total parameter count', 'Stored capacity and memory need', 'How many are active per token'],
+    ['Small active parameter count', 'Rough compute cost per token', 'How large is the total model to store'],
+    ['Many experts per layer', 'A wide pool to route among', 'How many run for each token'],
+    ['Faster than a dense rival', 'A serving result in one setup', 'Which hardware, batch size and price'],
+    ['Better test scores', 'Quality on those tests', 'Do the tests match your own tasks'],
+  ]}
+/>
+
+## How this connects to models you may use
+
+You do not need to run a model yourself for this idea to matter. When a chatbot answers quickly and well, sparse routing may be part of why the provider can afford to serve it. When a model needs a large download or a lot of memory, total size may be the reason. When two models claim similar size and behave very differently, the split between total and active size may explain part of the gap.
+
+Keep the picture simple. Shared parts handle common work. Experts hold extra stored skill. The router picks a few experts per token per layer. Memory pays for all of it. Compute pays mainly for the chosen part. Quality depends on far more than either number alone.
+
+If a term in this article still feels fuzzy, the [glossary](/glossary/) gives short meanings you can check in seconds, and the wider [AI Concepts](/blog/category/ai-concepts/) shelf holds the sibling explainers linked above. Read the transformer piece first if layers and attention are new, then return here and the routing picture will sit on solid ground.
+
+## Common mistakes
+
+### Treating experts like separate chatbots
+
+Experts are blocks inside one model, not full assistants with their own memory of your chat. They do not debate each other or vote on a final answer in the human sense. The router picks blocks per token per layer, and shared attention ties the whole system together.
+
+### Comparing models by total size alone
+
+Total size tells you about storage and memory. It does not tell you the cost per token, and it does not prove quality. Always pair it with active size and with test results on tasks like yours. A smaller active count with strong training can beat a larger claim with weak training.
+
+### Assuming sparse means small enough for any computer
+
+Sparse describes compute, not storage. All experts must be held ready, so memory follows the total model. A model can be quick per token in a data centre and still be far too large to run on a laptop.
+
+## Frequently asked questions
+
+### What is a mixture of experts model in simple words?
+
+It is one model that holds many specialist blocks called experts. For each token, a small router picks only a few experts to do the work. The rest stay idle for that token.
+
+### What do total parameters and active parameters mean?
+
+Total parameters count every weight stored in the model. Active parameters count only the weights used for one token. In a mixture of experts model the active count is much smaller than the total count.
+
+### Does a bigger total size always mean a smarter model?
+
+No. Total size alone tells you little. You also need the active count, the training data, the training quality and test results on tasks you care about.
+
+### Why does a mixture of experts model still need so much memory?
+
+All experts must be stored somewhere ready for use, even though only a few run for each token. Memory follows the total size. Compute per token follows the active size more closely.
+
+### What can go wrong with routing?
+
+The router can send too many tokens to a few popular experts and starve the rest. It can also pick a weak expert for a token. Good training adds rules that spread the load more evenly.
+
+## Go deeper
+
+Start with {{link:BLG-30310|transformers explained}} for attention and layers, then read {{link:BLG-30316|scaling laws explained}} for why size helped in the first place. After that, {{link:BLG-30312|distillation explained}} and {{link:BLG-30313|quantization explained}} show two other ways teams cut model cost, and {{link:BLG-30339|inference cost explained}} ties the maths to the price you pay per token. For primary sources, read the [Switch Transformers paper](https://arxiv.org/abs/2101.03961) for the routing idea and the [DeepSeek V3 technical report](https://doi.org/10.48550/arXiv.2412.19437) for a modern total versus active example. Browse more on the [AI Concepts](/blog/category/ai-concepts/) shelf or check short meanings in the [glossary](/glossary/).
+
+Checked on 2026-12-13. Model figures in this article are taken from the linked papers. The worked example numbers are illustrative only.
