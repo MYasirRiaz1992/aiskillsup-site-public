@@ -35,6 +35,7 @@ export const STATIC_SITEMAP_ENTRIES: SitemapEntry[] = [
   { path: '/projects/' },
   { path: '/career-hub/' },
   { path: '/resources/' },
+  { path: '/blog/' },
   { path: '/compare/all/' },
   { path: '/news/archive/' },
   { path: '/about/' },
@@ -65,7 +66,19 @@ export interface SitemapSection {
 }
 
 export function sitemapSections(items: ContentItem[]): SitemapSection[] {
-  const published = items.filter((item) => item.status === 'published');
+  // Scheduled indexing (blog brief B4): an article whose indexFrom
+  // date is still in the future stays out of the sitemap. The full
+  // release plan logic lands with B4; this keeps the promise now.
+  const now = Date.now();
+  const published = items.filter((item) => {
+    if (item.status !== 'published') return false;
+    const indexFrom = item.data.indexFrom;
+    if (indexFrom) {
+      const time = new Date(indexFrom as string).getTime();
+      if (Number.isFinite(time) && time > now) return false;
+    }
+    return true;
+  });
   const sections: { section: string; entries: SitemapEntry[] }[] = [
     { section: 'pages', entries: STATIC_SITEMAP_ENTRIES },
     ...COLLECTION_NAMES.map((collection: CollectionName) => {
@@ -108,3 +121,4 @@ export function sitemapSections(items: ContentItem[]): SitemapSection[] {
 export async function loadSitemapSections(): Promise<SitemapSection[]> {
   return sitemapSections(await loadPublishedContent());
 }
+
