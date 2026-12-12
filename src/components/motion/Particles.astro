@@ -4,7 +4,8 @@
  *
  * Budget rules: one active canvas per page (first component
  * claims it, later ones stay still), device pixel ratio capped
- * at 1.5, particle counts capped, pauses off screen, while
+ * at 1.25, particle counts capped, drawn at about 30fps,
+ * pauses off screen, while
  * scrolling, and when the tab is hidden. Never runs for reduced
  * low-memory or low-CPU devices, never on calm item pages, and
  * never on mobile (narrow viewport): the canvas is a desktop
@@ -27,7 +28,7 @@ const { preset = 'neural', class: className = '' } = Astro.props;
   import { claimCanvas, motionLevel, motionPrefs } from './prefs';
 
   const COLORS = ['37, 99, 235', '124, 58, 237', '8, 145, 178'];
-  const CAPS: Record<string, number> = { neural: 36, drift: 42, orbit: 36 };
+  const CAPS: Record<string, number> = { neural: 24, drift: 28, orbit: 24 };
 
   interface Particle {
     x: number;
@@ -64,31 +65,39 @@ const { preset = 'neural', class: className = '' } = Astro.props;
       let visible = false;
       let scrolling = false;
       let scrollTimer = 0;
+      let lastDrawn = 0;
 
       const resize = (): void => {
         const rect = canvas.getBoundingClientRect();
         width = Math.max(1, rect.width);
         height = Math.max(1, rect.height);
-        const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
+        const ratio = Math.min(window.devicePixelRatio || 1, 1.25);
         canvas.width = Math.floor(width * ratio);
         canvas.height = Math.floor(height * ratio);
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
-        const cap = CAPS[preset] ?? 42;
-        const count = Math.min(cap, Math.max(18, Math.floor(width / 24)));
+        const cap = CAPS[preset] ?? 28;
+        const count = Math.min(cap, Math.max(12, Math.floor(width / 36)));
         particles = Array.from({ length: count }, (_, index) => ({
           x: Math.random() * width,
           y: Math.random() * height,
-          vx: (Math.random() - 0.5) * 0.35,
-          vy: preset === 'drift' ? -(0.12 + Math.random() * 0.3) : (Math.random() - 0.5) * 0.35,
+          vx: (Math.random() - 0.5) * 0.28,
+          vy: preset === 'drift' ? -(0.09 + Math.random() * 0.22) : (Math.random() - 0.5) * 0.28,
           r: 1.4 + Math.random() * 1.6,
           color: COLORS[index % COLORS.length],
           angle: Math.random() * Math.PI * 2,
           radius: 40 + Math.random() * Math.min(width, height) * 0.42,
-          speed: 0.0006 + Math.random() * 0.0012,
+          speed: 0.00045 + Math.random() * 0.0009,
         }));
       };
 
-      const draw = (): void => {
+      const draw = (now: number): void => {
+        // About 30fps is plenty for a slow ambient drift and
+        // halves the canvas work against a 60Hz display.
+        if (now - lastDrawn < 33) {
+          if (running) frame = requestAnimationFrame(draw);
+          return;
+        }
+        lastDrawn = now;
         context.clearRect(0, 0, width, height);
         if (preset === 'orbit') {
           const cx = width / 2;
@@ -117,10 +126,10 @@ const { preset = 'neural', class: className = '' } = Astro.props;
         }
         if (preset === 'neural') {
           // Squared-distance test first: Math.hypot on every pair
-          // every frame was the long-task cost (56 particles is
-          // ~1,500 pairs). The square root runs only for pairs
+          // every frame was the long-task cost (24 particles is
+          // 276 pairs). The square root runs only for pairs
           // already close enough to draw.
-          const linkRange = 120;
+          const linkRange = 100;
           const linkRangeSq = linkRange * linkRange;
           for (let i = 0; i < particles.length; i += 1) {
             for (let j = i + 1; j < particles.length; j += 1) {
@@ -151,7 +160,7 @@ const { preset = 'neural', class: className = '' } = Astro.props;
       };
 
       const start = (): void => {
-        if (!running && !document.hidden && !scrolling) {
+        if (!running && visible && !document.hidden && !scrolling) {
           running = true;
           frame = requestAnimationFrame(draw);
         }
