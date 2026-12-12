@@ -1,0 +1,174 @@
+---
+id: BLG-30313
+title: "Quantization explained: shrinking AI models to run anywhere"
+slug: quantization-explained-shrinking-ai-models-to-run-anywhere
+description: "Quantization stores AI model weights with fewer bits, so big models fit in less memory and can run on smaller devices, with some quality trade offs."
+category: AI Concepts
+subcategory: Machine Learning
+topics: [quantization, model-size, local-ai, machine-learning, memory]
+entities: [gptq, bitsandbytes, gguf, ollama, lm-studio, llama-cpp]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: muhammad-yasir-riaz
+articleType: Explainer
+mainPhrase: quantization shrinking ai models
+level: Beginner
+readingMinutes: 12
+indexFrom: 2027-01-01
+checkedOn: 2026-12-13
+faq:
+  - q: "What is quantization in simple words?"
+    a: "Quantization stores the numbers inside an AI model with fewer bits. Each number becomes less exact, but the whole model takes far less memory and can run on smaller hardware."
+  - q: "How much memory does quantization save?"
+    a: "It depends on the starting format and the new format. A 7 billion weight model needs about 14 GB for weights at 2 bytes each, about 7 GB at 1 byte each, and about 3.5 GB at half a byte each, before overhead and KV cache."
+  - q: "Does quantization make a model worse?"
+    a: "It can. Rounding numbers to fewer steps adds small errors. Careful methods keep the loss small for many tasks, but very small formats can hurt quality, so test the model on your own tasks."
+  - q: "Does quantization always make a model faster?"
+    a: "No. Smaller weights mean less data to move, which often helps. Real speed also depends on your hardware and on whether the software has fast kernels for that format."
+  - q: "Which quantization size should a beginner choose?"
+    a: "Choose the largest size that fits your memory with room to spare for context and overhead. If two sizes both fit, test both on your own prompts and keep the one that answers better."
+---
+
+Quantization is a way to store an AI model with fewer bits for each number inside it. The model becomes much smaller in memory, so it can run on hardware that could never hold the full size version. The trade off is simple to state. Numbers become less exact, so quality can drop a little, and how much it drops depends on the method and the size you pick.
+
+<KeyFacts facts={[
+  { label: 'Core idea', value: 'Store each weight with fewer bits by rounding it to one of a smaller set of values.' },
+  { label: 'Main gain', value: 'Far less memory for weights, so bigger models fit on smaller devices.' },
+  { label: 'Main risk', value: 'Rounding errors can reduce answer quality, more so at very small sizes.' },
+  { label: 'Speed', value: 'Often faster, but real speed depends on hardware and software kernels.' },
+  { label: 'Memory maths', value: '7 billion weights take about 14 GB at 2 bytes each, about 7 GB at 1 byte, and about 3.5 GB at half a byte, weights only.' },
+]} />
+
+## Start with weights: a model is mostly numbers
+
+An AI model is not magic dust. Under the surface, it is a very large collection of numbers. Those numbers are called weights. During training, the model adjusts its weights again and again until its answers get better. After training, the weights are the learned part of the model. When you run the model, the software reads those weights and uses them in maths, over and over, for every word it reads and writes.
+
+Think of each weight as a dial setting. Training turns billions of dials to very precise positions, such as 0.17382941. Quantization asks a simple question. Does each dial need that much precision, or can it sit very close to its old spot with fewer digits stored? For billions of dials, that small change saves a huge amount of memory. To see how those numbers are learned, read {{link:BLG-30310|how neural networks learn from examples}}.
+
+## Bits, bytes, and precision in plain words
+
+A bit is the smallest unit of storage in a computer. It holds one of two values, usually written as 0 or 1. Eight bits make one byte. The more bits you use for a number, the more different values you can represent, and the more exact the number can be. Precision is the word for how exact a stored number is. High precision means many possible values and fine detail. Low precision means fewer possible values and coarser detail.
+
+Model weights are usually stored as decimal style numbers, called floating point numbers. The common formats have names you will see again and again. FP32 uses 32 bits for each weight. FP16 and BF16 each use 16 bits, which is 2 bytes. They differ in how they split those bits between range and fine detail, but for a beginner the main point is size. Both take half the space of FP32.
+
+Quantization often moves weights into integer formats. INT8 uses 8 bits, which is 1 byte, for each weight. INT4 uses 4 bits, which is half a byte. An integer format can only hold whole number steps, so the software also stores extra information that maps those steps back to useful weight values. We will come to that mapping soon, because it is where the clever part lives.
+
+<DataTable
+  caption="Precision levels and weights only memory for a 7 billion weight model, before overhead and KV cache"
+  columns={['Format', 'Bits per weight', 'Plain meaning', 'Weights memory for 7 billion weights']}
+  rows={[
+    ['FP32', '32 bits, 4 bytes', 'Full precision, very exact, very large', 'About 28 GB'],
+    ['FP16', '16 bits, 2 bytes', 'Half precision, common for running models', 'About 14 GB'],
+    ['BF16', '16 bits, 2 bytes', 'Half precision with wider range, common in training', 'About 14 GB'],
+    ['INT8', '8 bits, 1 byte', 'Integer steps, about half the size of FP16', 'About 7 GB'],
+    ['INT4', '4 bits, half a byte', 'Few integer steps, about a quarter of FP16 size', 'About 3.5 GB'],
+  ]}
+/>
+
+The memory maths is plain multiplication. Seven billion weights at 2 bytes each is about 14 GB. At 1 byte each it is about 7 GB. At half a byte each it is about 3.5 GB. Those figures count weights only, before overhead and KV cache. Overhead is extra data stored around the weights. The KV cache is working memory used while the model reads and writes.
+
+## Rounding to fewer steps
+
+The heart of quantization is rounding. Imagine a ruler with marks every millimetre. You can record a length very exactly. Now imagine a ruler with marks only every centimetre. You must round each length to the nearest mark. Your records take less space, and they are still useful, but each one is a bit less exact. Quantization does the same thing to weights. It replaces a fine ruler with a coarse one.
+
+With 8 bits, a weight can take one of 256 possible steps. With 4 bits, it can take only 16 steps. That sounds drastic, yet careful 4 bit models can still work well. No single weight carries the whole answer, so small errors can partly cancel out. Smart methods also place the steps where the weights actually are. At 8 bits the blur is usually tiny. At 4 bits it is bigger, and some tasks feel it more.
+
+## Scales and groups: how coarse steps still work
+
+If INT4 gives only 16 steps, how can those steps cover weights of many different sizes? The answer is a scale. A scale is a multiplier stored alongside the small integer values. The real weight is worked out by multiplying the stored step by the scale. So the stored value might be the step 7, and the scale might be 0.025. The real weight is then about 0.175. The step is small to store. The scale carries the size information.
+
+One scale for the whole model would be too crude, because different parts have weights in different ranges. So weights are split into groups, and each group gets its own scale. Smaller groups fit better but need more scales stored, which adds overhead. Larger groups save more space but fit worse. Some methods also store an offset that shifts the steps to line up with the group range.
+
+## Two roads: after training, or during training
+
+There are two broad ways to quantize a model. The first is post training quantization. As the name says, it happens after training is finished. You take a trained model and convert its weights to a smaller format. This is the road most people use when they download a ready made quantized model for local use. It is quick compared with training, and it needs no change to how the model was trained.
+
+Simple post training methods round each weight to the nearest step. Smarter methods study how the model behaves and protect quality. GPTQ is a well known careful method. In the [GPTQ paper](https://arxiv.org/abs/2210.17323), the authors report compressing weights to 3 or 4 bits per weight with negligible accuracy degradation in their tests. That is evidence from their models and tasks, not a promise for every model on your task.
+
+The second road is quantization aware training. Here, the model is trained, or trained further, while simulating the effects of low precision storage. The model learns to cope with coarse steps because it experiences them during training. This can protect quality better, especially at very low bit counts. The cost is effort. Training takes time, data, and compute. For most people who simply want to run a model at home, post training quantization is the practical road. Quantization aware training matters more to teams who build and ship models.
+
+A related idea appears in fine tuning. The Hugging Face documentation on [bitsandbytes quantization](https://huggingface.co/docs/transformers/v4.51.1/quantization/bitsandbytes) explains that 8 bit loading halves memory use, 4 bit loading compresses further, and both are commonly used with QLoRA, a way to fine tune a model while it sits in quantized form. Our guide on {{link:BLG-30119|fine tuning a model for your own task}} covers the wider idea.
+
+## Why smaller can also mean faster, and when it does not
+
+Memory is the headline gain, but speed often improves too. The reason is data movement. When a model writes each new word, the software must read a huge share of the weights from memory. Moving data takes time. If each weight is half the size, there is half as much data to move. On many systems, that movement is the bottleneck, so smaller weights can mean faster answers.
+
+But smaller does not guarantee faster. A kernel is the low level code that does the maths on your processor or graphics card. If the software has a fast kernel for that format on your hardware, you gain. If it must convert weights back before the maths, some benefit is lost. Long conversations also slow answers, whatever the format. If context is new to you, read {{link:BLG-30206|what a context window means in practice}}. The honest speed test is to run the model on your machine and time it.
+
+## The memory you still need: overhead and KV cache
+
+Beginners often size a model by weights alone, then wonder why it fails to load or crashes mid chat. The missing pieces are overhead and the KV cache. Overhead covers scales, offsets, and other data stored with the weights, plus memory the software itself needs. It is not huge next to the weights, but it is not zero. A file that looks like it fits exactly may not fit in practice.
+
+The KV cache is working memory. As the model reads your prompt and writes its answer, it stores intermediate results for each word so it does not redo the same maths. That store grows with the conversation. A short chat needs a small cache. A long document needs a much bigger one. Quantizing the weights does not by itself shrink this cache.
+
+So the honest sizing rule is this. Start with weights memory from the table. Add room for overhead. Add room for the KV cache at the context length you plan to use. Leave a margin on top. If the total fits your available memory with space to spare, you are in good shape. If it only just fits on paper, pick a smaller quantization or a shorter context. Our article on {{link:BLG-30063|how much memory a local AI model really needs}} walks through this sizing with care.
+
+## Local files and tools you will actually meet
+
+When you download a model to run at home, you often meet file formats built for local use. GGUF is a common example. In general terms, a GGUF file packages a quantized model in a form that local tools can load directly, along with the extra information those tools need. You will see several GGUF files for the same model, at different quantization sizes. Picking among them is exactly the choice this article is about.
+
+Tools make the choice friendly. [Ollama](/ai-tools/ollama/) lets you pull and run models with simple commands. [LM Studio](/ai-tools/lm-studio/) gives you a desktop app to browse models, see file sizes, and chat. [llama.cpp](/ai-tools/llama-cpp/) is a widely used engine for running quantized models on ordinary hardware. These tools explain why a model that sounds huge can run on a home laptop.
+
+If you are new to running models yourself, pair this article with {{link:BLG-30312|running an AI model on your own computer}} for the practical setup, and {{link:BLG-30314|choosing between local and cloud AI for your work}} for the honest trade offs. Quantization is the bridge between the two worlds. It is what makes the local option real for models that once needed a server.
+
+## Worked example: picking a size for a home laptop
+
+Here is a worked example. The numbers are a sample for illustration, not a live run, and your machine will differ. Suppose your laptop has 16 GB of RAM in total. Your system and apps need some of that, so say about 12 GB is free for the model and its working memory. You want to run a 7 billion weight model for writing help and study questions, with a moderate context length.
+
+Start with the weights maths. At FP16, weights alone need about 14 GB. That already exceeds your free memory, before overhead and KV cache. Full precision is out. At INT8, weights need about 7 GB. That leaves roughly 5 GB for overhead, KV cache, and margin. That looks comfortable. At INT4, weights need about 3.5 GB, leaving even more room. You could use a longer context, or run other apps beside the model.
+
+Now the quality question. INT8 will usually sit closer to the original model. INT4 gives more room and often more speed, with a bit more blur. Try INT8 first, since it fits with room to spare, and test it on your real tasks. If the laptop struggles or you want a longer context, try INT4 and compare answers side by side, using the habits in {{link:BLG-30112|how to compare two AI models fairly}}.
+
+<Callout type="tip" title="Fit first, then test quality">
+  Work out weights memory, add overhead and KV cache room, and leave a margin. Pick the largest quantization that fits comfortably. Then test it on your own tasks before you step down to a smaller size.
+</Callout>
+
+## How to choose a quant size honestly
+
+Here is a simple method you can reuse for any model. First, find the weight count. Model names often state it, such as 7B for 7 billion. Second, multiply by bytes per weight for the format you are considering. That gives weights memory. Third, add overhead and KV cache room for your planned context, plus a safety margin. Fourth, compare the total with the memory you can truly spare, not the headline number on the box.
+
+Then test quality on your own tasks. Public scores test someone else tasks. Yours might be writing, coding, maths, or study help, and exact work can slip more than chat. Build ten or twenty prompts that mirror your real use, run them at two sizes, and keep the size that serves you. Remember that quantization cannot fix a weak model, so choose the model for ability first. For that bigger picture, read {{link:BLG-30321|what makes one AI model better than another}}.
+
+## Common mistakes
+
+### Counting weights only and forgetting the cache
+
+The table in this article counts weights only, and real runs need more. Overhead and the KV cache take real memory, and the cache grows with context length. If a model barely fits on paper, it will likely fail or crawl in practice. Leave a margin every time.
+
+### Picking the smallest file by default
+
+Smallest is not smartest. If a larger quantization fits comfortably, it usually preserves quality better. Step down only when memory, speed, or context length forces your hand. Let need drive the choice, not habit.
+
+### Trusting a label without testing
+
+Two files can share a bit count and still differ in method, group size, and quality. Public tests also reflect other people tasks. Run your own prompts at the sizes you are choosing between, and trust what you see on your machine.
+
+## Frequently asked questions
+
+### What is quantization in simple words?
+
+Quantization stores the numbers inside an AI model with fewer bits. Each number becomes less exact, but the whole model takes far less memory and can run on smaller hardware.
+
+### How much memory does quantization save?
+
+It depends on the starting format and the new format. A 7 billion weight model needs about 14 GB for weights at 2 bytes each, about 7 GB at 1 byte each, and about 3.5 GB at half a byte each, before overhead and KV cache.
+
+### Does quantization make a model worse?
+
+It can. Rounding numbers to fewer steps adds small errors. Careful methods keep the loss small for many tasks, but very small formats can hurt quality, so test the model on your own tasks.
+
+### Does quantization always make a model faster?
+
+No. Smaller weights mean less data to move, which often helps. Real speed also depends on your hardware and on whether the software has fast kernels for that format.
+
+### Which quantization size should a beginner choose?
+
+Choose the largest size that fits your memory with room to spare for context and overhead. If two sizes both fit, test both on your own prompts and keep the one that answers better.
+
+## Go deeper
+
+Next, read {{link:BLG-30312|running an AI model on your own computer}}, then {{link:BLG-30314|choosing between local and cloud AI}}. Try [Ollama](/ai-tools/ollama/) or [LM Studio](/ai-tools/lm-studio/) with one model at two quantization sizes, and compare answers on your own prompts. That small experiment teaches more than any label.
+
+Checked on 2026-12-13.
