@@ -62,6 +62,12 @@ try {
     slug: 'published-guide',
     status: 'published',
   });
+  await fixture('blog', 'published-article.md', {
+    id: 'BLG-70001',
+    title: 'Published Article',
+    slug: 'published-article',
+    status: 'published',
+  });
 
   const index = buildIdIndex(contentRoot);
 
@@ -88,7 +94,7 @@ try {
     reason: null,
   });
 
-  // Draft, missing and published-but-unrouted targets stay plain text.
+  // Draft and missing targets stay plain text.
   assert.deepEqual(resolveIdLink('NWS-0099', undefined, index), {
     href: null,
     text: 'Draft News Story',
@@ -99,7 +105,16 @@ try {
     text: 'a future course',
     reason: 'no content file yet',
   });
-  assert.equal(resolveIdLink('GDE-0007', undefined, index).href, null);
+  // Guides and blog articles have detail routes, so ID links to
+  // them resolve (blog brief B1: articles link by ID).
+  assert.equal(
+    resolveIdLink('GDE-0007', undefined, index).href,
+    '/guides/published-guide/',
+  );
+  assert.equal(
+    resolveIdLink('BLG-70001', undefined, index).href,
+    '/blog/published-article/',
+  );
 
   // The mdast transform rewrites text values into link/text nodes. Code
   // spans, code blocks and raw HTML never reach it: the plugin only visits
@@ -181,3 +196,4 @@ try {
 } finally {
   await rm(root, { recursive: true, force: true });
 }
+
