@@ -34,6 +34,10 @@ export const CATEGORY_SECTIONS: CategorySection[] = [
   { collection: 'cheat-sheets', section: 'cheat-sheets', label: 'Cheat Sheets', noun: 'cheat sheet' },
   { collection: 'projects', section: 'projects', label: 'Projects', noun: 'project' },
   { collection: 'resources', section: 'resources', label: 'Resources', noun: 'resource' },
+  // Blog category routes are taxonomy driven (src/data/blog-taxonomy.ts)
+  // with sub-categories and pagination; this entry only registers the
+  // section for menu category links and sitemap category entries.
+  { collection: 'blog', section: 'blog', label: 'Blog', noun: 'article' },
 ];
 
 export function categorySection(
@@ -76,3 +80,4 @@ export async function categoryStaticPaths(collection: CollectionName) {
       props: { category },
     }));
 }
+
