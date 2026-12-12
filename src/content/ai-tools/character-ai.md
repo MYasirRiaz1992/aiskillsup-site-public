@@ -10,7 +10,7 @@ entities: [character-ai, character-technologies]
 priority: P3
 status: published
 datePublished: 2026-12-06
-dateModified: 2026-12-06
+dateModified: 2026-12-12
 author: muhammad-yasir-riaz
 faq:
   - q: Is Character.AI free?
@@ -40,7 +40,7 @@ pricing:
   from: 9.99
   currency: USD
 platforms: [web, ios, android]
-factsCheckedOn: 2026-12-06
+factsCheckedOn: 2026-12-12
 alternatives: [replika, chai, nomi]
 kind: tool
 ---
@@ -62,7 +62,7 @@ Character.AI is a chat platform with over 10 million AI characters. Chat with ch
 | Bankruptcy | Chapter 11 filed 12 Oct 2026 (case 26-11603, Delaware); court-supervised sale in progress |
 | Platforms | Web, iOS, Android |
 | Official site | https://character.ai |
-| Facts checked on | 6 December 2026 |
+| Facts checked on | 12 December 2026 |
 
 ## What is Character.AI?
 
@@ -78,7 +78,7 @@ Character.AI is also known for its limits. Its memory is weak: characters do not
 
 Character Technologies filed for Chapter 11 bankruptcy on 12 October 2026, case 26-11603 in Delaware. The filing came after Google paid $2.7 billion in August 2024 for a licence to the company's technology, without buying the company itself. A Disney affiliate was the opening stalking horse bidder, with a $20 million bid for a licence to some of the company's intellectual property.
 
-The auction on 1 December 2026 was won by Smirks and Pangs Acquisition LLC. The sale hearing was set for 7 and 8 December, with closing expected around 31 December, but the judge had not approved the sale as of 3 December 2026. The company has said it will shut down if no buyer emerges.
+The auction on 1 December 2026 was won by Smirks and Pangs Acquisition LLC. The hearing moved from 7 and 8 December to a trial starting 14 December 2026, with 14 to 16 December cleared in court, and closing is expected around 31 December if the sale is approved. The judge had not approved the sale as of 11 December 2026. On 11 December 2026 the court privacy ombudsman said adult users should have to opt in before their data and chats move to the buyer. The company has said it will shut down if no buyer emerges.
 
 The sale has drawn opposition: forty two state attorneys general are trying to stop Character.AI from auctioning off its users' private chats, and a court appointed privacy ombudsman is reviewing the sale. If you use Character.AI, assume your chats could change hands.
 
@@ -208,4 +208,4 @@ Rendered from the frontmatter by the template. Ten questions and answers, coveri
 
 ## Source
 
-Facts and prices checked 6 December 2026 against the official site at https://character.ai and the in-app subscription page at character.ai/subscribe, read 30 November 2026, plus independent pricing trackers checked 3 and 4 December 2026 (c.ai+ $9.99 a month or $94.99 a year; lite $4.99 a month or $2.49 a week). Bankruptcy facts: Character Technologies filed for Chapter 11 on 12 October 2026 (case 26-11603, Delaware), with a Disney affiliate as the opening stalking horse bidder at $20 million for an IP licence; the auction on 1 December 2026 was won by Smirks and Pangs Acquisition LLC, the sale hearing was set for 7 and 8 December, and the company expected to close around 31 December, with the judge not yet having approved the sale as of 3 December 2026. The platform is still running but may be wound down if no sale goes through. Re-check on the official site before paying: https://character.ai
+Facts and prices checked 6 December 2026 against the official site at https://character.ai and the in-app subscription page at character.ai/subscribe, read 30 November 2026, plus independent pricing trackers checked 3 and 4 December 2026 (c.ai+ $9.99 a month or $94.99 a year; lite $4.99 a month or $2.49 a week). Bankruptcy facts checked 12 December 2026: Character Technologies filed for Chapter 11 on 12 October 2026 (case 26-11603, Delaware), with a Disney affiliate as the opening stalking horse bidder at $20 million for an IP licence; the auction on 1 December 2026 was won by Smirks and Pangs Acquisition LLC, the hearing moved from 7 and 8 December to a trial starting 14 December 2026 with 14 to 16 December cleared, and the company expected to close around 31 December if approved, with the judge not yet having approved the sale as of 11 December 2026. On 11 December 2026 the court privacy ombudsman recommended that adult users opt in before their data and chats move. Court update source: https://elevenflo.com/cases/character-technologies-inc-20283/analysis The platform is still running but may be wound down if no sale goes through. Re-check on the official site before paying: https://character.ai
