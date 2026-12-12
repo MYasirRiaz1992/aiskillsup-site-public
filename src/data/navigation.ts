@@ -20,6 +20,7 @@ export const primaryNav: NavLink[] = [
 
 /** Items under the "More" menu (Blueprint section 9; Community is later). */
 export const moreNav: NavLink[] = [
+  { label: 'Start Here', href: '/start-here/' },
   { label: 'Roadmaps', href: '/roadmaps/' },
   { label: 'Learn', href: '/learn/' },
   { label: 'Compare', href: '/compare/' },
