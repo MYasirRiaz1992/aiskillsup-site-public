@@ -34,12 +34,38 @@ export const DETAIL_ROUTE_COLLECTIONS = new Set([
   'courses',
   'lessons',
   'news',
+  // Blog brief B1: articles link to guides, prompts, glossary and
+  // sibling blog articles by ID, and those detail routes exist.
+  'guides',
+  'learn',
+  'prompts',
+  'glossary',
+  'roadmaps',
+  'cheat-sheets',
+  'projects',
+  'career-hub',
+  'resources',
+  'compare',
+  'use-cases',
+  'blog',
 ]);
 
 const COLLECTION_ROUTES = {
   tools: '/free-tools/',
   courses: '/courses/',
   news: '/news/',
+  guides: '/guides/',
+  learn: '/learn/',
+  prompts: '/prompts/',
+  glossary: '/glossary/',
+  roadmaps: '/roadmaps/',
+  'cheat-sheets': '/cheat-sheets/',
+  projects: '/projects/',
+  'career-hub': '/career-hub/',
+  resources: '/resources/',
+  compare: '/compare/',
+  'use-cases': '/use-cases/',
+  blog: '/blog/',
 };
 
 function frontmatterFields(text) {
@@ -305,3 +331,4 @@ export function idLinkMdxVitePlugin() {
     },
   };
 }
+
