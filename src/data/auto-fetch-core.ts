@@ -22,6 +22,7 @@ export const COLLECTION_NAMES = [
   'resources',
   'compare',
   'use-cases',
+  'blog',
 ] as const;
 
 export type CollectionName = (typeof COLLECTION_NAMES)[number];
@@ -88,6 +89,7 @@ export const COLLECTION_LABELS: Record<CollectionName, string> = {
   resources: 'Resources',
   compare: 'Compare',
   'use-cases': 'Use Cases',
+  blog: 'Blog',
 };
 
 const COLLECTION_ROUTES: Record<Exclude<CollectionName, 'ai-tools' | 'lessons'>, string> = {
@@ -105,6 +107,7 @@ const COLLECTION_ROUTES: Record<Exclude<CollectionName, 'ai-tools' | 'lessons'>,
   resources: '/resources/',
   compare: '/compare/',
   'use-cases': '/use-cases/',
+  blog: '/blog/',
 };
 
 const PRIORITY_ORDER: Record<Priority, number> = {
@@ -630,3 +633,4 @@ export function filterFacets(items: ContentItem[]): FilterFacets {
     ),
   };
 }
+
