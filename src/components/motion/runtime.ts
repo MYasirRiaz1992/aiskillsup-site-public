@@ -130,13 +130,13 @@ function initPointer(canPointer: boolean): void {
     );
   };
   document.querySelectorAll<HTMLElement>('[data-tilt]').forEach((card) => {
-    const strength = Number(card.dataset.tiltStrength ?? '6');
+    const strength = Number(card.dataset.tiltStrength ?? '4');
     bindPointer(
       card,
       (x, y) => {
         card.style.transform =
-          `perspective(760px) rotateX(${(-y * strength).toFixed(2)}deg) ` +
-          `rotateY(${(x * (strength + 1)).toFixed(2)}deg) translateY(-5px)`;
+          `perspective(900px) rotateX(${(-y * strength).toFixed(2)}deg) ` +
+          `rotateY(${(x * strength).toFixed(2)}deg) translateY(-3px)`;
       },
       () => {
         card.style.transform = '';
@@ -146,7 +146,7 @@ function initPointer(canPointer: boolean): void {
   document
     .querySelectorAll<HTMLElement>('[data-magnetic]')
     .forEach((element) => {
-      const strength = Number(element.dataset.magneticStrength ?? '6');
+      const strength = Number(element.dataset.magneticStrength ?? '4');
       bindPointer(
         element,
         (x, y) => {
