@@ -38,6 +38,7 @@ export const STATIC_SITEMAP_ENTRIES: SitemapEntry[] = [
   { path: '/compare/all/' },
   { path: '/news/archive/' },
   { path: '/about/' },
+  { path: '/start-here/' },
   { path: '/author/muhammad-yasir-riaz/' },
   // Legal pages (menu + legal footer fix).
   { path: '/privacy-policy/' },
@@ -107,4 +108,3 @@ export function sitemapSections(items: ContentItem[]): SitemapSection[] {
 export async function loadSitemapSections(): Promise<SitemapSection[]> {
   return sitemapSections(await loadPublishedContent());
 }
-
