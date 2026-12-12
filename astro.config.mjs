@@ -16,6 +16,12 @@ export default defineConfig({
   site: SITE_ORIGIN,
   output: 'static',
   trailingSlash: 'always',
+  // compressHTML must stay true (HTML-aware), never the Astro 7 default
+  // 'jsx' whitespace mode: JSX mode deletes whitespace that contains a
+  // newline, so template text wrapped before an inline link renders
+  // merged ("my name is\n<a>Yasir</a>" -> "isYasir"). HTML-aware
+  // compression keeps that space. Do not remove this line.
+  compressHTML: true,
   markdown: {
     processor: satteri({ mdastPlugins: [idLinkMdastPlugin()] }),
   },
@@ -24,3 +30,4 @@ export default defineConfig({
   },
   integrations: [mdx()],
 });
+
