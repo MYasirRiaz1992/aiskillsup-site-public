@@ -1,0 +1,207 @@
+---
+id: BLG-30334
+title: "Catastrophic forgetting: why AI models lose old skills"
+slug: catastrophic-forgetting-why-ai-models-lose-old-skills
+description: "Catastrophic forgetting is why new training can erase old AI skills. Learn shared weights, replay, regularisation, LoRA and tests that catch the loss."
+category: AI Concepts
+subcategory: AI Terms Explained
+topics: [catastrophic-forgetting, continual-learning, fine-tuning, neural-networks, model-training]
+entities: [hugging-face, ollama, lora, elastic-weight-consolidation]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: muhammad-yasir-riaz
+articleType: Explainer
+mainPhrase: catastrophic forgetting ai models old skills
+level: Beginner
+readingMinutes: 14
+indexFrom: 2027-01-01
+checkedOn: 2026-12-13
+faq:
+  - q: "What is catastrophic forgetting in AI?"
+    a: "Catastrophic forgetting is the sharp loss of an old skill after a model is trained on a new task. The new training changes the same internal numbers that stored the old skill, so the old behaviour can fade or vanish even though nobody asked the model to drop it."
+  - q: "Why does fine tuning sometimes make a model worse at other tasks?"
+    a: "Fine tuning adjusts model weights to fit the new examples. If those examples cover a narrow style or topic, the adjustments can move the model away from abilities it had before, such as general question answering, maths or a second language. The new skill improves while older skills quietly weaken."
+  - q: "What is replay in continual learning?"
+    a: "Replay means mixing some old examples, or examples like them, into the new training data. The model keeps practising the old task while it learns the new one, so the training signal protects both skills instead of rewarding only the newest one."
+  - q: "Does LoRA prevent catastrophic forgetting?"
+    a: "LoRA reduces the risk because the original model weights stay frozen and only small added adapter weights are trained. The base model is unchanged, so removing the adapter restores the old behaviour. The adapter can still behave narrowly, so testing before and after still matters."
+  - q: "How can I check whether my model forgot something?"
+    a: "Keep a fixed set of test questions that covers the old skills you care about. Run the set before training and again after training, using the same prompts and settings. Compare the scores and read the failures. A drop on old questions beside a gain on new ones is the classic sign of forgetting."
+---
+
+Catastrophic forgetting is the sharp loss of an old skill after an AI model is trained on a new task. The model does not decide to forget. New training changes the same internal numbers, called weights, that stored the old skill. When those numbers move far enough to please the new examples, the old behaviour can weaken or vanish. That is why a model fine tuned on one narrow job can suddenly get worse at jobs it used to do well.
+
+The good news is that forgetting is not a mystery and it is not always severe. It follows from how neural networks store knowledge, and researchers have studied it for decades. This article explains why shared weights cause the problem, how it shows up during {{link:BLG-30118|fine tuning}}, and which defences actually help. You will meet replay, regularisation, freezing, adapters such as {{link:BLG-30314|LoRA}}, and the simple habit that catches trouble early, which is testing old skills before and after every change. You will also see why prompting or {{link:BLG-30116|RAG}} is often the safer first choice when your real goal is new facts rather than new behaviour.
+
+<KeyFacts facts={[
+  { label: 'What it is', value: 'A sharp drop in an old skill after training on a new task.' },
+  { label: 'Main cause', value: 'Old and new skills share the same weights, so new training overwrites old settings.' },
+  { label: 'Common defences', value: 'Replay of old examples, regularisation, freezing weights and small adapters.' },
+  { label: 'Best early warning', value: 'A fixed test set for old skills, run before and after training.' },
+]} />
+
+## What catastrophic forgetting means in plain words
+
+Imagine a cook who knows many recipes by heart. One month the cook practises only one new dish, every day, with no time for anything else. By the end of the month the new dish is excellent. The older dishes are rusty. Ingredients get mixed up, timings slip, and a sauce that used to be easy now fails. Nothing was erased on purpose. Practice simply pushed the cook toward one habit and away from the rest.
+
+A neural network is a bit like that cook, except its habits live in weights. A weight is a number inside the model. Training adjusts millions or billions of these numbers so the model output matches the training examples more closely. Knowledge is not stored as a tidy list of facts in separate boxes. It is spread across many weights, and each weight takes part in many skills at once. Researchers call this shared storage, and it is both a strength and a weakness. Sharing lets the model reuse patterns across tasks, which is why one model can write, summarise and answer questions. Sharing also means a change made for one task can disturb another task that relied on the same weights.
+
+The problem has an older name, catastrophic interference, and it was described long before modern chatbots. In their 1989 chapter, Michael McCloskey and Neal Cohen showed that small networks trained on one set of items and then trained on a second set could lose the first set almost completely, while networks trained on both sets mixed together learned both. You can read the [original McCloskey and Cohen chapter](https://www.andywills.info/hbab/mccloskeycohen.pdf) to see how early this warning appeared. The lesson still holds. Order matters. Training on tasks one after another, with no reminder of the earlier tasks, is the risky pattern. Training on a mixture is far safer, because every skill keeps sending a signal that says stay.
+
+### Forgetting is a matter of degree
+
+The word catastrophic can mislead people into thinking the loss is always total. In practice the loss sits on a scale. Sometimes the model keeps almost everything and only a rare edge case slips. Sometimes a whole ability collapses, such as answering in a second language or following a format it once handled easily. The size of the loss depends on how different the new task is, how much training you run, how strongly the weights are allowed to move, and how narrow the new data is.
+
+Small, gentle training on data close to the old skills usually causes little harm. Long training on a narrow dataset causes the most harm, because the model is rewarded again and again for one style of answer and never rewarded for anything else. Think of the cook again. One afternoon of practice on a new dish changes little. One month of nothing else changes a lot. Training works the same way, which is why the amount and the narrowness of new data matter as much as the method you choose.
+
+### Forgetting is not the same as never learning
+
+A model can fail at a task for two very different reasons. It may never have learned the task in the first place, or it may have learned the task and then lost it during later training. Only the second case is catastrophic forgetting. The difference matters because the fixes differ. A skill that was never learned needs new data or a better base model. A skill that was lost needs protection during training, or a return to the earlier version of the model.
+
+This is also why a before and after test is so valuable. Without a score from before training, you cannot tell whether a weak result is new damage or an old limit. With a score from before, the story is clear. If the old skill scored well last week and scores poorly today, after your training run, forgetting is the prime suspect.
+
+## Why shared weights get overwritten
+
+To see the mechanism, follow one training step. The model reads an example, produces an answer, and compares the answer with the target. The gap between the two becomes an error signal. Training then nudges the weights a little in the direction that would have reduced that error. Repeat this millions of times and the weights settle into settings that suit the training data.
+
+Notice what the error signal does not contain. It says nothing about old tasks that are absent from the current data. If the new examples reward short answers, the weights move toward short answers, even if the old skill needed long and careful answers. If the new examples all come from one topic, the weights drift toward that topic. The training process is not careless. It is obedient. It optimises exactly what it is shown, and it has no reason to protect what it is not shown.
+
+Because weights are shared, the drift spreads. A weight that helped with grammar also helps with tone, with facts and with format. Moving it for the new task changes all of those behaviours a little. One small move is harmless. Millions of moves in the same narrow direction add up, and one day a user asks an ordinary question and gets a strange answer. The skill did not fade with time. It was overwritten by training that never mentioned it.
+
+### Why bigger models are not immune
+
+It is tempting to assume that a very large model has room for everything, so nothing needs to be overwritten. Size does help in one way. A larger model has more weights, so a new skill can often be stored with less disturbance to old skills. Researchers who study continual learning, which is the field that tries to teach models new tasks without losing old ones, treat capacity as one factor among several. The [continual learning survey by De Lange and colleagues](https://arxiv.org/abs/1909.08383v3) describes the core tension as a balance between stability, which keeps old knowledge, and plasticity, which lets new knowledge in. Push too far toward stability and the model learns nothing new. Push too far toward plasticity and the model forgets.
+
+Size alone does not settle that balance. A large model trained hard on narrow data can still drift, and the drift can still surprise you. The safe assumption is simple. Any training that changes weights can change behaviour you did not test. The only way to know is to test.
+
+## How forgetting shows up in fine tuning
+
+{{link:BLG-30118|Fine tuning}} means taking a trained model and training it further on your own examples, so it adopts your style, your format or your task. It is a useful tool, and it is also the most common place everyday users meet catastrophic forgetting. The pattern is familiar. A team fine tunes a chatbot on support tickets so replies match the house style. The replies do match. Then someone notices the bot now answers general questions poorly, or refuses simple requests, or writes every answer as if it were a support ticket. The new behaviour arrived. Some old behaviour left.
+
+Three habits make this worse. The first is narrow data. If every training example has the same shape, the model learns that shape as a universal rule. The second is long training. Extra rounds over the same small dataset keep pushing weights in one direction long after the new skill is learned. The third is testing only the new skill. If the team measures ticket style and nothing else, the damage stays invisible until a user finds it.
+
+None of this means fine tuning is a bad idea. It means fine tuning is a trade. You gain behaviour you want, and you may pay with behaviour you wanted to keep. A careful team names both sides of the trade before training starts, then measures both sides after. Our guide to {{link:BLG-30332|AI evals}} explains how to build test suites that make this kind of measurement honest, including the risk of fooling yourself with easy tests.
+
+<DataTable
+  caption="Signs of forgetting and what they often mean"
+  columns={['What you see', 'Likely cause', 'First response']}
+  rows={[
+    ['New skill is strong, general answers got worse', 'Narrow training data moved shared weights', 'Mix in general examples or reduce training'],
+    ['Model answers everything in one format', 'Every training example shared that format', 'Add varied formats to the training data'],
+    ['A language or topic the model knew is now weak', 'That skill was absent from new data', 'Replay old examples or use an adapter'],
+    ['Old skill returns when the adapter is removed', 'Base weights were frozen, so damage is contained', 'Keep the adapter and test its scope'],
+    ['Scores fell on old tests but rose on new tests', 'Classic forgetting trade off', 'Rebalance data, training length or method'],
+  ]}
+/>
+
+## Defence one: replay old examples
+
+Replay is the most direct defence. While training on the new task, you mix in examples of the old tasks. The model keeps practising what it already knows, so the training signal protects old and new skills together. This is the mixed training pattern that worked in the early research. When both sets of items appear together, the network has a reason to keep both.
+
+Replay comes in a few forms. The simplest form stores real old examples and mixes them into each new training run. This works well when you still have the old data and you are allowed to keep it. A second form generates fresh examples that resemble the old task, sometimes by asking the earlier model to produce them. A third form keeps a small, carefully chosen set of old examples that covers the old skill well, instead of storing everything.
+
+Each form has a cost. Stored data takes space and may raise privacy questions, especially if the old examples contain personal details. Generated examples can drift from the real task and teach the wrong lesson. A small stored set may miss rare cases. Even with those costs, replay remains one of the most reliable ideas in the field, because it attacks the root cause. The old skill keeps sending its signal, so training cannot quietly erase it.
+
+For a small team, replay can be as simple as a habit. Keep a folder of representative examples for every skill you care about. When you train on something new, add a slice of those examples to the training data. The slice does not need to dominate. It needs to be present, varied and honest.
+
+## Defence two: regularisation in plain words
+
+Regularisation is a family of methods that add a gentle penalty when training tries to move weights too far. The plain idea is a leash. The model may learn the new task, but it pays a price for straying far from settings that mattered before. Training then looks for a solution that fits the new data while staying near the old solution.
+
+The best known member of this family is elastic weight consolidation, usually shortened to EWC. In their paper, James Kirkpatrick and colleagues proposed slowing down learning on the weights that were most important for earlier tasks, while letting less important weights move freely. The [Kirkpatrick and colleagues paper](https://arxiv.org/pdf/1612.00796v2) describes this as a spring that anchors important weights near their old values. Weights that mattered little can travel. Weights that carried an old skill are held closer to home.
+
+You do not need the maths to use the idea. The practical reading is this. Not all weights deserve equal freedom. A method that knows which weights carried old skills can protect those weights and still learn. Regularisation suits cases where old data is gone or cannot be stored, because the protection lives in the training rule rather than in a stored dataset. The trade off is tuning. A leash that is too tight blocks new learning. A leash that is too loose protects nothing. Expect to test a few settings and measure both skills each time.
+
+<Callout type="tip" title="Protect the skill, not just the score">
+  Before any training run, write down the old skills you refuse to lose, in plain words. Then turn each one into a small set of test questions. A skill you have named and measured is a skill you can protect. A skill you only hope survives usually does not.
+</Callout>
+
+## Defence three: freeze weights and use adapters
+
+Freezing means locking part of the model so training cannot change it. If the locked part carries general skills, those skills stay put while the rest of the model adapts. Freezing is simple and predictable. The cost is capacity. The unfrozen part must do all the new learning, and if too much is frozen, the new skill may stay weak.
+
+Adapters take this idea further. An adapter is a small set of new weights added to the model. During training, the original model stays frozen and only the adapter learns. {{link:BLG-30314|LoRA}} is the popular version of this idea for large language models. It trains small added matrices instead of the full model, which makes training cheaper and keeps the base model untouched.
+
+The forgetting benefit is clear. Since the base weights never move, the base skills are still there. Remove the adapter and the original model returns, exactly as it was. You can also keep several adapters for several jobs and swap them as needed, instead of forcing one set of weights to hold every job at once. That separation is a strong answer to forgetting, because each job gets its own small space.
+
+Adapters are not magic, though. While an adapter is active, its behaviour can still be narrow. A support ticket adapter may answer every prompt like a support ticket, because that is what it was trained to do. The difference is control. The narrow behaviour lives in a part you can remove, replace or retrain without touching the base model. Tools such as [Hugging Face](/ai-tools/hugging-face/) make it practical to find, share and load adapters, and local runners such as [Ollama](/ai-tools/ollama/) let you test model behaviour on your own machine before you commit to a setup.
+
+### Distillation as a neighbouring idea
+
+A related approach is {{link:BLG-30312|distillation}}, where a smaller model learns from a larger model. Distillation does not remove forgetting by itself, but it can help you build a fresh model that is trained on a mixture of old and new behaviour in one go. Instead of patching a model step by step and risking drift at each step, you define the full behaviour you want and train toward it directly. When the mixture is honest, the result can hold several skills at once.
+
+## Worked example: the support bot that forgot maths
+
+Here is an illustrative example, invented to show the pattern. It is not a report of a real system, and the scores are made up to show the shape of the problem.
+
+A small company runs a general chatbot. Before any fine tuning, the team tests it with a fixed set of questions. The bot handles support style questions fairly well, answers general knowledge questions well, and solves simple maths word problems well. The team then fine tunes the whole model on support tickets only, for several rounds, because they want replies in the house style.
+
+After training, support replies match the house style closely. That part worked. But general answers are now short and ticket shaped, even when the user asks an open question. Maths answers have become sloppy, with steps skipped. Nothing in the ticket data rewarded careful maths, so the weights that supported careful maths drifted while the model chased ticket style.
+
+Now the team tries a second approach. They keep the base model frozen and train a LoRA adapter on the same tickets, mixed with a slice of general and maths examples as replay. Support replies still match the house style. General answers stay fuller, because replay kept that signal alive. Maths stays steadier, because the base weights never moved and the replay examples kept asking for careful steps. When the adapter is switched off, the original bot returns unchanged.
+
+The lesson is not that one method always wins. The lesson is that the team could see the trade only because they tested old skills before and after. Without the before scores, the sloppy maths might have been blamed on the base model, and the team would have fixed the wrong thing.
+
+## Test before and after, every time
+
+Testing is the defence that supports all the others. Build a fixed set of questions that covers each old skill you care about, plus the new skill you are adding. Keep the wording stable. Run the set before training, save the answers and scores, then run the same set after training with the same settings. Compare the two runs side by side.
+
+A good test set has a few traits. It includes easy cases and hard cases, because forgetting often shows first at the edges. It includes cases that look nothing like the new training data, because those are the cases training may have disturbed. It is large enough that one lucky answer cannot hide a real drop, yet small enough that you will actually run it every time. Our article on {{link:BLG-30332|AI evals}} goes deeper on building suites like this and on grading answers fairly.
+
+Read the failures, not just the score. A score tells you that something changed. The failed answers tell you what changed. If old answers became shorter, suspect narrow format training. If a topic vanished, suspect missing replay. If everything got slightly worse, suspect training that ran too long or pushed too hard. Each pattern points to a different fix, and guessing wastes training runs.
+
+Keep the old model version until the new one passes. This sounds obvious and is often skipped under time pressure. If the new version fails an old skill test, you want the previous version ready to serve users while you repair the training. Version keeping turns forgetting from an emergency into an ordinary bug with a known cure.
+
+## Practical advice: reach for training last
+
+Many projects reach for fine tuning when the real need is new facts. Facts change often. Training is a slow and risky way to store them, and every retrain risks forgetting. Two lighter tools usually serve better.
+
+Prompting changes instructions, not weights. A clear prompt can set tone, format and rules for one task while leaving the model untouched for the next task. Nothing is overwritten, because nothing was trained. When the behaviour you want can be described in words, try a prompt first.
+
+{{link:BLG-30116|RAG}} keeps facts in documents outside the model and retrieves the right passages at question time. Updating a fact means editing a document, not retraining a model. The model weights stay still, so old skills stay still too. When your problem is fresh or private information, RAG is usually the safer design.
+
+Training earns its place when you need behaviour that prompting cannot hold steady, such as a strict format at large scale, a specialised style, or a task the base model performs poorly even with good instructions. In those cases, train with the defences above. Prefer adapters when you can, mix in replay, keep training as short as the new skill allows, and test old skills before and after. Treat every training run as a change to the whole model, not just to the part you aimed at, because shared weights make that the truth.
+
+## Common mistakes
+
+### Training on the new task only
+
+A dataset with only new task examples sends one signal and one signal only. The model obeys it and drifts away from everything else. Mix in examples of the skills you want to keep, or use an adapter so the base model stays frozen. Silence about old skills is what allows forgetting to happen.
+
+### Testing only the new skill
+
+A rising score on the new task feels like success, and it can hide real damage. Always run old skill tests beside new skill tests, with the same questions you used before training. If you did not test before training, test the base model now and use that as your reference point.
+
+### Training longer because more feels better
+
+Extra rounds over a small dataset often add little new skill and much extra drift. Watch both scores as training proceeds and stop when the new skill is good enough and the old skills still hold. The best checkpoint is the one that balances both, not the last one the run produced.
+
+## FAQ
+
+### What is catastrophic forgetting in AI?
+
+Catastrophic forgetting is the sharp loss of an old skill after a model is trained on a new task. The new training changes the same internal numbers that stored the old skill, so the old behaviour can fade or vanish even though nobody asked the model to drop it.
+
+### Why does fine tuning sometimes make a model worse at other tasks?
+
+Fine tuning adjusts model weights to fit the new examples. If those examples cover a narrow style or topic, the adjustments can move the model away from abilities it had before, such as general question answering, maths or a second language. The new skill improves while older skills quietly weaken.
+
+### What is replay in continual learning?
+
+Replay means mixing some old examples, or examples like them, into the new training data. The model keeps practising the old task while it learns the new one, so the training signal protects both skills instead of rewarding only the newest one.
+
+### Does LoRA prevent catastrophic forgetting?
+
+LoRA reduces the risk because the original model weights stay frozen and only small added adapter weights are trained. The base model is unchanged, so removing the adapter restores the old behaviour. The adapter can still behave narrowly, so testing before and after still matters.
+
+### How can I check whether my model forgot something?
+
+Keep a fixed set of test questions that covers the old skills you care about. Run the set before training and again after training, using the same prompts and settings. Compare the scores and read the failures. A drop on old questions beside a gain on new ones is the classic sign of forgetting.
+
+## Go deeper
+
+Catastrophic forgetting sits at the crossing of several ideas, so read around it. Start with {{link:BLG-30118|fine tuning}} for the training method where forgetting most often appears, then {{link:BLG-30314|LoRA}} for the adapter approach that keeps base weights frozen. Read {{link:BLG-30312|distillation}} to see how a smaller model can learn a planned mixture of behaviours, and {{link:BLG-30116|RAG}} for the design that keeps facts outside the weights entirely. Use {{link:BLG-30332|AI evals}} to build the before and after tests that catch forgetting early. Browse more explainers in [AI Concepts](/blog/category/ai-concepts/), check short meanings in the [glossary](/glossary/), and explore practical tooling through [Hugging Face](/ai-tools/hugging-face/) and [Ollama](/ai-tools/ollama/) when you are ready to experiment.
+
+Facts in this article were checked on 2026-12-13 against the McCloskey and Cohen chapter, the Kirkpatrick and colleagues paper and the continual learning survey by De Lange and colleagues, all linked above.
