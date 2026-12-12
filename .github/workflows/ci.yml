@@ -21,12 +21,40 @@ jobs:
       cancel-in-progress: true
     permissions:
       contents: read
+    outputs:
+      blog_only: ${{ steps.detect.outputs.blog_only }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      # Blog fast path (brief B6): a pull request that touches only
+      # blog articles skips dependency install and the full site
+      # build. Mixed or code pull requests, and every push to main,
+      # always run the full checks.
+      - name: Detect blog-only pull request
+        id: detect
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
+          echo "Changed files:"
+          echo "$changed"
+          blog_only=true
+          if [ -z "$changed" ]; then blog_only=false; fi
+          while IFS= read -r file; do
+            case "$file" in
+              src/content/blog/*) ;;
+              *) blog_only=false ;;
+            esac
+          done <<< "$changed"
+          echo "blog_only=$blog_only"
+          echo "blog_only=$blog_only" >> "$GITHUB_OUTPUT"
 
       - name: Zone guard
         if: github.event_name == 'pull_request'
@@ -50,10 +78,26 @@ jobs:
         run: node scripts/check-committer-email.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
 
       - name: Install dependencies
+        if: github.event_name != 'pull_request' || steps.detect.outputs.blog_only != 'true'
         run: npm ci
 
       - name: Run checks
+        if: github.event_name != 'pull_request' || steps.detect.outputs.blog_only != 'true'
         run: npm run check
+
+      # Fast path checks: no dependencies needed, every script here
+      # uses Node.js built-ins only. The full build, internal-link
+      # crawl and quality checks still run on the push to main
+      # before deploy, so nothing reaches staging unchecked.
+      - name: Blog fast checks
+        if: github.event_name == 'pull_request' && steps.detect.outputs.blog_only == 'true'
+        run: |
+          set -euo pipefail
+          node scripts/check-frontmatter.mjs
+          node scripts/check-blog-registry.mjs
+          node scripts/test-blog-indexfrom.mjs
+          node scripts/check-blog-quality.mjs
+          node scripts/test-id-links.mjs
 
   lighthouse:
     name: Lighthouse budgets (warn)
@@ -62,7 +106,7 @@ jobs:
     # job prints scores and uploads the reports, but never blocks a
     # merge. See CONTRIBUTING.md before promoting it to a
     # blocking gate.
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && needs.check.outputs.blog_only != 'true'
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -245,4 +289,5 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy dist --project-name=aiskillsup-site --branch=main --commit-hash=${{ github.sha }}
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+
 
