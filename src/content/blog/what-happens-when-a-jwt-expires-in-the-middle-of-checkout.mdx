@@ -1,0 +1,135 @@
+---
+id: BLG-50897
+title: What Happens When a JWT Expires in the Middle of Checkout?
+slug: what-happens-when-a-jwt-expires-in-the-middle-of-checkout
+description: "Follow an expiring JWT through checkout step by step, and learn refresh timing that saves the basket instead of losing the sale at payment."
+category: Free Online Tools
+subcategory: Developer Tools
+topics: [jwt, checkout, sessions, authentication]
+entities: [jwt, refresh-token, http-401]
+priority: P2
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: muhammad-yasir-riaz
+articleType: Troubleshooting
+mainPhrase: jwt expires during checkout session fix
+level: Beginner
+readingMinutes: 10
+indexFrom: 2027-01-01
+checkedOn: 2026-12-13
+faq:
+  - q: "What does the customer see when a JWT expires at checkout?"
+    a: "It depends on your code. Well built shops quietly refresh the token and continue. Poorly built shops show an error, empty the basket, or send the customer back to login."
+  - q: "What status code does an expired token usually cause?"
+    a: "The server usually replies with status 401, which means the request is not authorised. Your frontend should treat a 401 at checkout as a signal to refresh, not as a final failure."
+  - q: "How long should an access token last?"
+    a: "There is no single right length. Many shops use short access tokens, often minutes, with a longer refresh token behind them. Your risk, your payment provider rules and your users all shape the choice."
+  - q: "Can refreshing a token cause a double charge?"
+    a: "Refreshing itself does not charge anyone. The danger is retrying a payment request blindly after a failure. Use idempotency keys, which let the payment provider recognise a repeated request as the same one."
+  - q: "Should the basket live inside the token?"
+    a: "No. Keep the basket on the server or in local storage, tied to the account or session. Then a token refresh never loses the items the customer chose."
+---
+
+When a JWT expires in the middle of checkout, the next request your shop sends to the server gets refused. The server replies with status 401, which means not authorised. What the customer sees next depends entirely on your code. A well built shop quietly gets a fresh token and carries on, and the customer notices nothing. A poorly built shop shows an error, drops the basket, or throws the customer back to the login page at the worst possible moment. The token expiring is normal. Losing the sale is a design choice.
+
+JWT stands for JSON Web Token. It is a signed token your server gives the browser after login. Signed means the server can check the token was really issued by your system and was not changed. Inside the token sits an expiry time, often labelled exp. After that time, the server must refuse the token, even if everything else looks fine. Expiry is a safety feature. It limits how long a stolen token stays useful.
+
+This article follows one checkout minute by minute. Then it shows the refresh pattern that saves the basket. You can inspect your own token timing with our {{link:TLS-1446|JWT decoder}} and check expiry maths with the {{link:TLS-1447|JWT expiry checker}}. Never paste a real customer token into any online tool. Use a test token from your own test account.
+
+<KeyFacts facts={[
+  { label: 'Short answer', value: 'The server refuses the next request with a 401. Good code refreshes and continues.' },
+  { label: 'Why tokens expire', value: 'Expiry limits how long a stolen token stays useful.' },
+  { label: 'Example timing', value: 'A 15 minute token used at minute 13 has only 2 minutes left.' },
+  { label: 'Refresh early', value: 'Refresh at about 80 percent of token life, which is minute 12 of 15.' },
+  { label: 'Basket rule', value: 'Keep the basket outside the token so refresh never empties it.' },
+]} />
+
+## The pieces you need to know
+
+Three pieces take part in this story. The access token is the JWT the browser sends with each request. It proves who the customer is. It usually lives for minutes, not days. The refresh token is a second, longer lived credential. The browser or server uses it to get a new access token without asking for a password again. The basket is the list of chosen items. It should live on the server or in browser storage, never only inside the access token.
+
+Think of the access token as a timed entry wristband. The refresh token is the ticket stub that lets staff issue a new wristband. The basket is your shopping trolley. When the wristband expires, staff check the stub, issue a new band, and you keep pushing the same trolley. Nobody empties your trolley because a wristband timed out. Your checkout should behave the same way.
+
+One more piece matters at payment. An idempotency key is a unique label attached to a payment request. If the same request arrives twice with the same key, the payment provider treats it as one payment. This protects customers when networks fail and code retries. Token refresh and payment retry are different actions, and keeping them separate prevents double charges.
+
+## A minute by minute walk through checkout
+
+Here is a worked example with example timings. Your shop may use different lengths, but the shape is the same. The access token lasts 15 minutes. The customer logs in at minute 0 and receives the token. They browse, compare sizes, and read reviews. Browsing takes time, and time is exactly what the token is counting.
+
+At minute 11, the customer opens the basket and starts checkout. At minute 12, they type their address. At minute 13, they choose delivery and reach the payment step. The token now has 2 minutes of life left, because 15 minus 13 is 2. Nothing looks wrong on screen. The danger is invisible.
+
+At minute 14, the customer enters card details slowly, checking digits. At minute 15, the token expires while they type. At minute 16, they press the pay button. The browser sends the payment request with the expired token. The server checks the expiry, refuses, and replies 401.
+
+Now the paths split. In the bad path, the frontend treats 401 as a hard failure. It shows a session expired message and redirects to login. The basket, stored only in page memory, is gone. The customer must log in, find the items again, and retype everything. Many will not bother. You lost a sale that was one click from done.
+
+In the good path, the frontend sees the 401 and pauses. It uses the refresh token to request a new access token. The server checks the refresh token, which is still valid, and issues a fresh access token. The frontend then repeats the original request with the new token and the same idempotency key. The payment goes through once. The customer sees a brief spinner and then a thank you page.
+
+<DataTable
+  caption="One checkout against a 15 minute access token, example timings"
+  columns={['Minute', 'Customer action', 'Token state']}
+  rows={[
+    ['0', 'Logs in and starts browsing', 'Fresh token, 15 minutes left'],
+    ['11', 'Opens basket and starts checkout', '4 minutes left'],
+    ['13', 'Chooses delivery, reaches payment', '2 minutes left'],
+    ['15', 'Types card details', 'Token expires quietly'],
+    ['16', 'Presses pay', 'Server replies 401, refresh begins'],
+    ['16', 'Waits through a short spinner', 'New token issued, request repeated once'],
+  ]}
+/>
+
+Notice that nothing in this story is a security failure. The token did its job. The refresh token did its job. The only question is whether your frontend handles the handover gracefully or dumps the problem on the customer.
+
+## Refresh before expiry, not after failure
+
+Waiting for a 401 is the backup plan, not the main plan. The main plan is refreshing early. A common pattern refreshes when about 80 percent of the token life has passed. For a 15 minute token, 80 percent is 12 minutes. At minute 12, while the customer types their address, the frontend quietly swaps the token in the background. By payment time, the token is fresh and the 401 never happens.
+
+Early refresh needs the frontend to know the expiry time. The exp value inside the token gives that. Your code reads it, sets a timer, and refreshes ahead of the deadline. Leave a safety margin for slow networks and clock differences between devices. A margin of a minute or two is typical in examples, but your own testing should set the number.
+
+Also refresh when the customer returns to the tab. People leave checkout open, answer the door, and come back twenty minutes later. Timers may pause in background tabs. On return, check the expiry before the customer presses anything. If the token is stale, refresh first, then let them continue. Our article on {{link:BLG-50881|how long an API token should last}} covers lifetime choices for smaller projects, and the same thinking applies here.
+
+<Callout type="tip" title="Treat 401 at checkout as a pause, not a failure">
+  When a checkout request returns 401, refresh the token once and repeat the request with the same idempotency key. Only show an error if the refresh itself fails.
+</Callout>
+
+## Protect the basket and the form
+
+Token handling is only half the rescue. The other half is state, meaning everything the customer has chosen and typed. The basket should be stored on the server against the account, or in browser storage that survives a page reload. Then even a full redirect to login and back keeps the items. After login, the customer returns to checkout with the basket intact.
+
+Form fields deserve the same care. Address and delivery choices can be saved as the customer goes, either on the server or in browser storage. Card details are the exception. Never store card numbers in your own storage. Payment providers give you hosted fields or tokens for card data, and their rules govern that data. Rules vary by provider and country, so follow your provider guidance exactly.
+
+Test the worst case on purpose. Log in, wait for the token to expire, then try to pay. Watch what happens to the basket, the address, and the error message. Repeat the test with the refresh token also expired. That second case should end at a calm login prompt with the basket saved and a clear path back. If either test loses items, fix that before you tune anything else.
+
+## Handle the refresh token with care
+
+The refresh token is powerful, because it mints new access tokens. Store it as safely as your setup allows. A common pattern keeps it in a secure, httpOnly cookie. HttpOnly means page scripts cannot read the cookie, which limits damage if a script is compromised. Secure means the cookie travels only over HTTPS, the encrypted connection.
+
+Rotate refresh tokens when your system supports it. Rotation means each use issues a new refresh token and cancels the old one. If an old token appears again, that can signal theft, and the server can cancel the whole family of tokens. This is standard practice in modern auth design. The [Mozilla Developer Network](https://developer.mozilla.org/) explains cookies and token storage basics, and [web.dev](https://web.dev/) covers secure session patterns in plain language.
+
+Keep access token life short and refresh token life measured. Very long refresh tokens turn a stolen cookie into long term access. Very short ones annoy customers who shop slowly. There is no universal number. Weigh your product value, your fraud risk, and how often customers return. Document the choice so your team can revisit it with evidence.
+
+## What to log when checkout fails
+
+When a payment fails, you need facts, not guesses. Log the status code, the step where it happened, and whether a refresh was attempted. Log whether the refresh succeeded. Never log full tokens, card data, or passwords. A token in a log file is a key left in a public place.
+
+Use our {{link:TLS-0157|HTTP status code checker}} to confirm what each code means while you read logs. A 401 points at authorisation. A 403 means the server understood the request but refuses it, which is a different problem. Our guide on {{link:BLG-50880|what a 403 error means on a booking form}} separates those cases. Mixing them up sends debugging in the wrong direction.
+
+Count how often checkout hits a 401. If it happens daily, your refresh timing is too late or your token life is too short for real shopping behaviour. Numbers from your own logs beat opinions. Adjust, then watch the count fall.
+
+## Common mistakes
+
+The first mistake is treating every 401 as a logout. At checkout, a 401 usually means refresh and retry. Logout is the last resort, not the first response.
+
+The second mistake is storing the basket only in page memory or inside the token. Any redirect then empties it. Store the basket where refresh and reload cannot hurt it.
+
+The third mistake is retrying payment without an idempotency key. A blind retry after a network failure can charge twice. One key per payment attempt prevents that.
+
+The fourth mistake is refreshing only after failure. Early refresh at about 80 percent of token life avoids most visible hiccups. Keep the 401 retry as the safety net.
+
+The fifth mistake is pasting real tokens into online decoders. A token is a credential. Use test tokens only, and check expiry with the {{link:TLS-1447|expiry checker}} on safe samples.
+
+The sixth mistake is logging tokens or card details while debugging. Logs get copied, shared and stored. Keep secrets out of them from day one.
+
+## Go deeper
+
+Decode a test token with the {{link:TLS-1446|JWT decoder}} and find the exp value yourself. Check timing margins with the {{link:TLS-1447|JWT expiry checker}}, and confirm status meanings with the {{link:TLS-0157|status code checker}}. Read {{link:BLG-50888|webhook secrets versus API keys}} to keep your other secrets straight, and {{link:BLG-50884|why hiding an API key with base64 fails}} before you ship frontend code. More troubleshooting guides live on the [blog home](/blog/), and every helper is listed under [free tools](/free-tools/).
