@@ -1,0 +1,209 @@
+---
+id: BLG-10088
+title: How to fix a CORS error when you call an API with JavaScript fetch
+slug: how-to-fix-a-cors-error-with-javascript-fetch
+description: "A CORS error means the API answered but the browser blocked your page from reading it. See a real reproduction, learn the cause, and fix it."
+category: Troubleshooting and Fixes
+subcategory: JavaScript Errors
+topics: [javascript, fetch, cors, api, errors, debugging, beginners]
+entities: [javascript]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Fix an error
+mainPhrase: how to fix a CORS error JavaScript fetch
+level: Beginner
+readingMinutes: 11
+checkedOn: 2026-12-13
+faq:
+  - q: "What is a CORS error in JavaScript fetch?"
+    a: "It means the browser blocked your page from reading a response from another origin, because that server did not allow your origin. The request reached the server, but your script never sees the answer."
+  - q: "Why does the same API work in curl but fail in the browser?"
+    a: "Curl and Postman are not browsers, so they have no page origin to protect and they ignore CORS. The browser enforces the rule, so the same response fails there when the header is missing."
+  - q: "Can I fix a CORS error from the page that calls the API?"
+    a: "No. The fix belongs on the server that answers the request, because only that server can allow your origin. From the page you can only ask for a proxy, or call your own backend instead."
+  - q: "Is Access-Control-Allow-Origin star safe to use?"
+    a: "It is safe for public data that anyone may read, such as open weather data. It is not safe for data tied to a user login, because any website could then read that data with the user cookies."
+  - q: "What is a preflight request in CORS?"
+    a: "It is a small OPTIONS request the browser sends before the real one, when the real request uses a method such as PUT or a custom header. The server must answer it with the CORS headers, or the real request never runs."
+---
+
+A CORS error means the API answered your request, but the browser refused to hand the answer to your page. Your `fetch` call fails, your code sees `TypeError: Failed to fetch`, and the data never arrives. The fix belongs on the server that answers the request, not in your page. This article reproduces the error with two small local servers, explains the rule that causes it, and shows the tested fix.
+
+CORS stands for Cross-Origin Resource Sharing. It is the rule browsers use to decide when a page may read a response from another origin. An origin is the scheme, host, and port together, so a page on port 18080 and an API on port 18081 are two different origins, even on the same machine. The article {{link:BLG-10018|JavaScript mistakes that break your code and how to fix them}} covers fetch errors beside other common beginner mistakes.
+
+<KeyFacts facts={[
+  { label: 'Error', value: 'Blocked by CORS policy, No Access-Control-Allow-Origin header' },
+  { label: 'What it means', value: 'The API answered, but the browser blocked your page from reading it' },
+  { label: 'What your code sees', value: 'TypeError: Failed to fetch' },
+  { label: 'Where the fix goes', value: 'On the server that answers, never in the page' },
+  { label: 'Quick check', value: 'curl shows whether the header is missing' },
+  { label: 'Level', value: 'Beginner, after fetch basics' },
+]} />
+
+## How to reproduce the error
+
+The reproduction uses two small servers on one machine. A page server runs on port 18080, and an API server runs on port 18081. The page fetches from the API, which is a cross-origin request because the ports differ. The API answers with JSON, but it sends no CORS header.
+
+Here is the page. It lives on port 18080 and fetches from the API on port 18081.
+
+```html
+<!doctype html>
+<html><body><script>
+fetch("http://127.0.0.1:18081/api")
+  .then(r => r.text())
+  .then(t => document.title = "OK " + t)
+  .catch(e => document.title = "ERR " + e.message);
+</script></body></html>
+```
+
+Here is the API. It answers every request with a small JSON object and a 200 status, and it sends no CORS header at all.
+
+```python
+body = json.dumps({"hello": "world"}).encode()
+self.send_response(200)
+self.send_header("Content-Type", "application/json")
+self.send_header("Content-Length", str(len(body)))
+self.end_headers()
+self.wfile.write(body)
+```
+
+A direct check with `curl` proves the API works. The request returns 200 and the JSON body, and the response carries no `Access-Control-Allow-Origin` header.
+
+```text
+HTTP/1.0 200 OK
+Content-Type: application/json
+Content-Length: 18
+
+{"hello": "world"}
+```
+
+Open the page in Chrome, and the browser blocks the read. This is the exact message Chrome prints in the console for this setup.
+
+```text
+Access to fetch at 'http://127.0.0.1:18081/api' from origin 'http://127.0.0.1:18080' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.
+```
+
+Your JavaScript never sees that message. It only sees the short error from the failed `fetch` call.
+
+```text
+TypeError: Failed to fetch
+```
+
+Read the console message in three parts. `Access to fetch at` names the API that was called. `from origin` names your page, with its port. `No Access-Control-Allow-Origin header is present` names the missing piece. The message tells you exactly which server has to change: the API on port 18081. The course {{link:CRS-0011|AJAX and Fetch API}} explains origins in the lesson {{link:CRS-001101|What Is AJAX}}, and the lesson {{link:CRS-001102|From XMLHttpRequest to Fetch}} shows `fetch` in use.
+
+## Why the browser blocks it
+
+The browser applies the same-origin policy. A page may send requests anywhere, but by default it may only read responses from its own origin. Without that rule, any website you visit could call your bank API with your cookies and read the answer. CORS is the opt-in that lets a server waive the rule for chosen origins. The server sends one response header, `Access-Control-Allow-Origin`, with the origin it allows. When that header is missing, the browser drops the response and prints the message above.
+
+Three facts about this rule surprise beginners. First, the request still reaches the server, and the server still runs it. The block happens after the response arrives, in your browser. Second, `curl` and Postman ignore the rule entirely, because they are not browsers and they have no page origin to protect. That is why an API can work in `curl` and fail in the browser, with the same response. Third, the fix can never live in your page. No header, mode, or option in your `fetch` call can force the browser to accept a response the server did not allow.
+
+The table shows the common cases and where each fix belongs.
+
+<DataTable
+  caption="Common CORS cases and where the fix belongs"
+  columns={['Case', 'What the console says', 'Where the fix goes']}
+  rows={[
+    ['No header at all', 'No Access-Control-Allow-Origin header is present', 'The API server, add the header'],
+    ['Wrong origin allowed', 'The Access-Control-Allow-Origin header has a value that does not match', 'The API server, allow your exact origin'],
+    ['Preflight fails', 'Response to preflight request does not pass access control check', 'The API server, answer OPTIONS with the headers'],
+    ['Cookies blocked', 'Credentials mode is include, wildcard not allowed', 'The API server, echo the origin and allow credentials'],
+    ['API you do not control', 'Same message, server you cannot change', 'Your own backend or a proxy, not the page'],
+    ['Works in curl, fails in browser', 'Same message, curl shows 200', 'The API server, curl never enforces CORS'],
+  ]}
+/>
+
+## The fix, tested
+
+Fix the API server so it sends the header on every response. The change is one line in the server code, added before the headers are sent.
+
+```python
+self.send_header("Access-Control-Allow-Origin", "*")
+```
+
+The star means any origin may read the response. That fits a public API with open data. For data tied to a user login, send your exact origin instead of a star, and add the credentials header when you send cookies. Restart the API server, then check the response with `curl` again.
+
+```text
+Access-Control-Allow-Origin: *
+{"hello": "world"}
+```
+
+The header is now present, and the body is the same JSON as before. Load the page again, and the `fetch` call succeeds. The browser sees the header, allows the read, and the page shows the data. The fix changed nothing in the page and nothing in the `fetch` call. One header on the server fixed the whole error. The lesson {{link:CRS-001104|Headers, Request Options and Query Strings}} shows response headers in full, and the lesson {{link:CRS-001105|Status Codes, Errors and Timeouts}} explains the 200 status the API returns.
+
+When you cannot change the API, call it from your own backend instead. Your server fetches the data, because servers do not enforce CORS, and your page fetches from your server, which is the same origin. That keeps the API key and the CORS problem on the server, where they belong. The lesson {{link:CRS-001106|Working with APIs and Uploading Files}} shows this pattern with a real API.
+
+```javascript
+fetch("/api/data")
+  .then((r) => r.json())
+  .then((data) => console.log(data))
+  .catch((e) => console.log("Fetch failed:", e.message));
+```
+
+The snippet above fetches from the same origin, which is a path with no host and no port. A same-origin request never needs a CORS header, so it works whenever the server answers. That is why a development proxy works: it makes the API same-origin, and CORS disappears.
+
+## Worked example: fix a small weather page
+
+Here is a longer example with a real CORS failure in it. A page shows the weather for a city. It fetches weather data from the API on port 18081, which is another origin, and the API sends no CORS header. The broken version looks correct, and it works in `curl`, but it fails in the browser.
+
+```javascript
+fetch("http://127.0.0.1:18081/weather?city=London")
+  .then((r) => r.json())
+  .then((data) => console.log("Temperature:", data.temperature))
+  .catch((e) => console.log("Fetch failed:", e.message));
+```
+
+In the browser, the console shows the CORS message, and the code prints the short error.
+
+```text
+TypeError: Failed to fetch
+```
+
+The `catch` block runs, but it cannot tell you why the fetch failed. Only the console message names the cause, so open the console first whenever a `fetch` fails. The lesson {{link:CRS-001103|Making GET and POST Requests}} shows `fetch` with a `catch` block, and the lesson {{link:CRS-001105|Status Codes, Errors and Timeouts}} explains how to read the failure.
+
+Fix the example on the server. The weather API adds one header to its responses.
+
+```text
+Access-Control-Allow-Origin: *
+```
+
+Load the page again, and the `fetch` call succeeds. The console shows the temperature, and the `catch` block never runs. The fix changed nothing in the page. The page code was correct all along, and the server was the only part that needed to change.
+
+When the API belongs to someone else and you cannot change it, use a development proxy. A proxy is a small server on your own origin that forwards the request to the API and returns the answer. Your page calls the proxy, which is same-origin, and the proxy calls the API, which ignores CORS. The article {{link:BLG-10010|What is JavaScript and how does it work?}} explains how a page, a server, and an API fit together.
+
+Try a change on your own. Open the browser console on any page that calls an API, and look for the `Access to fetch at` message. Read the three parts: the API that was called, the origin of your page, and the header that is missing. Then check the same API with `curl` and confirm that it returns 200 with no CORS header. That check takes ten seconds, and it tells you at once whether the fix belongs on the server.
+
+## Common mistakes
+
+### Trying to fix it in the fetch call
+
+No option in `fetch` can override a missing server header. The mode `no-cors` makes the response opaque, which means your code cannot read it at all, so it fixes nothing for JSON data. Custom headers in the request can even make things worse, because they trigger a preflight request the server must also answer. The fix is to change the server, or to call your own backend instead.
+
+### Using a star for private data
+
+A star allows every website to read the response. That is fine for public data, such as open weather or public facts. It is wrong for data tied to a user login, because any website the user visits could then read that data with the user cookies. The fix is to send the exact origin of your page, and to add the credentials header when you send cookies. The lesson {{link:CRS-001104|Headers, Request Options and Query Strings}} shows the credentials headers in full.
+
+### Forgetting the preflight
+
+Some requests trigger a preflight, which is a small OPTIONS request the browser sends before the real one. A PUT request, a DELETE request, or a POST with a JSON content type all trigger one. The server must answer the OPTIONS request with the CORS headers, or the real request never runs. The fix is to add the headers to the OPTIONS answer as well as to the real answer, and to return a 2xx status for OPTIONS. The lesson {{link:CRS-001104|Headers, Request Options and Query Strings}} explains which requests trigger a preflight.
+
+### Trusting curl as proof that the API works
+
+Curl proves the server answers, and nothing more. It never enforces CORS, so a 200 from curl says nothing about what the browser will do. The mistake is to conclude the API is fine because curl works, and then to blame the page. The fix is to check the response headers with curl, and to look for the CORS header among them. A missing header in curl output is the same missing header the browser complains about.
+
+<Callout type="warning" title="Read the console, not the catch block">
+  A failed fetch only tells your code `TypeError: Failed to fetch`. That message hides the cause. The browser console names the cause, the API, and the missing header. Open the console first whenever a fetch fails, and read the full message before you change any code.
+</Callout>
+
+## How to avoid it next time
+
+Three habits prevent most CORS errors. First, serve your page and your API from the same origin while you develop, so CORS never comes up at all. Second, add the CORS header to your API from the start, on every response, including errors and the OPTIONS preflight, so it never goes missing later. Third, check every new API with `curl` before you write the page code, and look for the CORS header in the response. A missing header found in ten seconds saves an hour of debugging the page.
+
+A good development setup helps too. Most development servers offer a proxy option that forwards API calls to the real API, which makes the API same-origin during development. The production API still needs its own header, but the proxy keeps development smooth. The course {{link:CRS-0007|JavaScript}} explains how a page and a server fit together in the lesson {{link:CRS-000702|Your First Script}}.
+
+## Go deeper
+
+Start with the official CORS guide at [Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS) on MDN. It explains the same-origin policy, the headers, and the preflight, with examples for each case. The fetch guide at [Using the Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch) shows `fetch` with error handling, checked on `2026-12-13`.
+
+On this site, continue with the fetch course {{link:CRS-0011|AJAX and Fetch API}} for the full path from `fetch` basics to real APIs, or the article {{link:BLG-10012|How to add JavaScript to a web page step by step}} to see where fetch code lives in a page. Browse the [blog home](/blog/) to pick your next topic. A CORS error is the browser doing its job. The server did not allow your origin, so the browser protected the user. Add the header on the server, and the data flows.
