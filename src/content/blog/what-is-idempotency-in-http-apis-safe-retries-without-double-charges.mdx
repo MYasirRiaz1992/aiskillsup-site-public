@@ -1,0 +1,122 @@
+---
+id: BLG-50477
+title: "What is idempotency in HTTP APIs? Safe retries without double charges"
+slug: what-is-idempotency-in-http-apis-safe-retries-without-double-charges
+description: "Idempotency means repeating a request has the same effect as doing it once. Learn which methods qualify and how idempotency keys stop doubles."
+category: Free Online Tools
+subcategory: Developer Tools
+topics: [idempotency, http-api, retries, payments]
+entities: [idempotency key, HTTP methods, API retries]
+priority: P2
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: muhammad-yasir-riaz
+articleType: What is
+mainPhrase: what is idempotency http api retries
+level: Beginner
+readingMinutes: 10
+indexFrom: 2027-01-01
+checkedOn: 2026-12-13
+faq:
+  - q: "Which HTTP methods are idempotent by design?"
+    a: "GET, HEAD, PUT and DELETE are defined as idempotent, and OPTIONS and TRACE are as well. POST and PATCH are not guaranteed idempotent, so repeating them can create duplicates unless the API adds protection such as an idempotency key."
+  - q: "Is idempotent the same as safe?"
+    a: "No. A safe method only reads and changes nothing, like GET. An idempotent method may change state, like DELETE, but repeating it leaves the same final result as doing it once."
+  - q: "How long should a server remember an idempotency key?"
+    a: "Long enough to cover realistic retries, which is often hours to a few days. The exact window varies by provider, so read the API documentation and retry well inside the stated window."
+  - q: "What if the same key arrives with a different request body?"
+    a: "The server should reject it as a conflict rather than guessing. Reusing one key for two different operations is a client bug, and a clear error helps you find it fast."
+---
+
+Idempotency means that repeating the same request has the same effect as making it once. In an HTTP API, that property is what lets you retry after a network failure without creating two orders or charging a card twice. Some methods are idempotent by design. For the rest, mainly POST, APIs add an idempotency key: a unique value the client sends with the request so the server can recognise a retry and return the first result instead of doing the work again.
+
+The need appears the moment a response goes missing. Your request reached the server, the server may have completed it, and then the connection dropped before the reply arrived. You now face a hard choice. Retry and risk a duplicate, or stop and risk losing the operation. Idempotency removes that gamble. With it, retrying is the safe move, because the second attempt cannot double the effect. Our {{link:TLS-0158|HTTP method reference}} style of lookup helps here, since the method you choose decides how much protection you get for free.
+
+<KeyFacts facts={[
+  { label: 'Plain meaning', value: 'Doing it twice has the same effect as doing it once.' },
+  { label: 'Idempotent methods', value: 'GET, HEAD, PUT and DELETE are idempotent by design.' },
+  { label: 'Not guaranteed', value: 'POST and PATCH can create duplicates when repeated.' },
+  { label: 'The key', value: 'A unique client value that lets the server spot a retry of the same operation.' },
+  { label: 'Retry rule', value: 'Retry with the same key and the same body, or not at all.' },
+]} />
+
+## The missing response problem
+
+Picture a checkout. The customer clicks pay. Your server sends a charge request to a payment provider. The provider charges the card and sends back a success reply, but a network fault eats the reply. Your server sees a timeout. It does not know whether the charge happened.
+
+If you retry blindly with a plain POST, the provider may treat it as a brand new charge. The customer pays twice, and you now owe a refund, an apology and a support ticket. If you never retry, some real payments vanish and orders sit unpaid. Neither option is acceptable at scale, because timeouts are not rare. They are a normal part of running systems across networks you do not control.
+
+Idempotency solves this by giving the operation an identity. The first request carries a key that names this one payment attempt. The server records the key with the result. When the retry arrives with the same key, the server sees that this operation already ran and returns the recorded result. One charge, two requests, no duplicate. The customer experience stays boring, which is exactly what payments should be.
+
+Notice that the key identifies the operation, not the customer and not the order in general. A second, genuinely separate purchase needs a fresh key. Reusing a key across different purchases would make the server swallow a real payment. Key discipline matters as much as the mechanism itself.
+
+## Safe, idempotent and neither
+
+Two words get mixed up here, so let us separate them. A safe method only reads. It changes nothing on the server. GET is safe. An idempotent method may change state, but repeating it leaves the same final state as doing it once. DELETE is the clear example: deleting a record once removes it, and deleting it again leaves it removed. The second call may return a different status, such as not found, yet the state is the same. Idempotency is about effect, not about identical replies.
+
+PUT is idempotent because it replaces a resource with the content you send. Send the same replacement twice and the resource ends in the same state. POST usually creates something new, so two identical POST requests often create two records. That is why POST needs a key for safe retries. PATCH varies: a patch that sets a field to a fixed value can be idempotent, while a patch that adds one to a counter is not. Unless the API promises otherwise, treat PATCH as not idempotent.
+
+The [idempotent glossary entry on MDN](https://developer.mozilla.org/en-US/docs/Glossary/Idempotent) states the definition crisply, and the [HTTP request methods reference on MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Methods) lists each method with its properties. When you design an endpoint, choose the method whose promise matches the operation. You get retry safety from the method itself, with no extra machinery.
+
+<DataTable caption="Common methods and what a repeat does" columns={['Method', 'Safe', 'Idempotent', 'Repeat behaviour']} rows={[
+  ['GET', 'Yes', 'Yes', 'Reads again, changes nothing'],
+  ['PUT', 'No', 'Yes', 'Replaces with the same content, same final state'],
+  ['DELETE', 'No', 'Yes', 'Record stays deleted'],
+  ['POST', 'No', 'Not by design', 'May create a second record or charge'],
+  ['PATCH', 'No', 'Depends', 'Safe only if the patch sets fixed values'],
+]} />
+
+## How an idempotency key works, step by step
+
+The client generates a unique key for one operation. A random unique identifier works well. The client sends the key in a header, commonly named Idempotency-Key, although the exact header name varies by provider, so follow the documentation of the API you call. The server stores the key together with a fingerprint of the request and, once finished, the result.
+
+When a request arrives, the server checks the key first. If the key is new, the server runs the operation and records the outcome. If the key exists and the request matches the recorded one, the server returns the recorded outcome without running the operation again. If the key exists but the request body differs, the server rejects the call, because one key must never name two different operations. If the first attempt is still running, the server may ask the client to wait and retry shortly, rather than starting a parallel copy.
+
+Storage scope matters. Keys are usually scoped to an account and often to an endpoint, so two customers can use the same key value without colliding, and one key cannot replay a result from a different operation type. Retention matters too. The server keeps keys for a limited window, then forgets them. A retry after that window looks like a new operation. Providers state their window in their docs, and the values differ, so design your retry schedule to finish well inside it.
+
+Our {{link:TLS-0157|UUID generator}} is the kind of tool that produces suitable key values, and {{link:TLS-0182|hash generator}} thinking applies to the request fingerprint the server stores. On your own servers, generate keys on the client side, where the operation begins. If the server invents the key, the client cannot reuse it on retry, and the whole mechanism collapses.
+
+## Worked example: one payment, three attempts
+
+Say a customer pays 60 for an order. Your server creates key K for this payment attempt and sends the charge request. The provider charges 60 and replies, but the reply is lost. Your server waits, then retries with the same key K and the same body. The provider finds K, sees the recorded success, and returns it. A second retry, sent because your own caller also timed out, gets the same recorded result again. Three requests crossed the network. One charge of 60 exists. The order can be marked paid with confidence.
+
+Now change one detail. Suppose the retry accidentally builds a new key, because the code generates a fresh identifier on every attempt instead of once per operation. The provider sees a new key and charges again. The customer now has two charges of 60, totalling 120, for one order. The provider did nothing wrong. The bug sits in the retry code, and it is one of the most common ways idempotency fails in practice. Generate the key where the operation is created, store it with the operation record, and reuse that stored value on every attempt.
+
+Timing deserves the same care. A common retry pattern waits 1 second, then 2, then 4, then 8, doubling each time. Those four waits add up to 15 seconds, which gives a struggling service room to recover without hammering it. Add a little random variation so many clients do not retry in lockstep. Stop after a set number of attempts and surface the failure for a human or a later job, still carrying the same key. Endless silent retries hide real outages.
+
+Status codes guide the decision to retry at all. A timeout or a server error may succeed on retry, with the same key. A clear client error, such as invalid card details, will fail the same way every time, so retrying only adds load. Read the provider documentation for which outcomes are final and which are worth another attempt. Rules vary by provider, and guessing here creates either duplicates or lost sales.
+
+<Callout type="tip" title="Store the key with the operation">
+  Save the idempotency key in the same record as the order or payment attempt, before the first request goes out. Then every retry, even after a restart, reads the same key. A key held only in memory dies with the process, and the next attempt looks brand new.
+</Callout>
+
+## Designing your own endpoints with idempotency
+
+If you run the API, offer keys on every POST that creates something valuable: payments, orders, bookings, messages. Accept the key header, store it with a fingerprint of the body, and return the recorded response on a matching repeat. Decide and document the retention window, the scope, and what happens when the same key arrives with a different body. Clients build retry logic around those answers, so treat them as part of your public contract.
+
+Handle the in progress case honestly. If the first request is still running when the retry arrives, do not start a second copy. Either wait briefly and return the finished result, or return a clear conflict style response that tells the client to retry soon. Parallel copies of one operation defeat the purpose and can race each other into duplicates.
+
+Use database guarantees underneath. A unique constraint on the key, within its scope, turns a race into a clean rejection instead of two records. Application checks alone can both pass at the same moment. The constraint is the final guard, and it costs little to add at design time and much more to retrofit after duplicates appear.
+
+Also plan for expiry and cleanup. Keys accumulate. A scheduled job that removes records past the retention window keeps the table small. Document the window so clients never plan retries beyond it. If a client might retry after days, such as a queued job that wakes up late, your window must cover that or the client must check status before resubmitting.
+
+For read paths, lean on method choice instead of keys. A well shaped PUT or DELETE gives clients free retry safety. Save keys for creation style operations where the method cannot promise it. The sibling article on {{link:BLG-50476|fixing the refused style MIME type error}} shows the same respect for HTTP details on the delivery side. For the security headers that sit beside these responses, see {{link:BLG-50495|what a content security policy is}}. When a key leaks or rotates, {{link:BLG-50487|rotating a leaked API key in one afternoon}} walks through the response. Browse more helpers in our [free tools](/free-tools/) and keep reading on the [blog home](/blog/).
+
+## Common mistakes
+
+The first mistake is generating a fresh key on every attempt. That turns each retry into a new operation and removes all protection. One operation, one key, reused.
+
+The second mistake is reusing one key for different operations, such as keying by customer alone. The server then swallows real second purchases. Key the attempt, not the person.
+
+The third mistake is assuming POST is safe to retry because it worked in testing. Duplicates appear under timeouts, which testing rarely produces on demand. Design for the lost reply, not for the happy path.
+
+The fourth mistake is retrying final errors. Invalid input fails identically forever. Retry only outcomes that might change, and cap the attempts.
+
+The fifth mistake is forgetting the retention window. A retry after the server forgets the key is a new operation. Keep retries inside the documented window.
+
+The sixth mistake is checking keys without a database constraint. Two simultaneous retries can both pass the check. Let the database enforce uniqueness.
+
+## Go deeper
+
+Audit one flow in your system this week. Find a POST that creates something valuable, trace what happens when its response is lost, and add a key if the answer involves hope. Read the MDN pages linked above for method properties, then look at {{link:BLG-50488|what a checksum is}} for another case where a stored fingerprint prevents silent damage. Safe retries are not a luxury feature. They are how APIs stay correct on a network that drops replies every day.
