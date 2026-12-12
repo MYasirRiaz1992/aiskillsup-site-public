@@ -1,0 +1,165 @@
+---
+id: BLG-30322
+title: "Speculative decoding explained: draft models that speed up answers"
+slug: speculative-decoding-explained-draft-models-that-speed-up-answers
+description: "Speculative decoding uses a small draft model to propose tokens and a large model to verify them, cutting waiting time without changing output quality."
+category: AI Concepts
+subcategory: LLMs and Tokens
+topics: [speculative-decoding, draft-model, inference-speed, llm]
+entities: [speculative-decoding, draft-model, target-model]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: muhammad-yasir-riaz
+articleType: Explainer
+mainPhrase: "speculative decoding draft models speed"
+level: Intermediate
+readingMinutes: 12
+indexFrom: 2027-01-01
+checkedOn: 2026-12-13
+faq:
+  - q: "What is speculative decoding in simple words?"
+    a: "A small fast model guesses the next few tokens. The large model checks those guesses in one parallel pass. Accepted guesses become output, so the large model runs fewer times and the answer arrives sooner."
+  - q: "Does speculative decoding change answer quality?"
+    a: "In the exact method from the original papers, no. The accept or reject sampling rule keeps the output distribution of the large model. The draft model only suggests tokens. It never decides the final answer on its own."
+  - q: "What is the acceptance rate and why does it matter?"
+    a: "The acceptance rate is the share of draft tokens the large model keeps. A high rate means several tokens arrive per large model run. A low rate means most guesses are thrown away, and the extra draft work can waste time."
+  - q: "When does speculative decoding help most?"
+    a: "It helps most when one user waits for one answer and the hardware has spare compute. It helps less when many requests already fill the hardware, because then there is little idle capacity for checking guesses."
+  - q: "Do I need a draft model to run local AI faster?"
+    a: "Not always. A draft model is one option. Smaller models, shorter context, and tools such as Ollama or LM Studio settings can also change speed. Test on your own machine and your own prompts before you trust any speed claim."
+---
+
+Speculative decoding speeds up a large language model by splitting the work between two models. A small and fast draft model guesses the next few {{link:BLG-30111|tokens}}. The large model, often called the target model, then checks all of those guesses in one parallel pass. Guesses that pass the check become part of the answer. The first guess that fails is replaced by a token sampled from the large model itself. The result is fewer slow runs of the large model, so the answer streams out sooner. In the exact method described by the original research papers, the output keeps the same distribution as the large model working alone, so quality does not drop.
+
+Many speed tricks trade quality for speed. Speculative decoding, done exactly as the papers describe, does not. The draft model only proposes. The large model stays in charge of every token that reaches you.
+
+<KeyFacts facts={[
+  { label: 'The problem', value: 'A large model normally writes one token per full run, so long answers need many slow runs in a row.' },
+  { label: 'The trick', value: 'A small draft model proposes several tokens, and the large model verifies them together in one pass.' },
+  { label: 'Quality', value: 'The exact accept or reject rule preserves the large model output distribution, so quality stays the same.' },
+  { label: 'The deciding number', value: 'The acceptance rate. High acceptance means real speed. Low acceptance can waste the extra work.' },
+]} />
+
+## Why normal decoding is slow
+
+A {{link:BLG-30310|transformer}} language model writes text one token at a time. This style is called autoregressive decoding. The model reads the prompt and everything written so far, predicts the next token, adds that token to the text, and then runs again for the token after it. A reply of 400 tokens needs about 400 runs of the model, one after another, because each new token depends on the tokens before it. You cannot simply ask for token 200 before token 199 exists.
+
+Each run is expensive because the hardware must read the model weights from memory to predict one token. During single user {{link:BLG-30119|inference}}, arithmetic units often wait on memory. The Chen paper states the key observation behind the fix. Scoring a short continuation in parallel takes about as long as sampling a single token from the large model, because the weights are read once for the whole check. Checking five guessed tokens at once can therefore cost little more than generating one token the slow way. The only question is where good candidates come from. They come from a much smaller model that runs cheaply.
+
+## How the draft and verify loop works
+
+The loop has three steps, and it repeats until the answer is complete.
+
+First, the draft model proposes a short run of candidate tokens, often four or five per round. Because it is small, these runs are cheap.
+
+Second, the target model verifies. It scores every drafted position in one parallel pass, replacing several serial passes. That replacement is where the time saving comes from.
+
+Third, the system accepts or rejects from left to right. Each token is accepted with a probability based on the ratio of the two models probabilities. If the large model likes a token at least as much as the draft model did, the token is always accepted. If it likes the token less, acceptance odds follow that ratio. At the first rejection, the system samples a replacement token from a corrected distribution built from the large model probabilities, and discards every drafted token after that point. If all drafted tokens are accepted, the pass also yields one extra bonus token, because it already computed what comes next.
+
+The loop then repeats. Each round produces at least one token, and a good round produces several.
+
+<DataTable
+  caption="Normal decoding compared with speculative decoding"
+  columns={['Question', 'Normal decoding', 'Speculative decoding']}
+  rows={[
+    ['Who writes the tokens', 'The large model, one per run', 'A small draft model proposes, the large model verifies'],
+    ['Tokens per large model run', 'One', 'One to several, depending on acceptance'],
+    ['Output quality', 'The large model distribution', 'The same distribution in the exact method'],
+    ['Extra cost', 'None', 'Draft model runs plus memory for a second model'],
+    ['Best setting', 'Any workload', 'Low batch sizes with spare hardware capacity'],
+  ]}
+/>
+
+## Why quality stays the same in the exact method
+
+A small model is usually a worse writer, so readers often assume it must drag quality down. That would hold if draft tokens went straight to the screen. They do not. If a suggestion is one the large model would rarely produce, the test usually rejects it, and the replacement token is drawn from a corrected distribution that restores exactly the probability mass the draft model missed. Over many tokens, this rule makes the final text follow the large model distribution, not the draft model distribution. The Leviathan paper describes sampling faster without any changes to the outputs. The Chen paper describes a modified rejection sampling scheme which preserves the distribution of the target model within hardware numerics. Both stressed that the large model needs no retraining and no architecture change.
+
+Exactness depends on implementing the rule correctly. Some products use looser variants based on simple agreement, which can change outputs slightly. With greedy decoding, where the model picks its single most likely token, a draft token is kept only when it matches what the large model would have picked.
+
+## A worked example with illustrative acceptance maths
+
+The numbers in this section are illustrative. They show the shape of the maths with round figures. They are not measurements from any paper or product.
+
+Suppose the draft model proposes 4 tokens per round, and each has an 80 percent chance of acceptance given the tokens before it were accepted. Write that chance as 0.8. Expected tokens per round, counting the bonus or replacement token, equal 1 plus 0.8 plus 0.8 squared plus 0.8 cubed plus 0.8 to the fourth power. That is 1 plus 0.8 plus 0.64 plus 0.512 plus 0.4096, which is 3.3616 tokens. One verification pass yields about 3.36 tokens instead of 1. If drafting costs 0.2 of a large model pass, the round costs 1.2 units and returns 3.36 tokens. The speed ratio is 3.36 divided by 1.2, which is 2.8.
+
+Now change acceptance to 40 percent, written as 0.4. Expected tokens become 1 plus 0.4 plus 0.16 plus 0.064 plus 0.0256, which is 1.6496. The round still costs 1.2 units, so the ratio is 1.6496 divided by 1.2, about 1.37. The method still helps, but far less. If drafting costs 0.8 of a large pass, the round costs 1.8 units and the ratio is about 0.92, slower than plain decoding. Acceptance and draft cost decide everything.
+
+<Callout type="tip" title="Read speed claims with the conditions attached">
+  A headline speedup means little without its conditions. Ask which models were paired, what the acceptance rate was, what batch size was used, and what hardware ran the test. A result from a single user test may vanish in a busy production service, and the reverse can also happen.
+</Callout>
+
+## What the original papers actually reported
+
+The two founding papers report strong results, and both report them with clear conditions. Leviathan, Kalman and Matias demonstrated the method on T5 XXL and reported a 2 to 3 times acceleration compared with the standard T5X implementation, with identical outputs. Their method needed no retraining and no architecture changes to the large model. Chen and co authors at DeepMind benchmarked speculative sampling with Chinchilla, a 70 billion parameter model, in a distributed setup, and reported a 2 to 2.5 times decoding speedup without compromising sample quality or modifying the model itself.
+
+Read those numbers as evidence the method can work very well, not as a promise for your setup. Both came from specific model pairs, tasks, and latency focused settings. Code, structured data, and formulaic writing often accept well because the next tokens are predictable. Creative writing on unusual topics accepts less well, because the two models disagree more often. Your workload decides where you land.
+
+## When it helps and when it hurts
+
+Speculative decoding helps most in latency focused work. One user waits for one answer, the batch size is small, and the hardware has spare compute. Chat replies and coding assistants fit this pattern.
+
+It helps less, and can hurt, in throughput focused work. When a server processes many requests in a large batch, arithmetic units are busy and memory reads are shared. Adding draft tokens adds real work to a full machine, rejected tokens waste capacity, and total tokens per second can fall. Serving teams tune or disable speculation based on load.
+
+Draft quality is the second factor. A draft model from the same family as the target usually predicts it better than a random small model. {{link:BLG-30312|Distillation}} can help, because a small model trained to imitate the large model tends to agree with it more often. A draft model only slightly smaller than the target saves little, because its own runs eat the gain. Memory matters too. Two models must fit at once, and on a small graphics card that footprint can force a smaller context. {{link:BLG-30313|Quantization}} is often combined with speculation to free room, though each change should be measured on its own.
+
+Hardware shapes the result as well. The method trades extra arithmetic for fewer memory bound serial steps, so hardware where a parallel check costs barely more than a single token check gains most. There is no universal speedup number.
+
+## Variants you may meet
+
+The basic design pairs two separate models. Several variants try to raise acceptance or cut draft cost.
+
+Self speculative approaches draft from parts of the large model itself, for example by skipping some layers for the draft pass and using the full model to verify. This avoids storing a second model, at the cost of a draft that may be slower or less accurate.
+
+Trained draft heads, such as the EAGLE family supported in serving tools like vLLM, attach a small trained module to the target model. The head reads internal features of the large model and proposes tokens that tend to agree with it more often. The trade is extra training and a head that fits one specific target model.
+
+Tree drafting proposes several possible continuations at once and verifies the tree in one pass. Retrieval based drafting copies likely continuations from the prompt or earlier text, which works well when output repeats input, as in code editing. All variants keep the same bargain. Cheap proposals, one parallel check, and a rule that protects the target model output.
+
+## How it relates to the KV cache
+
+Speculative decoding sits next to another key inference idea, the {{link:BLG-30321|KV cache}}. The KV cache stores attention data for tokens already processed, so each new step does not recompute the whole history. Speculative decoding changes how many new tokens each large model pass can settle. The cache changes how much past work each pass must redo. They solve different problems and are normally used together.
+
+They also interact in the details. Cache entries for rejected draft positions must be discarded, because that text never became part of the answer. If you run models locally with [Ollama](/ai-tools/ollama/) or [LM Studio](/ai-tools/lm-studio/), and browse options on [Hugging Face](/ai-tools/hugging-face/), check whether the tool and model pair support speculative decoding before you expect a gain. Support varies by tool, model family, and version. The [glossary](/glossary/) gives short meanings for terms like these.
+
+## Common mistakes
+
+### Assuming the draft model lowers quality
+
+In the exact method the draft model is only a proposer, and the rule keeps the target model distribution. Quality worries belong to loose variants that skip the proper rule. If a product cannot explain its acceptance rule, test its outputs yourself.
+
+### Copying a headline speedup to a different workload
+
+A paper result came from a named model pair, tasks, and setup. Your batch size, hardware, text type, and draft pairing can produce a much smaller gain, or none. Measure tokens per second on your own prompts before and after enabling the feature.
+
+### Drafting more tokens than acceptance can support
+
+Each extra drafted token must survive every test before it, so late tokens are usually wasted work when acceptance is modest. Tune draft length to your measured acceptance rate.
+
+## Frequently asked questions
+
+### What is speculative decoding in simple words?
+
+A small fast model guesses the next few tokens. The large model checks those guesses in one parallel pass. Accepted guesses become output, so the large model runs fewer times and the answer arrives sooner.
+
+### Does speculative decoding change answer quality?
+
+In the exact method from the original papers, no. The accept or reject sampling rule keeps the output distribution of the large model. The draft model only suggests tokens. It never decides the final answer on its own.
+
+### What is the acceptance rate and why does it matter?
+
+The acceptance rate is the share of draft tokens the large model keeps. A high rate means several tokens arrive per large model run. A low rate means most guesses are thrown away, and the extra draft work can waste time.
+
+### When does speculative decoding help most?
+
+It helps most when one user waits for one answer and the hardware has spare compute. It helps less when many requests already fill the hardware, because then there is little idle capacity for checking guesses.
+
+### Do I need a draft model to run local AI faster?
+
+Not always. A draft model is one option. Smaller models, shorter context, and tools such as Ollama or LM Studio settings can also change speed. Test on your own machine and your own prompts before you trust any speed claim.
+
+## Go deeper
+
+Start with the two original papers. [Fast Inference from Transformers via Speculative Decoding](https://arxiv.org/abs/2211.17192) by Leviathan, Kalman and Matias introduces the method and reports the T5 XXL results. [Accelerating Large Language Model Decoding with Speculative Sampling](https://arxiv.org/abs/2302.01318) by Chen and co authors reports the Chinchilla results in a distributed setup. Then read the companion articles on this site about the {{link:BLG-30321|KV cache}} and {{link:BLG-30119|inference}} to see how the speed ideas fit together, and check the [glossary](/glossary/) for short definitions of any term that still feels unclear.
+
+Facts in this article were checked on 2026-12-13 against the two arXiv papers linked above.
