@@ -1,0 +1,178 @@
+---
+id: BLG-10259
+title: "How to Handle File Uploads in a Node.js App Step by Step"
+slug: how-to-handle-file-uploads-in-node-js
+description: "A file upload sends a file as multipart form data, and the server reads it with upload middleware. This tutorial adds a photo upload to an Express app."
+category: "Web Development"
+subcategory: Backend
+topics: [file-uploads, node-js, express, multer, backend]
+entities: [express, multer, node-js]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Tutorial
+mainPhrase: "how to handle file uploads in Node.js"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-13
+faq:
+  - q: "How does a file upload work in a Node.js app?"
+    a: "The browser sends the file as multipart form data, and the server reads it with upload middleware. The middleware saves the file and puts its details on the request, so the route can answer with a clear message."
+  - q: "What is Multer and why do developers use it?"
+    a: "Multer is an Express middleware library that reads multipart form data. It saves each file, checks its size and type, and gives the route the file details, so you do not have to parse the raw upload yourself."
+  - q: "Why can a normal JSON body not carry a file?"
+    a: "JSON is text, and a file is binary data, so a JSON body cannot carry it directly. Multipart form data is the format that carries files, with one part per field and one part per file."
+  - q: "Where should uploaded files be stored?"
+    a: "Small projects store files in a folder on the server, and larger projects store them in a dedicated file store. Never store an uploaded file where it can run as code, and never trust its name or type without checking."
+  - q: "How do I limit the size of an upload?"
+    a: "Set a size limit in the upload middleware, and reject files over it with a clear error. A limit protects the server from running out of disk space, and it tells the user at once that the file is too large."
+---
+
+A file upload sends a file as multipart form data, and the server reads it with upload middleware. This tutorial adds a photo upload to an Express app in five steps: build the form, send the file, read it on the server, save it safely, and answer with a clear message. The upload server in the worked example was run with Node.js and tested with curl, and the output is exact.
+
+Uploads feel simple from the browser, and they are the first feature where the server has to be careful. A file is not a short string. It is binary data, it can be large, and it arrives from a stranger. The server must read it without running out of memory, save it where it cannot run as code, and reject it when it is too large or of the wrong kind. Each of those rules is easy on its own, and together they are the whole job. The course {{link:CRS-0035|Node.js}} and its lesson {{link:CRS-003501|What Is Node JS}} cover the runtime, and the course {{link:CRS-0036|Express.js}} covers the framework this tutorial uses.
+
+<KeyFacts facts={[
+  { label: 'What you build', value: 'A photo upload route in an Express app' },
+  { label: 'How the file travels', value: 'As multipart form data, one part per file' },
+  { label: 'Server tool', value: 'Multer, an Express middleware library' },
+  { label: 'Where files go', value: 'A folder on the server, never where code runs' },
+  { label: 'Safety rules', value: 'Size limit, type check, and a safe file name' },
+  { label: 'Tested here', value: 'The server was run and tested with curl' },
+]} />
+
+## Step 1: build the form that sends the file
+
+A file upload starts with a form, and the form needs three things that a normal form does not. The first is an input of the file type, which opens the file picker when the visitor clicks it. The second is the multipart encoding on the form, which tells the browser to send the file as multipart form data instead of plain text. The third is a name on the input, because the name is the key the server uses to find the file. Without the encoding, the browser sends only the file name, and the server receives nothing to save.
+
+Keep the form short. One file input, one button, and a short line that says what the file is for and how large it may be. A visitor who knows the limit before choosing a file will not waste time on a file that is too large. The article {{link:BLG-10251|How to Build a Form with HTML, CSS and JavaScript Step by Step}} covers the form building blocks, and the lesson {{link:CRS-003602|Setting Up Express JS}} covers the server the form will send to.
+
+```html
+<form action="/upload" method="post" enctype="multipart/form-data">
+  <label for="photo">Choose a photo</label>
+  <input id="photo" name="photo" type="file">
+  <button type="submit">Upload photo</button>
+</form>
+```
+
+Read the markup line by line. The form posts to the upload address, the encoding is multipart, the input is of the file type, and its name is `photo`, which is the name the server will look for. The label is linked to the input, so a click on the text opens the picker, and a screen reader can announce what the field is for. That is the whole form, and it is enough to test the server before any JavaScript is added. The MDN guide to the FormData object at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/API/FormData), checked on `2026-12-13`, explains how the same data can be sent with JavaScript instead of a plain form.
+
+## Step 2: understand multipart form data
+
+A normal form sends its fields as a short text body, with one pair per field. A file does not fit in that shape, because a file is binary data, and it can be large. Multipart form data solves this by splitting the body into parts, one part per field, with a boundary line between them. Each part has its own headers, and the file part carries the file name, the file type, and the raw bytes of the file. The server reads the parts one by one, and saves the file part to disk.
+
+You do not need to parse that format by hand, and you should not try, because the edge cases are many and the cost of a mistake is a server that crashes on a large file. A library reads the parts as they arrive, streams the file to disk instead of holding it in memory, and stops when the file is too large. That streaming is the reason a server can accept a large file without running out of memory, and it is the reason to use a library instead of writing the parser yourself.
+
+## Step 3: add Multer to the Express app
+
+Multer is the standard Express middleware library for reading multipart form data, and it is the tool this tutorial uses. Install it, require it, and set up where the files go and what they are called. The setup in the worked example uses disk storage, which saves each file into a folder, and it names the file `photo-1.txt`, a fixed name that makes the test output easy to read. A real app would give each file a unique name, so one upload never overwrites another.
+
+Tell the route to use the upload middleware for a single file, with the field name from the form. The middleware reads the file before the route runs, saves it, and puts the file details on the request object: the original name, the size, and the saved name. The route then reads those details and answers. The Express guide to Multer at [expressjs.com](https://expressjs.com/en/resources/middleware/multer.html), checked on `2026-12-13`, documents the storage options and the single file pattern used here.
+
+```javascript
+const express = require('express');
+const multer = require('multer');
+const storage = multer.diskStorage({
+  destination: 'uploads/',
+  filename: (req, file, done) => { done(null, 'photo-1.txt'); }
+});
+const upload = multer({ storage: storage });
+const app = express();
+app.post('/upload', upload.single('photo'), (req, res) => {
+  if (!req.file) {
+    return res.status(400).send('No file received.');
+  }
+  res.send('Saved ' + req.file.originalname + ' (' + req.file.size + ' bytes) as ' + req.file.filename);
+});
+```
+
+Read the code as a chain. The storage setup decides where the file goes and what it is called. The `upload.single` call builds middleware for one file in the field named `photo`. The route checks whether a file arrived, and if not, it answers with a clear error and a 400 status, which means the request was wrong. If a file did arrive, it answers with the original name, the size, and the saved name. The article {{link:BLG-10256|What Is Middleware in Express and How Does It Work?}} explains the middleware chain this route sits in, and the lesson {{link:CRS-003603|Routes in Express}} covers the routes themselves.
+
+## Step 4: save the file safely
+
+The most important part of an upload is not the saving, it is the safety around it. Never trust the file name the visitor sent, because it can contain a path that climbs out of the upload folder, or a name that overwrites a file the server needs. Never trust the file type the visitor claimed, because it is a label the visitor wrote, and it can lie. Check the type from the contents where it matters, and give the file a name you control, such as a random id with a safe extension.
+
+Store uploaded files where they cannot run as code. A folder that serves files as downloads is safe. A folder that the server treats as code is not, because an uploaded script in that folder would run when it is requested. Set a size limit in the middleware, so a huge file is rejected before it fills the disk, and answer with a clear error when the limit is hit, so the visitor knows the file was too large. The article {{link:BLG-10257|What Is a Session and How Does Login Work on a Website?}} shows the login checks that should guard an upload route, so only signed in visitors can upload at all.
+
+## Step 5: answer with a clear message
+
+When the upload succeeds, the route should say so, and say where the file went. A message with the original name, the size, and the saved name tells the visitor that the right file arrived, and it gives the developer a record to check. When the upload fails, the route should say why: no file received, file too large, or wrong type. A vague error leaves the visitor guessing, and a clear error lets them fix the problem at once.
+
+Test the route the way a visitor would, and the way an attacker would. Send a good file, and check that it saves. Send no file, and check that the error is clear. Send a huge file, and check that the limit stops it. Send a file with a strange name, and check that the saved name is safe. The article {{link:BLG-10056|How to build a REST API with Express that saves data}} shows how the same route shape fits into a full API.
+
+<DataTable
+  caption="The five steps of a file upload, and what each one does"
+  columns={['Step', 'What you do', 'Tool', 'Result']}
+  rows={[
+    ['1', 'Build the form', 'File input and multipart encoding', 'Browser can send a file'],
+    ['2', 'Understand the format', 'Multipart form data', 'One part per field and file'],
+    ['3', 'Add Multer', 'Upload middleware', 'File is read and saved'],
+    ['4', 'Save safely', 'Size limit and safe name', 'File cannot harm the server'],
+    ['5', 'Answer clearly', 'A message with the details', 'Visitor knows what happened'],
+  ]}
+/>
+
+<Callout type="note" title="Never trust an uploaded file">
+  A file arrives from a stranger, and its name, its type, and its contents can all lie. Check the size, check the type, give it a safe name, and store it where it cannot run as code. The upload that skips those checks is the upload that gets the server into trouble.
+</Callout>
+
+## Worked example: an upload server, run for real
+
+This example is the upload server from step 3, run with Node.js and tested with curl. The first test sends a small text file named `demo-photo.txt`, 20 bytes long, in the field named `photo`. The second test posts with no file at all, to check the error path. The server was run, the two requests were made, and the output is exact. The fixed saved name, `photo-1.txt`, is used here so the output is easy to read; a real app would use a unique name per upload.
+
+```javascript
+const express = require('express');
+const multer = require('multer');
+const storage = multer.diskStorage({
+  destination: 'uploads/',
+  filename: (req, file, done) => { done(null, 'photo-1.txt'); }
+});
+const upload = multer({ storage: storage });
+const app = express();
+app.post('/upload', upload.single('photo'), (req, res) => {
+  if (!req.file) {
+    return res.status(400).send('No file received.');
+  }
+  res.send('Saved ' + req.file.originalname + ' (' + req.file.size + ' bytes) as ' + req.file.filename);
+});
+const server = app.listen(3123, () => console.log('Listening on 3123'));
+setTimeout(() => server.close(), 5000);
+```
+
+```text
+Listening on 3123
+Saved demo-photo.txt (20 bytes) as photo-1.txt
+No file received.
+```
+
+Read the output as both paths working. The first line is the server starting. The second line is the good upload: the original name, the size in bytes, and the saved name, all in one clear sentence. The third line is the empty post: no file arrived, and the route answered with the plain error instead of crashing. That error path matters as much as the success path, because a route that crashes on an empty post is a route that an attacker can crash at will. The lesson {{link:CRS-003502|Setting Up Node JS}} covers the setup that runs this server, and the article {{link:BLG-10055|How to build a simple Node.js server that returns JSON}} shows the server shape it is built on.
+
+## Common mistakes
+
+### Forgetting the multipart encoding
+
+A form without the multipart encoding sends only the file name, and the server receives nothing to save. The upload looks like it worked, and the file is nowhere. The fix is the encoding attribute on the form, checked before any server debugging begins.
+
+### Using the wrong field name
+
+The middleware looks for a file in the field named in the code, and the form sends the file under the name on the input. When the two names differ, the middleware finds nothing, and the route reports no file received. The fix is to use the same name in both places, and to check it first when an upload fails.
+
+### Holding the whole file in memory
+
+A server that reads the entire file into memory before saving it will run out of memory on a large upload. The fix is a library that streams the file to disk as it arrives, as Multer does with disk storage, so the memory stays flat whatever the file size.
+
+### Trusting the file name from the visitor
+
+A file name from the visitor can contain a path, or a name that overwrites a file the server needs. The fix is to give each file a name you control, and to store it in a folder that cannot run code.
+
+### Skipping the size limit
+
+An upload without a size limit lets a visitor, or an attacker, fill the disk with one huge file. The fix is a limit in the middleware, and a clear error when the file is too large.
+
+## Go deeper
+
+Start with the official sources. The Express guide to Multer at [expressjs.com](https://expressjs.com/en/resources/middleware/multer.html), checked on `2026-12-13`, documents the storage options and the single file pattern. The MDN guide to the FormData object at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/API/FormData), checked on `2026-12-13`, explains how the same data can be sent with JavaScript.
+
+On this site, continue with the lesson {{link:CRS-003603|Routes in Express}} in the course {{link:CRS-0036|Express.js}} for the routes that uploads sit in. Then read the article {{link:BLG-10256|What Is Middleware in Express and How Does It Work?}} for the middleware chain, and {{link:BLG-10057|How to connect Node.js to a database step by step}} to see how file details can be stored alongside other data. A file upload is a form, multipart data, middleware, and a safe save, and that is enough to let visitors send files without putting the server at risk.
