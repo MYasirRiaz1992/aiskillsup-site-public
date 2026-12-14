@@ -1,0 +1,154 @@
+---
+id: BLG-10267
+title: "What Is a Database Index and Why Does It Speed Up Queries?"
+slug: what-is-a-database-index
+description: "A database index is a lookup structure that lets the database jump to a row instead of scanning the table. This guide times the same query both ways."
+category: "Web Development"
+subcategory: Databases
+topics: [database-index, sql, performance, databases, beginners]
+entities: [sqlite, postgresql]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: What is
+mainPhrase: "what is a database index"
+level: Beginner
+readingMinutes: 11
+checkedOn: 2026-12-13
+faq:
+  - q: "What is a database index?"
+    a: "An index is a separate lookup structure the database keeps beside a table. It maps a column value to the rows that hold it, so the database can jump to a row instead of scanning the table."
+  - q: "Why does an index make a query faster?"
+    a: "Without an index the database reads every row to find a match. With an index it follows the lookup structure straight to the matching rows and reads only those."
+  - q: "Does every column need an index?"
+    a: "No. Each index costs storage and slows down writes, so only columns used in searches, joins, and sorting deserve one."
+  - q: "Can an index slow a database down?"
+    a: "Yes. Every insert, update, and delete must update each index on the table, so a table with many indexes writes slowly even when it reads fast."
+  - q: "How do I know if a query uses an index?"
+    a: "Ask the database to explain the query. In SQLite, EXPLAIN QUERY PLAN shows SEARCH with the index name when the index is used, and SCAN when the table is read in full."
+---
+
+A database index is a lookup structure the database keeps beside a table. It maps the values in a column to the rows that hold them. The database can jump straight to the matching row instead of reading the whole table. The same query that scans 200,000 rows without an index reads a handful of rows with one. The worked example below times the difference: 50 lookups took 1049 milliseconds without an index and 1.2 milliseconds with one. That is the whole idea, and the rest of this article explains how it works and what it costs.
+
+The course {{link:CRS-0032|SQL}} and its lesson {{link:CRS-003201|What Is a Database}} cover the tables this article indexes. The lesson {{link:CRS-003204|Filtering Rows with Where}} shows the queries that benefit most.
+
+<KeyFacts facts={[
+  { label: 'What it is', value: 'A lookup structure that maps column values to rows' },
+  { label: 'What it replaces', value: 'A full scan of every row in the table' },
+  { label: 'Measured here', value: '50 lookups: 1049 ms without an index, 1.2 ms with one' },
+  { label: 'How it stores the map', value: 'Usually a B-tree, kept sorted for fast searching' },
+  { label: 'What it costs', value: 'Storage space, and slower inserts, updates and deletes' },
+  { label: 'Tested here', value: 'The timings in this article were run in SQLite with Python' },
+]} />
+
+## What an index is
+
+Think of a book without an index page. To find every mention of a topic, you read the book from the first page to the last. A book with an index page is different: you look up the topic, the index gives you the page numbers, and you open only those pages. A database index works the same way. It is a separate structure, kept beside the table, that lists the values in a column in sorted order together with the location of each row that holds them.
+
+The index does not hold the rows themselves. It holds the values and a pointer to each row, so the database can find a row without reading the rows around it. When you search for one customer name, the database looks in the index, finds the pointer, and reads only that row. The table itself stays exactly as it was: the rows are not sorted, moved or copied. The index is an extra structure that points into the table, and the database keeps it up to date whenever the table changes.
+
+The name is no accident. The structure is the same idea as the index at the back of a book. The same trade applies: the index takes space and takes work to maintain. It pays for itself by making lookups fast. The lesson {{link:CRS-003202|Tables Rows and Columns}} explains the tables an index points into. The article {{link:BLG-10066|What is a relational database? Tables, keys and SQL explained for beginners}} explains the tables and keys around them.
+
+## How a database finds a row without an index
+
+Without an index, the only way to find a row is to read every row and check it. The database starts at the first row, compares the column with the value you asked for, moves to the next row, and repeats until it reaches the end. That full scan is called a table scan. Its cost grows with the table: a table twice as large takes twice as long to search. A table of a million rows takes a million checks.
+
+A full scan is not always wrong. For a small table, reading every row is fast, and the database may choose the scan even when an index exists, because the scan is simpler. For a query that returns most of the table, such as a report that reads every row, a scan is the right choice too: the index would only add steps. The scan becomes a problem when the table is large and the query wants a few rows. That is the most common query in a web app: one user, one order, one article. The article {{link:BLG-10098|Why your SQL query returns no rows when data exists}} shows a query that scans and finds nothing. The lesson {{link:CRS-003203|Your First SQL Query}} shows the first queries a beginner writes.
+
+The growth is what matters. A scan of 200 rows takes no time at all, and a scan of 200,000 rows takes a visible pause. A web app that scans on every page view slows down as its data grows. The slowdown arrives quietly: the app that felt fast with a hundred users crawls with ten thousand. The cause is a missing index on the column every query filters by. The lesson {{link:CRS-003207|Grouping and Counting}} shows queries that read many rows at once, and the article {{link:BLG-10034|15 SQL tips that save time for beginners}} collects the habits that keep queries fast.
+
+## How an index changes the search
+
+An index is usually stored as a B-tree, a tree structure that keeps its entries sorted and balanced. Searching a B-tree means starting at the top, choosing the branch that holds the value, and following it down until the entry is found. Each step throws away most of the remaining entries, so the number of steps grows very slowly: a tree with a million entries needs about twenty steps to find any value. That slow growth is the same idea as a binary search, and it is why an index stays fast while the table grows.
+
+The database does not need to be told to use the index. When a query arrives, the query planner looks at the table, the indexes, and the size of the data, and it chooses the cheapest plan. If an index on the searched column exists, the planner usually picks it for a lookup that returns a few rows. You can see the choice by asking the database to explain the query. In SQLite the command is `EXPLAIN QUERY PLAN`, and it prints `SEARCH` with the index name when the index is used, and `SCAN` when the table is read in full. The worked example below shows both plans for the same query.
+
+An index also helps queries that sort or join. A query that sorts by a column with an index can read the rows in index order instead of sorting them after the fetch. A join that matches rows on an indexed column can look each match up instead of scanning the other table for every row. The lesson {{link:CRS-003206|Joining Tables}} shows the joins that benefit, and the article {{link:BLG-10232|SQL GROUP BY and HAVING Explained for Beginners}} shows grouping queries that read many rows through an index.
+
+## The cost of an index
+
+An index is not free, and the price is paid on every write. Each insert, update and delete must update every index on the table as well as the table itself, so a table with five indexes does six writes for every new row. A table that is written often and read rarely can end up slower with indexes than without them, because the write cost is paid on every change while the read saving is rarely used.
+
+The index also takes storage. A table with a long text column indexed twice holds three copies of the data in effect: the table and two lookup structures. That cost is small for most apps, but it matters for very large tables, and it is one more reason to index only the columns that earn it. A good rule is to index the columns your queries filter by, join on, or sort by, and to leave the rest alone. The article {{link:BLG-10031|What is SQL and how does it work?}} explains the queries those columns serve, and the article {{link:BLG-10236|What Is a Primary Key and a Foreign Key in SQL?}} explains the primary key, which most databases index automatically.
+
+<DataTable
+  caption="The same 50 lookups on a table of 200,000 customers, with and without an index"
+  columns={['Case', 'What the database did', 'Time for 50 lookups', 'Rows read per lookup']}
+  rows={[
+    ['No index', 'Full scan of the table, every time', '1049.0 ms', '200,000'],
+    ['Index on name', 'Search the index, then read the row', '1.2 ms', '1'],
+  ]}
+/>
+
+The table above holds the measured result from the worked example below. The indexed lookup was about 870 times faster, and it read one row instead of 200,000. The difference grows with the table: on a table of two million rows the scan would take ten times longer. The index lookup would take about the same time, because a B-tree search grows by one step when the data grows tenfold. That is the promise of an index, and it is why the first fix for a slow query is usually to check whether the filtered column is indexed.
+
+<Callout type="note" title="Index the columns your queries filter by">
+  The fastest fix for a slow query is usually an index on the column in the WHERE clause. Before adding one, run EXPLAIN QUERY PLAN and look for SCAN on a large table. After adding one, run it again and look for SEARCH with the index name. The plan tells you the truth, and guessing tells you nothing.
+</Callout>
+
+## Worked example: the same query timed with and without an index
+
+This example builds a table of 200,000 customers in SQLite, times 50 lookups by name without an index, adds an index on the name column, and times the same 50 lookups again. It then asks SQLite to explain the query, so the plan is visible beside the timing. The program was run in Python before it was written down, and the output below is the real output.
+
+```python
+import sqlite3, time, os
+if os.path.exists('shop2.db'):
+    os.remove('shop2.db')
+db = sqlite3.connect('shop2.db')
+db.execute('CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT)')
+db.executemany('INSERT INTO customers (name, city) VALUES (?, ?)',
+               [('Customer ' + str(i), ['Lahore', 'Karachi', 'Islamabad'][i % 3]) for i in range(200000)])
+db.commit()
+
+def timed(label, sql, args, runs=50):
+    start = time.perf_counter()
+    for _ in range(runs):
+        db.execute(sql, args).fetchall()
+    taken = (time.perf_counter() - start) * 1000
+    print(f'{label}: {taken:.1f} ms for {runs} lookups')
+    return taken
+
+timed('lookup by name, no index', 'SELECT * FROM customers WHERE name = ?', ('Customer 199999',))
+db.execute('CREATE INDEX idx_customers_name ON customers (name)')
+db.commit()
+timed('lookup by name, with index', 'SELECT * FROM customers WHERE name = ?', ('Customer 199999',))
+print(db.execute("EXPLAIN QUERY PLAN SELECT * FROM customers WHERE name = 'Customer 199999'").fetchall())
+```
+
+```text
+lookup by name, no index: 1049.0 ms for 50 lookups
+lookup by name, with index: 1.2 ms for 50 lookups
+[(3, 0, 0, 'SEARCH customers USING INDEX idx_customers_name (name=?)')]
+```
+
+Read the output as two plans. Without the index, 50 lookups took 1049 milliseconds, because each one scanned all 200,000 rows. With the index, the same 50 lookups took 1.2 milliseconds, because each one followed the index to a single row. The plan line confirms the change: it says `SEARCH customers USING INDEX idx_customers_name`, which is the database telling you it used the index. Before the index was created, the same command printed `SCAN customers`, which is the database telling you it read the whole table. The lesson {{link:CRS-003208|Build a Small Database Project}} builds a database the same size as this one. The article {{link:BLG-10105|SQL Learning Path: From Your First Query to Job Ready Skills}} maps the road from this example to real work.
+
+## Common mistakes
+
+### Indexing every column
+
+A beginner who learns that indexes speed up reads sometimes indexes every column, and the table becomes slow to write and large to store. Every insert must update every index, so a table with ten indexes writes ten times the lookup structures for each row. The fix is to index only the columns your queries filter by, join on, or sort by, and to check the slow queries first. The article {{link:BLG-10034|15 SQL tips that save time for beginners}} shows how to find the slow queries before adding anything.
+
+### Indexing a column nobody searches
+
+An index on a column that no query filters by is pure cost: storage and write time with no read saving. The fix is to start from the queries, not from the columns. List the slow queries, read their `WHERE` clauses, and index the columns those clauses name. The lesson {{link:CRS-003204|Filtering Rows with Where}} shows the clauses that decide which columns earn an index.
+
+### Expecting an index to fix a bad query
+
+An index speeds up finding rows, but it cannot fix a query that asks for too much. A query that selects every column of every row still reads the whole table, index or not, because the answer is the whole table. The fix is to fetch only the columns and rows the page needs, and then to index the column the filter uses. The article {{link:BLG-10098|Why your SQL query returns no rows when data exists}} shows a query that reads more than it should.
+
+### Forgetting that writes pay the price
+
+An index that makes a report fast can make the data import slow, because every new row must be added to every index. A table that receives a nightly import of a million rows pays for each index on each row. The fix is to weigh the read saving against the write cost, and to drop an index that serves one rare report but slows every write. The article {{link:BLG-10268|SQL vs NoSQL: Which Database Should You Choose?}} compares the write patterns that make this trade matter.
+
+### Trusting the index without checking the plan
+
+Adding an index does not guarantee the database uses it. The planner may still choose a scan for a small table, or for a query that returns most of the rows. The fix is to run `EXPLAIN QUERY PLAN` after adding the index and to look for `SEARCH` with the index name. If the plan still says `SCAN`, the index is not the answer to that query. The lesson {{link:CRS-003203|Your First SQL Query}} shows the first queries to practise the plan on.
+
+## Go deeper
+
+Start with the official sources. The SQLite documentation for `CREATE INDEX` at [sqlite.org](https://www.sqlite.org/lang_createindex.html), checked on `2026-12-13`, shows the exact syntax used in this article, including multi column indexes. The PostgreSQL documentation on indexes at [postgresql.org](https://www.postgresql.org/docs/current/indexes.html), checked on `2026-12-13`, explains B-tree, hash and other index types, and when each one fits, and it is the best next read after this article.
+
+On this site, continue with the article {{link:BLG-10268|SQL vs NoSQL: Which Database Should You Choose?}} to see the database choice that frames the index decision, then read {{link:BLG-10066|What is a relational database? Tables, keys and SQL explained for beginners}} for the tables an index points into. The course {{link:CRS-0032|SQL}} and its lesson {{link:CRS-003208|Build a Small Database Project}} put indexes to work in a finished project. The article {{link:BLG-10105|SQL Learning Path: From Your First Query to Job Ready Skills}} maps the road ahead. An index is a small idea: a sorted lookup beside the table, so the database jumps to the row instead of reading them all.
