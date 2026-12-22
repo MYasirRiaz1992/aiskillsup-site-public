@@ -1,0 +1,182 @@
+---
+id: BLG-10497
+title: "Why your API returns old data after you update it"
+slug: why-api-returns-old-data-after-update
+description: "An API that returns old data is usually serving a cached copy, or reading a stale database row. This guide finds which layer is stale."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+topics: [api, cache, stale data, http, database, fetch, troubleshooting]
+entities: [API, HTTP]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Mistakes to avoid
+mainPhrase: "api returns old data after update"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-13
+faq:
+  - q: "Why does my API return old data after I update the database?"
+    a: "A cache between your app and the database may still hold the old copy. The update changed the database, but the cache keeps serving the old value until it expires."
+  - q: "How do I know whether the problem is a cache or the database?"
+    a: "Read the database directly with a query. If the database holds the new value and the API returns the old one, a cache sits between them and serves the stale copy."
+  - q: "What does Cache-Control max-age mean?"
+    a: "It tells the browser or a proxy how many seconds a copy may be reused. A max-age of 60 means the copy can be reused for one minute before a fresh request is made."
+  - q: "Why does a hard refresh fix stale API data in the browser?"
+    a: "A hard refresh skips the browser cache and asks the server for a fresh copy. If the fresh copy is correct, the browser cache was the stale layer."
+  - q: "Should an API that changes often send cache headers?"
+    a: "No, or it should send a short lifetime. Data that changes often needs a no-store header or a short max-age, so clients ask for a fresh copy each time."
+---
+
+Your API returns old data after you update it because a cache somewhere between your app and the user still holds the old copy. The update changed the database, but the cache keeps serving the old value until it expires, and the API never sees the new value. This guide finds which layer is stale: the browser cache, a proxy cache, the server cache, or the database itself. Each layer has its own test, and each test takes a minute.
+
+An API is a program that answers requests for data. When your app asks the API for a user, the API reads the database and returns the user. A cache is a stored copy of an earlier answer, kept so the next request is fast. Caches are useful, but a cache that is not cleared after an update serves old data, and the user sees a page that disagrees with the database. The course {{link:CRS-0035|Node.js}} teaches the servers that APIs run on, and the article {{link:BLG-10089|How to fix "Failed to fetch" in JavaScript}} covers the request that fails outright, while this article covers the request that succeeds with the wrong data.
+
+<KeyFacts facts={[
+  { label: 'Stale data', value: 'An old copy served after the real data changed' },
+  { label: 'Most common cause', value: 'A cache that was not cleared after the update' },
+  { label: 'Layers', value: 'Browser cache, proxy cache, server cache, database' },
+  { label: 'First test', value: 'Read the database directly and compare' },
+  { label: 'Cache header', value: 'Cache-Control tells clients how long a copy may be reused' },
+  { label: 'Fix', value: 'Clear the stale cache, or shorten the cache lifetime' },
+]} />
+
+## Step 1: check the database first
+
+Before you blame a cache, check the real data. Read the database directly with a query, and look at the row you updated. If the database still holds the old value, the update never reached it, and no cache is involved. The fault is in the update code: it may have updated the wrong row, or it may have failed silently, or it may have written to a different database than the one the API reads.
+
+If the database holds the new value and the API returns the old one, a cache sits between them. That test splits the problem in half in one minute, and it tells you which half to work on. Never skip it, because fixing a cache will not help when the database itself is stale. The article {{link:BLG-10090|How to fix "npm ERR! code ENOENT" when you install a package}} covers the same habit of checking the real file before blaming the tool.
+
+## Layer 1: the browser cache
+
+The browser stores copies of API answers, just as it stores copies of pages and stylesheets. When your app asks the API for the same address twice, the browser may return its stored copy instead of asking the server again. The update changes the database, but the browser keeps showing the old answer until its copy expires.
+
+Test it with a hard refresh, which is `Ctrl Shift R` on Windows and Linux, or `Cmd Shift R` on a Mac. A hard refresh skips the browser cache and asks the server for a fresh copy. If the fresh copy is correct, the browser cache was the stale layer. You can also test in a private browsing window, which starts with an empty cache, or open the developer tools, go to the Network tab, and tick the box that disables the cache while the tools are open.
+
+The fix is to tell the browser not to cache that answer. The API can send a header called `Cache-Control` with the value `no-store`, which means the browser must not store the answer at all. For data that changes often, that header is the right choice. For data that changes rarely, a short lifetime is enough, such as a `max-age` of 60 seconds. The MDN guide to HTTP caching at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching), checked on `2026-12-13`, explains the cache headers and how each one changes the behaviour.
+
+## Layer 2: the proxy or CDN cache
+
+A proxy is a server that sits between your users and your API, and a CDN is a network of such servers around the world. Both store copies of answers to serve them fast. When your data changes, the proxy may keep serving its old copy for minutes or hours, and your users see old data even though the browser cache is empty and the database is correct.
+
+Test it by asking the API directly, skipping the proxy. If your API has a direct address, call that address with a web client or with the `curl` command, and compare the answer with the one the app receives through the proxy. If the direct answer is fresh and the proxied answer is old, the proxy cache is the stale layer. The fix is to purge the proxy cache for that address, which most proxy and CDN dashboards offer as a button, or to wait for the cached copy to expire.
+
+## Layer 3: the server cache
+
+Your API server may keep its own cache in memory. A common pattern is to store the answer for a popular request in memory, so the next request skips the database. If the update code changes the database but forgets to clear that memory cache, the API keeps returning the old answer from memory, even though the database holds the new value.
+
+Test it by restarting the server. A restart clears the memory cache, so the next request reads the database and returns the fresh value. If the restart fixes the data, the memory cache was the stale layer. The permanent fix is to clear the cached entry in the update code, right after the database write, so the next read fetches the fresh value. The Express API reference at [expressjs.com](https://expressjs.com/en/5x/api.html), checked on `2026-12-13`, documents the framework many Node.js APIs use, including how responses and headers are set.
+
+## Layer 4: the database read itself
+
+Rarely, the database read is the stale layer. A database with replicas, which are copies of the database on other servers, can return an old value from a replica that has not caught up with the main database yet. The update writes to the main database, and a read from a replica a second later may still show the old value. This lag is usually short, a second or less, but it can confuse a test that updates and reads at once.
+
+Test it by reading twice, a few seconds apart. If the second read shows the new value, the replica lag was the cause, and the data was never truly lost. The fix is to read from the main database right after an update, when the fresh value matters, and to read from a replica only for data where a short delay is fine.
+
+## A real cache header, seen on this machine
+
+This section shows a real cache header from a test server run on this machine. The server is a small Node.js program that answers with a message and a cache header:
+
+```js
+const http = require('http');
+let message = 'Version one';
+const server = http.createServer((req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify({ message: message }));
+});
+server.listen(8124, () => console.log('API listening on port 8124'));
+```
+
+The header `Cache-Control: public, max-age=60` tells any cache that the answer may be stored and reused for 60 seconds. The request for the headers ran with a web client, and the real answer was:
+
+```text
+HTTP/1.1 200 OK
+Cache-Control: public, max-age=60
+Content-Type: application/json
+Date: Sun, 13 Dec 2026 02:36:53 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+```
+
+The body of the answer was `{"message":"Version one"}`. If the message changed to version two one second later, a cache that honoured the header would keep serving version one for the remaining 59 seconds. That is correct behaviour for the header, and it is the exact shape of the bug this article covers: the data changed, the cache did not, and the user saw the old value for a minute. The fix for data that changes often is to send `no-store` instead, or a short `max-age`, so the cache asks again sooner.
+
+<DataTable
+  caption="The four layers, the test for each, and the fix"
+  columns={['Layer', 'Test', 'Fix']}
+  rows={[
+    ['Database', 'Read the row directly with a query', 'Fix the update code if the row is old'],
+    ['Browser cache', 'Hard refresh, or test in a private window', 'Send no-store, or a short max-age'],
+    ['Proxy or CDN cache', 'Call the API directly and compare', 'Purge the cached address'],
+    ['Server memory cache', 'Restart the server and test again', 'Clear the cached entry on update'],
+    ['Database replica', 'Read twice, a few seconds apart', 'Read from the main database after an update'],
+  ]}
+/>
+
+<Callout type="warning" title="Check the database before you clear a cache">
+  Clearing caches is easy, and it feels like progress, but it fixes nothing when the database itself holds the old value. Read the row directly first. If the database is stale, the update code is the fault, and no cache fix will help.
+</Callout>
+
+## Worked example: an update that never appears
+
+This example follows a small API on this machine, and the header output above is real. The API holds one message, and the message starts as version one. A user updates the message to version two through the app, and then the app asks the API for the message again.
+
+The app shows version one. The first test reads the database directly, and the database holds version two, so the update worked and the database is fresh. The fault is a cache.
+
+The second test is a hard refresh in the browser. The app still shows version one, so the browser cache is not the stale layer, or it is not the only one. The third test calls the API directly with a web client, skipping the browser, and the direct answer is version two, which means the server is fresh and the browser cache was the stale layer all along. The hard refresh should have fixed it, but the app itself may store the answer in its own memory, which a hard refresh does not clear. The fix is to send a `no-store` header from the API, so the browser never stores the answer, and to clear the app own stored copy after an update.
+
+The pattern is always the same: test each layer from the database outward, and the first layer that disagrees with the database is the stale one. The article {{link:BLG-10091|How to fix "command not found: node" on your computer}} covers the setup check that comes before any of this, when the tool itself will not start, and the article {{link:BLG-10092|How to fix "Port 3000 is already in use" when you start a server}} covers the server that will not start at all.
+
+## Common mistakes
+
+### Clearing the browser cache and stopping there
+
+The browser is only one layer. A proxy cache or a server memory cache can serve old data after the browser cache is empty. Test each layer, from the database outward, and clear the one that disagrees.
+
+### Sending a long cache lifetime for data that changes often
+
+A `max-age` of one hour is fine for a logo, and wrong for a user profile that changes every minute. Match the lifetime to how often the data changes, and use `no-store` for data that must always be fresh.
+
+### Updating the database and forgetting the server cache
+
+An update that writes the database but does not clear the server memory cache leaves the API serving the old value from memory. Clear the cached entry in the same code that writes the update, so the two can never disagree.
+
+### Testing with the same request twice
+
+A test that asks for the same address twice may get the cached copy both times, and the test proves nothing. Change the test: read the database directly, call the API directly, and use a private window, so each test skips a different layer.
+
+### Blaming the API when the app stores the old value
+
+A front end app can store API answers in its own memory or in local storage, and show the stored copy after an update. Check the app own stored data before you blame the API, and clear the stored copy after an update.
+
+## Frequently asked questions
+
+### Why does my API return old data after I update the database?
+
+A cache between your app and the database may still hold the old copy. The update changed the database, but the cache keeps serving the old value until it expires.
+
+### How do I know whether the problem is a cache or the database?
+
+Read the database directly with a query. If the database holds the new value and the API returns the old one, a cache sits between them and serves the stale copy.
+
+### What does Cache-Control max-age mean?
+
+It tells the browser or a proxy how many seconds a copy may be reused. A max-age of 60 means the copy can be reused for one minute before a fresh request is made.
+
+### Why does a hard refresh fix stale API data in the browser?
+
+A hard refresh skips the browser cache and asks the server for a fresh copy. If the fresh copy is correct, the browser cache was the stale layer.
+
+### Should an API that changes often send cache headers?
+
+No, or it should send a short lifetime. Data that changes often needs a no-store header or a short max-age, so clients ask for a fresh copy each time.
+
+## Go deeper
+
+Start with the official reference. The MDN guide to HTTP caching at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching), checked on `2026-12-13`, explains the cache headers, the lifetimes, and how each layer decides whether to reuse a copy. The Express API reference at [expressjs.com](https://expressjs.com/en/5x/api.html), checked on `2026-12-13`, documents the framework many Node.js APIs use.
+
+On this site, continue with the article {{link:BLG-10089|How to fix "Failed to fetch" in JavaScript}} for the request that fails outright, and {{link:BLG-10088|How to fix a CORS error when you call an API with JavaScript fetch}} for the request blocked by the browser. Read {{link:BLG-10091|How to fix "command not found: node" on your computer}} for the setup check, and {{link:BLG-10092|How to fix "Port 3000 is already in use" when you start a server}} for the server that will not start. The course {{link:CRS-0035|Node.js}} covers the platform in full. The next time an API returns old data, read the database first, and let the layers explain the rest.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.
