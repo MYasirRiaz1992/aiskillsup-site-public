@@ -1,0 +1,182 @@
+---
+id: BLG-11029
+title: "How to Speed Up a Slow SQL Query with an Index Step by Step"
+slug: how-to-speed-up-a-slow-sql-query-with-an-index-step-by-step
+description: "A query that scans a whole table gets slower as the table grows. Learn how an index works, add one to a real table, and time the gain."
+category: "Programming and Coding"
+subcategory: "SQL"
+topics: [SQL index, slow query, query speed, EXPLAIN QUERY PLAN, SQLite index, database performance]
+entities: [SQL, SQLite]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: How to
+mainPhrase: "how to speed up a slow SQL query with an index"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-13
+faq:
+  - q: "What is an index in SQL in simple words?"
+    a: "An index is a sorted lookup list the database keeps beside a table. Instead of reading every row to find a match, the database looks in the list and jumps straight to the matching rows."
+  - q: "How much faster can an index make a query?"
+    a: "On a large table the gain can be very large. In the test in this article, a query on one million rows fell from 71 milliseconds to under one millisecond after an index was added."
+  - q: "Does an index slow down anything?"
+    a: "Yes, an index slows down writes a little. Every insert, update and delete must also update the index, and the index takes extra disk space. Read heavy tables gain the most from indexes."
+  - q: "How do I know if my query uses an index?"
+    a: "Run EXPLAIN QUERY PLAN before the query. It prints the plan the database will follow. A line that says SEARCH with the index name means the index is used, and SCAN means the whole table is read."
+  - q: "Should I add an index to every column?"
+    a: "No, index only the columns your queries filter, sort or join on. Extra indexes cost write speed and disk space, and the database can only use one index well per query in most cases."
+---
+
+A query that runs fast on a small table can crawl on a large one. The reason is usually a missing index. Without an index, the database reads every row in the table to find the matches, which is called a full table scan. With an index, the database looks the value up in a sorted list and jumps straight to the matching rows. This article traces a slow query to its missing index, adds the index, and times the same query before and after, so the gain is plain to see. Every query and timing here is real, run in SQLite 3.45.1 on `2026-12-13` on a table of one million rows.
+
+The course {{link:CRS-0032|SQL}} teaches the language from the start, and the article {{link:BLG-10031|What is SQL and how does it work?}} explains what a database is. The article {{link:BLG-10236|What Is a Primary Key and a Foreign Key in SQL?}} explains the keys that already index a table, and this article covers the indexes you add yourself.
+
+<KeyFacts facts={[
+  { label: 'The problem', value: 'A full table scan reads every row' },
+  { label: 'The fix', value: 'An index on the filtered column' },
+  { label: 'Before, 1M rows', value: '71 milliseconds, full scan' },
+  { label: 'After, 1M rows', value: 'Under 1 millisecond, index search' },
+  { label: 'Index build cost', value: 'About half a second, paid once' },
+  { label: 'Checked on', value: '2026-12-13 with SQLite 3.45.1' },
+]} />
+
+## What an index is
+
+An index is a sorted lookup list that the database keeps beside a table. Think of the index at the back of a book. To find a topic without an index, you read the book from the first page until you reach it. To find it with an index, you look the topic up in the sorted list, read the page number, and open the book at that page. A database index works the same way. It holds the values of one column, in sorted order, with a pointer to the row each value belongs to. A query that filters on that column looks the value up in the list and jumps to the matching rows, instead of reading the whole table.
+
+The database builds and maintains the index on its own. You create it once with a single statement, and the database updates it whenever rows are added, changed or deleted. That maintenance is the cost of an index: every write does a little extra work, and the index takes extra disk space. On a table that is read far more than it is written, which is most tables, the trade is a clear win. On a table that is written constantly and rarely read, an index can cost more than it saves, so indexes belong on the columns that queries actually use.
+
+A primary key already has an index. When a table declares a primary key, the database builds an index on it without being asked, which is why looking a row up by its id is fast. A foreign key does not get an index on its own in SQLite, so a column that joins two tables often needs an index added by hand. The article {{link:BLG-10236|What Is a Primary Key and a Foreign Key in SQL?}} explains both keys, and the article {{link:BLG-10033|SQL JOINs explained for beginners with tested examples}} shows the joins that benefit from an index on the joining column.
+
+## The slow query and the test table
+
+The test table for this article is called `orders`, and it holds one million rows. Each row has an id, a customer name, an amount, and a date. The customer names repeat, with 50,000 distinct customers across the million rows, so each customer has about 20 orders. The table was built in SQLite with a single insert, and it is large enough that a full scan takes real time, while an indexed lookup is near instant.
+
+```sql
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY,
+  customer TEXT,
+  amount REAL,
+  order_date TEXT
+);
+```
+
+The slow query asks for the orders of one customer, and counts them. It filters on the customer column, which has no index, so the database must read every row to find the matches.
+
+```sql
+SELECT COUNT(*) FROM orders WHERE customer = 'customer_12345';
+```
+
+Run it, and the answer is 20. Twenty orders belong to that customer, out of a million rows. The database read all one million rows to find twenty. That is the waste an index removes. Before timing the query, look at the plan the database will follow, with EXPLAIN QUERY PLAN. The plan is the database telling you how it will run the query, and it is the first thing to check when a query is slow.
+
+```sql
+EXPLAIN QUERY PLAN SELECT COUNT(*) FROM orders WHERE customer = 'customer_12345';
+```
+
+The real output from SQLite is:
+
+```text
+QUERY PLAN
+`--SCAN orders
+```
+
+SCAN means the database reads the whole table, row by row, from the first to the last. One word in the plan diagnoses the whole problem. Any query whose plan says SCAN on a large table is a candidate for an index, as long as the query filters, sorts or joins on a column. The article {{link:BLG-10118|SQL for Data Analysis Explained for Beginners}} shows the kind of counting queries that analysts run all day, and a SCAN behind each one adds up fast.
+
+## Timing the query before the index
+
+Time the query with the SQLite timer turned on, and run it twice, so the first run warms the cache and the second run shows the steady time. The two runs in this test took 0.069 seconds and 0.069 seconds, and a repeat run in a fresh database took 0.071 seconds. Call it about 70 milliseconds. Seventy milliseconds is not slow in human terms, but it is slow for a database, and it grows with the table. Ten million rows would take about ten times as long, and a page that runs several such queries would feel sluggish.
+
+```text
+20
+Run Time: real 0.069 user 0.053432 sys 0.015900
+```
+
+The result is 20, and the real time is 0.069 seconds. Most of that time is the scan: reading one million rows, checking the customer on each one, and counting the twenty that match. The work is simple, and the volume is the problem. A million checks is a million checks, however simple each one is. The fix is not a faster check. The fix is to skip the checks that cannot match, and that is what an index does.
+
+## Adding the index
+
+Create the index with one statement. Name it clearly, name the table, and name the column it covers. The name should say what it is for, because a table can hold several indexes, and a clear name makes the list readable.
+
+```sql
+CREATE INDEX idx_orders_customer ON orders(customer);
+```
+
+The build took 0.524 seconds on this machine, for one million rows. That half second is paid once, when the index is created. After that, the index stays in place, and the database keeps it up to date as rows change. The build time grows with the table, and on a very large table it can take minutes, so building an index on a live table is best done at a quiet time. The result of the build is a sorted list of one million customer values, each one pointing at its row, stored beside the table.
+
+The index covers the customer column only. A query that filters on the amount or the date does not use this index, and it still scans. An index helps the queries that use its column, and only those. That is why the choice of column matters: index the columns your slow queries filter on, and skip the rest. The article {{link:BLG-10034|15 SQL tips that save time for beginners}} includes the habit of checking the plan before and after an index, so the gain is measured, not guessed.
+
+## Timing the query after the index
+
+Run the same query again, with the same timer, and check the plan first.
+
+```sql
+EXPLAIN QUERY PLAN SELECT COUNT(*) FROM orders WHERE customer = 'customer_12345';
+```
+
+The real output from SQLite is now:
+
+```text
+QUERY PLAN
+`--SEARCH orders USING COVERING INDEX idx_orders_customer (customer=?)
+```
+
+SEARCH has replaced SCAN, and the plan names the index it uses. The word COVERING means the index alone holds everything the query needs, so the database never touches the table rows at all. The count comes from the index list itself, which is why the query is so fast. Now time it.
+
+```text
+20
+Run Time: real 0.000 user 0.000070 sys 0.000009
+```
+
+The result is still 20, the same answer, and the real time is 0.000 seconds, under one millisecond. The query fell from about 70 milliseconds to under one millisecond, a gain of more than seventy times, on a table of one million rows. A repeat run confirmed the time, at 0.000 seconds again. The gain is real, and it is repeatable, and it comes from skipping the scan, not from a faster machine. The table below sums up the three timings.
+
+<DataTable
+  caption="The same query, before and after the index, on one million rows"
+  columns={['Step', 'Plan', 'Real time', 'Result']}
+  rows={[
+    ['Before the index', 'SCAN orders', '0.069 seconds', '20'],
+    ['Building the index', 'One time cost', '0.524 seconds', 'Index created'],
+    ['After the index', 'SEARCH using idx_orders_customer', 'Under 0.001 seconds', '20'],
+  ]}
+  source="SQLite 3.45.1, one million row orders table, timed 2026-12-13"
+/>
+
+## Worked example: find the slow query in a small app
+
+Take a small shop app with an orders table like the one above, and a page that shows one customer order history. The page runs the same COUNT query, plus a query that lists the orders, both filtered on the customer column. On a small test database with a hundred rows, the page is instant, and nobody notices the scan. The shop grows, the table reaches a hundred thousand rows, and the page slows down. At a million rows, the page takes a noticeable time to load.
+
+The fix follows the steps in this article. First, find the slow query, which is the one the page runs most, filtered on the customer column. Second, run EXPLAIN QUERY PLAN on it, and confirm the plan says SCAN. Third, create the index on the customer column, at a quiet time, and watch the build finish. Fourth, run EXPLAIN QUERY PLAN again, confirm the plan says SEARCH with the index name, and time the query to confirm the gain. Fifth, check that the page still returns the same rows, because an index must never change the answer, only the speed.
+
+That last check matters. An index is a performance tool, not a logic tool. The rows returned before and after must match exactly. If they do not, something else changed, and the index is not the cause. In this test, the count stayed 20 before and after, which is the expected result. The article {{link:BLG-10105|SQL Learning Path: From Your First Query to Job Ready Skills}} maps the road from first queries to the performance skills in this article, and the article {{link:BLG-10098|Why your SQL query returns no rows when data exists}} covers the cases where a query returns the wrong rows for other reasons.
+
+## Common mistakes
+
+### 1. Adding an index without checking the plan
+
+An index that the query does not use is pure cost: slower writes and extra disk space, with no gain. Always run EXPLAIN QUERY PLAN before and after, and confirm the plan changes from SCAN to SEARCH with the index name.
+
+### 2. Indexing every column
+
+A table with an index on every column pays the write cost many times over, and the database can only use one index well per query in most cases. Index the columns that slow queries filter, sort or join on, and leave the rest alone.
+
+### 3. Expecting an index to fix a bad query
+
+An index speeds up a good query that reads too much. It does not fix a query that asks for the wrong rows, or a query that fetches a million rows to show ten. Fix the query first, with a filter and a limit, and then index the columns the fixed query uses.
+
+### 4. Forgetting that writes pay for indexes
+
+Every insert, update and delete must update each index on the table. A table that is written constantly and read rarely can slow down when indexes are added. Measure the read gain against the write cost, and keep indexes on read heavy tables.
+
+<Callout type="tip" title="SCAN in the plan is the signal">
+  When a query is slow, run EXPLAIN QUERY PLAN first. If the plan says SCAN on a large table, a missing index is the likely cause. If the plan already says SEARCH, the slowness lies elsewhere, and an index will not help.
+</Callout>
+
+## Go deeper
+
+Start with the official pages, all checked on `2026-12-13`: the SQLite docs on creating an index at [sqlite.org](https://sqlite.org/lang_createindex.html), which explain the statement and its options, the SQLite docs on the SELECT statement at [sqlite.org](https://sqlite.org/lang_select.html), which cover the queries an index speeds up, and the SQLite query planner page at [sqlite.org](https://sqlite.org/queryplanner.html), which explains how the database picks a plan.
+
+On this site, continue with the course {{link:CRS-0032|SQL}} for the full language, the article {{link:BLG-10031|What is SQL and how does it work?}} for the database idea, and the article {{link:BLG-10236|What Is a Primary Key and a Foreign Key in SQL?}} for the indexes that keys already provide. The article {{link:BLG-10033|SQL JOINs explained for beginners with tested examples}} shows the joins that benefit from an index, and the article {{link:BLG-10035|SQL cheat sheet: the queries you will actually use}} holds the statements from this article in one place.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

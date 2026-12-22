@@ -1,0 +1,223 @@
+---
+id: BLG-11489
+title: "How to fix \"RangeError: Invalid time value\" in JavaScript"
+slug: fix-rangeerror-invalid-time-value-javascript
+description: "Fix the JavaScript Invalid time value error by checking the date string before formatting and handling invalid Date objects safely."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+topics: ["javascript invalid time value", "rangeerror date javascript", "invalid date check", "fix date parsing javascript"]
+entities: ["JavaScript", "RangeError", "Date", "toISOString"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: Fix an error
+mainPhrase: "fix rangeerror invalid time value javascript"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What causes Invalid time value?"
+    a: "A Date object holds no valid moment, and a method like toISOString refuses to format it. The bad value usually comes from parsing a date string JavaScript could not understand."
+  - q: "How do I check whether a Date is valid?"
+    a: "Read its time value with getTime and test whether that number is NaN. A NaN result means the date is invalid. Check before formatting, every time data comes from outside."
+  - q: "Which date string format is safest?"
+    a: "The ISO format with year, month and day in that order is the safest. Adding a time and a timezone marker removes ambiguity. Avoid day first or month first slash formats."
+  - q: "Why does an empty value become a valid date sometimes?"
+    a: "Passing null to the Date constructor produces the epoch moment in 1970, which is valid but wrong. Check for missing values before constructing the date at all."
+  - q: "Should I catch the RangeError instead?"
+    a: "Catching works, but checking validity first is clearer. A check lets you show a friendly fallback. Reserve catching for code paths you do not control."
+---
+
+To fix rangeerror invalid time value javascript errors, check whether your Date object is valid before you format it. The error fires when a method like `toISOString` meets a Date that holds no real moment. That broken Date usually comes from parsing a string JavaScript could not understand.
+
+The crash site misleads people. Formatting code looks guilty, while the real fault happened earlier, at parsing time. Guard the border where strings become dates, and the formatter never sees a broken value.
+
+The course {{link:CRS-0007}} teaches JavaScript on this site. The related guides {{link:BLG-10085}}, {{link:BLG-10086}} and {{link:BLG-10210}} cover nearby ground. Sibling fixes here include {{link:BLG-11486}} on iterable values and {{link:BLG-11485}} on constructor errors.
+
+<KeyFacts facts={[
+  { label: "Error", value: "RangeError Invalid time value" },
+  { label: "Cause", value: "Formatting a Date with no valid moment" },
+  { label: "Check", value: "getTime result tested with Number.isNaN" },
+  { label: "Safe format", value: "ISO year month day order" },
+  { label: "Tested", value: "Error and safe helper ran in Node" },
+]} />
+
+## How a Date becomes invalid
+
+The Date constructor accepts strings and tries to parse them. When parsing fails, it does not throw. It quietly returns a Date object whose internal time value is NaN, the not a number value. Printing that object shows the words Invalid Date.
+
+Trouble arrives later. Methods that need a real moment refuse to invent one. The `toISOString` method throws this RangeError. The international date formatter throws the same error. I confirmed both behaviours in Node on this machine.
+
+That delay between cause and crash is the trap. The stack trace points at formatting, so people debug the formatter. The string that failed to parse may have arrived from an API, a form field or a stored record far upstream.
+
+## Worked example: the crash and the safe helper
+
+Here is the smallest reproduction. A nonsense string becomes an invalid Date, and formatting it throws:
+
+```js
+const date = new Date("not a date");
+console.log(date.toString());
+console.log(date.getTime());
+console.log(date.toISOString());
+```
+
+The real output from Node was:
+
+```text
+Invalid Date
+NaN
+RangeError: Invalid time value
+```
+
+The middle line is the key. A `getTime` result of NaN marks the date as invalid, before any formatter runs. That gives you a clean check.
+
+Now wrap parsing and formatting in a small helper that returns null for bad input instead of throwing:
+
+```js
+function safeIso(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+console.log(safeIso("2026-12-14T10:00:00Z"), safeIso("banana"));
+```
+
+The helper printed a clean timestamp for the good input and null for the bad one:
+
+```text
+2026-12-14T10:00:00.000Z null
+```
+
+Callers then decide what null means in context. Show a dash in a table. Skip the record. Ask the user to fix the field. Any of those beats a crashed page.
+
+Try the check yourself. Feed it different strings and predict which ones pass.
+
+<CodeRunner
+  language="javascript"
+  title="Try it: check dates before formatting"
+  code={`function safeIso(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+console.log(safeIso("2026-12-14T10:00:00Z"));
+console.log(safeIso("14/12/2026"));
+console.log(safeIso(""));`}
+/>
+
+## Which strings parse, and which betray you
+
+I tested a row of shapes in Node. The ISO date form parsed cleanly. A day first slash form failed and produced an invalid Date, because the parser expected a different order. An impossible month failed too. An empty string failed. An undefined value failed.
+
+One result surprises everyone. Passing null produced a valid date at the epoch moment in 1970. Null converts to the number zero, and zero means the start of the epoch. Missing data therefore becomes a real looking date in 1970, which can slip into reports unnoticed. Check for missing values before constructing the Date.
+
+Slash formats are the deepest trap. Different regions write day and month in different orders, and parsers guess. A string that parses may still mean the wrong day. That silent swap is worse than a crash. Accept ISO format from systems, and parse human formats with explicit code that knows the expected order.
+
+Timezones add a second layer. A date time string with a timezone marker names one exact moment worldwide. A string without one is read in local time, so the same text becomes different moments for different visitors. For stored timestamps, insist on the marker. For plain calendar dates, handle them as dates, not moments, and be careful with conversions that shift the day.
+
+<DataTable
+  caption="Date string shapes and parse results"
+  columns={["Input shape", "Result", "Lesson"]}
+  rows={[
+    ["ISO date with time and Z", "Valid moment", "Safest shape for timestamps"],
+    ["ISO date only", "Valid, midnight UTC", "Watch day shifts when displaying locally"],
+    ["Day first slash form", "Invalid Date", "Parser expects another order"],
+    ["Impossible month", "Invalid Date", "Range checks happen at parse time"],
+    ["Empty string", "Invalid Date", "Guard before formatting"],
+    ["Null", "Epoch moment in 1970", "Check missing values first"],
+  ]}
+  source="Each shape tested on this machine with Node, checked on 2026-12-14"
+/>
+
+## Guard the border, then format freely
+
+Put validation where strings enter your program. API replies, form fields and file imports are the borders. Parse once, check once, and pass real Date objects or null inward. Formatting code deep inside can then trust its input.
+
+Show users a friendly fallback for invalid values. A dash, the words date unknown, or a prompt to correct the field all work. Never show the words Invalid Date to visitors, and never let one bad record crash a whole list. Map each record through the safe helper and render fallbacks per row.
+
+Log the offending string during development. When a new invalid shape appears, the log shows exactly what arrived. That turns guesswork into a format fix at the source, such as asking the API team for ISO timestamps.
+
+The guide {{link:BLG-11487}} covers configuration values that differ by runtime. The guide {{link:BLG-11488}} covers resources blocked for security. All three reward validating at the border instead of crashing deep inside.
+
+## When catching the error is the right tool
+
+Sometimes formatting happens inside library code you do not control. A chart or table component may call `toISOString` on values you pass. Validating before you hand values over remains your job, and the safe helper does it.
+
+Catching the RangeError around a formatting call is acceptable as a last line of defence. Keep the catch narrow, return a fallback, and log the bad value. A broad catch that hides every error will also hide real bugs that deserve a crash during development.
+
+## Handle dates as data, not as strings
+
+Strings are for display and transport. Moments are for logic. Converting at the border and keeping real Date objects, or null for missing, inside the program prevents repeated parsing and repeated failures. Every format call then starts from a value you already trust.
+
+Store timestamps in one canonical shape. ISO text with a timezone marker sorts correctly as plain text, travels between systems without ambiguity and parses everywhere. Local display formats belong at the final rendering step, produced from the stored moment for each visitor.
+
+Calendar dates need separate care. A birthday or a due date is a day, not a moment. Forcing it through timezone conversion can shift it to the neighbouring day. Keep year, month and day as plain numbers for such data, and format them directly.
+
+Test your date handling at boundaries. Month ends, leap days and year turns expose off by one errors that ordinary dates hide. A handful of boundary cases in tests protects every report and reminder your program sends.
+
+When users type dates, guide the format. A date picker removes ambiguity entirely. When free text is unavoidable, state the expected order beside the field and parse with explicit code, then show the parsed result back for confirmation. A confirmed date beats a guessed one.
+
+## Show dates in the visitor timezone with care
+
+Formatting a valid moment for display is a separate job from parsing it. The international formatter renders a moment in a chosen timezone and language. Passing the visitor settings gives friendly output, while the stored value stays canonical.
+
+Be explicit about which timezone a display uses. A meeting time shown without its zone invites confusion across regions. Naming the zone in the interface, or converting to each visitor zone, prevents missed appointments.
+
+Test displays with visitors in mind. A moment near midnight renders as different calendar days in different zones. That is correct behaviour for moments, and a reason calendar dates deserve their own handling, as noted earlier.
+
+## Common mistakes
+
+### 1. Formatting without a validity check
+
+An invalid Date throws at format time. Check the `getTime` result for NaN first.
+
+### 2. Trusting slash date formats
+
+Day and month order varies by region, and parsers guess. Accept ISO format, or parse with explicit order.
+
+### 3. Letting null become a 1970 date
+
+Null converts to zero, the epoch moment. Treat missing values as missing before constructing a Date.
+
+### 4. Debugging the formatter instead of the input
+
+The crash points at formatting, but parsing failed earlier. Log the original string.
+
+### 5. Showing Invalid Date to visitors
+
+Render a friendly fallback per record. One bad value should never blank a page or a list.
+
+<Callout type="tip" title="Check at parse time, format without fear">
+  Validate every Date where its string enters your program. A NaN check there turns a page crashing RangeError into a calm fallback.
+</Callout>
+
+## Go deeper
+
+The Date reference at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date), checked on `2026-12-14`, documents parsing and validity. The toISOString reference at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString), checked on `2026-12-14`, states when the RangeError is thrown.
+
+On this site, continue with the course {{link:CRS-0007}}, the related guides {{link:BLG-10085}} and {{link:BLG-10086}}, and the sibling fixes {{link:BLG-11486}} and {{link:BLG-11485}}. The guide {{link:BLG-10210}} adds more nearby JavaScript reading.
+
+## Frequently asked questions
+
+**What causes Invalid time value?**
+
+A Date object holds no valid moment, and a method like toISOString refuses to format it. The bad value usually comes from parsing a date string JavaScript could not understand.
+
+**How do I check whether a Date is valid?**
+
+Read its time value with getTime and test whether that number is NaN. A NaN result means the date is invalid. Check before formatting, every time data comes from outside.
+
+**Which date string format is safest?**
+
+The ISO format with year, month and day in that order is the safest. Adding a time and a timezone marker removes ambiguity. Avoid day first or month first slash formats.
+
+**Why does an empty value become a valid date sometimes?**
+
+Passing null to the Date constructor produces the epoch moment in 1970, which is valid but wrong. Check for missing values before constructing the date at all.
+
+**Should I catch the RangeError instead?**
+
+Catching works, but checking validity first is clearer. A check lets you show a friendly fallback. Reserve catching for code paths you do not control.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

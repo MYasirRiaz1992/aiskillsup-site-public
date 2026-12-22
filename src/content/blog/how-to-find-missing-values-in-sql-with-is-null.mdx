@@ -1,0 +1,240 @@
+---
+id: BLG-10906
+title: "How to Find Missing Values in SQL with IS NULL Step by Step"
+slug: how-to-find-missing-values-in-sql-with-is-null
+description: "Find missing values in SQL with IS NULL. Learn why equals never matches a missing value, how to count gaps per group and how to fill them safely."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+topics: [SQL IS NULL, missing values SQL, NULL handling, SQL data quality]
+entities: [SQL, SQLite, PostgreSQL]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Tutorial
+mainPhrase: "find missing values in SQL with IS NULL"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-13
+faq:
+  - q: "How do I find missing values in SQL?"
+    a: "Use IS NULL in the WHERE clause, like WHERE amount IS NULL. It returns every row where the column holds no value. The test with equals never works, because a missing value equals nothing."
+  - q: "What is the difference between IS NULL and equals NULL?"
+    a: "IS NULL tests whether a value is missing, and it works. Equals NULL compares a value with a missing value, and the result is never true, so the query returns no rows. Always use IS NULL to test for a missing value."
+  - q: "How do I count missing values in SQL?"
+    a: "Subtract the count of the column from the count of all rows, like COUNT star minus COUNT of the column. The count of all rows includes the gaps, and the count of the column skips them, so the difference is the number of gaps."
+  - q: "What is the difference between NULL and zero in SQL?"
+    a: "NULL means no value was recorded, and zero means a value of zero was recorded. A missing sale is not a sale of zero, and treating them the same hides gaps in the data. Keep them apart until you decide how to fill the gap."
+  - q: "How do I replace a missing value with zero in SQL?"
+    a: "Use COALESCE with the column and zero, like COALESCE with amount and zero. It returns the real value when one exists and zero when the value is missing. Use it in the SELECT list, never as a fix for the stored data."
+---
+
+To find missing values in SQL, use `IS NULL` in the `WHERE` clause. Write `WHERE amount IS NULL` and the query returns every row where the amount column holds no value. A missing value is called `NULL`, and it means no value was recorded. The test with equals never works for a missing value, because `NULL` equals nothing, not even itself. Every query in this article was run in SQLite, and the outputs below are the real outputs from those runs.
+
+Missing values are the most common data quality problem, and they hide in plain sight. A sales table with eleven rows and one missing amount looks fine until you total it, and then the total is short by the missing sale, with no error to warn you. A report that counts ten amounts from eleven rows is not wrong by much, but it is wrong, and the gap grows as the table grows. Finding the gaps is the first step, and `IS NULL` is the tool for it. The course {{link:CRS-0032}} teaches SQL from the start, and the article {{link:BLG-10118|SQL for Data Analysis Explained for Beginners}} explains where data quality checks fit in a data analysis workflow.
+
+<KeyFacts facts={[
+  { label: 'Find missing', value: 'WHERE column IS NULL' },
+  { label: 'Find filled', value: 'WHERE column IS NOT NULL' },
+  { label: 'Equals NULL', value: 'Never true, returns no rows' },
+  { label: 'Count gaps', value: 'COUNT star minus COUNT of the column' },
+  { label: 'Fill a gap', value: 'COALESCE with the column and a fallback' },
+  { label: 'Checked on', value: '2026-12-13 against the SQLite docs' },
+]} />
+
+## What NULL means and why equals fails
+
+`NULL` means no value. It is not zero, it is not an empty string, and it is not a space. Zero means a value of zero was recorded, like a sale of nothing. An empty string means a text value with no letters was recorded. `NULL` means nothing was recorded at all, and the database does not know what the value should have been. That difference matters, because a missing sale and a sale of zero tell two different stories about the business.
+
+The rule that trips beginners is that `NULL` never equals anything. A test like `amount = NULL` asks whether the amount equals a missing value, and the answer is never true, for any row, even the rows that are missing. The query returns no rows at all, and it does so without an error, which makes the mistake easy to miss. The test below was run in SQLite, and it proves the point: the equals test finds zero rows in a table that holds one missing amount.
+
+```sql
+SELECT COUNT(*) AS n FROM sales WHERE amount = NULL;
+```
+
+```text
+n
+-
+0
+```
+
+The fix is `IS NULL`, which tests whether a value is missing instead of comparing it with something. `IS NULL` is a test, not a comparison, and it returns true for exactly the rows with no value. The matching test `IS NOT NULL` returns true for exactly the rows with a value. Use those two tests, and never use equals, for missing values. The article {{link:BLG-10098|Why your SQL query returns no rows when data exists}} explains how a wrong test can empty a result without an error.
+
+## Find the missing rows step by step
+
+Build the sales table used in this article. It has eleven rows across four regions, with one missing amount in the West.
+
+```sql
+CREATE TABLE sales (region TEXT, product TEXT, amount INTEGER);
+INSERT INTO sales VALUES
+('North', 'Pen', 120), ('North', 'Pen', 80), ('North', 'Book', 200),
+('South', 'Pen', 50), ('South', 'Book', 90), ('South', 'Book', 60),
+('East', 'Pen', 300), ('East', 'Book', 40), ('East', 'Book', 25),
+('West', 'Pen', NULL), ('West', 'Book', 70);
+```
+
+Find the rows with a missing amount. The query is short, and the result is one row: the West Pen sale with no amount.
+
+```sql
+SELECT region, product, amount
+FROM sales
+WHERE amount IS NULL;
+```
+
+```text
+region  product  amount
+------  -------  ------
+West    Pen
+```
+
+That empty cell in the amount column is the missing value, shown as blank. The row is real: a Pen sale happened in the West, and nobody recorded its amount. The row must stay in the table, because deleting it would hide a sale that happened. The fix is to find the amount and fill it in, or to decide how the report should treat it. The article {{link:BLG-10131|Top 10 Free SQL Practice Datasets for Beginners}} lists data sets where you can practise finding gaps.
+
+## Count the gaps before you trust a total
+
+One missing row is easy to see. A hundred missing rows in a table of ten thousand are not. Count the gaps first, so you know how much of the data is missing before you trust any total or average from the table. The count uses a simple trick: `COUNT(*)` counts every row, and `COUNT(amount)` counts only the rows with a value in the amount column. The difference between the two is the number of gaps.
+
+```sql
+SELECT COUNT(*) AS rows_total, COUNT(amount) AS amounts_filled
+FROM sales;
+```
+
+The real output shows eleven rows in total and ten filled amounts, so one amount is missing.
+
+```text
+rows_total  amounts_filled
+----------  --------------
+11          10
+```
+
+Count the gaps per group as well, so you can see which part of the data is affected. The West region holds the gap, and the other three regions are clean.
+
+```sql
+SELECT region, COUNT(*) - COUNT(amount) AS missing
+FROM sales
+GROUP BY region;
+```
+
+```text
+region  missing
+------  -------
+East    0
+North   0
+South   0
+West    1
+```
+
+A gap rate of one in eleven is small, but it still moves the total: the sum of the ten real amounts is 1035, and the true total is higher by the missing sale, whatever it was. A report that shows 1035 without noting the gap is a report that hides its own weakness. Count the gaps, show the count next to the total, and the reader can judge the result. The same count works on any column. Run it on the region column and on the product column too, because a gap can sit in any column, and a table with a clean amount column can still hide gaps elsewhere. A full audit counts the gaps in every column, one query per column, and lists the results side by side. That list is the data quality report for the table, and it takes only a few minutes to build. The article {{link:BLG-10233|SQL Aggregate Functions Explained: COUNT, SUM and AVG}} explains how each aggregate treats a missing value, and the article {{link:BLG-10305|How to Count and Group Data in SQL: COUNT and GROUP BY Explained}} covers counting in depth.
+
+## Fill a gap for a report without changing the stored data
+
+Sometimes a report needs a number where the data has a gap. The `COALESCE` function returns the first value in its list that is not missing, so `COALESCE(amount, 0)` returns the real amount when one exists and zero when the amount is missing. Use it in the `SELECT` list to fill the gap for that one report, and leave the stored data alone, so the gap stays visible for the next check.
+
+```sql
+SELECT region, product, COALESCE(amount, 0) AS amount
+FROM sales
+WHERE region = 'West';
+```
+
+The real output shows the West Pen sale at zero and the West Book sale at 70. The zero is a stand in for the report, not a fact about the sale.
+
+```text
+region  product  amount
+------  -------  ------
+West    Pen      0
+West    Book     70
+```
+
+Filling a gap with zero is a choice, and it is not always the right one. Zero pulls an average down, and it hides the gap from anyone who reads the report. Filling with the average of the column is another choice, and it pulls the average toward itself. The honest choice is often to leave the gap out of the average and show the gap count next to the result, so the reader sees both the number and its weakness. Decide the fill rule before you write the query, write it down next to the result, and never fill a gap in the stored table without a note about what you did. The article {{link:BLG-10125|SQL vs Excel: Which One Should You Learn First for Data Jobs?}} compares how SQL and Excel treat a missing cell.
+
+The table below compares the tests and functions for missing values.
+
+<DataTable
+  caption="Tests and functions for missing values in SQL"
+  columns={['Tool', 'What it does', 'Result on a missing value']}
+  rows={[
+    ['IS NULL', 'Tests whether a value is missing', 'True'],
+    ['IS NOT NULL', 'Tests whether a value exists', 'False'],
+    ['Equals NULL', 'Compares with a missing value', 'Never true'],
+    ['COUNT of a column', 'Counts rows with a value', 'Skips the gap'],
+    ['COUNT star', 'Counts every row', 'Includes the gap'],
+    ['COALESCE', 'Returns the first value that exists', 'Returns the fallback'],
+  ]}
+  source="SQLite docs, expressions, checked 2026-12-13"
+/>
+
+<Callout type="warning" title="NULL is not zero, and zero is not NULL">
+  A missing sale is not a sale of zero. Filling a gap with zero changes the total, the average and the count, and it hides the gap from the next reader. Count the gaps first, show the count next to the result, and fill a gap only in the report, never silently in the stored data.
+</Callout>
+
+## Worked example: audit the sales table for gaps
+
+A data analyst receives the sales table and must audit it for gaps before any report is built. The goal is three numbers: the total row count, the count of filled amounts, and the gap count per region. The code below was run in SQLite, and the outputs are the real outputs from that run.
+
+```sql
+SELECT COUNT(*) AS rows_total, COUNT(amount) AS amounts_filled,
+       COUNT(*) - COUNT(amount) AS missing
+FROM sales;
+
+SELECT region, COUNT(*) AS rows_in_region,
+       COUNT(amount) AS filled, COUNT(*) - COUNT(amount) AS missing
+FROM sales
+GROUP BY region
+ORDER BY missing DESC, region;
+```
+
+The first query shows eleven rows, ten filled amounts and one gap. The second query shows the gap sits in the West, with two rows, one filled amount and one gap, while East, North and South are clean.
+
+```text
+rows_total  amounts_filled  missing
+----------  --------------  -------
+11          10              1
+
+region  rows_in_region  filled  missing
+------  --------------  ------  -------
+West    2               1       1
+East    3               3       0
+North   3               3       0
+South   3               3       0
+```
+
+Check the audit in three ways. First, confirm the gap counts add up: one gap in the West and zero elsewhere matches the single gap in the total. Second, run the `IS NULL` query from the earlier section and confirm it returns exactly one row, the West Pen sale. Third, confirm the total of the filled amounts is 1035, which is the sum of the ten real amounts, and note that the true total is higher by the missing sale. The chart below shows the filled amounts per region, so the gap is easy to see: the West bar counts one filled amount against two rows.
+
+<Chart
+  title="Filled amounts per region out of rows in the region"
+  type="bar"
+  data={[{ label: 'East', value: 3 }, { label: 'North', value: 3 }, { label: 'South', value: 3 }, { label: 'West', value: 1 }]}
+  source="Computed from the worked example with SQLite, checked 2026-12-13"
+/>
+
+The SQLite docs page for expressions at [sqlite.org](https://www.sqlite.org/lang_expr.html), checked on `2026-12-13`, documents `IS NULL` and `COALESCE`, and the SQLite docs page for `SELECT` at [sqlite.org](https://www.sqlite.org/lang_select.html), checked on `2026-12-13`, documents `COUNT` and `GROUP BY`. The article {{link:BLG-10308|How to Find Duplicate Rows in SQL Step by Step}} shows the next data quality check after gaps: finding duplicates.
+
+## Common mistakes
+
+### Testing a missing value with equals
+
+A test like `amount = NULL` returns no rows, ever, because a missing value equals nothing. Use `IS NULL` to find gaps and `IS NOT NULL` to find filled values. The equals test fails silently, which is why it survives in code for so long before anyone notices.
+
+### Treating NULL as zero in a total
+
+`SUM` skips missing values, so a total of 1035 from ten amounts is not the total of eleven sales. The missing sale is left out, not counted as zero. Show the gap count next to the total, so the reader knows the total is short by an unknown amount.
+
+### Deleting rows with missing values without a note
+
+Deleting a gap row hides a sale that happened, and the row count drops without a trace. Keep the row, find the value if you can, and fill the gap in the report only. A deleted row is a fact removed, and a filled report value is a choice shown.
+
+### Filtering with IS NULL on the wrong column
+
+A gap in the amount column and a gap in the region column are different problems. Test the column you care about, and test each column separately when you audit a table. A single query that tests one column says nothing about the other columns.
+
+### Assuming a clean count means clean data
+
+A table with no missing amounts can still hold wrong amounts, duplicate rows and wrong regions. The gap count is one check, not a clean bill of health. Follow it with a duplicate check and a range check on the values, so the audit covers more than the gaps.
+
+## Go deeper
+
+Start with the official pages, both checked on `2026-12-13`: the SQLite docs page for expressions at [sqlite.org](https://www.sqlite.org/lang_expr.html) and the SQLite docs page for `SELECT` at [sqlite.org](https://www.sqlite.org/lang_select.html). Both pages document the tests and functions used here.
+
+On this site, continue with the course {{link:CRS-0032}} for SQL. The article {{link:BLG-10032|How to filter rows in SQL with WHERE step by step}} explains row filtering, {{link:BLG-10308|How to Find Duplicate Rows in SQL Step by Step}} shows the next data quality check, {{link:BLG-10233|SQL Aggregate Functions Explained: COUNT, SUM and AVG}} covers how aggregates treat gaps, and {{link:BLG-10105|SQL Learning Path: From Your First Query to Job Ready Skills}} maps the full path from a first query to job ready skills.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

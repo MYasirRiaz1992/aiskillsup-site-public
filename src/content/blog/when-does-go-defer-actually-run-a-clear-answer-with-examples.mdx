@@ -1,0 +1,247 @@
+---
+id: BLG-11435
+title: "When Does Go Defer Actually Run? A Clear Answer with Examples"
+slug: when-does-go-defer-actually-run-a-clear-answer-with-examples
+description: "Go defer runs when the surrounding function returns, in reverse order. See three deferred lines and a file close example that shows why."
+category: "Programming and Coding"
+subcategory: "Go"
+topics: ["go defer when does it run order", "go defer stack lifo", "go defer file close pattern"]
+entities: ["Go", "defer", "functions"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: Q&A
+mainPhrase: "go defer when does it run order"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "Does defer run at the end of a block or the end of a function?"
+    a: "Defer runs at the end of the surrounding function, not at the end of a block such as a loop body. A defer inside a loop therefore stacks up until the function returns. Wrap loop work in a helper function when you need earlier cleanup."
+  - q: "In what order do several deferred calls run?"
+    a: "They run in reverse order, last deferred first. Deferred calls form a stack, so the most recent one runs first. This mirrors opening resources in one order and closing them in the opposite order."
+  - q: "Are deferred arguments evaluated immediately?"
+    a: "Yes, the arguments of a deferred call are evaluated right away, even though the call itself runs later. Only the execution waits. A deferred closure is the tool when you want to read fresh values at run time."
+  - q: "Does defer still run if the function panics?"
+    a: "Yes, deferred calls run while the panic unwinds the stack. That guarantee makes defer the right home for cleanup such as closing files. A deferred function can also recover from the panic when that is intended."
+  - q: "Why defer a file close right after opening the file?"
+    a: "Placing the close beside the open means the pair is written together and cannot drift apart. Every return path in the function then closes the file. You never hunt for a missing close at each exit."
+---
+
+The clear answer to go defer when does it run order has two parts. A deferred call runs when the surrounding function returns, and several deferred calls run in reverse order, last one first. Defer is Go saying: remember this cleanup, and do it on the way out.
+
+Think of borrowing a library book with a return slip tucked inside. You do not return the book the moment you borrow it. You finish reading, and the slip reminds you at the door. Defer writes that slip at the start of the work, while the duty is fresh in your mind.
+
+If functions are still new, read {{link:BLG-10243}} first, since defer belongs to function behaviour. Background on the language lives in {{link:BLG-10043}}. The course {{link:CRS-0027}} covers programming fundamentals, and {{link:BLG-10244}} shows how Rust handles cleanup differently.
+
+<KeyFacts facts={[
+  { label: "When it runs", value: "When the surrounding function returns" },
+  { label: "Order", value: "Reverse order, last deferred runs first" },
+  { label: "Arguments", value: "Evaluated immediately, call runs later" },
+  { label: "On panic", value: "Deferred calls still run during unwinding" },
+  { label: "Code note", value: "Go was not compiled here, so no output is claimed" },
+]} />
+
+## Three deferred lines prove the order
+
+The classic demonstration defers three print calls and then prints a normal line. The normal line appears first, even though it sits last in the code. The deferred lines then appear in reverse order as the function returns.
+
+One honest note before the code. Go is not installed in the writing environment for this article, so the code was not compiled here. It follows the official Go tour material on defer. Run it yourself and compare the order with the description below.
+
+```go
+package main
+
+import "fmt"
+
+func main() {
+	defer fmt.Println("first deferred")
+	defer fmt.Println("second deferred")
+	defer fmt.Println("third deferred")
+	fmt.Println("normal line")
+}
+```
+
+The expected order is the normal line first, then third deferred, then second deferred, then first deferred. Deferred calls stack like plates. The last plate placed on the stack is the first one taken off. That stack image predicts every defer order you will meet.
+
+## Why the stack order is the useful order
+
+Resources are usually opened in layers. You open a file, then wrap it in a buffered reader, then start reading. Cleanup should unwind in the opposite order, finishing the reader before closing the file. Reverse order defer gives you that unwinding for free, as long as you defer each cleanup right after each opening.
+
+This is why experienced Go programmers write the defer line immediately after the open line. The pair reads as one thought: acquire this, and release it on the way out. Later edits that add early returns cannot break the pairing, because every return path runs the deferred stack.
+
+Loops and conditionals between open and return stop mattering. The cleanup duty was recorded at the start. Your brain is free to focus on the real work of the function. Interfaces often describe the resources being cleaned up, and {{link:BLG-11434}} explains Go interfaces with a small example.
+
+## The file close pattern in practice
+
+Opening a file and deferring its close is the pattern you will write most often. The function opens the file, checks the error, defers the close, and then reads. Whatever happens during reading, the close runs when the function returns.
+
+```go
+func readFirstLine(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	if scanner.Scan() {
+		fmt.Println(scanner.Text())
+	}
+	return scanner.Err()
+}
+```
+
+Notice the error check before the defer line. If opening fails, there is no file to close, so deferring would be wrong. The order is always acquire, check, then defer the release. That three beat rhythm appears throughout Go programs, from files to network connections to locks.
+
+Error values like the one returned here are central to Go style. Handling them explicitly keeps failure paths visible. Maps and slices often hold the data you read, and {{link:BLG-10837}} explains Go maps while {{link:BLG-10637}} compares slices and arrays.
+
+## Arguments are evaluated now, the call runs later
+
+One subtle rule catches beginners. In a deferred call, the arguments are evaluated immediately. Only the call itself waits. If you defer a print of a variable and then change the variable, the printed value is the old one, captured at defer time.
+
+```go
+count := 1
+defer fmt.Println("count was", count)
+count = 2
+fmt.Println("count is now", count)
+```
+
+The deferred line should print count was 1, even though it runs after count becomes 2. The argument was locked in when the defer statement executed. This behaviour is actually useful for logging the state at the moment of deferring.
+
+When you want the fresh value instead, defer a closure. A closure reads the variable when it finally runs, so it sees the final value. Choosing between a direct deferred call and a deferred closure is choosing which moment to observe. Loops make this choice visible, and {{link:BLG-11242}} practises Go loops and if statements.
+
+## Defer inside loops needs care
+
+Defer belongs to the function, not to the block. A defer inside a loop body does not run at the end of each round. It stacks another call for the function exit. Opening many files in a loop with deferred closes keeps every file open until the function ends.
+
+The fix is a small helper function. Move one round of work into its own function, where defer runs at that helper return. Each file then closes promptly after its round. This helper habit also keeps loop bodies short and readable.
+
+The same caution applies to locks and other scarce resources. Holding them until function exit can stall other work or exhaust limits. When in doubt, ask how long the resource truly needs to live, and shape the function around that answer. Goroutines raise the stakes further, and {{link:BLG-10638}} explains what a goroutine is.
+
+## Worked example: timing a function with defer
+
+A neat use of defer measures how long a function takes. Record the start time, then defer a print of the elapsed time. The print runs on every return path, so even early returns get timed.
+
+```go
+func process() {
+	start := time.Now()
+	defer func() {
+		fmt.Println("took", time.Since(start))
+	}()
+	// real work happens here
+}
+```
+
+The deferred closure reads the start variable when it runs, which is exactly the fresh value behaviour described earlier. One defer line gives you timing for the whole function. Removing the measurement later means deleting two lines, with no hunt through return paths.
+
+This pattern generalises to logging entry and exit, releasing locks, and restoring settings. Whenever a duty must happen on every exit, defer is the honest way to promise it. Command line tools use it for cleanup, as {{link:BLG-11243}} shows in a small tool project.
+
+## Defer compared with manual cleanup
+
+Writing cleanup by hand means repeating it before every return. The table below shows why that style breaks as functions grow.
+
+<DataTable
+  caption="Deferred cleanup compared with manual cleanup"
+  columns={["Concern", "With defer", "Manual at each return"]}
+  rows={[
+    ["Early returns", "Cleanup still runs", "Easy to forget one path"],
+    ["Reading the code", "Open and close sit together", "Close hides far below"],
+    ["Adding a return later", "Safe by default", "New path may skip cleanup"],
+    ["Panic behaviour", "Cleanup runs while unwinding", "Cleanup is skipped"],
+    ["Order of releases", "Reverse order automatic", "You must arrange it"],
+  ]}
+  source="Go tour defer material, checked on 2026-12-14"
+/>
+
+The manual style looks fine in a five line function. It fails quietly in a fifty line function with four returns. Defer costs one keyword and removes a whole category of leaks.
+
+## Practice tasks that build the instinct
+
+First, predict the output of the three deferred lines example, then run it. Change the defer order and predict again. Prediction before running turns the stack rule into instinct.
+
+Second, write a function that opens a text file, defers the close, and prints the first line. Add an early return for an empty file and confirm the close still happens by adding a print in a deferred closure.
+
+Third, reproduce the argument timing surprise. Defer a print of a variable, change the variable, and observe the old value. Then switch to a deferred closure and observe the fresh value.
+
+Fourth, open several files in a loop the wrong way, with defer in the loop, and then fix it with a helper function. Feel the difference in when closes happen. Channels and goroutines build on this care, as {{link:BLG-10838}} shows.
+
+## Defer and named return values
+
+A deferred closure can read and even change named return values before the caller receives them. This power supports patterns such as wrapping errors with extra context on every exit path. The function body sets the result, and the deferred closure decorates it.
+
+Use this power with restraint. Changing results in a deferred closure can confuse readers who expect the return statement to be final. Document the behaviour in a comment when you rely on it. Clarity beats cleverness in cleanup code.
+
+Error wrapping is the honourable exception. Adding context to an error in one deferred place beats repeating the wrapping at every return. The pattern keeps the main body focused on the happy path while failures still carry useful detail.
+
+## Recovering from a panic with defer
+
+A deferred function can call recover to stop a panic and regain control. This is how servers survive a bad request without dying entirely. The panic unwinds to the deferred call, recover captures the value, and the function returns in an orderly way.
+
+Recover belongs at clear boundaries, such as the edge of a request handler or a worker task. Scattering recover everywhere hides bugs and leaves data in unknown states. Let most panics crash loudly during development, and recover only where continuing is truly safe.
+
+Always log what was recovered. A silent recovery turns a visible crash into invisible corruption. The log entry preserves the evidence while the program keeps serving other work.
+
+## A quick self check before you move on
+
+Close the article and write the three deferred lines program from memory. Predict the exact output order before running it. Then change the program to defer a closure that prints a variable, change the variable afterwards, and predict again.
+
+Next, write a small function that opens a file, checks the error, defers the close, and returns early on one path. Add a deferred print to prove cleanup still runs on that early path. Proving it yourself settles the every exit promise.
+
+Keep the acquire, check, defer rhythm in your notes until it is automatic. That one rhythm prevents most resource leaks in beginner Go programs.
+
+## Common mistakes
+
+### 1. Expecting defer to run at block end
+
+Defer waits for the function return, not the end of a loop or an if block. Resources pile up when this surprises you. Use a helper function when cleanup must happen sooner.
+
+### 2. Deferring before the error check
+
+If opening a resource fails, there is nothing to release. Deferring the close anyway can panic on a nil value. Always acquire, check the error, then defer.
+
+### 3. Forgetting that arguments lock in early
+
+A deferred call captures argument values at defer time. Logging then shows old state, which confuses debugging. Use a closure when you need values from exit time.
+
+### 4. Deferring inside a long loop
+
+Each round adds another deferred call, and all resources stay open until the function ends. File handles and memory suffer. Move one round into a helper function.
+
+### 5. Using defer for normal control flow
+
+Defer is for cleanup and exit duties, not for hiding main logic. A reader should see the core work in the body. Keep deferred calls short and clearly about release or reporting.
+
+<Callout type="tip" title="Acquire, check, defer">
+  Write the three beats together every time: acquire the resource, check the error, then defer the release. The pair then survives every future edit and every return path.
+</Callout>
+
+## Go deeper
+
+Work through the defer section of the Go tour, checked on `2026-12-14`, at [go.dev](https://go.dev/tour/flowcontrol/12), and read Effective Go, checked on `2026-12-14`, at [go.dev](https://go.dev/doc/effective_go). Run the tour examples and change the defer order.
+
+On this site, continue with {{link:BLG-10243}} for functions and packages, {{link:BLG-10043}} for Go background, and {{link:BLG-11434}} for interfaces. Then try {{link:BLG-10837}} for maps, {{link:BLG-10637}} for slices, and {{link:BLG-11242}} for loops. The course {{link:CRS-0027}} ties the fundamentals together, and {{link:BLG-10244}} contrasts Rust ownership.
+
+## Frequently asked questions
+
+**Does defer run at the end of a block or the end of a function?**
+
+Defer runs at the end of the surrounding function, not at the end of a block such as a loop body. A defer inside a loop therefore stacks up until the function returns. Wrap loop work in a helper function when you need earlier cleanup.
+
+**In what order do several deferred calls run?**
+
+They run in reverse order, last deferred first. Deferred calls form a stack, so the most recent one runs first. This mirrors opening resources in one order and closing them in the opposite order.
+
+**Are deferred arguments evaluated immediately?**
+
+Yes, the arguments of a deferred call are evaluated right away, even though the call itself runs later. Only the execution waits. A deferred closure is the tool when you want to read fresh values at run time.
+
+**Does defer still run if the function panics?**
+
+Yes, deferred calls run while the panic unwinds the stack. That guarantee makes defer the right home for cleanup such as closing files. A deferred function can also recover from the panic when that is intended.
+
+**Why defer a file close right after opening the file?**
+
+Placing the close beside the open means the pair is written together and cannot drift apart. Every return path in the function then closes the file. You never hunt for a missing close at each exit.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

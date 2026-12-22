@@ -1,0 +1,226 @@
+---
+id: BLG-11468
+title: "What is time to first byte and how do you measure it?"
+slug: what-is-time-to-first-byte-and-how-to-measure-it
+description: "Time to first byte measures the wait for the first byte of a response. Measure it in DevTools and separate server wait from asset download."
+category: "Web Development"
+subcategory: "Performance"
+topics: ["time to first byte", "ttfb measure devtools", "server response time", "navigation timing"]
+entities: ["TTFB", "DevTools", "Navigation Timing"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: What is
+mainPhrase: "time to first byte measure"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does time to first byte measure?"
+    a: "It measures the time from the start of a request until the first byte of the response arrives. It covers connection setup and the server wait. It does not cover downloading the full page."
+  - q: "How do I measure TTFB in DevTools?"
+    a: "Open the network panel, reload the page, and select the main document request. The timing view breaks the request into phases. The waiting phase shows the server wait before the first byte."
+  - q: "What is a good TTFB value?"
+    a: "Guidance from web.dev treats 800 milliseconds or less as a good target for most sites. Faster is better, especially for the main document. Measure on real connections, not only locally."
+  - q: "Why is my TTFB high when the page is small?"
+    a: "Page size affects download time, not the wait for the first byte. A high TTFB points at server work, database queries, redirects, or distance. Check those before shrinking files."
+  - q: "Does TTFB include redirects?"
+    a: "Redirects add their own requests before the final document. Each hop adds waiting time. Removing needless redirects is a direct way to cut the total wait."
+---
+
+Time to first byte measure work starts with a simple definition: TTFB is the wait from the start of a request until the first byte of the response arrives. It captures connection setup and server thinking time. It says nothing about how fast the rest of the page downloads.
+
+That narrow focus makes TTFB a sharp diagnostic tool. A slow TTFB points at the server, the database, or the network path. A fast TTFB with a slow page points at heavy assets instead. Knowing which half is slow stops you from fixing the wrong thing.
+
+The course {{link:CRS-0017}} teaches browser DevTools on this site. The article {{link:BLG-10068}} lists checks that make a website load faster. The article {{link:BLG-10069}} explains why your website is slow and how to find the cause.
+
+<KeyFacts facts={[
+  { label: "TTFB", value: "Wait until the first response byte" },
+  { label: "Includes", value: "Connection setup and server wait" },
+  { label: "Excludes", value: "Downloading the full page body" },
+  { label: "Good target", value: "800 milliseconds or less per web.dev" },
+  { label: "Tested", value: "Local server wait measured in Node" },
+]} />
+
+## What happens before the first byte
+
+A request passes through several phases before data returns. The browser finds the server address, opens a connection, and negotiates encryption. Then it sends the request and waits while the server prepares the response. The first byte ends that wait.
+
+Server preparation is often the longest phase. The app may query a database, call other services, and build HTML before sending anything. Every slow query and remote call lands inside the TTFB number. The article {{link:BLG-10054}} explains back end development, where that preparation happens.
+
+Distance adds its share. Each network round trip costs time, and setup needs several trips. A server far from the reader starts with a handicap. Content delivery networks shrink that distance by answering from a nearby location.
+
+Redirects multiply the wait. Each redirect is a full request and response before the real document starts. A chain of three redirects can triple the waiting time before any content moves.
+
+## Worked example: measure a local server wait
+
+Run a tiny Node server that waits 120 milliseconds before replying, then time the first response. I ran this locally, and the output is the real result. Local timing includes small overhead, so the measured wait sits a little above the built in delay.
+
+```js
+const http = require("http");
+const server = http.createServer((req, res) => {
+  setTimeout(() => {
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end("<h1>Hello</h1>");
+  }, 120);
+});
+server.listen(0, async () => {
+  const port = server.address().port;
+  const start = performance.now();
+  const res = await fetch("http://127.0.0.1:" + port + "/");
+  const ttfb = performance.now() - start;
+  const body = await res.text();
+  console.log("status", res.status, "body bytes", body.length);
+  console.log("time to first byte ms about", Math.round(ttfb));
+  server.close();
+});
+```
+
+The run returned a success status and a first byte wait near the built in delay. Your exact number will vary a little between runs.
+
+```text
+status 200 body bytes 14
+time to first byte ms about 148
+```
+
+The lesson is the split. The body was tiny, yet the wait dominated the request. Shrinking files would not have helped this server at all. Reducing the built in delay is the only fix, and the same logic applies to slow database work in production.
+
+Now compute TTFB from timing marks, the way browser APIs report it.
+
+<CodeRunner
+  language="javascript"
+  title="Try it: compute TTFB from timing marks"
+  code={`const marks = {
+  navigationStart: 0,
+  requestStart: 60,
+  responseStart: 310,
+  responseEnd: 340
+};
+console.log("TTFB ms", marks.responseStart - marks.navigationStart);
+console.log("server wait ms", marks.responseStart - marks.requestStart);
+console.log("download ms", marks.responseEnd - marks.responseStart);`}
+/>
+
+The marks tell a clear story. The total wait was 310 milliseconds. The server wait after the request was 250 milliseconds. Downloading the body took only 30 milliseconds. This page needs server work, not smaller files.
+
+## Measure TTFB in browser DevTools
+
+Open DevTools and select the network panel. Reload the page and click the main document request, usually the first row. The timing view shows the phases as a breakdown. The waiting phase is the server wait before the first byte.
+
+Read the phases in order. Address lookup and connection setup come first. Then comes the waiting phase. Then content download. A long waiting bar with a short download bar confirms a server side problem.
+
+The article {{link:BLG-10053}} shows how to use browser DevTools to inspect a web page. That inspection skill is the foundation for this measurement. Repeat the reload a few times, because single readings bounce around with network conditions.
+
+Test with cache disabled for a cold reading, then with cache enabled for a returning reader. Both numbers matter. A page that is fast only from cache still greets new readers slowly.
+
+## Separate server wait from asset weight
+
+Two pages can feel equally slow for opposite reasons. One waits ages for the first byte, then downloads quickly. The other answers at once, then drags through megabytes of images and scripts. TTFB separates these cases in one number.
+
+When TTFB is high, investigate the server. Look for slow database queries, uncached page building, and calls to other services during the request. Caching the built page, or serving static HTML, removes most of that work from the request path.
+
+When TTFB is low but the page feels slow, investigate assets. Image weight, script size, and font files dominate that half. The article {{link:BLG-10070}} shows how to optimise images for a faster website. The article {{link:BLG-11469}} in this batch enables compression for text assets.
+
+<DataTable
+  caption="Reading a timing breakdown"
+  columns={["Pattern", "Likely cause", "First fix to try"]}
+  rows={[
+    ["Long wait, short download", "Slow server work or queries", "Cache the page, tune queries"],
+    ["Short wait, long download", "Heavy images or scripts", "Optimise and compress assets"],
+    ["Long setup phases", "Distance or many redirects", "Use a CDN, cut redirects"],
+    ["Wait varies wildly", "Busy server or shared hosting", "Check server load and limits"],
+  ]}
+  source="DevTools timing practice, checked on 2026-12-14"
+/>
+
+## Improve a slow TTFB
+
+Start with caching. If many readers request the same page, build it once and serve the stored copy. Static site generators do this at build time, which is why their TTFB is usually low. Dynamic pages can cache at the server or the CDN edge.
+
+Next, shorten server work. Index the database columns your queries filter on. Avoid calling remote services during the request when the data can be fetched ahead. The article {{link:BLG-11464}} in this batch explains connection pooling, which removes connection setup from each request.
+
+Cut redirects. Link directly to final addresses inside your own site. Keep one canonical address per page so readers and crawlers skip hops. Each removed redirect removes a full wait.
+
+Bring content closer to readers with a CDN. Nearby servers cut setup time and waiting time together. The article {{link:BLG-10074}} explains what Cloudflare is and how it works, as one example of that layer.
+
+Measure again after each change, on the same page and connection. TTFB improvements should show up in the waiting phase of the timing breakdown. If the number does not move, the bottleneck lives elsewhere.
+
+Honest limit: the local server run shows the shape of the measurement, not production values. Real TTFB includes network distance, encryption, and server load. Measure your live pages in DevTools and with field data.
+
+## Measure TTFB from the command line
+
+DevTools suits interactive checks. For repeatable measurements, command line tools report timing phases directly. A tool such as curl can print the time until the first byte for a given address, which scripts can record over days.
+
+Scripted checks catch regressions that spot checks miss. Run the measurement on a schedule against your key pages and store the results. A sudden jump after a deploy points at that deploy, while a slow climb points at growing data or load.
+
+Measure from more than one location when readers are spread out. Distance inflates TTFB, and a single nearby test point hides the experience of far away readers. Regional checks show whether a CDN or a closer server is worth adding.
+
+Keep the method consistent. Same pages, same tool, same schedule. Changing the method mid stream makes trends meaningless, and trend data is the real value of scheduled measurement.
+
+## TTFB for APIs and dynamic pages
+
+APIs have a TTFB too, and it matters just as much. A mobile app waiting on an API response feels the server wait directly. Slow queries and remote calls inside an endpoint show up as a long wait before the first byte of JSON.
+
+The article {{link:BLG-10056}} builds a REST API with Express that saves data. Timing its endpoints the same way reveals which routes carry heavy database work. Fix the slowest endpoint first, because apps usually wait on it.
+
+Dynamic pages that personalise content cannot cache as freely as static pages. Their TTFB depends on doing the personalisation work quickly. Cache the shared parts, compute only the personal parts per request, and the wait shrinks.
+
+Streaming responses can send the first byte early while the rest builds. That improves TTFB honestly when the early bytes are useful, such as the page head. Sending an empty first byte merely to flatter the metric helps nobody.
+
+## Common mistakes
+
+### 1. Blaming file size for a long wait
+
+Download time and waiting time are different phases. A tiny page can still wait ages for its first byte. Read the timing breakdown before shrinking files.
+
+### 2. Measuring once and trusting it
+
+Single readings bounce with network conditions. Reload several times and look at the pattern. Judge by the typical value, not the best one.
+
+### 3. Ignoring redirect chains
+
+Each redirect adds a full wait before the document. Audit your own links and canonical addresses. Direct links cut the total wait at once.
+
+### 4. Testing only on localhost
+
+Local servers skip distance, encryption, and real load. Local numbers flatter every setup. Measure the live site from a reader like connection.
+
+### 5. Caching without checking freshness
+
+Aggressive caching can serve stale pages. Set cache lifetimes that match how often content changes. Fast and wrong helps nobody.
+
+<Callout type="tip" title="Read the waiting bar first">
+  In the DevTools timing view, find the waiting phase before anything else. A long waiting bar sends you to the server. A short one sends you to the assets. One glance picks the right investigation.
+</Callout>
+
+## Go deeper
+
+The TTFB guide at [web.dev](https://web.dev/articles/ttfb), checked on `2026-12-14`, defines the metric and its target range. The navigation timing reference at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/API/PerformanceNavigationTiming), checked on `2026-12-14`, documents the timing marks behind the number.
+
+On this site, continue with the course {{link:CRS-0017}}, the article {{link:BLG-10053}} on inspecting pages with DevTools, and the article {{link:BLG-11467}} in this batch on reducing layout shift. The article {{link:BLG-10069}} helps you find why a site feels slow.
+
+## Frequently asked questions
+
+**What does time to first byte measure?**
+
+It measures the time from the start of a request until the first byte of the response arrives. It covers connection setup and the server wait. It does not cover downloading the full page.
+
+**How do I measure TTFB in DevTools?**
+
+Open the network panel, reload the page, and select the main document request. The timing view breaks the request into phases. The waiting phase shows the server wait before the first byte.
+
+**What is a good TTFB value?**
+
+Guidance from web.dev treats 800 milliseconds or less as a good target for most sites. Faster is better, especially for the main document. Measure on real connections, not only locally.
+
+**Why is my TTFB high when the page is small?**
+
+Page size affects download time, not the wait for the first byte. A high TTFB points at server work, database queries, redirects, or distance. Check those before shrinking files.
+
+**Does TTFB include redirects?**
+
+Redirects add their own requests before the final document. Each hop adds waiting time. Removing needless redirects is a direct way to cut the total wait.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

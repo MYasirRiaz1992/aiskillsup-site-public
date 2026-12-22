@@ -1,0 +1,233 @@
+---
+id: BLG-11528
+title: "What Is Reranking in RAG and Why Does the Second Pass Help?"
+slug: what-is-reranking-in-rag
+description: "Learn what reranking does in RAG, how a second model reorders retrieved notes, and why the best source rises to the top."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+topics: ["reranking in RAG", "retrieval quality", "cross encoder", "vector search"]
+entities: ["RAG", "Python", "embeddings", "reranker"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: What is
+mainPhrase: "what is reranking in RAG"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "What is reranking in simple words?"
+    a: "Reranking is a second scoring pass over retrieved documents. A slower, smarter model reads the question with each document and reorders them. The most relevant document rises to the top before the answer is written."
+  - q: "Why not use the reranker for the whole search?"
+    a: "Rerankers read the question together with each document, which is accurate but slow. Running one over millions of documents would take far too long. Fast search narrows the field first, then the reranker judges the shortlist."
+  - q: "How many documents should I rerank?"
+    a: "Reranking twenty to fifty candidates is a common range. More candidates raise the chance the best document is present. They also add cost and delay, so measure quality against both."
+  - q: "Does reranking fix missing documents?"
+    a: "No. Reranking only reorders what retrieval already found. If the right document never enters the shortlist, no second pass can rescue it. Improve chunking and retrieval when documents go missing."
+  - q: "How do I know reranking is helping?"
+    a: "Build a small set of questions with known best documents. Check how often the best document ranks first, with and without reranking. That before and after count is your evidence."
+---
+
+Reranking in RAG is a second scoring pass over the documents that retrieval already found. A slower and smarter model reads your question together with each candidate document. It then reorders the candidates so the most relevant one sits at the top. The answer model receives better evidence, in a better order.
+
+RAG stands for retrieval augmented generation. The system searches your documents, then asks a language model to answer using what it found. Answer quality depends heavily on which documents arrive and in what order. Reranking guards that doorway.
+
+The first search is built for speed across millions of chunks. Speed forces shortcuts, and shortcuts bury good documents below mediocre ones. The second pass trades a little time for much better judgement on a shortlist.
+
+The course {{link:CRS-0022}} teaches large language models on this site. The article {{link:BLG-10170}} introduces RAG systems. The article {{link:BLG-10169}} explains embeddings and similarity search. The article {{link:BLG-10175}} covers building a document question system.
+
+<KeyFacts facts={[
+  { label: "First pass", value: "Fast search over every chunk" },
+  { label: "Second pass", value: "Careful scoring of a shortlist" },
+  { label: "Reranker reads", value: "Question and document together" },
+  { label: "Typical shortlist", value: "Twenty to fifty candidates" },
+  { label: "Cannot fix", value: "Documents retrieval never found" },
+]} />
+
+## Why the first search ranking is rough
+
+Vector search compares embeddings, which are number lists capturing meaning. Your question becomes one list, and each chunk already has its own. The closest lists win. That comparison is fast because chunk embeddings are computed in advance.
+
+Speed costs nuance. The question embedding and chunk embedding were made separately, without seeing each other. Subtle matches and mismatches slip through. A chunk about password history can sit close to a question about resetting a forgotten password. Shared topic, wrong intent.
+
+Keyword search has the mirror problem. It rewards shared words without judging meaning. Either way, the top of the first list often holds near misses. The best document may sit at position eight, where the answer model barely notices it. The article {{link:BLG-10169}} explains embedding similarity in detail.
+
+## How the second pass judges better
+
+A reranker, often a cross encoder model, reads the question and one document together. Attention flows between them, so the model can judge fit directly. It outputs one relevance score for that pair. Repeat for every candidate, then sort by score.
+
+Reading pairs together is the expensive part. Nothing can be precomputed, because every question is new. That is why rerankers judge shortlists, not whole libraries. Twenty to fifty candidates is a common working range.
+
+The payoff is ordering. Language models pay most attention to the start and end of their input. Evidence buried mid list gets weaker use. Putting the best document first improves answers even when the same documents were already present. The article {{link:BLG-10170}} shows where reranking sits in a RAG pipeline.
+
+## Worked example: ten notes, one question
+
+The code below is a hand built teaching version in plain Python. The first pass counts shared words between question and note. The second pass adds judgement rules that mimic what a reranker weighs, such as intent words in the title. I ran this code before writing the guide. It is not a trained reranker model.
+
+```python
+notes = [
+    ("Reset password steps", "Use the settings page to reset your password safely."),
+    ("Password history", "Passwords were invented long ago for computer logins."),
+    ("Forgot password email", "If you forgot your password, request a reset email link."),
+    ("Account billing", "Billing invoices appear each month in account settings."),
+    ("Two factor login", "Add a second code to protect your login account."),
+    ("Change email address", "Update your email address from profile settings."),
+    ("Password strength tips", "A long password phrase is harder to guess."),
+    ("Locked account help", "Wait fifteen minutes after too many failed login tries."),
+    ("Session timeout", "Sessions end after thirty minutes of no activity."),
+    ("Reset link expired", "An expired reset link needs a fresh password reset email."),
+]
+question = set("how do i reset my forgotten password".split())
+
+first = []
+for index, (title, body) in enumerate(notes):
+    words = set((title + " " + body).lower().replace(".", "").split())
+    first.append((len(question & words), index, title))
+first.sort(reverse=True)
+print("first pass", [(title, score) for score, index, title in first[:6]])
+
+second = []
+for score, index, title in first[:6]:
+    body = notes[index][1].lower()
+    bonus = 0
+    if "steps" in title.lower():
+        bonus += 4
+    if "settings page" in body:
+        bonus += 2
+    if "forgot" in title.lower():
+        bonus += 2
+    if "expired" in title.lower():
+        bonus -= 3
+    second.append((score + bonus, title))
+second.sort(reverse=True)
+print("reranked", second)
+```
+
+The real output shows the best note rising to the top.
+
+```text
+first pass [('Reset link expired', 2), ('Forgot password email', 2), ('Reset password steps', 2), ('Password strength tips', 1), ('Password history', 1), ('Session timeout', 0)]
+reranked [('Reset password steps', 8), ('Forgot password email', 4), ('Password strength tips', 1), ('Password history', 1), ('Session timeout', 0), ('Reset link expired', -1)]
+```
+
+The first pass ties three notes at score two. Word counting cannot separate the expired link note from the actual steps. The second pass reads intent. Steps in the title and a settings page in the body mark the real answer. The expired note drops to the bottom, where it belongs for this question.
+
+A trained reranker learns such judgements from examples instead of hand written rules. The shape of the work is identical. Score each pair, sort, and pass the top few to the answer model. The article {{link:BLG-10175}} builds this flow into a working system.
+
+Try changing the question to one about expired links and watch the order flip.
+
+<CodeRunner
+  language="python"
+  title="Try it: sort scored candidates"
+  code={`candidates = [("Password history", 1), ("Reset password steps", 8), ("Forgot password email", 4)]
+ranked = sorted(candidates, key=lambda item: item[1], reverse=True)
+for title, score in ranked:
+    print(score, title)`}
+/>
+
+## How many candidates and how many survive
+
+Two numbers shape the design. The shortlist size says how many candidates the reranker judges. The keep count says how many documents go to the answer model. Both deserve measurement on your own questions.
+
+A shortlist of twenty to fifty is a sensible start. Wider shortlists raise the chance that the best document is present. They also cost more time and money per question. Diminishing returns arrive quickly once retrieval is decent.
+
+Keeping three to five documents after reranking is common. More documents add context cost and can dilute attention. Fewer risk missing a needed fact. Test with questions whose best documents you know, and count how often the best ranks first.
+
+Latency matters to users. Reranking adds a model call per candidate, though batching softens this. Measure end to end answer time, not just quality. A slightly worse ranking that answers twice as fast may serve users better. The article {{link:BLG-10170}} covers pipeline trade offs.
+
+<DataTable
+  caption="First pass search against reranking"
+  columns={["Stage", "Reads", "Speed", "Judgement"]}
+  rows={[
+    ["Vector search", "Precomputed embeddings", "Very fast", "Rough, topic level"],
+    ["Keyword search", "Shared words", "Very fast", "Rough, word level"],
+    ["Reranker", "Question with each document", "Slower, shortlist only", "Fine, intent level"],
+  ]}
+  source="Stage comparison for this guide, checked on 2026-12-14"
+/>
+
+## What reranking cannot rescue
+
+Reranking reorders a shortlist. It cannot invent a document that retrieval missed. If chunking split the answer across pieces, or embeddings never surfaced it, the second pass has nothing to promote. Missing document problems need retrieval fixes.
+
+Chunk quality sets the ceiling. A chunk holding half a procedure reranks poorly against a chunk holding a whole one. Sensible chunk sizes and overlap give the reranker fair material. The article {{link:BLG-10169}} covers chunking beside embeddings.
+
+Rerankers also carry their own biases. A model trained on web questions may judge your internal documents oddly. Evaluate on your questions, with your documents. Vendor benchmarks are a starting hint, never proof.
+
+One honest limit belongs here. The scoring rules in this guide are hand written teaching rules. Production rerankers are trained models with learned judgement. The official references below document real implementations.
+
+## Building the test set that makes tuning possible
+
+Twenty questions with known best documents change everything. Write questions your users actually ask. For each one, note the document that should rank first. That small labelled set turns reranking choices into counts instead of opinions. The article {{link:BLG-10175}} shows evaluation inside a document system.
+
+Measure two numbers on that set. First, how often the best document appears anywhere in the shortlist. That number grades retrieval. Second, how often it ranks first after reranking. That number grades the second pass. Separating the two tells you where to invest effort.
+
+Refresh the set as documents change. New policies replace old ones, and best documents move. A stale test set rewards yesterday answers. Review it whenever the corpus changes materially, and add questions from real user failures.
+
+Include hard cases on purpose. Questions with near duplicate documents, dated versions, and similar titles stress the reranker. Easy questions pass under every setting and teach nothing. Hard cases separate settings that merely look fine from settings that work.
+
+Record cost and latency beside quality. A reranker that adds two seconds per answer may fail users even with perfect ranking. The right setting balances first place rate against response time. Product judgement finishes what measurement starts.
+
+Share the test set with the team. When someone proposes a new chunk size or embedding model, the same questions judge the change. Consistent measurement prevents regressions that nobody notices until users complain. Small, shared, and current beats large and forgotten.
+
+Version the test set beside the system code. When a question or best document changes, note why. Future readers then trust the scores, because they can see the ruler and its history. Measurement without provenance decays into anecdote.
+
+Add user failures as they arrive. Every wrong answer with a known right document becomes a new test case. The set grows exactly where the system is weakest. That growth pattern keeps tuning aimed at real harm instead of imagined edge cases.
+
+## Common mistakes
+
+### 1. Reranking too few candidates
+
+A shortlist of five gives the reranker little to rescue. Retrieve wider, then rerank. Twenty or more candidates is a healthier start.
+
+### 2. Expecting reranking to fix retrieval gaps
+
+Missing documents stay missing. Check whether the best document enters the shortlist at all. Fix chunking and search when it does not.
+
+### 3. Sending every reranked document to the answer
+
+Long evidence lists dilute attention and raise cost. Keep the top few after reranking. Quality of order beats quantity of paper.
+
+### 4. Skipping before and after measurement
+
+Without known best documents, improvement is a feeling. Build a small test set and count first place finishes. Measure, then tune.
+
+### 5. Ignoring latency cost
+
+Each candidate costs a model judgement. Batch where possible and watch total answer time. Users feel delay as surely as error.
+
+<Callout type="tip" title="Build a tiny test set first">
+  Write twenty questions and note the best document for each. That small set turns reranking tuning from opinion into counting.
+</Callout>
+
+## Go deeper
+
+The reranking guide at [docs.cohere.com](https://docs.cohere.com/docs/reranking), checked on `2026-12-14`, explains rerank models in production RAG. The document compressors guide at [python.langchain.com](https://python.langchain.com/docs/how_to/document_compressors/), checked on `2026-12-14`, shows reranking inside a framework pipeline.
+
+On this site, continue with the course {{link:CRS-0022}}, the article {{link:BLG-10170}} on RAG systems, and the article {{link:BLG-10169}} on embeddings. The article {{link:BLG-10175}} builds a document question system end to end.
+
+## Frequently asked questions
+
+**What is reranking in simple words?**
+
+Reranking is a second scoring pass over retrieved documents. A slower, smarter model reads the question with each document and reorders them. The most relevant document rises to the top before the answer is written.
+
+**Why not use the reranker for the whole search?**
+
+Rerankers read the question together with each document, which is accurate but slow. Running one over millions of documents would take far too long. Fast search narrows the field first, then the reranker judges the shortlist.
+
+**How many documents should I rerank?**
+
+Reranking twenty to fifty candidates is a common range. More candidates raise the chance the best document is present. They also add cost and delay, so measure quality against both.
+
+**Does reranking fix missing documents?**
+
+No. Reranking only reorders what retrieval already found. If the right document never enters the shortlist, no second pass can rescue it. Improve chunking and retrieval when documents go missing.
+
+**How do I know reranking is helping?**
+
+Build a small set of questions with known best documents. Check how often the best document ranks first, with and without reranking. That before and after count is your evidence.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

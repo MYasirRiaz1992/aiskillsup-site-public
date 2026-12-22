@@ -1,0 +1,183 @@
+---
+id: BLG-11058
+title: "What is CORS and why does the browser block some requests?"
+slug: what-is-cors-and-why-browser-blocks-requests
+description: "CORS is the browser rule that stops one site reading replies from another site unless that site opts in. Learn origins, headers and the fix."
+category: "Web Development"
+subcategory: "Backend"
+topics: [CORS, same-origin policy, cross-origin requests, preflight request, Access-Control-Allow-Origin, fetch API]
+entities: [MDN, WHATWG, Express, Node.js]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: What is
+mainPhrase: "what is cors"
+level: Intermediate
+readingMinutes: 12
+checkedOn: 2026-12-13
+faq:
+  - q: "What is CORS in simple words?"
+    a: "CORS is a set of rules that lets a server say which other sites may read its replies. A browser blocks a page from reading a reply from another origin, unless that server opts in with CORS headers."
+  - q: "What is an origin in simple words?"
+    a: "An origin is the combination of the scheme, the host, and the port of a web address. Two pages share an origin only when all three match, so a different port or a different scheme means a different origin."
+  - q: "Does the browser block the request or the reply?"
+    a: "The browser sends the request and blocks the page from reading the reply. The server still receives the request and still runs its code, which is why a blocked request can still change data on the server."
+  - q: "What is a preflight request?"
+    a: "A preflight request is a small OPTIONS request the browser sends first to ask the server which methods and headers are allowed. The real request goes out only when the server answers with the right CORS headers."
+  - q: "Is a CORS error a bug in my code?"
+    a: "Not always. A CORS error often means the server never opted in, so the fix belongs on the server, not on the page. Add the right header on the server, and the same page code works unchanged."
+---
+
+CORS is the browser rule that stops a page on one site from reading replies from another site, unless that other site opts in. A page served from your site calls an API on a different origin, and the browser blocks the page from reading the reply, even though the API answered. This article explains what an origin is, why the browser blocks the read, which headers open the door, and how to fix a blocked request on the server. The facts here follow the MDN docs on CORS and the Access-Control-Allow-Origin header, and the Fetch standard, checked on `2026-12-13`. The header behaviour was tested with a real Express server, and the outputs quoted below are the real responses from those runs.
+
+The plan has four steps. First, learn what an origin is, because the whole rule turns on it. Second, learn what the browser blocks and what it does not, because the common picture of the block is wrong. Third, learn the headers that let a reply through, and the preflight request that checks them first. Fourth, reproduce the block and fix it on a small Express server, with real requests and real responses. The course {{link:CRS-0011|AJAX and Fetch API}} teaches the fetch calls that hit this rule, and the article {{link:BLG-10088|How to fix a CORS error when you call an API with JavaScript fetch}} shows the same error from the fixing side.
+
+<KeyFacts facts={[
+  { label: 'CORS', value: 'Cross-Origin Resource Sharing, the opt in rule for cross-origin reads' },
+  { label: 'An origin', value: 'Scheme plus host plus port, all three must match' },
+  { label: 'What is blocked', value: 'Reading the reply, not sending the request' },
+  { label: 'The key header', value: 'Access-Control-Allow-Origin, sent by the server' },
+  { label: 'The check', value: 'A preflight OPTIONS request for risky methods and headers' },
+  { label: 'Checked on', value: '2026-12-13 against MDN and WHATWG docs' },
+]} />
+
+## What an origin is
+
+An origin is the combination of three parts of a web address: the scheme, the host, and the port. The scheme is the part before the colon, usually http or https. The host is the domain name, such as example.test. The port is the number after the colon, such as 3000, or the default port when no number is written. Two pages share an origin only when all three parts match. Change any one of them, and the pages live on different origins.
+
+That strictness surprises beginners, because the differences look small. A page on port 3000 and an API on port 4000 are different origins, even though they run on the same computer. A page on http and an API on https are different origins, even though the host is the same. A page on example.test and an API on api.example.test are different origins, even though one is a subdomain of the other. The rule counts all three parts, and it counts them exactly. During local development this shows up constantly: the page runs on one port, the API runs on another, and every call between them is cross-origin.
+
+The same-origin policy is the older rule underneath CORS, and it says a page may only read replies from its own origin. The policy exists because a page you visit can run scripts, and without the policy a bad page could call your bank API from your browser and read your balance. The browser trusts the page you are on with your cookies, so it must not let that page read replies from sites you are logged into. CORS is the controlled exception to that policy: a server can opt in and say which origins may read its replies, and the browser enforces the server's choice.
+
+## What the browser blocks, and what it does not
+
+The most common misunderstanding about CORS is that the browser blocks the request. It does not. The browser sends the request, the server receives it, the server runs its code, and the server sends the reply. Then the browser looks at the reply headers, and if the server did not opt in, the browser hides the reply from the page and reports an error in the console. The page never sees the data, but the server already did the work.
+
+That order has a real consequence: a blocked request can still change data. A POST that creates an order reaches the server and creates the order, even when the browser blocks the page from reading the confirmation. A DELETE that removes an item removes it, even when the reply never reaches the page. CORS protects reading, not writing, and it is not a security wall around the server. A server that must protect its data needs authentication and checks of its own, because any client can send requests directly, without a browser at all, and CORS never applies to those.
+
+The browser console shows the block as an error naming the missing header, and the network panel shows the request itself succeeding, with a status of 200. That pair confuses beginners: the request worked, and the page still failed. The explanation is the order above: the request worked, the reply arrived, and the browser refused to hand the reply to the page. Read the console error, not the status code, because the console names the missing piece. The article {{link:BLG-10047|How to call an API with JavaScript fetch step by step}} shows the fetch call that meets this rule, and the article {{link:BLG-10299|Why Your API Call Returns 404 When the Code Looks Right}} covers the missing route that looks similar in the network panel.
+
+## The headers that open the door
+
+A server opts in by sending CORS headers on its replies. The main header is Access-Control-Allow-Origin, and its value is either a single origin, such as the address of the page that may read the reply, or a star, which means any origin may read it. A reply that carries that header passes the browser check, and the page reads the data. A reply without it fails the check, and the page gets nothing.
+
+Other headers cover the details. Access-Control-Allow-Methods lists the methods the server accepts from another origin, such as GET and POST. Access-Control-Allow-Headers lists the extra headers the page may send, such as a content type or an authorization header. Access-Control-Allow-Credentials says whether the browser may send cookies with the request, and it needs a named origin, not a star, because a star with credentials is forbidden. The table below lists the headers and the job each one does.
+
+<DataTable
+  caption="CORS response headers and their jobs"
+  columns={['Header', 'What it says', 'Value to use']}
+  rows={[
+    ['Access-Control-Allow-Origin', 'Which origins may read this reply', 'One origin, or a star for public data'],
+    ['Access-Control-Allow-Methods', 'Which methods are allowed', 'GET, POST, and the methods the API uses'],
+    ['Access-Control-Allow-Headers', 'Which extra headers are allowed', 'Content-Type and the headers the client sends'],
+    ['Access-Control-Allow-Credentials', 'Whether cookies may travel', 'true, only with a named origin'],
+    ['Access-Control-Max-Age', 'How long the browser may cache the check', 'A number of seconds, such as 600'],
+  ]}
+  source="MDN docs on CORS and Access-Control-Allow-Origin, checked 2026-12-13"
+/>
+
+The star is the easy value, and it is right for public data: a weather API, a public catalogue, or any reply that any site may read. It is wrong for private data: an API that reads the reader's account must name the origin that may read the reply, and it must never use a star with credentials. A star with credentials is not just unwise; the browser refuses it outright, and the request fails even with the header present. The rule is simple: public data takes a star, private data takes a named origin, and credentials always take a named origin.
+
+## Simple requests and the preflight check
+
+Not every request gets the same treatment. A simple request goes straight out: a GET request with no custom headers, or a POST with a plain form body, is simple, and the browser sends it at once and checks the reply headers when they arrive. A request with a JSON body, a custom header, or a method like PUT or DELETE is not simple, and the browser sends a preflight request first.
+
+A preflight is a small OPTIONS request that asks the server which methods and headers are allowed. It carries the origin of the page, the method the real request will use, and the headers the real request will carry. The server answers with the CORS headers, and the browser reads them. When the answer allows the method and the headers, the browser sends the real request. When the answer does not allow them, the browser stops, and the real request never goes out. The preflight is the check that protects the server from a risky request the page should not have sent, and it is also the reason a CORS failure can appear before any real request exists in the network panel.
+
+A server that answers preflights must handle the OPTIONS method on its routes. A framework that adds CORS handling for you, such as the cors middleware for Express, answers the preflight itself. A hand written server must answer it, or the browser stops at the check and the real request never happens. The next section shows both sides of that behaviour with a real server.
+
+## Step by step: reproduce the block and fix it
+
+A small Express server with two routes shows the block and the fix. The first route carries the cors middleware, and the second route has none. Both routes return the same message, so the only difference between them is the header.
+
+```js
+const express = require("express");
+const cors = require("cors");
+const app = express();
+
+app.get("/open", cors(), (req, res) => {
+  res.json({ message: "This route allows cross-origin requests." });
+});
+
+app.get("/closed", (req, res) => {
+  res.json({ message: "This route has no CORS headers." });
+});
+
+app.listen(3000, () => console.log("CORS server ready on port 3000"));
+```
+
+The server was run in Node with Express, and the requests below are the real outputs. A request to the open route with an Origin header returns the opt in header:
+
+```text
+Access-Control-Allow-Origin: *
+```
+
+A request to the closed route with the same Origin header returns no access control headers at all, so a browser would block the page from reading the reply. A browser page calling the closed route would see the data blocked and the console error, while the same page calling the open route would read the message. The difference is one header, and the middleware adds it.
+
+The preflight needs one more detail, and the test caught it. A preflight OPTIONS request to the open route, which carries the middleware only on the GET route, did not return CORS headers: the middleware runs only for the GET method, so the OPTIONS request never reached it, and Express answered with its own default reply. The fix is to add the middleware at the app level, so it runs for every method, including OPTIONS:
+
+```js
+const express = require("express");
+const cors = require("cors");
+const app = express();
+app.use(cors());
+
+app.get("/data", (req, res) => {
+  res.json({ message: "Hello from the API." });
+});
+```
+
+With the middleware at the app level, a preflight OPTIONS request returns the full opt in:
+
+```text
+HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE
+```
+
+And a simple GET with an Origin header returns the header and the body together:
+
+```text
+Access-Control-Allow-Origin: *
+{"message":"Hello from the API."}
+```
+
+The lesson is plain: attach the middleware at the app level when the whole API is open, and attach it per route only when some routes must stay closed. A per route attachment that forgets the preflight leaves the browser stopped at the check, and the real request never happens. The article {{link:BLG-11055|How to add pagination to an API that returns a long list step by step}} builds a route that needs the same treatment when a page on another origin calls it, and the article {{link:BLG-11056|How to handle a form submission in Express step by step}} shows the server shape this example builds on.
+
+## Worked example: a page on one port calls an API on another
+
+Take a page served on port 3000 and an API served on port 4000, on the same computer. The page calls the API with fetch, asking for a list of books. The call fails, and the console reports that the Access-Control-Allow-Origin header is missing. The API answers with 200, and the network panel shows the request succeeding, yet the page gets no data. Follow the fix on the API.
+
+Add the cors middleware at the app level on the API server, and restart it. Reload the page, and the call succeeds: the reply now carries the star header, the browser hands the data to the page, and the list renders. Now change the middleware to allow only the page origin, and reload again: the call still succeeds, because the page origin is the one named. Change the middleware to name a different origin, and reload: the call fails again, because the page origin is not the one named. That short test proves the header is the whole decision: the same page code works or fails based only on what the server allows.
+
+## Common mistakes
+
+### 1. Fixing the page when the server is the problem
+
+A CORS error names a missing header, and the header comes from the server. Changing the page code cannot add a header the server never sent. Fix the server, and the same page code works unchanged. The only page side fix is to call an API that already opts in.
+
+### 2. Using a star with credentials
+
+A star origin with cookies is forbidden, and the browser refuses the request even when the header is present. Private data needs a named origin and a credentials header of true, and the two must agree. A star is for public data only.
+
+### 3. Forgetting the preflight
+
+A route that handles GET but not OPTIONS stops the browser at the preflight check, and the real request never happens. Add the middleware at the app level, or answer OPTIONS on the route, so the check passes and the real request goes out.
+
+### 4. Treating CORS as server security
+
+CORS controls which pages may read replies, and it does not stop direct requests. A client that is not a browser sends requests without any CORS check, so a server that must protect its data needs authentication, rate limits, and checks of its own. CORS is a browser rule, not a wall around the server.
+
+<Callout type="warning" title="A blocked request can still change data">
+  The browser sends the request before it checks the reply, so a blocked POST can still create an order and a blocked DELETE can still remove an item. Never rely on CORS to protect a write: check authentication and permission on the server for every change.
+</Callout>
+
+## Go deeper
+
+Start with the official pages, all checked on `2026-12-13`: the MDN page on CORS at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS), which explains origins, headers, and the preflight, the MDN page on the Access-Control-Allow-Origin header at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Origin), which explains the star and the named origin, and the Fetch standard at [fetch.spec.whatwg.org](https://fetch.spec.whatwg.org/), which defines the CORS check the browser performs.
+
+On this site, continue with the course {{link:CRS-0011|AJAX and Fetch API}} for the calls that meet this rule, the article {{link:BLG-10088|How to fix a CORS error when you call an API with JavaScript fetch}} for the fix from the page side, and the article {{link:BLG-10054|Backend development explained for beginners: servers, APIs and databases}} for the server that sends the headers. The article {{link:BLG-10055|How to build a simple Node.js server that returns JSON}} shows the server shape the API in this example runs on, and the article {{link:BLG-11057|How to build a simple CRUD API with Express and a JSON file step by step}} shows the API that a page calls across origins. The article {{link:BLG-10247|What Is a REST API and How Is It Different from an API?}} explains the API shape behind the calls. A plain note on this build: the header behaviour was tested with a real Express server, and the responses quoted above are the real outputs, so the block and the fix match the code as written.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

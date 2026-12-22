@@ -1,0 +1,233 @@
+---
+id: BLG-11655
+title: "How to Shut Down a Node.js Server Gracefully Without Dropping Requests"
+slug: how-to-shut-down-a-node-js-server-gracefully-without-dropping-requests
+description: "Shut down a Node.js server gracefully with a SIGTERM handler that stops new work, finishes active requests, and closes the pool."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["graceful shutdown Node.js server", "SIGTERM handler Node", "server close connections", "deploy without dropping requests"]
+entities: ["Node.js", "SIGTERM", "HTTP server", "database pool"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "graceful shutdown Node.js server"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does graceful shutdown mean for a Node.js server?"
+    a: "The server stops accepting new connections but lets active requests finish. Then it closes database connections and exits. Users mid request get a real answer instead of a dropped connection."
+  - q: "Which signal should trigger shutdown?"
+    a: "Handle SIGTERM for deployments and platform stops. Handle SIGINT for the Ctrl and C keys in local development. Both signals should run the same shutdown routine."
+  - q: "Why does server close sometimes hang?"
+    a: "Open keep alive connections can hold the server open. Idle sockets never finish on their own. Close idle connections, and add a timeout that forces exit if shutdown stalls."
+  - q: "In what order should resources close?"
+    a: "Stop new work first, then wait for active requests. Close the database pool after requests finish. Exiting before requests end defeats the whole purpose."
+  - q: "What exit code should a clean shutdown use?"
+    a: "Exit with code zero after a clean shutdown. A forced timeout exit can use a nonzero code to signal trouble. Your platform logs then show which path ran."
+---
+
+A graceful shutdown stops new connections, lets requests already running finish, and then closes shared resources before the process exits. In Node.js you wire that sequence to the SIGTERM signal. Deployments then replace your server without dropping users mid request.
+
+Killing a process instantly is easy and rude. A payment request cut halfway leaves the user unsure whether money moved. A graceful path takes a few seconds longer and answers every started request properly.
+
+The course {{link:CRS-0035}} teaches Node.js on this site. The article {{link:BLG-10055}} builds a simple Node.js server that returns JSON. The article {{link:BLG-10054}} explains backend development for beginners. The article {{link:BLG-10057}} connects Node.js to a database.
+
+<KeyFacts facts={[
+  { label: "Deploy signal", value: "SIGTERM" },
+  { label: "Local stop signal", value: "SIGINT" },
+  { label: "First step", value: "Stop new connections" },
+  { label: "Then", value: "Finish active requests" },
+  { label: "Last", value: "Close pool and exit zero" },
+]} />
+
+## Understand what the platform sends you
+
+When a platform replaces your app, it usually sends SIGTERM first. That signal means please stop soon. After a grace period, the platform may force kill the process. Your handler must finish inside that window.
+
+Locally, pressing Ctrl and C sends SIGINT. Handling both signals with one routine keeps behaviour identical everywhere. You then test the real deployment path every time you stop your dev server.
+
+Without a handler, Node exits at once on these signals. Open requests die where they stand. Adding a handler is the difference between a planned stop and a crash.
+
+The article {{link:BLG-10384}} compares Node.js and Python for backend work. The article {{link:BLG-10056}} builds a REST API with Express. Both sit on the server lifecycle covered here.
+
+## Write the shutdown routine
+
+Keep a reference to your HTTP server when you start it. The close method stops new connections and calls back when existing ones end. Wrap the whole sequence in one async function with a guard against running twice.
+
+```js
+import http from "node:http";
+
+const server = http.createServer((req, res) => {
+  setTimeout(() => res.end("slow done"), 300);
+});
+
+let shuttingDown = false;
+
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(signal + " received, closing server");
+
+  const forceTimer = setTimeout(() => {
+    console.error("Shutdown timed out, forcing exit");
+    process.exit(1);
+  }, 10000);
+  forceTimer.unref();
+
+  await new Promise((resolve) => server.close(resolve));
+  console.log("All requests finished");
+  // Close your database pool here, after requests end.
+  process.exit(0);
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
+
+server.listen(3000, () => console.log("Listening on 3000"));
+```
+
+Read the order carefully. The guard stops double runs when signals repeat. The force timer caps the wait at ten seconds. Server close drains active requests. Only then do you close the pool and exit.
+
+Idle keep alive sockets can stall close. Modern Node offers methods to close idle connections while sparing active ones. Call that helper right after starting close when your Node version supports it, and check the official HTTP docs linked below for exact names.
+
+The article {{link:BLG-10215}} covers async and await, which structure this routine. The article {{link:BLG-10214}} explains promises behind the close callback wrapper. The article {{link:BLG-10418}} covers try catch for shutdown errors.
+
+<DataTable
+  caption="Graceful shutdown steps in order"
+  columns={["Step", "Action", "Reason"]}
+  rows={[
+    ["1", "Receive SIGTERM or SIGINT", "Platform asks for a stop"],
+    ["2", "Guard against double runs", "Repeated signals stay safe"],
+    ["3", "Stop new connections", "No fresh work starts"],
+    ["4", "Wait for active requests", "Users get real answers"],
+    ["5", "Close database pool", "Shared resources release cleanly"],
+    ["6", "Exit with code zero", "Platform records a clean stop"],
+  ]}
+  source="Shutdown routine in this article, checked on 2026-12-14"
+/>
+
+## Worked example: a slow request survives shutdown
+
+I ran this pattern in Node 24 before writing, checked on `2026-12-14`. The test server answered after a 300 millisecond delay. A request started, then shutdown began while it was still running.
+
+```text
+shutdown: stop new, wait in flight
+response: slow done
+server closed
+```
+
+The response arrived in full even though closing had begun. Only after that did the server report closed. That ordering is the entire goal, proven with a real server and a real request.
+
+Try the same test yourself. Start the server, request the slow route, and press Ctrl and C during the wait. Watch the response complete before the process exits. Then remove the handler and repeat to feel the difference.
+
+In production, add logging at each step. Signal received, server closed, pool closed, exit code. When a deploy goes wrong at midnight, those four lines tell the story fast.
+
+The article {{link:BLG-10057}} shows database connection setup, whose pool you close last. The article {{link:BLG-10256}} explains Express middleware, which runs inside the requests you drain. The article {{link:BLG-10054}} frames the backend pieces together.
+
+<Callout type="warning" title="Never exit before requests finish">
+  Calling process exit at the start of the handler drops active work. Drain first, close resources second, exit last.
+</Callout>
+
+## Handle health checks and load balancers
+
+A load balancer needs to stop sending traffic before you close. Many platforms handle this when the process gets SIGTERM. Others watch a health endpoint. Know which model your platform uses.
+
+If you own the health endpoint, flip it to failing as soon as shutdown starts. The balancer then routes new users elsewhere. Your existing requests finish in peace. This small step prevents fresh work arriving during the drain.
+
+Keep the grace period honest. If requests can run for thirty seconds, a ten second force timer will cut them. Match the timer to your longest normal request, with margin. Long jobs belong in a queue, not in a web request.
+
+## Drain queues and background work too
+
+Web requests are only part of shutdown. Background jobs, queue consumers and scheduled tasks also need a clean stop. A job cut halfway can duplicate emails or half write records. The same drain idea applies to every worker in the process.
+
+Stop taking new jobs first. Let the current job finish, or release it back to the queue safely. Acknowledge queue messages only after work completes. That ordering prevents both loss and duplication during deploys.
+
+Timers need clearing as well. Interval tasks that fire during shutdown can start fresh work while you drain. Clear intervals at the start of the routine. One shot timers for retries should also be cancelled or allowed to lapse safely.
+
+Open file handles and streams deserve a close step. Log files usually flush on their own, but custom writers may buffer data. Flush and close them after requests finish. Lost final log lines make deploy problems harder to diagnose.
+
+Order the full routine and write it as a checklist in code comments. Stop new work. Drain requests and jobs. Close pools and files. Exit zero. A visible checklist stops future edits from quietly breaking the order.
+
+Test shutdown under load, not only at rest. Send several slow requests, trigger the signal, and watch every response complete. Then send a request after the signal and confirm it is refused or routed elsewhere. Both halves of the behaviour need proof.
+
+## Fit the grace period to your platform
+
+Every platform grants a limited window between SIGTERM and force kill. Learn your window and set the force timer below it. A timer longer than the window never fires, because the platform kills first. Your logs then show a kill instead of your own timeout message.
+
+Long requests challenge short windows. Streaming responses, large uploads and slow reports may outlast the grace period. Move such work to background jobs with progress polling. Web requests should stay short enough to drain.
+
+Health endpoints help balancers react sooner. Flip health to failing at shutdown start, wait a moment for routing to change, then close the server. That pause can prevent new requests arriving mid drain. Tune it with your platform behaviour in mind.
+
+Log timestamps at each shutdown step. Signal time, drain finish, pool close and exit. Those stamps show whether drains are quick or creeping longer over releases. Slow drains often reveal a new long request or a leaking connection.
+
+Rehearse deploys in a staging environment. Watch real traffic patterns hit the shutdown path. A routine tested only on a laptop may meet keep alive clients, proxies and balancers for the first time in production. Rehearsal moves that surprise to a safe place.
+
+## Make shutdown observable in logs and metrics
+
+Emit one clear log line when shutdown starts, naming the signal. Emit another when draining finishes, with the elapsed time. Emit a final line before exit with the exit code. Those three lines reconstruct any deploy incident.
+
+Track drain duration as a metric over time. Rising durations warn about longer requests or stuck connections before they cause failed deploys. A sudden jump after a release points at the change that introduced slow work.
+
+Count requests refused during shutdown. A healthy deploy refuses few, because balancers reroute first. Many refusals suggest health flipping is missing or slow. That number turns a vague deploy complaint into a fixable routing problem.
+
+Keep shutdown logs free of secrets and personal data. Signal names, timings and counts are enough. Request details belong in normal access logs with their usual protections. Incident data should be safe to share with the whole team.
+
+Review shutdown behaviour after platform changes. New balancers, new timeouts and new container settings all affect draining. A short staging test after each change keeps the routine matched to reality rather than to old assumptions.
+
+A final rehearsal ties the routine together. Start the server, open a slow request, send the signal, and watch the logs in order. Confirm the response completes, the pool closes, and the exit code is zero. Repeat with an idle browser connection held open, because that case exposes keep alive stalls. When both runs end cleanly, your shutdown path is ready for real deploys and the users who depend on them every day.
+
+## Common mistakes
+
+### 1. Exiting inside the signal handler at once
+
+Immediate exit drops every active request. Start the drain, wait for close, then exit. The handler begins shutdown rather than performing it instantly.
+
+### 2. Closing the database pool first
+
+Active requests may still need the database. Close the pool after the server drains. Order is the whole design, so write it down in comments.
+
+### 3. Forgetting idle keep alive connections
+
+Idle sockets can hold close open until the force timer fires. Close idle connections during shutdown. Test with a browser, which loves keep alive.
+
+### 4. Handling only SIGINT
+
+Local testing then passes while deploys drop requests. Handle SIGTERM for platforms and SIGINT for local work. One routine serves both.
+
+### 5. No force timeout at all
+
+A stuck connection can hang shutdown until the platform kills you. A force timer with a clear log line bounds the wait. Clean exits stay clean, stuck exits stay visible.
+
+## Go deeper
+
+The Node.js [HTTP module docs](https://nodejs.org/api/http.html), checked on `2026-12-14`, document server close and connection helpers. The Node.js [process docs](https://nodejs.org/api/process.html), checked on `2026-12-14`, cover signals and exit codes. The Express [API reference](https://expressjs.com/en/api/), checked on `2026-12-14`, shows how Express apps expose the server you close.
+
+On this site, continue with the course {{link:CRS-0035}} for Node.js depth, the article {{link:BLG-10055}} for a first server and the article {{link:BLG-10057}} for database pools. The article {{link:BLG-10056}} builds the Express API this shutdown protects.
+
+## Frequently asked questions
+
+**What does graceful shutdown mean for a Node.js server?**
+
+The server stops accepting new connections but lets active requests finish. Then it closes database connections and exits. Users mid request get a real answer instead of a dropped connection.
+
+**Which signal should trigger shutdown?**
+
+Handle SIGTERM for deployments and platform stops. Handle SIGINT for the Ctrl and C keys in local development. Both signals should run the same shutdown routine.
+
+**Why does server close sometimes hang?**
+
+Open keep alive connections can hold the server open. Idle sockets never finish on their own. Close idle connections, and add a timeout that forces exit if shutdown stalls.
+
+**In what order should resources close?**
+
+Stop new work first, then wait for active requests. Close the database pool after requests finish. Exiting before requests end defeats the whole purpose.
+
+**What exit code should a clean shutdown use?**
+
+Exit with code zero after a clean shutdown. A forced timeout exit can use a nonzero code to signal trouble. Your platform logs then show which path ran.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

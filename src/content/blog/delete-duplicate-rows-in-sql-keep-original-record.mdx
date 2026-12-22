@@ -1,0 +1,230 @@
+---
+id: BLG-11465
+title: "How to delete duplicate rows in SQL without removing the original record"
+slug: delete-duplicate-rows-in-sql-keep-original-record
+description: "Find duplicate SQL rows, keep the oldest record in each group, delete the extra copies, and check the row count before and after."
+category: "Web Development"
+subcategory: "Databases"
+topics: ["delete duplicate rows sql", "keep oldest record", "group by duplicates", "sql data cleanup"]
+entities: ["SQL", "SQLite", "PostgreSQL"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: How to
+mainPhrase: "delete duplicate rows sql keep original"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "How do I find duplicate rows before deleting anything?"
+    a: "Group the table by the columns that should be unique and count each group. Groups with a count above one hold duplicates. Review those groups before you delete."
+  - q: "Which record should I keep from each duplicate group?"
+    a: "Keep the oldest record, usually the smallest id or the earliest date. The oldest row is the original that other data may reference. State the rule before you run the delete."
+  - q: "How do I avoid deleting the original record?"
+    a: "Build the delete so it skips the keeper id in every group. A common pattern deletes rows whose id is not the minimum id for their group. Test with a select first."
+  - q: "Should I back up the table before deleting duplicates?"
+    a: "Yes. Copy the table or take a database backup first. A delete with a wrong condition is hard to undo without a copy. The backup turns a mistake into a restore."
+  - q: "How do I stop duplicates from coming back?"
+    a: "Add a unique constraint on the columns that must stay unique. The database then rejects duplicate inserts. Clean the existing duplicates before adding the constraint."
+---
+
+Delete duplicate rows sql keep original work follows a calm order: find the duplicates, name the keeper in each group, then delete only the extra copies. The oldest record survives, and a row count check proves exactly what changed.
+
+Duplicates creep in through double form submits, retried imports, and missing constraints. They distort counts, send duplicate emails, and confuse reports. Deleting them carelessly can remove the original record that other rows point to, so the method matters as much as the delete itself.
+
+The course {{link:CRS-0032}} teaches SQL on this site. The article {{link:BLG-10065}} helps you choose a database for your web app. The article {{link:BLG-10066}} explains relational databases, tables, keys, and SQL for beginners.
+
+<KeyFacts facts={[
+  { label: "First step", value: "Group and count to find duplicates" },
+  { label: "Keeper rule", value: "Oldest record, usually the smallest id" },
+  { label: "Delete rule", value: "Remove every id that is not a keeper" },
+  { label: "Proof", value: "Row count before and after" },
+  { label: "Tested", value: "Full cleanup run locally in SQLite" },
+]} />
+
+## Decide what counts as a duplicate
+
+A duplicate is defined by columns, not by gut feeling. In a subscribers table, the email column should be unique, so two rows with one email are duplicates. In an orders table, the same customer may legitimately appear many times, so grouping must include more columns.
+
+Write the definition down before you query. Name the columns that form the identity of a row. Then name the keeper rule, such as the smallest id or the earliest joined date. Every later step follows from those two decisions.
+
+The article {{link:BLG-10235}} covers related SQL cleanup work on this site. The article {{link:BLG-10057}} shows how to connect Node.js to a database, which is where duplicate inserts often begin.
+
+Check whether other tables reference these rows. If orders point at a subscriber id, deleting that subscriber breaks the link. Keeping the oldest record usually protects those references, because other data attached to the original first.
+
+## Worked example: clean a subscribers table
+
+Build a small table in SQLite and clean it for real. Six rows hold three email addresses, with repeats. I ran every statement locally, and the output is the real result.
+
+```sql
+CREATE TABLE subscribers (id INTEGER PRIMARY KEY, email TEXT, joined TEXT);
+INSERT INTO subscribers VALUES
+(1, 'sara@school.test', '2026-01-05'),
+(2, 'omar@school.test', '2026-01-06'),
+(3, 'sara@school.test', '2026-02-01'),
+(4, 'lina@school.test', '2026-02-03'),
+(5, 'omar@school.test', '2026-03-01'),
+(6, 'sara@school.test', '2026-03-02');
+```
+
+First, find the duplicate groups. Group by email, count each group, and keep groups with more than one row. The minimum id shows the keeper for each group.
+
+```sql
+SELECT email, COUNT(*) AS copies, MIN(id) AS keep_id
+FROM subscribers
+GROUP BY email
+HAVING COUNT(*) > 1;
+```
+
+The query found two duplicated emails. Sara appears three times with keeper id one. Omar appears twice with keeper id two.
+
+```text
+omar@school.test|2|2
+sara@school.test|3|1
+```
+
+Now count the rows, delete the extras, and count again. The delete removes every row whose id is not the minimum id for its email group. Keeper rows survive by construction.
+
+```sql
+SELECT COUNT(*) AS before_count FROM subscribers;
+DELETE FROM subscribers
+WHERE id NOT IN (SELECT MIN(id) FROM subscribers GROUP BY email);
+SELECT COUNT(*) AS after_count FROM subscribers;
+SELECT * FROM subscribers ORDER BY id;
+```
+
+The counts drop from six to three, and the surviving rows are the three originals with their earliest joined dates.
+
+```text
+6
+3
+1|sara@school.test|2026-01-05
+2|omar@school.test|2026-01-06
+4|lina@school.test|2026-02-03
+```
+
+Three rows deleted, three originals kept. The arithmetic matches the duplicate report: two extra Sara rows plus one extra Omar row equals three deletions. When the numbers agree, you can trust the cleanup.
+
+## Preview the delete with a select
+
+Never run a delete you have not previewed. Turn the delete condition into a select and read the rows it returns. Those are exactly the rows the delete would remove. If a keeper appears in the preview, stop and fix the condition.
+
+```sql
+SELECT * FROM subscribers
+WHERE id NOT IN (SELECT MIN(id) FROM subscribers GROUP BY email);
+```
+
+Run this before the delete in your own database. Confirm every listed row is a later copy. Confirm no original record is listed. This one habit prevents most cleanup disasters.
+
+Wrap the real delete in a transaction where your database supports it. Run the delete, check the counts, and only then commit. If the counts look wrong, roll back and rethink. The article {{link:BLG-11464}} in this batch explains connection pooling, which matters when maintenance runs beside live traffic.
+
+Back up before you begin. A table copy or a full backup gives you a way back. The article {{link:BLG-11466}} in this batch backs up and restores a PostgreSQL database step by step.
+
+## Adapt the pattern to your table
+
+The pattern generalises. Replace email with your identity columns. For a group defined by two columns, group by both, and match keeper ids the same way. The minimum id per group still names the original.
+
+Some tables lack a numeric id. Then the keeper rule may use the earliest date, or a row identifier your database provides. PostgreSQL offers a physical row id you can use for one off cleanups. Whatever you choose, preview with a select and verify the keepers.
+
+Watch for null values in identity columns. Grouping treats nulls together in many databases, which may merge rows that are not truly duplicates. Decide how nulls should behave before deleting. When in doubt, exclude null groups from the delete and review them by hand.
+
+<DataTable
+  caption="Cleanup steps and their checks"
+  columns={["Step", "Statement shape", "Check"]}
+  rows={[
+    ["Find duplicates", "Group by identity, count above one", "Groups match your expectation"],
+    ["Preview deletions", "Select with the delete condition", "Only later copies listed"],
+    ["Count before", "Count all rows", "Record the number"],
+    ["Delete extras", "Delete where id is not a keeper", "Deleted count matches preview"],
+    ["Count after", "Count all rows again", "Before minus deleted equals after"],
+  ]}
+  source="SQLite run in the worked example, checked on 2026-12-14"
+/>
+
+## Stop duplicates from returning
+
+Cleanup without prevention is a recurring chore. Add a unique constraint on the identity columns after the delete. The database then rejects duplicate inserts at the door, and your app can handle the rejection gracefully.
+
+Find the source as well. Double submits need a guard in the form or the handler. Retried imports need a check before insert. The article {{link:BLG-10054}} explains back end development, where these guards live.
+
+Schedule a periodic duplicate check on important tables. The grouping query from the worked example is cheap insurance. Catching three duplicates early beats cleaning three thousand later.
+
+Honest limit: the cleanup here ran in SQLite. The same pattern works in PostgreSQL and other SQL databases, but syntax details and row identifiers vary. Preview with a select in your own database before deleting.
+
+## Merge data from copies before deleting
+
+Sometimes the duplicate rows each hold part of the truth. The original has the correct name, while a later copy has the updated phone number. Deleting blindly loses the newer detail. Review the copies side by side when the rows differ beyond their dates.
+
+Decide field by field which value wins. Update the keeper row with the best values first, then delete the copies. This merge step turns cleanup into data repair instead of data loss.
+
+Check references from other tables as well. If some orders point at the duplicate id and others point at the original, repoint them all to the keeper before deleting. Foreign keys may block the delete until you do, which is the database protecting you.
+
+Document the merge rules you applied. A short note beside the cleanup script explains why certain values survived. The next person who cleans the table will thank you for the reasoning.
+
+## Run large cleanups in batches
+
+A table with millions of rows needs a gentler approach. One giant delete can lock the table and stall the live app. Delete in batches of a few thousand rows, with short pauses between batches, until no duplicates remain.
+
+Batching also limits the blast radius of a mistake. If the first batch removes something unexpected, you stop with most data intact. Combined with your backup, this keeps the operation boring, which is exactly what data cleanup should be.
+
+Run heavy cleanups outside peak traffic where you can. The article {{link:BLG-11464}} in this batch explains connection pooling, and a long delete holds its connection the whole time. Planning the window protects readers from slow pages.
+
+Verify after each batch with the duplicate report query. The count of duplicate groups should fall steadily to zero. When it reaches zero, add the unique constraint so the problem stays solved.
+
+## Common mistakes
+
+### 1. Deleting without a preview
+
+A delete condition you have not seen as a select is a guess. Preview first and read every row. Keepers must never appear in the preview.
+
+### 2. Keeping the newest row by accident
+
+Grouping with the maximum id keeps the latest copy and deletes the original. References to the original then break. Use the minimum id when the oldest record is the keeper.
+
+### 3. Grouping by too few columns
+
+One column may not define identity. Legitimate rows can share a customer or a date. Group by the full identity you wrote down.
+
+### 4. Skipping the backup
+
+A wrong delete with no copy is permanent. Back up the table or the database first. Restoring beats explaining lost records.
+
+### 5. Cleaning without a constraint
+
+Duplicates return through the same door they entered. Add a unique constraint after cleanup. Fix the insert path that created them.
+
+<Callout type="tip" title="Make the numbers agree">
+  Duplicate report, preview count, deleted count, and before and after totals should all reconcile. If any number disagrees, stop and investigate before committing. Arithmetic is your safety net.
+</Callout>
+
+## Go deeper
+
+The delete statement reference at [sqlite.org](https://www.sqlite.org/lang_delete.html), checked on `2026-12-14`, documents delete syntax and conditions. The delete reference at [postgresql.org](https://www.postgresql.org/docs/current/sql-delete.html), checked on `2026-12-14`, covers the same statement in PostgreSQL.
+
+On this site, continue with the course {{link:CRS-0032}}, the article {{link:BLG-10066}} on relational databases and SQL, and the article {{link:BLG-11466}} in this batch on PostgreSQL backup and restore. The article {{link:BLG-10065}} helps you choose a database for your app.
+
+## Frequently asked questions
+
+**How do I find duplicate rows before deleting anything?**
+
+Group the table by the columns that should be unique and count each group. Groups with a count above one hold duplicates. Review those groups before you delete.
+
+**Which record should I keep from each duplicate group?**
+
+Keep the oldest record, usually the smallest id or the earliest date. The oldest row is the original that other data may reference. State the rule before you run the delete.
+
+**How do I avoid deleting the original record?**
+
+Build the delete so it skips the keeper id in every group. A common pattern deletes rows whose id is not the minimum id for their group. Test with a select first.
+
+**Should I back up the table before deleting duplicates?**
+
+Yes. Copy the table or take a database backup first. A delete with a wrong condition is hard to undo without a copy. The backup turns a mistake into a restore.
+
+**How do I stop duplicates from coming back?**
+
+Add a unique constraint on the columns that must stay unique. The database then rejects duplicate inserts. Clean the existing duplicates before adding the constraint.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

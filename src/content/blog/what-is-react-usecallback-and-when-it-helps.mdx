@@ -1,0 +1,260 @@
+---
+id: BLG-11458
+title: "What is React useCallback and when does it actually help?"
+slug: what-is-react-usecallback-and-when-it-helps
+description: "React useCallback explained with reference identity examples, the memo pairing it needs and the cases where it adds work for no gain."
+category: "Web Development"
+subcategory: "React and Next.js"
+topics: ["react usecallback", "when to use usecallback", "react memo callback", "function reference react"]
+entities: ["React", "useCallback", "memo"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: What is
+mainPhrase: "react usecallback when to use"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "What does useCallback do in React?"
+    a: "It remembers a function between renders and returns the same reference while its dependencies stay unchanged. When a dependency changes, React creates and returns a fresh function. The hook caches identity, not the result of calling the function."
+  - q: "When does useCallback actually help?"
+    a: "It helps when the function is passed to a memo wrapped child that skips rendering for equal props. It also helps when the function sits in an effect dependency list. Without a consumer that compares identity, it changes nothing."
+  - q: "Does useCallback stop my component rendering again?"
+    a: "No, the component holding the hook still renders when its state or props change. The hook only stabilises the function reference it returns. Child rendering is where the saving can appear."
+  - q: "What goes in the dependency list?"
+    a: "List every value from the component that the function reads, such as state and props. React then rebuilds the function when any of them change. Leaving one out can freeze stale values inside the function."
+  - q: "Should I wrap every function in useCallback?"
+    a: "No, wrapping everything adds code and bookkeeping for no gain in most places. Plain functions are fine for handlers used in the same component. Add the hook where identity is compared and rendering is costly."
+---
+
+The react usecallback when to use question confuses many beginners, because the hook looks like a speed switch. It is not. useCallback remembers a function between renders and returns the same reference while its dependencies stay unchanged. That stable identity helps only when something downstream compares identity and skips work because of it.
+
+Every render of a component creates fresh function objects. A handler defined in the component body is a new object each time, even when its code never changes. Usually that costs nothing. It matters when the function travels into a child that checks whether its props changed.
+
+This guide shows the identity idea with running code. It then pairs useCallback with memo, names the cases where it earns its place, and lists the cases where it only adds clutter.
+
+The course {{link:CRS-0034}} teaches React on this site. The article {{link:BLG-10058}} explains what React is and how it works. The article {{link:BLG-10060}} explains React hooks for beginners with tested examples. The article {{link:BLG-10059}} builds a React component that shows a list of items.
+
+<KeyFacts facts={[
+  { label: "Caches", value: "Function identity, not call results" },
+  { label: "Fresh when", value: "A listed dependency changes" },
+  { label: "Needs partner", value: "A memo child or an effect list" },
+  { label: "Plain handler", value: "Fine inside its own component" },
+  { label: "Cost", value: "Extra code and bookkeeping" },
+]} />
+
+## Functions are values with identity
+
+In JavaScript, a function is a value like any other. Two functions with identical code are still different objects. Comparing them with strict equality returns false, because identity differs even when behaviour matches.
+
+React components run again on each render. Every function declared in the body is created again. So a child receiving that function as a prop sees a new prop value on every parent render. If the child checks prop equality to skip work, the check fails every time.
+
+That is the whole problem useCallback addresses. It stores the function and hands back the stored one. Only when a dependency changes does it store a fresh function. Identity stays calm between those moments.
+
+The article {{link:BLG-10014}} explains JavaScript functions for beginners. The article {{link:BLG-10262}} shows how to pass data between React components with props. Both ideas meet in this hook.
+
+## Worked example: identity in plain JavaScript
+
+React is not installed in this writing setup, so I modelled the caching rule in plain Node and ran it. The model keeps one saved function and one saved dependency. Same dependency returns the saved function, and a changed dependency stores a new one.
+
+```js
+let saved = null;
+let savedDep;
+
+function useCallbackSim(fn, dep) {
+  if (saved === null || dep !== savedDep) {
+    saved = fn;
+    savedDep = dep;
+  }
+  return saved;
+}
+
+const a = useCallbackSim(() => "count 0", 0);
+const b = useCallbackSim(() => "count 0", 0);
+const c = useCallbackSim(() => "count 1", 1);
+
+console.log("same dep, same reference:", a === b);
+console.log("changed dep, new reference:", b !== c);
+console.log("new callback returns:", c());
+```
+
+The real output proves the rule in three lines.
+
+```text
+same dep, same reference: true
+changed dep, new reference: true
+new callback returns: count 1
+```
+
+The first two calls share dependency zero, so they return one reference. The third call changes the dependency, so a fresh function replaces the old one. The fresh function reads the new value, which is why the dependency list matters.
+
+One honest limit belongs here. This simulation proves the identity rule, not React rendering. The React examples below follow the official reference linked at the end. Test them in a real React app before trusting your mental model fully.
+
+## The memo pairing that makes it pay
+
+useCallback alone saves nothing. The saving appears when a child component is wrapped in memo. A memo child skips rendering when its props are equal to last time. A stable callback prop lets that equality check pass.
+
+```js
+import { memo, useCallback, useState } from "react";
+
+const SaveButton = memo(function SaveButton({ onSave }) {
+  console.log("SaveButton rendered");
+  return <button onClick={onSave}>Save</button>;
+});
+
+function Editor() {
+  const [text, setText] = useState("");
+  const [saved, setSaved] = useState("");
+
+  const handleSave = useCallback(() => {
+    setSaved(text);
+  }, [text]);
+
+  return (
+    <div>
+      <input value={text} onChange={(e) => setText(e.target.value)} />
+      <SaveButton onSave={handleSave} />
+      <p>Saved: {saved}</p>
+    </div>
+  );
+}
+```
+
+Typing changes text, so Editor renders again. The handleSave function depends on text, so it is rebuilt when text changes. In this small example the child still renders often. The pattern pays when the callback depends on stable values while other state churns around it.
+
+Picture a list where each row is a memo component. The parent passes one delete handler that takes an id. With useCallback and an empty dependency list, that handler never changes identity. Rows whose data did not change can skip rendering, even while the parent renders for other reasons.
+
+The article {{link:BLG-10261}} explains React state with useState for beginners. The article {{link:BLG-11061}} builds a counter app in React with useState. State churn like that is what makes identity worth stabilising.
+
+## The effect dependency case
+
+The second real use sits inside effects. When a function is listed as an effect dependency, a new identity reruns the effect. Stabilising the function keeps the effect calm.
+
+```js
+const loadNotes = useCallback(async () => {
+  const res = await fetch("/api/notes");
+  setNotes(await res.json());
+}, []);
+
+useEffect(() => {
+  loadNotes();
+}, [loadNotes]);
+```
+
+Here loadNotes never changes, so the effect runs once after mount. Without useCallback, the function would be new each render and the effect would refire. The article {{link:BLG-10263}} explains React useEffect in plain words.
+
+Often you can move the function inside the effect instead. That removes the dependency entirely and reads more simply. Reach for useCallback here when several places share the same function.
+
+## When it adds work for no gain
+
+A handler used only in its own component gains nothing. A button in the same component does not compare the handler identity. Wrapping it only adds a dependency list to maintain.
+
+Small children gain little too. If a child renders a line of text, skipping its render saves almost nothing. The memo comparison itself costs a little work. Measure before optimising, and keep simple code simple.
+
+Wrong dependencies turn the hook into a bug source. Leave a value out and the function keeps reading the old one. That stale closure bug can waste an afternoon. The lint rule for hooks catches most of these, so keep it enabled.
+
+<DataTable
+  caption="Where useCallback helps and where it does not"
+  columns={["Situation", "Verdict", "Why"]}
+  rows={[
+    ["Prop for a memo child", "Helps", "Stable identity lets the child skip renders"],
+    ["Effect dependency", "Helps", "Stops the effect refiring each render"],
+    ["Handler in same component", "No gain", "Nothing compares the identity"],
+    ["Tiny child component", "No gain", "Render cost is already trivial"],
+    ["Every function by habit", "Harm", "Clutter and stale value risks grow"],
+  ]}
+  source="React reference guidance, checked on 2026-12-14"
+/>
+
+## A simple decision routine
+
+Ask three questions before adding the hook. Does this function travel into a memo child or an effect list. Is that child costly to render, or that effect costly to rerun. Are the dependencies few and stable.
+
+Three yes answers mean useCallback earns its place. Any no answer means write the plain function. You can always add the hook later when profiling shows a real cost. The article {{link:BLG-10860}} shows how to share state between two React components.
+
+Try the identity rule yourself with different dependencies. Predict the comparisons before you run it.
+
+<CodeRunner
+  language="javascript"
+  title="Try it: function identity"
+  code={`const first = () => "hi";
+const second = () => "hi";
+console.log("same code, same identity:", first === second);
+const third = first;
+console.log("copied reference, same identity:", first === third);`}
+/>
+
+## How it relates to useMemo
+
+useCallback and useMemo are close relatives. useMemo caches a computed value between renders. useCallback caches a function itself. In fact, caching a function with useMemo returns the same kind of stable reference, which is why the two hooks feel alike.
+
+Choose by what you are caching. A filtered list or a totals object belongs in useMemo. A handler passed to a memo child belongs in useCallback. Using the matching hook keeps the code readable for the next developer.
+
+Both hooks share the same warnings. Dependencies must list everything the cached thing reads. Both add bookkeeping that only pays when a comparison downstream skips real work. Neither one is a general speed switch.
+
+A common pairing uses both together. The parent memoises an options object and stabilises the handler beside it. The memo child then sees two stable props and skips rendering. Stabilising only one of them leaves the other changing, and the child renders anyway.
+
+That last point explains many failed optimisations. One unstable prop defeats the whole memo check. When a child renders more than expected, inspect every prop for fresh objects, arrays and functions. The article {{link:BLG-11459}} in this batch shares a theme through Context, another value whose identity shapes rendering.
+
+Reading existing code gets easier with this lens too. When you meet useCallback in a project, look for the consumer that compares identity. A memo child or an effect list nearby explains the hook. If neither exists, the hook may be leftover from an earlier design, and removing it could simplify the code safely. Check the dependency list against what the function reads, because stale entries hide real bugs. Treat each hook as a claim that identity matters somewhere. Verifying that claim is a fast way to understand a component you inherited.
+
+Newer React tooling may change how often you write this hook by hand. Compilers that memoise automatically are an active direction for the framework. Even so, the identity idea underneath stays the same, and reading older code still requires it. Learn the manual pattern now, and automated help later will feel like relief rather than magic. When you adopt such tooling, remove hand written hooks only where the tool proves the same behaviour.
+
+## Common mistakes
+
+### 1. Wrapping every handler by default
+
+Habit wrapping adds dependency lists everywhere. Most handlers never need stable identity. Add the hook where a comparison actually happens.
+
+### 2. Forgetting the memo partner
+
+A stable callback passed to a plain child changes nothing. The child renders with the parent anyway. Pair the hook with memo or an effect list.
+
+### 3. Leaving values out of dependencies
+
+The function then reads stale state or props. List everything the function reads. Trust the lint rule when it complains.
+
+### 4. Expecting the parent to render less
+
+useCallback does not stop the owning component rendering. It stabilises one returned reference. Child skipping is where savings appear.
+
+### 5. Optimising without measuring
+
+Guessed optimisations often cost clarity and save nothing. Profile first, then stabilise the proven hot spot. Evidence beats habit.
+
+<Callout type="tip" title="Identity is the whole story">
+  Whenever useCallback confuses you, ask who compares this function identity. If nobody compares it, the hook has no job to do.
+</Callout>
+
+## Go deeper
+
+The useCallback reference at [react.dev](https://react.dev/reference/react/useCallback), checked on `2026-12-14`, documents the hook and its dependency rules. The memo reference at [react.dev](https://react.dev/reference/react/memo), checked on `2026-12-14`, explains the child side of the pairing.
+
+On this site, continue with the course {{link:CRS-0034}}, the article {{link:BLG-10060}} on React hooks, and the article {{link:BLG-10263}} on useEffect. The article {{link:BLG-10058}} explains React from the ground up.
+
+## Frequently asked questions
+
+**What does useCallback do in React?**
+
+It remembers a function between renders and returns the same reference while its dependencies stay unchanged. When a dependency changes, React creates and returns a fresh function. The hook caches identity, not the result of calling the function.
+
+**When does useCallback actually help?**
+
+It helps when the function is passed to a memo wrapped child that skips rendering for equal props. It also helps when the function sits in an effect dependency list. Without a consumer that compares identity, it changes nothing.
+
+**Does useCallback stop my component rendering again?**
+
+No, the component holding the hook still renders when its state or props change. The hook only stabilises the function reference it returns. Child rendering is where the saving can appear.
+
+**What goes in the dependency list?**
+
+List every value from the component that the function reads, such as state and props. React then rebuilds the function when any of them change. Leaving one out can freeze stale values inside the function.
+
+**Should I wrap every function in useCallback?**
+
+No, wrapping everything adds code and bookkeeping for no gain in most places. Plain functions are fine for handlers used in the same component. Add the hook where identity is compared and rendering is costly.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

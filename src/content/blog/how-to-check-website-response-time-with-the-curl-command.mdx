@@ -1,0 +1,198 @@
+---
+id: BLG-11595
+title: "How to Check Website Response Time with the curl Command"
+slug: how-to-check-website-response-time-with-the-curl-command
+description: "Check website response time with curl timing output for name lookup, connection and first byte, so you can see where a page waits."
+category: "Cloud, DevOps and IT"
+subcategory: "Monitoring"
+topics: ["curl timing", "website response time", "time to first byte", "curl write out"]
+entities: ["curl", "DNS", "TLS", "HTTP status code"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: Tutorial
+mainPhrase: "check website response time with the curl command"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does curl measure when it loads a page?"
+    a: "Curl can report the time spent on name lookup, connection, secure setup, waiting for the first byte and the full download. Each value is a running total from the start of the request. Subtracting neighbours shows where the wait happened."
+  - q: "What is time to first byte?"
+    a: "Time to first byte is the wait from starting the request until the first byte of the answer arrives. It covers the network trip plus the server thinking time. A large value with fast connection times points at the server or the app."
+  - q: "Why is the first curl run slower than later runs?"
+    a: "The first run pays for name lookup and fresh connections with no warm caches. Later runs reuse cached answers and sometimes open connections. Always run a timing test a few times and compare the pattern."
+  - q: "Does a fast curl result prove the page feels fast?"
+    a: "No. Curl fetches one address, while a browser also loads images, styles and scripts. Curl timing judges the server answer for that address. Browser tools judge the full page experience."
+  - q: "What status code should a healthy page return?"
+    a: "A healthy page returns code 200, which means success. Redirect codes in the three hundreds are normal for moved pages. Codes in the four and five hundreds mean client or server errors to investigate."
+---
+
+To check website response time with the curl command, ask curl to print its timing values after the request and read them in order. Name lookup, connection, secure setup, first byte and total time each get a number. The gaps between numbers show exactly where the page waited.
+
+This matters because slow is not one problem. A slow name lookup, a distant server and a busy app all feel the same in a browser. Curl timing splits the wait into named parts. Each part has a different owner and a different fix.
+
+The course {{link:CRS-0013}} teaches command line basics on this site. The article {{link:BLG-10146}} covers monitoring a website over time. The article {{link:BLG-10141}} looks at cloud hosting costs for a small website. The article {{link:BLG-10068}} lists practical checks that make a website load faster.
+
+<KeyFacts facts={[
+  { label: "Tool", value: "curl with the write out option" },
+  { label: "First stage", value: "Name lookup time" },
+  { label: "Server thinking signal", value: "Time to first byte" },
+  { label: "Healthy status code", value: "200" },
+  { label: "Values are", value: "Running totals in seconds" },
+]} />
+
+## The stages hiding inside one request
+
+Loading one address looks instant from the outside. Inside, the work happens in stages. First, the name must become an address. That is name lookup, handled by the domain name system.
+
+Next, your machine opens a connection to the server. For secure sites, a further setup agrees on encryption before any page data moves. That setup is the TLS handshake, and it costs extra trips across the network. The article {{link:BLG-10377}} explains the secure protocol behind that stage.
+
+Then the request travels and the server thinks. The wait until the first byte of the answer returns is called time to first byte. It blends network distance with server effort. A nearby idle server answers in a blink. A distant busy app makes you wait.
+
+Last, the answer downloads. For a small page, the download is quick. For a large file, the download dominates the total. Curl reports the size as well, so you can judge whether size explains the time.
+
+## Ask curl for the timing values
+
+Curl stays quiet about timing unless you ask. The write out option takes a format string with named values in braces. Curl prints the format after the request, with each name replaced by its measured value.
+
+Send the page body to the null device so it does not flood your screen. The silent option hides the progress meter. What remains is one clean line of numbers.
+
+I ran this test in the writing workspace against a small local server. Local results are tiny, because no real network sits between the tool and the server. The shape of the output is what matters, and every value below is captured, not invented.
+
+```bash
+curl -s -o /dev/null -w "dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} first_byte=%{time_starttransfer} total=%{time_total} code=%{http_code} size=%{size_download}\n" http://127.0.0.1:8765/
+```
+
+```text
+dns=0.000031 connect=0.000230 tls=0.000000 first_byte=0.005830 total=0.005903 code=200 size=15
+```
+
+Read that line with care. Name lookup took about three hundred thousandths of a second, because an address needs no lookup. Connection finished by two hundred thirty millionths. The secure setup value is zero, because this local test used plain traffic with no encryption.
+
+The first byte arrived at about six thousandths of a second. The total finished a hair later, because the page was fifteen bytes. The code was 200, the success code. On a real site across the internet, every value grows, and the pattern between values tells the story.
+
+Each value is a running total from the start, not a stage length. The stage length is the gap between neighbours. First byte minus connection time is the server thinking wait, roughly. Total minus first byte is the download wait. Do that subtraction every time, or the numbers will mislead you.
+
+## Worked example: find where a slow page waits
+
+Picture a shop owner who says the home page feels slow. You run the timing command three times against the real address. Three runs protect you from judging by one odd moment. You write down all three lines.
+
+Suppose name lookup and connection finish quickly each time. Suppose the first byte then waits a full second. The network path is fine, and the server or app is thinking too long. Your hunt moves to slow queries, heavy plugins or an overloaded host. The article {{link:BLG-10145}} explains what a server does while it builds a page.
+
+Suppose instead the connection stage itself eats most of the total. Distance or a congested path is likely. A content delivery network or a nearer host becomes the conversation. The article {{link:BLG-10143}} explains the networking basics behind that distance.
+
+Suppose the first byte is quick but the total drags. The page itself is heavy. Large images and bloated files are the usual suspects. The size value in your output supports or clears that theory at a glance.
+
+In the workspace test, I also asked the local server for a page that does not exist. Curl reported the truth plainly. The code was 404, the not found code, and the total stayed tiny. Timing and status belong together in every report.
+
+```bash
+curl -s -o /dev/null -w "total=%{time_total} code=%{http_code}\n" http://127.0.0.1:8765/missing
+```
+
+```text
+total=0.001053 code=404
+```
+
+A fast error is still an error. Always read the code before you celebrate the time. A monitoring check that ignores status codes will call a broken site healthy and quick.
+
+<DataTable
+  caption="Curl timing values and what they reveal"
+  columns={["Value", "Stage it ends", "A large gap suggests"]}
+  rows={[
+    ["time_namelookup", "Name becomes an address", "Slow name lookup service"],
+    ["time_connect", "Connection opens", "Distance or congested path"],
+    ["time_appconnect", "Secure setup completes", "Extra network trips for encryption"],
+    ["time_starttransfer", "First byte arrives", "Busy server or slow app code"],
+    ["time_total", "Download completes", "Heavy page or slow transfer"],
+  ]}
+  source="Value names from the official curl manual, checked on 2026-12-14"
+/>
+
+## Build a fair test routine
+
+Run the test from a consistent place. Times from your office, from the server itself and from another country answer different questions. Note the place in your report, or the numbers cannot be compared later.
+
+Run several requests and look at the pattern. The first run pays cold costs. Later runs benefit from caches. A healthy site shows a stable pattern after the first run. Wild swings between runs point at shared load or an unstable path.
+
+Test the pages that matter, not only the home page. A product page, a search page and a checkout page often think harder than the home page. Time each one and compare first byte values. The slowest thinking page is usually the one customers feel.
+
+Keep the format string in a small file once it grows. Curl can read the format from a file, which keeps the command short and repeatable. A repeatable command is the seed of monitoring. The article {{link:BLG-10270}} covers measuring website speed with free tools for the browser side of the story.
+
+Save results with dates when you track a site over weeks. A simple text log of timing lines shows drift before visitors complain. Sudden steps in first byte time often match a deploy or a traffic change. The article {{link:BLG-10134}} explains the Linux systems these tools usually run on.
+
+## Compare before and after a change
+
+Timing earns its keep when you change something. Measure first, change one thing, then measure again from the same place. A faster first byte after a caching change is evidence. A feeling that the site seems quicker is not.
+
+Keep the command identical between runs. The same address, the same format string and the same network make the comparison fair. Save both output lines with dates. If the numbers worsen, you can undo the change with confidence instead of arguing from memory.
+
+Test a quiet page and a busy page in each round. Caching often helps the quiet page first. Database work often dominates the busy page. Separate numbers stop one improvement from hiding another problem. The article {{link:BLG-10074}} explains the network service many sites place in front of their servers, which changes these timings again.
+
+## What curl timing cannot tell you
+
+Curl fetches one address. A browser fetches the page plus images, styles, fonts and scripts, often from several hosts. A fast first byte can still sit inside a slow feeling page. That gap is normal, and it is why browser tools exist beside curl.
+
+Curl also skips rendering. It never paints pixels or runs page scripts. A page can answer quickly and still feel sluggish on a weak phone. Judge the server with curl and the experience with browser tools. Each tool answers its own question well.
+
+Finally, one test point is one viewpoint. Visitors in another country cross more network. Their connection and secure setup stages grow. Test from places that resemble your audience when the stakes justify it.
+
+Keep one saved command per site you care for. Reusing the exact command removes doubt from every later comparison. Small discipline, cleaner evidence.
+
+## Common mistakes
+
+### 1. Reading totals as stage lengths
+
+Each value counts from the start of the request. Stage length is the gap between neighbours. Subtract before you blame a stage.
+
+### 2. Judging by one run
+
+One run can hit a cold cache or a busy second. Run three or more and read the pattern. Stability is information too.
+
+### 3. Ignoring the status code
+
+A quick 404 or 500 is a failure, not a success. Read the code first, then the times. Fast and wrong helps nobody.
+
+### 4. Testing only the home page
+
+Heavy pages hide deeper in the site. Time product, search and checkout pages as well. Customers feel the slowest page they must use.
+
+### 5. Comparing tests from different places
+
+Distance changes every value. Compare runs from the same place and network. Note the test location beside the numbers.
+
+<Callout type="tip" title="Subtract neighbours to find the wait">
+  Curl values are running totals. The gap between two neighbours is the stage that ate the time, and that gap names the fix.
+</Callout>
+
+## Go deeper
+
+The curl manual at [curl.se](https://curl.se/docs/manpage.html), checked on `2026-12-14`, lists every timing value curl can report. The scripting guide at [curl.se](https://curl.se/docs/httpscripting.html), checked on `2026-12-14`, shows repeatable request patterns.
+
+On this site, continue with the course {{link:CRS-0013}}, the article {{link:BLG-10146}} on monitoring a website, and the article {{link:BLG-10068}} on making pages load faster. The article {{link:BLG-10270}} adds browser side speed measurement to your routine.
+
+## Frequently asked questions
+
+**What does curl measure when it loads a page?**
+
+Curl can report the time spent on name lookup, connection, secure setup, waiting for the first byte and the full download. Each value is a running total from the start of the request. Subtracting neighbours shows where the wait happened.
+
+**What is time to first byte?**
+
+Time to first byte is the wait from starting the request until the first byte of the answer arrives. It covers the network trip plus the server thinking time. A large value with fast connection times points at the server or the app.
+
+**Why is the first curl run slower than later runs?**
+
+The first run pays for name lookup and fresh connections with no warm caches. Later runs reuse cached answers and sometimes open connections. Always run a timing test a few times and compare the pattern.
+
+**Does a fast curl result prove the page feels fast?**
+
+No. Curl fetches one address, while a browser also loads images, styles and scripts. Curl timing judges the server answer for that address. Browser tools judge the full page experience.
+
+**What status code should a healthy page return?**
+
+A healthy page returns code 200, which means success. Redirect codes in the three hundreds are normal for moved pages. Codes in the four and five hundreds mean client or server errors to investigate.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

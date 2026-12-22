@@ -1,0 +1,227 @@
+---
+id: BLG-11457
+title: "How to build a health check endpoint for a Node.js API step by step"
+slug: build-health-check-endpoint-for-nodejs-api
+description: "Build a health check endpoint for a Node.js API that reports app and database status with 200 when healthy and 503 when degraded."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["health check endpoint nodejs", "api status endpoint", "readiness check node", "uptime endpoint"]
+entities: ["Node.js", "Express", "HTTP status codes"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: How to
+mainPhrase: "health check endpoint nodejs api"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "What is a health check endpoint?"
+    a: "It is a small route, often named health, that reports whether your API is working. Monitoring tools call it on a schedule. A healthy reply uses status 200, and a problem reply uses 503."
+  - q: "What should the response contain?"
+    a: "Keep it small, with an overall status and one line per dependency such as the database. Uptime seconds help confirm a fresh deploy. Never include secrets, versions of private packages or connection strings."
+  - q: "Should the health check test the database?"
+    a: "A readiness style check should, because an API without its database cannot serve real work. A liveness style check only proves the process is running. Many small APIs use one endpoint that checks both."
+  - q: "Why return 503 instead of 200 with an error note?"
+    a: "Monitoring tools and load balancers read the status code first. A 503 tells them to stop sending traffic or raise an alert. A 200 with a sad message still looks healthy to machines."
+  - q: "How often should monitors call the endpoint?"
+    a: "Every thirty to sixty seconds suits most small APIs. Faster checks catch problems sooner but add load. Keep the endpoint cheap so frequent calls stay harmless."
+---
+
+A health check endpoint nodejs api owners can trust answers one question fast. Is this service actually able to work right now. One small route reports the app status and its database connection in a tiny JSON reply. This guide builds that route and shows it reporting both health and trouble.
+
+Hosting platforms and monitoring tools love this endpoint. They call it on a schedule and read the status code. A 200 means send traffic and stay quiet. A 503 means raise an alert or route traffic elsewhere. Without the endpoint, those tools can only guess.
+
+Humans use it too. After a deploy, one call confirms the new version is alive. During an incident, one call separates a dead app from a dead database. That split saves precious minutes.
+
+The course {{link:CRS-0035}} teaches Node.js on this site. The article {{link:BLG-10054}} explains back end development for beginners. The article {{link:BLG-10055}} builds a simple Node.js server that returns JSON. The article {{link:BLG-10057}} connects Node.js to a database step by step.
+
+<KeyFacts facts={[
+  { label: "Route", value: "GET health, answered fast" },
+  { label: "Healthy reply", value: "Status 200 with status ok" },
+  { label: "Trouble reply", value: "Status 503 with status degraded" },
+  { label: "Checks", value: "App process and database link" },
+  { label: "Secrets", value: "None, ever, in the reply" },
+]} />
+
+## Decide what healthy means
+
+Healthy has two common meanings. Liveness means the process is running and can answer. Readiness means the process can do real work, including reaching its database. Platforms use liveness to decide restarts and readiness to decide traffic.
+
+A small API often serves both meanings from one endpoint. The reply reports the overall status plus each dependency. If the database link is down, the endpoint returns 503. That tells traffic routers to hold off until the link recovers.
+
+Be honest about dependencies. An API that cannot read its database cannot serve its main routes. Reporting ok in that state misleads every tool watching you. A truthful 503 is a feature, not an embarrassment.
+
+## Build the basic endpoint
+
+Start with the simplest useful version. It reports status ok and how long the process has run. Uptime comes from the Node.js process object, measured in seconds.
+
+```js
+const express = require("express");
+const app = express();
+
+app.get("/health", (req, res) => {
+  res.json({
+    status: "ok",
+    uptimeSeconds: Math.round(process.uptime()),
+  });
+});
+
+app.listen(3000);
+```
+
+Uptime earns its place during deploys. A small uptime after a release confirms the new process started. A large uptime when you expected a restart hints the deploy never landed. One number answers both questions.
+
+Keep the handler free of heavy work. No big queries, no file reads, no calls to slow services. Monitors may call this route every few seconds. It must stay cheap under that rhythm.
+
+## Add a database check
+
+Now report the database link beside the app status. In a real app you would run a tiny query, such as selecting one constant value. Here a simple flag stands in for that check, so the shape stays clear.
+
+```js
+let dbUp = true;
+
+app.get("/health", (req, res) => {
+  const ok = dbUp;
+  res.status(ok ? 200 : 503).json({
+    status: ok ? "ok" : "degraded",
+    database: ok ? "up" : "down",
+    uptimeSeconds: Math.round(process.uptime()),
+  });
+});
+```
+
+The status code carries the headline. Machines read 200 or 503 before they read any JSON. The body then explains which part failed. That pairing serves both automated tools and human eyes.
+
+In production, replace the flag with a real probe. Run the lightest query your database offers and catch failures. Add a short timeout so a stuck database cannot hang the health route itself. A health check that hangs helps nobody.
+
+Cache the probe result for a few seconds if monitors call often. Hammering the database with health queries adds load during an incident. A short cache keeps the answer fresh enough and the cost tiny.
+
+## Worked example: healthy, then degraded
+
+I ran this endpoint in a real Express app on this machine. A test route flipped the database flag to down, so both states could be observed. The calls show the endpoint changing its verdict.
+
+```text
+GET /health 200 {"status":"ok","database":"up","uptimeSeconds":1}
+GET /break-db 200 {"dbUp":false}
+GET /health 503 {"status":"degraded","database":"down","uptimeSeconds":1}
+```
+
+The first call reports a healthy app with the database up. After the flag flips, the same route returns 503 and names the database as down. A monitor reading only status codes would alert on the second call. A human reading the body would know where to look first.
+
+That test route exists only for this demonstration. Never ship a route that breaks your own dependencies. In a real app, the database state comes from the probe query, not from a switch anyone can flip.
+
+Try the verdict logic yourself in plain JavaScript. Predict both lines before you run it.
+
+<CodeRunner
+  language="javascript"
+  title="Try it: health verdict logic"
+  code={`function verdict(dbUp) {
+  return dbUp ? "200 ok" : "503 degraded";
+}
+console.log(verdict(true));
+console.log(verdict(false));`}
+/>
+
+## Keep secrets and details out
+
+Health replies are often reachable without login. Treat the body as public information. Never include connection strings, passwords or private addresses. Avoid exact package versions, which help attackers pick known flaws.
+
+Dependency names are fine at a coarse level. Saying the database is down reveals little. Naming internal host names reveals more than needed. Keep the reply boring on purpose.
+
+Some teams split the endpoint in two. A public route returns only ok or degraded. A private route, behind login, returns detailed checks. That split serves monitors and operators without exposing internals. The article {{link:BLG-10258}} explains environment variables, where the private details belong.
+
+<DataTable
+  caption="Health reply states and what tools do"
+  columns={["State", "Status code", "Tool response"]}
+  rows={[
+    ["All checks pass", "200", "Send traffic, stay quiet"],
+    ["Database down", "503", "Hold traffic, raise an alert"],
+    ["No answer at all", "Timeout", "Treat as down, alert loudly"],
+  ]}
+  source="Express run on this machine, checked on 2026-12-14"
+/>
+
+## Wire it to monitoring and deploys
+
+Point your uptime monitor at the health route. Alert on repeated failures rather than a single blip. Two or three failed calls in a row filter out brief network hiccups. The article {{link:BLG-11454}} in this batch adds request logging, which shows monitor calls arriving.
+
+Use the endpoint in deploy checks too. After releasing, call health until it returns 200. Only then consider the deploy finished. Many platforms automate exactly this gate.
+
+Watch the uptime value across deploys. It should reset when the new process starts. If it keeps climbing, the old process still serves traffic. That one check catches a whole class of silent deploy failures.
+
+Log health failures with the same care as user errors. A flip to degraded deserves a log line with a timestamp. Later, that line anchors your incident timeline. The article {{link:BLG-10055}} builds the kind of small server this endpoint lives in.
+
+## Separate liveness from readiness when you grow
+
+One endpoint serves a small API well. Larger setups often split the two meanings into two routes. The liveness route answers only whether the process can respond. The readiness route also checks the database and other dependencies.
+
+The split matters because the remedies differ. A failed liveness check usually means restart the process. A failed readiness check means stop sending traffic but keep the process alive. Restarting during a database outage helps nobody and can make recovery slower.
+
+Platforms act on these signals automatically. If readiness fails, traffic shifts to healthy copies. When the database returns, readiness passes and traffic flows back. Nobody had to wake up for the routing decision.
+
+Name the routes clearly so humans are not confused. Health for the combined check, or explicit live and ready paths for the split. Document what each route checks. An operator at three in the morning should not need to read source code.
+
+Adopt the split when you run several copies behind a router. Before that, one honest combined endpoint plus a monitor covers the need. Grow the machinery only when the deployment grows.
+
+Authentication needs a deliberate answer for this route. Monitors usually call without credentials, so the basic endpoint stays public and boring. That is safe only because the body reveals almost nothing. If you add detail, protect the detailed route with a token or a private network rule. Never let the health route become a back door into admin data. Review the body once with hostile eyes and remove anything you would not print on a poster. Boring and public, or detailed and private, are the two safe shapes.
+
+Response caching can quietly ruin this endpoint. A cached healthy reply may keep reporting ok after the app breaks. Set headers that forbid storing the response, or confirm your platform never caches it. Test by calling the route, breaking a dependency in a safe setup, and calling again. The second answer must change at once. Freshness is the entire value of the check, so protect it like any other correctness rule.
+
+## Common mistakes
+
+### 1. Returning 200 when a dependency is down
+
+Machines trust the status code. A cheerful 200 during an outage sends traffic into a broken app. Return 503 when real work cannot happen.
+
+### 2. Making the check expensive
+
+Heavy queries inside health add load exactly when you can least afford it. Probe lightly and cache briefly. Cheap checks stay truthful under pressure.
+
+### 3. Leaking private details
+
+Connection strings and versions do not belong in a public reply. Report coarse states only. Boring bodies are safe bodies.
+
+### 4. No timeout on the database probe
+
+A stuck database can hang the health route itself. Bound the probe with a short timeout. A fast 503 beats a hanging silence.
+
+### 5. Never testing the failure state
+
+An untested degraded path may itself be broken. Flip the dependency in a test setup and watch the verdict change. Prove both states before you need them.
+
+<Callout type="tip" title="Call it after every deploy">
+  Make one health call part of your release routine. Status, database state and uptime together confirm the new process is truly serving.
+</Callout>
+
+## Go deeper
+
+The probes guide at [kubernetes.io](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/), checked on `2026-12-14`, explains liveness and readiness checks in depth. The process reference at [nodejs.org](https://nodejs.org/api/process.html), checked on `2026-12-14`, documents uptime and related values.
+
+On this site, continue with the course {{link:CRS-0035}}, the article {{link:BLG-10057}} on database connections, and the article {{link:BLG-11454}} on request logging. The article {{link:BLG-10054}} explains the back end role behind this work.
+
+## Frequently asked questions
+
+**What is a health check endpoint?**
+
+It is a small route, often named health, that reports whether your API is working. Monitoring tools call it on a schedule. A healthy reply uses status 200, and a problem reply uses 503.
+
+**What should the response contain?**
+
+Keep it small, with an overall status and one line per dependency such as the database. Uptime seconds help confirm a fresh deploy. Never include secrets, versions of private packages or connection strings.
+
+**Should the health check test the database?**
+
+A readiness style check should, because an API without its database cannot serve real work. A liveness style check only proves the process is running. Many small APIs use one endpoint that checks both.
+
+**Why return 503 instead of 200 with an error note?**
+
+Monitoring tools and load balancers read the status code first. A 503 tells them to stop sending traffic or raise an alert. A 200 with a sad message still looks healthy to machines.
+
+**How often should monitors call the endpoint?**
+
+Every thirty to sixty seconds suits most small APIs. Faster checks catch problems sooner but add load. Keep the endpoint cheap so frequent calls stay harmless.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

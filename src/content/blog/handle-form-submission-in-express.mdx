@@ -1,0 +1,202 @@
+---
+id: BLG-11056
+title: "How to handle a form submission in Express step by step"
+slug: handle-form-submission-in-express
+description: "A form sends its fields to a route, and Express reads them from the request body. Build the form, add the body parser, and validate the values."
+category: "Web Development"
+subcategory: "Backend"
+topics: [Express form submission, form handling, urlencoded, request body, form validation, POST route]
+entities: [Express, Node.js, MDN]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: How to
+mainPhrase: "handle form submission express"
+level: Intermediate
+readingMinutes: 12
+checkedOn: 2026-12-13
+faq:
+  - q: "What happens when a form is submitted in simple words?"
+    a: "The browser packs the field values into the body of a POST request and sends it to the address in the form action. The server reads the body, checks the values, and sends back a reply page."
+  - q: "Why is the request body empty in my Express route?"
+    a: "Express does not read request bodies on its own. Add the urlencoded middleware before the route, and the body appears on the request object, with one value per field name."
+  - q: "What is the difference between a GET form and a POST form?"
+    a: "A GET form puts the values in the address, which is fine for a search. A POST form puts the values in the request body, which is right for a signup or any action that changes something."
+  - q: "Should the server check form values even when the browser already checks them?"
+    a: "Yes, always check on the server. Browser checks are easy to skip, and a request can reach the server from anywhere, so the server must treat every value as untrusted until it checks it."
+  - q: "What should the server send back after a successful submission?"
+    a: "Send a redirect to a thank you page, or a short reply that names what happened. A redirect also stops the browser from sending the same form twice when the reader refreshes the page."
+---
+
+A form submission is a browser packing field values into a request and sending it to a server route, and the route reading those values, checking them, and answering. In Express the reading step needs one piece of middleware, because Express does not parse request bodies on its own. This tutorial builds a small signup form and its Express route step by step: the form, the body parser, the validation, and the reply. The facts here follow the Express 4 API docs, the Express routing guide, and the MDN docs on the form element, checked on `2026-12-13`. The server code was run in Node with Express, and the replies quoted below are the real outputs from those runs.
+
+The plan has four steps. First, write the form with names on every field. Second, add the middleware that reads the body. Third, write the route that validates the values and answers. Fourth, redirect after a successful submission, so a refresh never sends the form twice. The course {{link:CRS-0036|Express.js}} teaches the framework behind the route, and the article {{link:BLG-10054|Backend development explained for beginners: servers, APIs and databases}} explains where the route lives in a backend.
+
+<KeyFacts facts={[
+  { label: 'The trip', value: 'Browser packs the fields into a POST body, route reads it' },
+  { label: 'The reader', value: 'urlencoded middleware, added before the route' },
+  { label: 'The values', value: 'One per field name, on the request body object' },
+  { label: 'The check', value: 'Validate on the server, never trust the browser alone' },
+  { label: 'After success', value: 'Redirect, so a refresh cannot resend the form' },
+  { label: 'Checked on', value: '2026-12-13 against Express and MDN docs' },
+]} />
+
+## How a form submission travels
+
+A form is a deal between the browser and the server. The form element names two things: the address the values go to, in the action attribute, and the method used to send them, in the method attribute. A signup form sends its values with the POST method to an address like `/signup`, because a signup changes something: it creates an account. A search form sends its values with the GET method, because a search only asks a question, and the values sit in the address where they can be bookmarked.
+
+When the reader clicks the submit button, the browser reads every field that carries a name, packs the names and values into the request body in a format called urlencoded, and sends the request to the action address. The body of a signup for Ana looks like a short line of pairs: the name pair and the email pair, joined by an ampersand. The server receives the request, reads the body, and finds the values under their field names. Then it checks them, acts on them, and sends a reply: a thank you page, an error page, or a redirect to a thank you page.
+
+Two details decide whether the trip works. Every field that should reach the server needs a name attribute, because the browser sends names, not ids. And the server needs the middleware that reads the body, because Express leaves the body unread by default. Miss either one, and the values never arrive. The article {{link:BLG-10227|HTML Forms Explained for Beginners: Inputs, Labels and Buttons}} explains the form fields, and the article {{link:BLG-10297|Why Your HTML Form Refreshes the Page When You Submit It}} covers the default submit behaviour this tutorial replaces.
+
+## Step 1: write the form
+
+The form needs a name field, an email field, and a submit button. Each field carries a name, an id, and a label that points at the id. The form names its action and its method, and the button carries the submit type.
+
+```html
+<form action="/signup" method="post">
+  <label for="name">Name</label>
+  <input id="name" name="name" type="text">
+  <label for="email">Email</label>
+  <input id="email" name="email" type="email">
+  <button type="submit">Sign up</button>
+</form>
+```
+
+Four details matter here. The action says where the values go, and it must match the route the server defines in step three. The method says POST, because a signup changes something, and the values belong in the body, not in the address. Each input carries a name, because the name is the key the server reads, and an id, because the label points at the id. The email input uses the email type, so the browser checks the shape of the address before it sends the form, and a phone shows an email keyboard. The browser check is a convenience, not a guarantee: the server checks again in step three, because a request can reach the server from anywhere.
+
+The label elements matter more than they look. A label tied to an input by its id lets the reader click the words to focus the field, and it tells a screen reader what the field is for. A form without labels is guesswork for many readers, so write a label for every field, and check that each label points at the right id. The article {{link:BLG-10251|How to Build a Form with HTML, CSS and JavaScript Step by Step}} builds a fuller form with the same pattern, and the lesson {{link:CRS-000806|Keyboard and Form Events}} covers the submit event the browser fires.
+
+## Step 2: add the middleware that reads the body
+
+Express does not read request bodies on its own. A route that reads the body without the parser finds nothing there, and the values are lost. The fix is one line, added before the routes: the urlencoded middleware, which reads a urlencoded body and puts the values on the request body object.
+
+```js
+const express = require("express");
+const app = express();
+
+app.use(express.urlencoded({ extended: false }));
+
+app.get("/", (req, res) => {
+  res.send(
+    '<form action="/signup" method="post">' +
+      '<label for="name">Name</label>' +
+      '<input id="name" name="name" type="text">' +
+      '<label for="email">Email</label>' +
+      '<input id="email" name="email" type="email">' +
+      '<button type="submit">Sign up</button>' +
+      "</form>"
+  );
+});
+```
+
+The middleware line must sit before the routes that need the body, because middleware runs in the order it is added, and a route that runs first never sees the parser. The `extended` setting decides how the parser handles nested values: false keeps the parser simple, and it is enough for a flat form with plain fields. A form with grouped fields needs the extended setting, but a signup form does not, so false is the right choice here.
+
+The same server can serve the form itself from a GET route, as the code above does. The GET route sends the form markup, and the browser shows it. The POST route in the next step receives the submission. One server, two routes, one form: the GET route shows the form, and the POST route handles what the form sends. That pair is the standard shape of a form feature, and it appears in almost every web application.
+
+The table below compares the three body parsers Express ships with, so you can pick the right one for each kind of request.
+
+<DataTable
+  caption="Express body parsers and what each one reads"
+  columns={['Parser', 'What it reads', 'When to use it']}
+  rows={[
+    ['urlencoded', 'Form fields sent as name and value pairs', 'Plain HTML form submissions'],
+    ['json', 'A JSON body sent by a script or an API client', 'API requests with a JSON body'],
+    ['No parser', 'Nothing, the body stays unread', 'Routes that take no body, like a plain GET'],
+  ]}
+  source="Express 4 API docs on express.urlencoded and express.json, checked 2026-12-13"
+/>
+
+A route that expects JSON needs the json parser instead, and a route that takes a file upload needs a different tool entirely, because neither built in parser reads file uploads. Pick the parser that matches the body the client sends, and a mismatch shows up at once as an empty body. The article {{link:BLG-10055|How to build a simple Node.js server that returns JSON}} shows the json parser on an API route, and the article {{link:BLG-10256|What Is Middleware in Express and How Does It Work?}} explains how middleware runs in order.
+
+## Step 3: validate the values and answer
+
+The POST route reads the two values from the body, trims the spaces from their ends, and checks that neither is empty. A missing value gets a short error reply with the 400 status, which means the request was bad. A good pair gets a thank you reply that names the reader and the address.
+
+```js
+app.post("/signup", (req, res) => {
+  const name = (req.body.name || "").trim();
+  const email = (req.body.email || "").trim();
+  if (!name || !email) {
+    return res.status(400).send("Name and email are both required.");
+  }
+  res.send("Thanks, " + name + ". We sent a welcome note to " + email + ".");
+});
+```
+
+Read the first two lines slowly, because they carry the safety of the route. Each value falls back to an empty string when it is missing, so a missing field cannot crash the route, and then the string is trimmed, so a value of only spaces counts as empty. The check after that rejects an empty name or an empty email with a 400 status and a plain message. The reply names what is wrong, so the reader knows what to fix, and the status tells any client that the request failed.
+
+This server was run in Node with Express, and the replies below are the real outputs. A good submission returns the thank you text:
+
+```text
+Thanks, Ana. We sent a welcome note to ana@example.test.
+```
+
+A submission with both fields empty returns the error text with the 400 status:
+
+```text
+Name and email are both required.
+```
+
+The first reply is the happy path, and the second is the guard. Test both on your own route before you ship it, because a route that only handles the happy path breaks the first time a reader submits an empty form. A real signup would also check that the email looks like an address, that the name is not absurdly long, and that the address is not already registered, but the empty check is the minimum, and it belongs in every form route. The lesson {{link:CRS-003604|Handling Requests in Express}} covers reading values from a request, and the lesson {{link:CRS-003605|Sending Responses in Express}} covers the reply shapes used here.
+
+## Step 4: redirect after a successful submission
+
+A reply that says thank you has one flaw: if the reader refreshes the page, the browser asks whether to send the form again, and a yes sends a second signup. The fix is the redirect after POST pattern: after a successful submission, the route sends a redirect to a thank you page instead of a reply. The browser follows the redirect with a GET request, and the address bar shows the thank you page. A refresh then reloads the thank you page, which is a plain GET, and the form is never sent twice.
+
+```js
+app.post("/signup", (req, res) => {
+  const name = (req.body.name || "").trim();
+  const email = (req.body.email || "").trim();
+  if (!name || !email) {
+    return res.status(400).send("Name and email are both required.");
+  }
+  res.redirect("/thanks?name=" + encodeURIComponent(name));
+});
+
+app.get("/thanks", (req, res) => {
+  res.send("Thanks, " + (req.query.name || "reader") + ". Your signup is done.");
+});
+```
+
+The redirect carries the name in the address, so the thank you page can greet the reader by name, and the name is encoded, so a name with spaces or special marks does not break the address. The error case keeps its direct reply, because a failed submission should show the form again with the error, not redirect away from it. The pattern is simple, and it belongs in every form route that changes something: create, update, delete, and signup all redirect after success, and only the error case answers directly.
+
+## Worked example: a newsletter signup on a small blog
+
+Take a small blog with a newsletter form in the footer of every page. The form asks for a name and an email, and today it has no server behind it: the button does nothing. Follow the four steps to wire it up.
+
+Add the form from step one to the footer, with the action set to `/signup` and the method set to POST. Add the urlencoded middleware to the server, before the routes. Add the POST route from step three, with the empty check, and test it with curl: send a name and an email, and check the thank you text comes back. Send empty values, and check the 400 error comes back. Then change the success reply to the redirect from step four, add the thank you route, and test again: the submission should land on the thank you page, and a refresh of that page should not resend the form.
+
+If a step fails, check the likely cause. An empty body usually means the middleware is missing, or it sits after the route. A 404 on submission usually means the action address and the route address differ by a letter. A form that reloads the page with values in the address usually means the method is GET instead of POST. Each failure has one cause, and the cause is in the step that added the broken piece. The article {{link:BLG-10056|How to build a REST API with Express that saves data}} shows a fuller Express server with a store behind its routes.
+
+## Common mistakes
+
+### 1. Forgetting the name attribute
+
+A field without a name never reaches the server, because the browser sends names, not ids. The id is for the label and the script; the name is for the server. Check every field for a name before you test the route, and the values will arrive.
+
+### 2. Adding the middleware after the route
+
+Middleware runs in the order it is added. A parser added after the POST route never runs for that route, and the body stays empty. Put the parser lines near the top of the server file, before any route that reads a body, and the order stays right.
+
+### 3. Trusting the browser check alone
+
+A browser check on the email shape is a convenience for honest readers, and it is easy to skip. A request can reach the server from anywhere, with any values, so the server must check every value itself. Validate on the server first, and treat the browser check as a bonus.
+
+### 4. Answering success with a page instead of a redirect
+
+A direct thank you reply invites a double submission on refresh. Redirect after every successful change, and the refresh problem disappears. Keep the direct reply only for the error case, where the reader must see the form and the error together.
+
+<Callout type="warning" title="Never trust a value from the body">
+  Every value in a request body arrives from outside your code, and any of them can be missing, too long, or shaped to cause harm. Check each value on the server, trim it, and reject what does not fit, before you store it or use it.
+</Callout>
+
+## Go deeper
+
+Start with the official pages, all checked on `2026-12-13`: the Express 4 API docs at [expressjs.com](https://expressjs.com/en/4x/api.html), which explain the urlencoded and json parsers, the Express routing guide at [expressjs.com](https://expressjs.com/en/guide/routing.html), which explains how a route matches a method and a path, and the MDN page on the form element at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/form), which explains the action and method attributes.
+
+On this site, continue with the course {{link:CRS-0036|Express.js}} for the full framework, the article {{link:BLG-11057|How to build a simple CRUD API with Express and a JSON file step by step}} for the routes that store what a form sends, and the article {{link:BLG-11055|How to add pagination to an API that returns a long list step by step}} for the other half of a list API. The article {{link:BLG-10047|How to call an API with JavaScript fetch step by step}} shows how a script sends the same values as JSON, and the lesson {{link:CRS-003606|Middleware in Plain Words}} explains the middleware order that makes the body parser work. A plain note on this build: the server code was run in Node with Express, and the replies quoted above are the real outputs, so the behaviour matches the code as written.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

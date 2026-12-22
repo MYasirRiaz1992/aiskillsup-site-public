@@ -1,0 +1,163 @@
+---
+id: BLG-11077
+title: 'How to fix "error: RPC failed" when you push a large file to GitHub'
+slug: fix-error-rpc-failed-push-large-file-github
+description: "A large push can fail halfway with an RPC error when the connection drops. This guide explains why and shows how to send it in smaller pieces."
+category: "Troubleshooting and Fixes"
+subcategory: "Git Errors"
+topics: [git push, RPC failed, large files, git lfs, http postBuffer]
+entities: [Git, GitHub, Git LFS]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Fix an error
+mainPhrase: "fix error rpc failed push large file github"
+level: Intermediate
+readingMinutes: 12
+checkedOn: 2026-12-13
+faq:
+  - q: "What does error RPC failed mean when I push?"
+    a: "It means the push broke off while Git was sending data to the server. RPC is the remote procedure call that carries the push, and the failure means the connection dropped, timed out, or was cut off before the server answered."
+  - q: "Why do large files cause RPC failed more often?"
+    a: "A large file makes the push longer, and a longer push has more time for something to go wrong. A slow connection, a size limit, or a brief network drop can cut a long upload short, while a small push finishes before any of that happens."
+  - q: "What is the GitHub file size limit?"
+    a: "GitHub blocks files larger than 100 megabytes in a push, and it warns about files larger than 50 megabytes. A file above the limit must be removed from the history or stored with Git LFS before the push can succeed."
+  - q: "What is Git LFS?"
+    a: "Git LFS, or Large File Storage, is a Git extension that stores large files outside the normal history and keeps a small pointer file in their place. The large file uploads to a separate store, so the push stays small and fast."
+  - q: "Will pushing in smaller pieces really fix RPC failed?"
+    a: "Yes, when the cause is a long upload on a weak connection. Each small push finishes quickly, so a drop has less time to hit it. If the cause is a file over the size limit, smaller pushes will not help, and the file must be removed or moved to LFS first."
+---
+
+The error `error: RPC failed` means your push broke off while Git was sending data to the server. RPC stands for remote procedure call, which is the channel that carries the push, and the failure means the connection dropped, timed out, or was cut off before the server answered. It shows up most with large files, because a large file makes the push longer, and a longer push has more time for something to go wrong. This article reproduces the error in a practice setup, explains the four causes, and shows the fix for each one, with commands that were run and verified. The article {{link:BLG-10076|How to fix "error: failed to push some refs" in Git}} covers the push refusal that looks similar but has a different cause, and the course {{link:CRS-0014|Git}} teaches the push command in full.
+
+The reproduction below comes from a practice setup on Git 2.43.0. A small test server was set to accept the push and then close the connection without answering, which is what a dropped connection looks like to Git. The push was forced so that Git would send the data, and Git answered with the exact error from the title, plus the two lines that follow it.
+
+```text
+$ git push --force origin main
+error: RPC failed; curl 52 Empty reply from server
+send-pack: unexpected disconnect while reading sideband packet
+fatal: the remote end hung up unexpectedly
+```
+
+The `curl 52` in the first line is the detail that tells you the connection closed without a reply. On a real network the number is often `curl 56`, which means the connection was reset partway through the upload, and the words after it name the cause, such as a reset by the other side. The shape is the same either way: the RPC call failed, the send stopped, and the remote end hung up. The push changed nothing on the server, and the local commits are safe. The fix is to find why the connection broke and send the data in a way that survives it. The `git push` documentation at [git-scm.com](https://git-scm.com/docs/git-push) explains the push, and the GitHub docs on large files explain the size limits.
+
+<KeyFacts facts={[
+  { label: 'Meaning', value: 'The push broke off mid upload' },
+  { label: 'Common cause', value: 'Long upload on a weak connection' },
+  { label: 'GitHub file limit', value: '100 MB blocked, 50 MB warned' },
+  { label: 'Quick fix', value: 'Push in smaller pieces, one part at a time' },
+  { label: 'Long term fix', value: 'Git LFS for files that must stay large' },
+  { label: 'Checked on', value: '2026-12-13 in a practice setup, Git 2.43.0' },
+]} />
+
+## Cause one: the connection drops during a long upload
+
+A push sends every commit the server does not have yet, in one stream. A push with a 60 megabyte file, which is the size of the test file made for this article, takes far longer than a push with a few text files, and a weak connection can drop at any point in that time. A mobile hotspot, a busy wifi network, or a brief outage can all cut the stream. Git cannot resume a broken push. It must start the upload again from the beginning, which means the same long upload can fail twice in a row.
+
+The first check is the network. Try the push again, and watch whether it fails at the same place. A push that fails at a different point each time points at the network, not at the files. Switch to a stable connection if you can, such as a wired connection instead of wifi, and try again. If the push succeeds on the stable connection, the network was the cause, and the fix is a better connection for large pushes. If it fails in the same way on a good connection, the cause is one of the next three, and the size checks below will find it.
+
+## Cause two: a file over the GitHub size limit
+
+GitHub blocks files larger than 100 megabytes in a push, and it warns about files larger than 50 megabytes. A single video, a database dump, or a data file can cross that line without you noticing, and the push will fail. The fix starts with finding the large files. The command below lists the files in the current commit with their sizes, so you can see which file is the problem. In the practice repository for this article, the test file showed up at 62,914,560 bytes, which is 60 megabytes.
+
+```text
+$ git ls-tree -r -l HEAD
+100644 blob 0e15ec5c3370b669ee5aec3a7ddce42585043ab8 62914560	big.bin
+100644 blob ce013625030ba8dba906f756967f9e9ca394464a       6	f.txt
+```
+
+A file of that size is under the 100 megabyte block, but it is over the 50 megabyte warning, and it makes the push long enough to fail on a weak connection. A file over 100 megabytes must come out of the history before the push can succeed, because no setting lets it through.
+
+Removing a large file from the last commit is simple: remove the file, amend the commit, and push again. Removing it from an older commit needs a history rewrite, which is a bigger job, and the Git book chapter on rewriting history explains it. The article {{link:BLG-10039|How to undo a Git commit without losing your work}} shows the amend step, and the article {{link:BLG-10075|How to fix "fatal: not a git repository" in Git}} covers the error you see when the repository itself is missing.
+
+## Cause three: the upload buffer is too small
+
+Git sends a push through an HTTP buffer, and the default buffer can be too small for a large push on some setups. The setting is called `http.postBuffer`, and raising it gives the upload more room. The value is in bytes, so 524288000 means 500 megabytes. Set it for the repository, then check that it stuck by reading it back, which should print the number.
+
+```text
+$ git config http.postBuffer 524288000
+$ git config --get http.postBuffer
+524288000
+```
+
+This setting helps when the push fails with a buffer or size error, and it does nothing when the cause is a dropped connection or a file over the limit. It is a cheap fix to try, and it is safe: it changes only how your copy of Git sends data, not the repository or the server. If the push still fails after raising the buffer, the cause is elsewhere, and the next fix is the one that works most often.
+
+## Cause four: too much data in one push
+
+The fix that works most often is to push in smaller pieces. Instead of sending ten commits at once, send one or two, then the rest. Each small push finishes quickly, so a drop has less time to hit it, and a failure loses only a small piece of work. In the practice repository for this article, three commits were pushed in two steps against a local bare repository, and both pushes finished with exit code zero. The remote held all three commits at the end, which proves the split push delivers the same history as one big push.
+
+```text
+$ git push origin HEAD~2:refs/heads/master
+To /tmp/gitlab/r77split.git
+ * [new branch]      HEAD~2 -> master
+
+$ git push origin master
+To /tmp/gitlab/r77split.git
+   addc372..aefcf29  master -> master
+```
+
+The first command pushes only the first commit, using the ref form that names the commit and the branch. The second pushes the rest. The pattern works for any range: push the first few commits, then the next few, until the whole branch is up. If a piece fails, push that piece again, or split it smaller. A push of one commit is the smallest piece there is, and it almost always gets through. The article {{link:BLG-10037|How to publish a project on GitHub step by step}} shows the normal push, and the article {{link:BLG-10239|GitHub Pull Requests Explained for Beginners Step by Step}} shows how the pushed commits reach the main project.
+
+## The long term fix: Git LFS for files that must stay large
+
+Some files must stay large: a video for a course, a data set for a project, or a design file the team shares. For those, the long term fix is Git LFS, which stands for Large File Storage. LFS stores the large file outside the normal history and keeps a small pointer file in its place. The push then sends the small pointer, and the large file uploads to a separate store, so the push stays small and fast. The GitHub docs on large files explain the install and the setup, and the install guide is the place to start. Git LFS was not installed in the practice machine for this article, so the install step is described from the docs, not from a local run, and the docs link below was verified on `2026-12-13`.
+
+The rule is simple: text files belong in Git, and large binary files belong in LFS or outside the repository entirely. A repository that holds videos, installers, or data dumps in its normal history will hit the size limit again, and every clone will download those files forever, even after they are deleted, because history keeps them. Moving them to LFS early saves a history rewrite later. The article {{link:BLG-10095|10 Git mistakes beginners make and how to fix them}} lists the large file mistake among the ten, and the article {{link:BLG-10079|How to fix "Permission denied (publickey)" when you push to GitHub}} covers the login error that often appears when you set up a new remote for the first time.
+
+## How to avoid it next time
+
+Three habits keep RPC failed away. First, keep large files out of Git. Check the size of a file before you add it, and use LFS for anything over a few megabytes that the project must keep. Second, push often. A push every day sends small pieces, and a push once a month sends a large piece that can fail. Small pushes are the habit that makes the split push unnecessary. Third, watch the network. A large push on a stable connection is a routine job, and the same push on a weak connection is a gamble. Save the big pushes for a good connection, and split them when the connection is poor.
+
+One more habit helps when the error does appear: read the curl number. The number after `RPC failed; curl` names the failure. A 52 means an empty reply, a 56 means a reset during the transfer, and a 22 means the server answered with an error status. The number tells you whether the connection broke, the server refused, or the reply never came, and each one points at a different fix. The article {{link:BLG-10049|How to debug code like a professional: a step by step method}} teaches the same habit for all errors: read the message, find the cause, then fix the cause.
+
+The table below sums up the four causes and the fix for each.
+
+<DataTable
+  caption="RPC failed on push: cause and fix"
+  columns={['Cause', 'What you see', 'Fix']}
+  rows={[
+    ['Connection drops', 'Fails at a different point each time', 'Stable connection, push again'],
+    ['File over the limit', 'File above 100 MB in the push', 'Remove it or move it to LFS'],
+    ['Buffer too small', 'Large push fails on HTTP', 'Raise http.postBuffer, retry'],
+    ['Too much in one push', 'Long upload fails on weak wifi', 'Push in smaller pieces'],
+  ]}
+  source="Practice setup runs on Git 2.43.0 and GitHub large file docs, checked 2026-12-13"
+/>
+
+## Worked example: a course video blocks the push
+
+Take a beginner called Ayesha who records a course video and adds the 60 megabyte file to her project, then commits it with her notes and tries to push. The push runs for a minute on her home wifi, then fails with the RPC error and the remote hang up line. She tries again, and it fails again at a different point, which points at the connection, not at the file. She switches to a wired connection and tries once more, and the push still fails, because the file is large and the upload is long.
+
+She checks the file size and sees 60 megabytes, which is over the 50 megabyte warning, and she decides the video does not belong in Git at all. She removes the file from the commit, amends it, and pushes the notes on their own, which succeeds in seconds. Then she sets up Git LFS for video files, adds the video through LFS, and pushes again. The push sends a small pointer file, the video uploads to the LFS store, and the push finishes. From then on she pushes her notes every day, and she adds videos through LFS only, so the RPC error never comes back. The article {{link:BLG-11078|Why Git asks for your username and password on every push}} covers the login prompt that often appears alongside push problems, and the article {{link:BLG-10076|How to fix "error: failed to push some refs" in Git}} covers the next push error a beginner meets.
+
+## Common mistakes
+
+### 1. Pushing the same big push again and again
+
+A failed push that is retried unchanged will fail the same way, and each retry costs the same long upload. Change something before you retry: split the push, raise the buffer, or remove the large file. A retry without a change is a loop.
+
+### 2. Committing large files to Git by habit
+
+Videos, installers, and data dumps do not belong in normal Git history. Check the size before you add a file, and use LFS for the ones that must stay. A file added by habit can block pushes for the whole team.
+
+### 3. Raising the buffer and stopping there
+
+The buffer setting helps one cause, and it does nothing for the others. If the push still fails after the buffer change, move on to the split push and the size check. One fix at a time, measured after each one, is how you find the real cause.
+
+### 4. Rewriting history without a backup
+
+Removing a large file from an old commit rewrites the history, and a rewrite can lose work if it goes wrong. Make a backup branch before you rewrite, and push the rewritten history only when you are sure the file is gone. The article {{link:BLG-10039|How to undo a Git commit without losing your work}} shows the safe way to step back.
+
+<Callout type="tip" title="Split the push before you change anything else">
+  A push in smaller pieces is the fastest test for RPC failed. If the small pieces go through, the cause was a long upload on a weak connection, and you have your fix. If a small piece still fails, the cause is the file or the server, and you know where to look next.
+</Callout>
+
+## Go deeper
+
+Start with the official pages, all checked on `2026-12-13`: the `git push` documentation at [git-scm.com](https://git-scm.com/docs/git-push), the GitHub guide to large files at [docs.github.com](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-git-large-file-storage), and the Git LFS install guide at [docs.github.com](https://docs.github.com/en/repositories/working-with-files/managing-large-files/installing-git-large-file-storage). Each page explains the steps used in this article, and the large file guide lists the size limits.
+
+On this site, continue with the course {{link:CRS-0014|Git}} for the Git commands, the article {{link:BLG-10076|How to fix "error: failed to push some refs" in Git}} for the push refusal, and the article {{link:BLG-10079|How to fix "Permission denied (publickey)" when you push to GitHub}} for the login error. The article {{link:BLG-11078|Why Git asks for your username and password on every push}} covers the credential prompt, and the article {{link:BLG-10095|10 Git mistakes beginners make and how to fix them}} lists the large file mistake among the ten.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

@@ -1,0 +1,222 @@
+---
+id: BLG-11679
+title: "How to Fix \"fatal: could not read Username for https://github.com: terminal prompts disabled\" in Git"
+slug: how-to-fix-fatal-could-not-read-username-for-https-github-com-terminal-prompts-disabled-in-git
+description: "Fix could not read Username terminal prompts disabled in Git by giving automated pushes a stored credential or an SSH remote that needs no prompt."
+category: "Troubleshooting and Fixes"
+subcategory: "Git Errors"
+topics: ["could not read Username terminal prompts disabled Git", "GIT_TERMINAL_PROMPT fix", "Git credential helper HTTPS", "SSH remote GitHub push"]
+entities: ["Git", "GitHub", "SSH", "credential helper", "HTTPS"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "could not read Username terminal prompts disabled Git"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Why does Git ask for a username in my build job?"
+    a: "The HTTPS remote has no stored credential, so Git falls back to asking. Build jobs disable prompts, so the ask fails at once with this message."
+  - q: "What is the safest fix for automation?"
+    a: "Use an SSH key or a narrowly scoped token supplied through the job secret store. Both sign in without a prompt and can be revoked cleanly."
+  - q: "Can I put my token in the remote URL?"
+    a: "No. The token would sit in config files and logs where it can leak. Use a credential helper or an SSH remote instead."
+  - q: "Why did a working job suddenly start failing?"
+    a: "The stored token likely expired or was revoked. Issue a fresh narrow token, store it properly and note the new expiry date."
+  - q: "How do I test silent sign in?"
+    a: "Run a remote command with terminal prompts disabled. Success proves Git can sign in without asking, which is what automation needs."
+---
+
+This error means Git tried to ask for a username, but the terminal was not allowed to prompt. Automated jobs hit it when an HTTPS remote has no stored credential. Give Git a credential helper with a valid token, or switch the remote to SSH with a key.
+
+The message names the real problem. A prompt was needed and prompts were disabled. Typing a password is not the fix in a script or build job. The fix is a sign in method that works without a human at a keyboard.
+
+The course {{link:CRS-0015}} teaches GitHub on this site. The article {{link:BLG-10079}} fixes permission denied for SSH keys. The article {{link:BLG-10077}} covers a remote that already exists. The article {{link:BLG-10076}} covers a failed push once sign in works.
+
+<KeyFacts facts={[
+  { label: "Cause", value: "Prompt needed, prompts disabled" },
+  { label: "Common setting", value: "Scripts and build jobs" },
+  { label: "HTTPS fix", value: "Credential helper plus token" },
+  { label: "SSH fix", value: "Key added to your account" },
+  { label: "Never", value: "Put a token in the remote URL" },
+]} />
+
+## Reproduce the prompt failure
+
+I reproduced this in Git 2.43 on `2026-12-14`. A repository pointed at an HTTPS GitHub remote, with terminal prompts disabled and no stored credential. Asking Git to contact the remote produced the exact error from the title.
+
+```bash
+git remote add origin https://github.com/example.test/repo.git
+GIT_TERMINAL_PROMPT=0 git ls-remote origin
+```
+
+```text
+fatal: could not read Username for 'https://github.com': terminal prompts disabled
+```
+
+The example address uses a reserved test domain, yet Git still reports the GitHub host in the message because that is where a credential would be requested. In a build job, the same failure appears when a push or fetch runs without a stored sign in. The job has no keyboard, so the prompt cannot be answered.
+
+## Understand why prompts get disabled
+
+Scripts and build systems often disable terminal prompts on purpose. A job that waits forever for a typed password is worse than a job that fails fast. The environment variable in the test is one switch. Some tools and hosted runners set similar behaviour for you.
+
+That design is correct. The missing piece is a credential the job can use without asking. Once Git can sign in silently, the disabled prompt stops mattering.
+
+Also note what the error is not. It is not a wrong password message, and it is not a missing repository message. Git never got far enough to test either. Fix sign in first, then judge any remaining error on its own wording. The article {{link:BLG-10477}} covers the authentication failed message that comes later in that chain.
+
+## Fix one: store an HTTPS credential properly
+
+For HTTPS remotes, configure a credential helper for your operating system, then sign in once by hand so the helper stores the credential. GitHub expects a personal access token or an approved sign in flow rather than your account password for Git over HTTPS.
+
+```bash
+git config --global credential.helper store
+git ls-remote origin
+```
+
+The store helper keeps credentials in a plain file in your home folder, so treat that file as a secret. Operating system keychain helpers are stronger where available. Read the Git credential storage guidance before choosing, especially on a shared machine.
+
+For automation, give the job its token through the secret store of your build system. Never commit the token to the repository and never place it in the remote URL. The article {{link:BLG-11078}} explains why Git asks for sign in on every push when nothing is stored.
+
+<DataTable
+  caption="Sign in methods for Git remotes"
+  columns={["Method", "How it signs in", "Suits"]}
+  rows={[
+    ["HTTPS with helper", "Stored token, no prompt", "Desktops and simple automation"],
+    ["SSH key", "Private key file, no prompt", "Servers and build jobs"],
+    ["HTTPS typing", "Username and token at prompt", "Manual use only"],
+    ["Token in URL", "Secret inside the address", "Never, it leaks into logs"],
+  ]}
+  source="Author summary from Git and GitHub documentation, checked on 2026-12-14"
+/>
+
+## Fix two: switch the remote to SSH
+
+SSH avoids username prompts entirely. You create a key pair, add the public key to your GitHub account and keep the private key on the machine or in the job secret store. Then you point origin at the SSH address.
+
+```bash
+git remote set-url origin git@github.com:your-name/your-repo.git
+git remote -v
+```
+
+Replace the example path with your repository. Test the connection before pushing real work. If you meet permission denied, the key is missing, not loaded or not added to the account. The article {{link:BLG-10079}} works through that message step by step.
+
+I could not test a live GitHub SSH sign in from this environment, and I claim no captured result for it. The remote change itself is standard Git behaviour, verified in the local tests for this batch.
+
+## Worked example: a nightly push that stopped working
+
+Picture a nightly job that pushes a generated report. It worked while a token was valid, then began failing with the terminal prompts message. Nothing in the script changed. The stored credential expired or was revoked, so Git fell back to asking, and asking was disabled.
+
+The fix runs in order. Confirm the remote uses HTTPS. Check which credential helper is configured. Issue a fresh token with only the needed access, store it through the job secret system and rerun the job by hand. The push succeeds with no prompt.
+
+Then set a calendar note before the new token expires. Credential expiry is a scheduled event, not a surprise. Treat it like one.
+
+## Give automation the least access it needs
+
+A job that pushes one repository needs access to that repository, not your whole account. Scope tokens narrowly and set an expiry you can manage. Separate tokens per job make revocation painless when a machine is retired.
+
+Keep an inventory of where each credential lives. When a laptop is replaced or a teammate leaves, you should know what to rotate. That list belongs in your team password manager, not in a chat thread.
+
+Rotate first and investigate second when a secret may have leaked. A token in a log or screenshot should be treated as public. The article {{link:BLG-10275}} covers the unable to access message that sometimes follows network or sign in trouble.
+
+<Callout type="tip" title="Keep secrets out of URLs">
+  A token pasted into a remote URL ends up in config files, logs and screenshots. Use a credential helper or an SSH key instead, so the secret has a proper home.
+</Callout>
+
+## Test the fix the way the job runs
+
+A fix tested only in your interactive shell may still fail in the job. Your shell may have an agent, a helper or a stored credential that the job lacks. Run the same command with prompts disabled to mimic the job.
+
+```bash
+GIT_TERMINAL_PROMPT=0 git ls-remote origin
+```
+
+Success with prompts disabled proves silent sign in works. Failure with the same message proves the credential is still missing in that context. Compare the user account, home folder and environment between your shell and the job. Those three explain most works for me mysteries.
+
+Finish by rerunning the real job once. A green run under job conditions is the only proof that counts.
+
+## Read the error as a sign in problem, not a network problem
+
+The wording tempts people to debug DNS and firewalls. Resist that. Git reached the point of asking for a username, which means the address was understood. The failure is that asking was not allowed and no stored answer existed.
+
+Network errors sound different. They mention resolving hosts, timing out or refusing connections. Matching the fix to the wording saves hours. The article {{link:BLG-10275}} covers the unable to access family of messages.
+
+Keep a small table of Git error wordings and their families in your team notes. New teammates will thank you the first time a nightly job fails.
+
+## Rotate credentials on a schedule you control
+
+Tokens and keys should expire on your schedule, not by surprise. Note expiry dates where the team will see them. Rotate during a calm window, test the job and revoke the old secret. That order avoids downtime and proves the new secret works.
+
+When a person leaves, rotate every secret they could access. When a machine is retired, revoke its keys. An inventory of credentials makes both tasks short.
+
+Treat rotation as routine maintenance, like backups. The teams that practise it never meet this error at midnight.
+
+## Separate human sign in from job sign in
+
+Your personal credential should not power a shared job. If you change your password or leave the team, the job breaks. Give the job its own token or key, owned by the team and scoped to its task.
+
+That separation also makes logs clearer. Commits and pushes from automation carry the job identity, so nobody wonders who pushed at three in the morning.
+
+Review job credentials during team changes. Ownership should always name a current team, never a departed person.
+
+## Write the runbook before the next failure
+
+When you fix this error, write down what was wrong and what you changed. Name the job, the remote type, where the credential lives and when it expires. Store the note where the on call person will find it at night.
+
+A runbook entry takes five minutes after a fix and saves an hour during the next incident. Include the test command with prompts disabled, so the next person can prove silent sign in in one step.
+
+Review runbook entries when credentials rotate. A stale note that names a revoked token misleads exactly when clarity matters most.
+
+## Common mistakes
+
+### 1. Pasting a token into the remote URL
+
+The secret lands in config and logs. Use a credential helper or SSH key so the secret has a proper home.
+
+### 2. Using your account password for HTTPS Git
+
+GitHub expects a token or approved sign in flow for Git over HTTPS. A correct password can still be refused.
+
+### 3. Testing only in an interactive shell
+
+Your shell may hold credentials the job lacks. Test with prompts disabled, the way automation runs.
+
+### 4. Giving a job broad account access
+
+Scope tokens to the needed repository and set an expiry. Narrow access limits damage when a secret leaks.
+
+### 5. Ignoring token expiry dates
+
+Expiry is scheduled. Note the date and rotate before the nightly job discovers it for you.
+
+## Go deeper
+
+The [Git credential storage guidance](https://git-scm.com/book/en/v2/Git-Tools-Credential-Storage), checked on `2026-12-14`, explains credential helpers and their trade offs. The [GitHub SSH key guide](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent), checked on `2026-12-14`, shows how to create and add an SSH key. The [GitHub authentication overview](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github), checked on `2026-12-14`, explains token and SSH sign in choices.
+
+On this site, revisit the course {{link:CRS-0015}} and the articles {{link:BLG-10079}}, {{link:BLG-10077}} and {{link:BLG-10076}}. The article {{link:BLG-10477}} is a useful next step on this site. The article {{link:BLG-11078}} is a useful next step on this site. The article {{link:BLG-10275}} is a useful next step on this site.
+
+## Frequently asked questions
+
+**Why does Git ask for a username in my build job?**
+
+The HTTPS remote has no stored credential, so Git falls back to asking. Build jobs disable prompts, so the ask fails at once with this message.
+
+**What is the safest fix for automation?**
+
+Use an SSH key or a narrowly scoped token supplied through the job secret store. Both sign in without a prompt and can be revoked cleanly.
+
+**Can I put my token in the remote URL?**
+
+No. The token would sit in config files and logs where it can leak. Use a credential helper or an SSH remote instead.
+
+**Why did a working job suddenly start failing?**
+
+The stored token likely expired or was revoked. Issue a fresh narrow token, store it properly and note the new expiry date.
+
+**How do I test silent sign in?**
+
+Run a remote command with terminal prompts disabled. Success proves Git can sign in without asking, which is what automation needs.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

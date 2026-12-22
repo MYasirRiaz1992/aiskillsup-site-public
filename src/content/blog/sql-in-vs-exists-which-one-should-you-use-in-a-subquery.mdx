@@ -1,0 +1,236 @@
+---
+id: BLG-11620
+title: "SQL IN vs EXISTS: Which One Should You Use in a Subquery?"
+slug: sql-in-vs-exists-which-one-should-you-use-in-a-subquery
+description: "Compare SQL IN and EXISTS on the same tables, see where NULL values change the answer, and learn a simple rule for choosing between them."
+category: "Programming and Coding"
+subcategory: "SQL"
+topics: ["sql in vs exists", "sql subquery", "exists subquery", "not in null"]
+entities: ["SQL", "SQLite", "IN operator", "EXISTS operator", "subquery", "NULL"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Comparison"
+mainPhrase: "sql in vs exists subquery"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "Do IN and EXISTS return the same rows?"
+    a: "For a positive check they usually return the same rows. Both ask whether a matching row exists in another table. The answers can differ when you switch to the negative form and the subquery list contains a NULL value."
+  - q: "Why does NOT IN sometimes return no rows?"
+    a: "NOT IN compares your value with every value in the list. If one value in the list is NULL, the comparison becomes unknown instead of true. Unknown rows are filtered out, so the result can be empty even when matching logic looks correct."
+  - q: "Which one is faster, IN or EXISTS?"
+    a: "There is no universal winner. Modern databases often turn both forms into similar plans. Choose the form that reads clearly and handles NULL values safely, then measure with your own data if speed truly matters."
+  - q: "What should I select inside an EXISTS subquery?"
+    a: "Select a constant such as 1. EXISTS only checks whether any row comes back, so the selected columns do not matter. Writing SELECT 1 makes that intent clear to the next reader."
+  - q: "When is IN the better choice?"
+    a: "IN reads well when you compare against a short fixed list of values, such as three status names. It also reads well when the subquery returns one simple column and NULL values cannot appear in that column."
+---
+
+Use EXISTS when you check whether a related row exists in another table, and use IN when you compare a value against a short list. Both forms answer the same positive question in most cases. The real difference appears with the negative form, where a NULL value can quietly empty your result.
+
+Here is the selection rule up front. Reach for EXISTS and NOT EXISTS for table to table checks. Reach for IN for fixed lists you type by hand. Treat NOT IN with a subquery as risky unless you can prove the column never holds NULL.
+
+A subquery is a query nested inside another query. The outer query reads one table. The inner query supplies values or evidence from a second table. The course {{link:CRS-0032}} builds these ideas from the ground up. The article {{link:BLG-10234}} explains subqueries with tested examples. The article {{link:BLG-10033}} covers joining tables, which is the close cousin of this topic. The article {{link:BLG-10032}} shows how filtering with WHERE works before subqueries enter the picture.
+
+<KeyFacts facts={[
+  { label: "IN asks", value: "Is this value in the list" },
+  { label: "EXISTS asks", value: "Does any matching row exist" },
+  { label: "Danger zone", value: "NOT IN with a NULL in the list" },
+  { label: "Safe negative form", value: "NOT EXISTS" },
+  { label: "Tested in", value: "SQLite, run for this article" },
+]} />
+
+## The two questions in plain words
+
+IN compares one value with a list of values. The list can be typed by hand, like three city names. The list can also come from a subquery that reads a column from another table. Either way, the question is membership. Is this value a member of that list?
+
+EXISTS asks a different question. It runs the inner query and checks whether at least one row comes back. The values in those rows do not matter. Only existence matters. That is why people write a constant inside the inner select.
+
+The inner query in EXISTS is usually correlated. Correlated means the inner query mentions a column from the outer row. For each customer, the inner query looks for orders belonging to that customer. The check repeats with fresh values for every outer row.
+
+Both forms sit inside a WHERE clause. The article {{link:BLG-10098}} explains why a query can return no rows even when data exists, and the NULL trap below is one of the classic causes. The article {{link:BLG-10066}} explains tables and keys if the table setup below feels new.
+
+## Worked example: customers who have placed orders
+
+Picture a small shop database with two tables. The customers table holds four people. The orders table holds four orders. One order has no customer attached, which happens in real data more often than anyone admits. That stray row is the whole lesson.
+
+I ran every query in this article in SQLite in the writing workspace. The setup below creates the tables and fills them. You can paste it into any SQLite session and follow along row by row.
+
+```sql
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT);
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, total INTEGER);
+INSERT INTO customers VALUES (1, 'Amina'), (2, 'Bilal'), (3, 'Chen'), (4, 'Dana');
+INSERT INTO orders VALUES (101, 1, 50), (102, 1, 75), (103, 3, 20), (104, NULL, 99);
+```
+
+Amina placed two orders. Chen placed one order. Bilal and Dana placed none. Order 104 points at nobody, so its customer value is NULL. NULL means the value is missing or unknown. It is not zero, and it is not empty text.
+
+First, find customers with orders using IN. The subquery returns the customer values from orders. That list holds 1, 1, 3 and NULL. The outer query keeps customers whose id appears in the list.
+
+```sql
+SELECT id, name FROM customers
+WHERE id IN (SELECT customer_id FROM orders)
+ORDER BY id;
+```
+
+```text
+id  name
+--  -----
+1   Amina
+3   Chen
+```
+
+Now ask the same question with EXISTS. For each customer, the inner query searches orders for a row with a matching customer value. Amina matches twice, but EXISTS stops caring after the first match. Chen matches once. Bilal and Dana match never.
+
+```sql
+SELECT id, name FROM customers c
+WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)
+ORDER BY id;
+```
+
+```text
+id  name
+--  -----
+1   Amina
+3   Chen
+```
+
+Compare the two result sets row by row. Row one is Amina in both. Row two is Chen in both. No extra rows, no missing rows, no duplicates. Amina has two orders, yet she appears once in each result. That is a quiet advantage over a plain join, which would print Amina twice. The article {{link:BLG-10298}} explains why joins can duplicate rows like that.
+
+So far the two forms agree completely. If the story ended here, the choice would be pure taste. The story does not end here, because sooner or later you need the opposite question.
+
+## The negative question, where the trap waits
+
+Now find customers who have never ordered. The natural first attempt mirrors the positive form. Swap IN for NOT IN and keep everything else. Many beginners write exactly this, and the database answers with silence.
+
+```sql
+SELECT id, name FROM customers
+WHERE id NOT IN (SELECT customer_id FROM orders)
+ORDER BY id;
+```
+
+```text
+(no rows returned)
+```
+
+The result is empty, yet Bilal and Dana clearly have no orders. The NULL in the list caused this. NOT IN asks whether Bilal differs from every value in the list. He differs from 1 and from 3. But does he differ from NULL? Nobody knows, because NULL is unknown. The comparison returns unknown, and unknown is not true, so the row is dropped. The same logic drops Dana. Every customer fails the test.
+
+Now ask with NOT EXISTS. For each customer, the inner query searches for a matching order. Bilal has none, so NOT EXISTS is true and his row survives. Dana survives the same way. The stray order with NULL never matches anyone, so it harms nobody.
+
+```sql
+SELECT id, name FROM customers c
+WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)
+ORDER BY id;
+```
+
+```text
+id  name
+--  -----
+2   Bilal
+4   Dana
+```
+
+That is the correct answer. Two rows, the two customers without orders. The difference between the forms is not style. It is correctness in the presence of missing values.
+
+You can rescue NOT IN by filtering NULL values out of the subquery. Adding a condition that the customer value is not null makes the list safe. That fix works, but it is one more thing to remember every single time. NOT EXISTS needs no such guard. The article {{link:BLG-10308}} shows how to hunt duplicate and stray rows before they bite you like this.
+
+## Choosing between them in real work
+
+Use IN for fixed lists. Checking whether a status is one of three typed values reads beautifully with IN. There is no table involved and no NULL can sneak in, because you typed every value yourself.
+
+Use EXISTS when the check spans tables. It states the intent directly. It handles duplicates gracefully. It stays correct when the other table holds missing values. It also lets you add extra conditions inside the inner query, such as only counting orders above a certain total.
+
+Use NOT EXISTS for every negative table check. Make it a habit and the NULL trap simply never opens. Reserve NOT IN for typed lists where you control every value.
+
+What about speed? Old advice claims one form always beats the other. Modern database engines are smarter than that advice. They often rewrite both forms into similar plans. Indexes on the matching columns matter far more than the keyword you picked. The article {{link:BLG-10118}} covers SQL for analysis work, where these choices appear daily. The article {{link:BLG-10035}} collects the queries you will actually use, including both forms here.
+
+<DataTable
+  caption="IN and EXISTS compared on the same tables"
+  columns={["Question", "IN form", "EXISTS form"]}
+  rows={[
+    ["Customers with orders", "Amina and Chen", "Amina and Chen"],
+    ["Customers without orders", "No rows, wrong answer", "Bilal and Dana, correct"],
+    ["Effect of a NULL in orders", "Breaks the negative form", "No effect"],
+    ["Duplicates in orders", "Customer appears once", "Customer appears once"],
+    ["Best use", "Short typed lists", "Checks across tables"],
+  ]}
+  source="Results captured from SQLite in the writing workspace, checked on 2026-12-14"
+/>
+
+## A note on other databases
+
+The behaviour in this article follows standard SQL, so it holds in MySQL and PostgreSQL as well. The NULL trap with NOT IN is famous in every dialect. The syntax you see here needs no translation for those systems.
+
+One small difference is worth knowing. Some engines let you select any column inside EXISTS, and some optimise the constant form. Selecting the constant 1 is safe everywhere and signals intent. Keep that habit and your queries travel well. The article {{link:BLG-10105}} maps a learning path if you want to study these topics in order.
+
+<Callout type="warning" title="NOT IN plus NULL equals silence">
+  If a subquery list can contain NULL, NOT IN can return zero rows without any error. Use NOT EXISTS for negative checks across tables and the trap stays shut.
+</Callout>
+
+## Reading the two queries like sentences
+
+A useful habit is reading each query aloud as a plain sentence. The IN version says, give me customers whose id is in the list of customer values from orders. The EXISTS version says, give me customers for whom an order exists with their id. Both sentences describe the same shop question. The second sentence, though, matches how you would describe the business rule to a colleague, and that match matters when queries grow.
+
+Growth is where the forms part company in readability. Suppose the rule changes. Now you want customers with an order above a certain total in the last month. The EXISTS version absorbs those extra conditions inside its inner query, right beside the matching condition. The IN version must squeeze them into the subquery as well, but the sentence becomes harder to follow, because the list now means something narrower than all orders. Neither is wrong. One simply stays legible longer.
+
+There is also the question of what the subquery returns. IN needs exactly one column, because it builds a list of single values. EXISTS accepts any select list, because only row existence counts. That freedom lets the inner query join further tables when the rule spans three tables, such as customers who ordered a product from a given category. The outer question stays clean while the inner query does the travelling.
+
+Testing deserves a word too. When you write either form, test three data shapes. Test a match, test a non match, and test a missing value in the other table. The worked example did exactly that with Amina, Bilal and the stray order. Three tiny rows exposed behaviour that a thousand tidy rows would have hidden. Small deliberate data beats large accidental data for learning and for regression tests alike.
+
+Finally, remember that clarity is a feature your future self consumes. A query that states its intent survives staff changes and midnight debugging. Pick the form whose sentence you would say out loud in a meeting. For table to table existence, that sentence almost always begins with the word exists.
+
+## Common mistakes
+
+### 1. Using NOT IN on a column that allows NULL
+
+This is the trap from the worked example. One missing value empties the whole result. Switch to NOT EXISTS, or filter NULL values out of the subquery on purpose.
+
+### 2. Selecting real columns inside EXISTS
+
+EXISTS ignores the selected values. Selecting a long column list adds noise and suggests the values matter. Select the constant 1 and let the condition carry the meaning.
+
+### 3. Forgetting the correlation condition
+
+If the inner query never mentions the outer row, EXISTS gives the same answer for every row. Either everyone passes or nobody does. Check that the inner condition ties the two tables together.
+
+### 4. Reaching for a join and duplicating rows
+
+A join prints one row per match, so Amina would appear twice. When you only need existence, EXISTS or IN keeps one row per customer. Save joins for when you need columns from both tables.
+
+### 5. Choosing by speed folklore
+
+Claims that one form is always faster rarely survive contact with your data. Pick for correctness and clarity first. Measure later if a query is genuinely slow.
+
+## Go deeper
+
+The SQLite expression guide at [sqlite.org](https://www.sqlite.org/lang_expr.html), checked on `2026-12-14`, documents IN and EXISTS precisely. The SQLite select guide at [sqlite.org](https://www.sqlite.org/lang_select.html), checked on `2026-12-14`, covers subqueries inside WHERE clauses.
+
+On this site, continue with the course {{link:CRS-0032}}, the article {{link:BLG-10234}} on subqueries, and the article {{link:BLG-10033}} on joins. The article {{link:BLG-10032}} refreshes filtering basics, and the article {{link:BLG-10098}} explains empty results.
+
+## Frequently asked questions
+
+**Do IN and EXISTS return the same rows?**
+
+For a positive check they usually return the same rows. Both ask whether a matching row exists in another table. The answers can differ when you switch to the negative form and the subquery list contains a NULL value.
+
+**Why does NOT IN sometimes return no rows?**
+
+NOT IN compares your value with every value in the list. If one value in the list is NULL, the comparison becomes unknown instead of true. Unknown rows are filtered out, so the result can be empty even when matching logic looks correct.
+
+**Which one is faster, IN or EXISTS?**
+
+There is no universal winner. Modern databases often turn both forms into similar plans. Choose the form that reads clearly and handles NULL values safely, then measure with your own data if speed truly matters.
+
+**What should I select inside an EXISTS subquery?**
+
+Select a constant such as 1. EXISTS only checks whether any row comes back, so the selected columns do not matter. Writing SELECT 1 makes that intent clear to the next reader.
+
+**When is IN the better choice?**
+
+IN reads well when you compare against a short fixed list of values, such as three status names. It also reads well when the subquery returns one simple column and NULL values cannot appear in that column.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.
