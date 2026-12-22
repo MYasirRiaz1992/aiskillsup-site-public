@@ -1,0 +1,207 @@
+---
+id: BLG-10454
+title: "What is a webhook and how does it work?"
+slug: what-is-a-webhook
+description: "A webhook is a message one app sends another the moment something happens. This guide shows the request, the signature check, and a receiver."
+category: "Web Development"
+subcategory: "Backend"
+topics: [webhook, api, server, events, http, beginners]
+entities: [Node.js, HTTP]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: What is
+mainPhrase: "what is a webhook"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-13
+faq:
+  - q: "What is a webhook?"
+    a: "A webhook is an HTTP request that one app sends to a URL you give it, the moment an event happens. Your app receives the request and acts on the event it describes."
+  - q: "How is a webhook different from an API call?"
+    a: "An API call is a question your app asks when it wants data. A webhook is a message another app sends you without being asked, when something changes on its side."
+  - q: "How is a webhook different from polling?"
+    a: "Polling asks the other app again and again whether anything changed. A webhook flips that around, and the other app tells you the moment it changes."
+  - q: "Why must a webhook receiver check the signature?"
+    a: "The signature proves the request came from the real sender and the body was not changed on the way. Without the check, anyone could send a fake event to your URL."
+  - q: "What should a webhook receiver send back?"
+    a: "A 200 status as fast as you can. The sender treats anything else as a failed delivery, and it will usually try again later."
+---
+
+A webhook is a message one app sends to another the moment something happens. You give the sender a URL, and when the event occurs, the sender makes an HTTP request to that URL with the details of the event. Your app receives the request and acts on it: mark an order as paid, send a welcome email, or rebuild a site. No one asked for the message. It arrived because the event happened.
+
+The classic example is a payment. A shop does not know the instant a customer pays, because the payment happens on the payment provider side. The provider sends a webhook to the shop the moment the payment clears, and the shop marks the order as paid. Without the webhook, the shop would have to ask the provider again and again whether the payment arrived yet. The course {{link:CRS-0035|Node.js}} teaches the server side these receivers run on, and the article {{link:BLG-10046|What is an API and how does it work?}} explains the request and response pattern webhooks build on.
+
+<KeyFacts facts={[
+  { label: 'Webhook', value: 'An HTTP request sent to your URL when an event happens' },
+  { label: 'Direction', value: 'The sender calls you, you do not call the sender' },
+  { label: 'Method', value: 'Almost always a POST with a JSON body' },
+  { label: 'Proof', value: 'A signature header, checked with a shared secret' },
+  { label: 'Answer', value: 'A 200 status, as fast as you can' },
+  { label: 'Retry', value: 'A failed delivery is usually sent again later' },
+]} />
+
+## The request, piece by piece
+
+A webhook is an ordinary HTTP POST request, and it has the same parts as any other request. The URL is the endpoint you registered with the sender, such as the webhook path on your server. The method is POST, because the sender is delivering data. The body is JSON that describes the event: its type, its id, and the data it carries. The headers carry the content type and the signature.
+
+Here is the body of a payment webhook, the kind a payment provider sends when an order is paid. The event has a type, a unique id, and a data object with the order id and the amount in the smallest unit of the currency.
+
+```json
+{
+  "id": "evt_1001",
+  "type": "order.paid",
+  "data": {
+    "orderId": "ORD-1001",
+    "amount": 2500
+  }
+}
+```
+
+The type tells the receiver what happened. The id lets the receiver recognise the same event if it arrives twice, which happens when a delivery is retried. The data holds the facts the receiver needs to act. A receiver that only cares about paid orders reads the type first, ignores anything else, and then uses the order id to find the order in its own database. The article {{link:BLG-10047|How to call an API with JavaScript fetch step by step}} shows the same POST and JSON shape from the caller side, and the article {{link:BLG-10055|How to build a simple Node.js server that returns JSON}} shows the server that receives it.
+
+<DataTable
+  caption="The parts of a webhook request and what each one does"
+  columns={['Part', 'Example', 'What it does']}
+  rows={[
+    ['URL', '/webhook', 'The endpoint you registered with the sender'],
+    ['Method', 'POST', 'Delivers data to your server'],
+    ['Body', 'JSON with type, id and data', 'Describes the event that happened'],
+    ['Content type', 'application/json', 'Says the body is JSON'],
+    ['Signature', 'X-Hub-Signature-256 header', 'Proves the sender and the body are real'],
+    ['Response', '200 status', 'Tells the sender the delivery worked'],
+  ]}
+/>
+
+## Webhook versus polling
+
+Before webhooks, the usual way to learn about a change was polling: asking the other app again and again whether anything had changed. Polling works, and it wastes effort, because most of the asks get the answer nothing changed. A webhook flips the flow around, and the sender tells you the moment it changes. The table below compares the two.
+
+<Compare leftTitle="Polling" rightTitle="Webhook" rows={[
+  { label: 'Who starts it', left: 'Your app asks again and again', right: 'The sender calls you when it happens' },
+  { label: 'Speed', left: 'As fast as your asking interval', right: 'At once, when the event happens' },
+  { label: 'Wasted asks', left: 'Most asks find nothing new', right: 'None, every call carries an event' },
+  { label: 'Server load', left: 'Grows with how often you ask', right: 'Grows only with real events' },
+  { label: 'Missed events', left: 'Possible between asks', right: 'No, the sender pushes each one' },
+  { label: 'Needs from you', left: 'A timer and a request loop', right: 'A public URL that can receive POST' },
+]} />
+
+Polling still has a place. It is simpler when the sender offers no webhooks, or when the data changes rarely and a slow check is fine. But for events that matter the moment they happen, such as a payment or a failed delivery, a webhook is the right tool. The article {{link:BLG-10377|HTTP vs HTTPS: What Is the Difference and Why Does It Matter?}} explains the secure transport these requests should travel on, because a webhook URL must use HTTPS in production, so the body and the signature cannot be read or changed on the way.
+
+## The signature check
+
+A webhook URL is public, and anyone who learns it can send a fake event to it. The signature stops that. When you register the URL, the sender gives you a secret, a long random string that only you and the sender know. For every event, the sender signs the body with that secret and puts the signature in a header. Your receiver signs the body the same way, compares the two signatures, and only trusts the event when they match.
+
+The signing method is HMAC with SHA-256, a standard way to prove a message came from someone who holds the secret. The code below is the check, written for a Node.js receiver. It builds the expected signature from the raw body and the secret, then compares it with the header using a timing safe compare, which takes the same time whether the signatures match or not, so an attacker cannot learn anything from how fast the answer comes.
+
+```js
+const crypto = require('crypto');
+
+function verifySignature(rawBody, signature, secret) {
+  const expected = 'sha256=' + crypto.createHmac('sha256', secret)
+    .update(rawBody)
+    .digest('hex');
+  const a = Buffer.from(expected);
+  const b = Buffer.from(signature);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+```
+
+Three details matter here. First, the check runs on the raw body, the exact bytes that arrived, not on the body after it has been parsed and reprinted, because parsing can change spacing and break the signature. Second, the compare is timing safe, not a plain equals check. Third, the secret never appears in the code in production: it lives in an environment variable, and the code reads it from there. The article {{link:BLG-50888|What Is a Webhook Secret and How Is It Different From an API Key?}} explains the secret itself, and how it differs from an API key. The glossary entry {{link:GLS-0137|Webhook}} gives the short definition of the term.
+
+<Callout type="warning" title="Never trust a webhook without its signature">
+  A webhook URL is public, and anyone can send a request to it. Check the signature on every delivery before you act on the event. A receiver that skips the check will one day process a fake payment, a fake signup, or a fake refund.
+</Callout>
+
+## What the receiver does
+
+A good receiver is small and fast. It reads the body, checks the signature, answers 200, and then does the work. The answer comes first, because the sender is waiting, and a slow answer looks like a failure. The work itself, such as updating an order or sending an email, can happen after the answer, or in a queue.
+
+The receiver must also handle the same event arriving twice. Senders retry a delivery that fails, and a retry is a second copy of the same event with the same id. A receiver that marks an order paid twice, or sends a welcome email twice, has a bug. Store the event id when you first handle it, and skip any event whose id you have already seen. That one rule makes retries harmless.
+
+## Worked example: a payment webhook receiver
+
+This example is a small Node.js receiver that handles a paid order event. It reads the raw body, checks the signature, answers 200, and logs the event. The code was run in node on this machine with a local server, and the results were exact: a request with the correct signature got a 200 status and the event was logged, while a request with a wrong signature got a 401 status and the event was ignored.
+
+```js
+const http = require('http');
+const crypto = require('crypto');
+
+const SECRET = process.env.WEBHOOK_SECRET || 'whsec_test_secret_123';
+
+function verifySignature(rawBody, signature, secret) {
+  const expected = 'sha256=' + crypto.createHmac('sha256', secret)
+    .update(rawBody)
+    .digest('hex');
+  const a = Buffer.from(expected);
+  const b = Buffer.from(signature);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+const server = http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (chunk) => chunks.push(chunk));
+  req.on('end', () => {
+    const raw = Buffer.concat(chunks);
+    if (req.url === '/webhook' && req.method === 'POST') {
+      const ok = verifySignature(raw, req.headers['x-hub-signature-256'] || '', SECRET);
+      if (!ok) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ received: false, reason: 'bad signature' }));
+        return;
+      }
+      const event = JSON.parse(raw.toString('utf8'));
+      console.log('Event:', event.type, 'order:', event.data.orderId);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ received: true }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+});
+
+server.listen(3000);
+```
+
+A sender signs the same body and posts it to the receiver. The test sent a body with type `order.paid` and order id `ORD-1001`, signed with the shared secret. The receiver logged the event type and the order id, and answered 200 with a body of received true. The same request with a wrong signature answered 401 with received false. The Node.js HTTP documentation at [nodejs.org](https://nodejs.org/api/http.html), checked on `2026-12-13`, describes the server and the request handling used here, and the Stripe webhooks documentation at [docs.stripe.com](https://docs.stripe.com/webhooks), checked on `2026-12-13`, describes the same signature pattern in production, where the signature header also carries a timestamp that the receiver should check.
+
+## Where webhooks show up
+
+Webhooks appear anywhere one app must react to another app at once. A payment provider sends one when a payment clears. A code host sends one when code is pushed. A form tool sends one when a reader submits a form. A content site rebuilds when the content tool sends one after an edit, which is how a fast static site stays fresh without anyone pressing a button. The article {{link:BLG-10062|What is Astro and how does it work?}} explains the kind of site that rebuilds this way, and the article {{link:BLG-10063|How to build a fast blog with Astro step by step}} builds one. The article {{link:BLG-10064|Astro vs Next.js: which one should you use for a content site?}} compares two frameworks that both support this rebuild pattern.
+
+Each sender documents its own event types, its own signature header, and its own retry behaviour. The GitHub webhooks documentation at [docs.github.com](https://docs.github.com/en/webhooks), checked on `2026-12-13`, lists the events GitHub sends and the signature header it uses. Read the sender docs before you build the receiver, because the header name and the signature format differ from one sender to the next, and the code must match the sender exactly.
+
+## Common mistakes
+
+### Skipping the signature check
+
+A receiver that trusts every request to its URL will process fake events. Check the signature on every delivery, before you read the event type or touch the database. There is no delivery that is safe to skip.
+
+### Signing the parsed body instead of the raw body
+
+Parsing the JSON and printing it again can change the spacing, and the signature will no longer match. Sign the raw bytes that arrived, exactly as they arrived, and parse the body only after the signature has passed.
+
+### Answering slowly
+
+A receiver that does the work before answering can exceed the sender timeout, and the sender will retry a delivery that actually worked. Answer 200 first, then do the work. If the work is slow, put it in a queue and let the receiver answer at once.
+
+### Acting on the same event twice
+
+Retries send the same event id again. A receiver that does not remember the ids it has seen will mark an order paid twice or send an email twice. Store each event id and skip the ones you have already handled.
+
+### Using HTTP for the webhook URL
+
+A webhook body and signature travelling over plain HTTP can be read and changed on the way. Register an HTTPS URL, and reject deliveries that arrive over plain HTTP. The article {{link:BLG-10456|How to send data to an API with POST in JavaScript fetch}} shows the same POST and JSON shape from the sender side, and the same HTTPS rule applies there.
+
+## Go deeper
+
+Start with the official reference. The Stripe webhooks documentation at [docs.stripe.com](https://docs.stripe.com/webhooks), checked on `2026-12-13`, explains signatures, retries, and the timestamp check. The GitHub webhooks documentation at [docs.github.com](https://docs.github.com/en/webhooks), checked on `2026-12-13`, lists the events GitHub sends and how to verify them.
+
+On this site, continue with the article {{link:BLG-10456|How to send data to an API with POST in JavaScript fetch}} to send a request shaped like a webhook, and {{link:BLG-10055|How to build a simple Node.js server that returns JSON}} to build the server the receiver runs on. Read {{link:BLG-50888|What Is a Webhook Secret and How Is It Different From an API Key?}} for the secret itself, and {{link:BLG-10377|HTTP vs HTTPS: What Is the Difference and Why Does It Matter?}} for the transport the request must use. The course {{link:CRS-0035|Node.js}} covers the server side in the wider backend system. Pick one sender, register a URL, and watch the first event arrive.
+
+This article was checked on `2026-12-13` and updated on `2026-12-13`.
