@@ -1,182 +1,185 @@
 ---
-id: AIT-1055
+id: AIT-2482
 title: Khan Academy
 slug: khan-academy
-description: "Khan Academy is a nonprofit with 840+ free courses from kindergarten to early college. Core learning is free. Khanmigo AI tutor is $4 a month."
+description: "Khan Academy is a free nonprofit learning platform with courses, videos and practice in math, science, computing, humanities and test prep for all ages."
 category: ai-education-tools
-subcategory: Online Courses
-topics: [education, math, science, tutoring]
-entities: [khan-academy, sal-khan, khanmigo]
+subcategory: Online Learning Platforms
+topics: [education, online learning, math, test prep]
+entities: [khan-academy]
 priority: P2
 status: published
-datePublished: 2026-12-12
-dateModified: 2026-12-12
+datePublished: 2026-12-14
+dateModified: 2026-12-14
 author: muhammad-yasir-riaz
 faq:
   - q: "Is Khan Academy free?"
-    a: "Yes. The core learning platform is free for learners, teachers and families. You do not need to pay to use the main courses, videos and practice."
-  - q: "What is Khan Academy?"
-    a: "Khan Academy is a nonprofit learning platform founded in 2008 by Sal Khan. It offers free courses from kindergarten to grade 12 and into early college."
-  - q: "How many courses does Khan Academy offer?"
-    a: "Khan Academy offers 840+ free courses. Subjects include math, science, computing, humanities, economics and reading."
-  - q: "What is Khanmigo?"
-    a: "Khanmigo is a separate AI tutor product from Khan Academy. This page covers the learning platform. Khanmigo is the paid AI tutor add on."
-  - q: "How much does Khanmigo cost?"
-    a: "Khanmigo is free for teachers. For learners and families it costs $4 a month or $44 a year. Sales tax is not included. District pricing is available on request."
-  - q: "Do I need Khanmigo to use Khan Academy courses?"
-    a: "No. The core courses need no payment and do not require Khanmigo. Khanmigo adds AI tutor support for people who choose to pay for it."
-  - q: "What ages is Khan Academy for?"
-    a: "The main platform covers kindergarten to grade 12 and early college. Khan Academy Kids is a free app made for children ages 2 to 8."
-  - q: "How does mastery learning work on Khan Academy?"
-    a: "You watch a lesson, answer practice questions and get instant feedback. You keep practising a skill until you show that you understand it well."
-  - q: "Can teachers use Khan Academy in class?"
-    a: "Yes. The platform is free for teachers as well as learners and families. Teachers can use the courses and practice as part of class learning."
-  - q: "Where is Khan Academy available?"
-    a: "Khan Academy says it is available in 190+ countries and in 55+ languages. You can use it on the web and through apps for iOS and Android."
+    a: "Yes. Khan Academy is free for learners, teachers and families. The official site says it is always free for students, teachers and families, and it is run by a nonprofit funded by donors and partners."
+  - q: "What subjects does Khan Academy cover?"
+    a: "Subjects include math, English language arts, science, social studies, computing, economics, life skills and test prep. Math runs from early math through topics such as algebra, calculus and linear algebra."
+  - q: "Is Khan Academy the same as Khanmigo?"
+    a: "No. Khan Academy is the free learning platform with courses, videos and practice. Khanmigo is its separate AI tutor and teaching assistant. Khanmigo for learners and parents is listed at $4 a month or $44 a year, plus sales tax."
+  - q: "Who can use Khan Academy?"
+    a: "Learners, teachers, parents and schools can use it. A student can study alone, a parent can follow progress, and a teacher can assign work and track progress for a class."
+  - q: "Does Khan Academy have test prep?"
+    a: "Yes. Test prep is one of its subject areas. Official Khan Academy content describes free official SAT practice created in partnership with College Board, the makers of the SAT."
+  - q: "Do I need an account to learn on Khan Academy?"
+    a: "You can browse courses and start learning, but an account helps you save progress, see what to study next and let a teacher or parent follow your work. Use only the official site to sign in."
+  - q: "Can teachers assign work on Khan Academy?"
+    a: "Yes. The official site lists tools to assign work and track progress for teachers, students and families. District partnerships add wider reporting and support for schools."
+  - q: "What languages does Khan Academy support?"
+    a: "The official homepage lists 50 plus languages for teachers, students and families. Course depth can vary by language, so check your chosen subject in your language before you plan a full course."
+  - q: "Is there a Khan Academy app?"
+    a: "Yes. Khan Academy support pages list official apps for iOS and Android, as well as access through a web browser. Khan Academy Kids is a separate app for younger children."
+  - q: "Does Khan Academy give a degree or certificate?"
+    a: "Khan Academy is built for learning and practice, not for awarding a school or college degree. Check your school, college or employer rules if you need formal credit for your study."
 vendor: Khan Academy
 officialUrl: https://www.khanacademy.org
 pricing:
   free: true
-  from: 4
-  currency: USD
 platforms: [web, ios, android]
-factsCheckedOn: 2026-12-12
-alternatives: [khanmigo, coursera, ck-12-flexi]
+factsCheckedOn: 2026-12-14
+alternatives: [khanmigo, coursera, quizlet]
 kind: tool
 ---
 
 ## Summary
 
-Khan Academy is a free learning platform from a nonprofit founded in 2008 by Sal Khan. Its mission is to provide a free world class education for anyone, anywhere. The platform offers 840+ free courses from kindergarten to grade 12 and into early college. Subjects include math, science, computing, humanities, economics and reading.
-
-This page is about the learning platform. Khanmigo is a separate AI tutor product and already has its own page in this directory. The core Khan Academy courses need no payment. Khanmigo is the paid AI tutor add on for learners and families who want that extra support.
+Khan Academy is a free nonprofit learning platform for students, teachers and families. It offers courses, videos, articles and practice across math, science, computing, English language arts, social studies, economics, life skills and test prep. The official site says it is always free for students, teachers and families. Its separate AI tutor, Khanmigo, is a different product and should not be confused with the free core platform.
 
 ## Key facts
 
 | Fact | Detail |
 | --- | --- |
-| What it does | Free online courses with videos, practice and instant feedback |
+| What it does | Free courses, videos, articles and practice with progress tracking |
 | Vendor | Khan Academy |
-| Type | Nonprofit, founded in 2008 by Sal Khan |
-| Mission | A free world class education for anyone, anywhere |
-| Free plan | Yes. The core platform is free for learners, teachers and families |
-| Courses | 840+ free courses, kindergarten to grade 12 and early college |
-| Subjects | Math, science, computing, humanities, economics and reading |
-| Reach | 190+ countries and 55+ languages, company figures |
-| Paid add on | Khanmigo AI tutor, $4 a month or $44 a year for learners and families |
-| Platforms | Web, iOS, Android |
+| Type | Nonprofit learning platform |
+| Free plan | Free for learners, teachers and families |
+| Paid core plan | None for the core learning platform |
+| Separate AI tutor | Khanmigo, listed for learners and parents at $4 a month or $44 a year plus sales tax |
+| Subjects | Math, English language arts, science, social studies, computing, economics, life skills and test prep |
+| Languages | 50 plus languages listed on the official homepage |
+| Scale listed by vendor | 180M plus registered users and 63B plus minutes of learning |
+| Platforms | Web, iOS and Android |
 | Official site | https://www.khanacademy.org |
-| Facts checked on | 12 December 2026 |
+| Facts checked on | 14 December 2026 |
 
 ## What is Khan Academy?
 
-Khan Academy is an online learning platform built around short lessons and regular practice. A learner picks a subject and level, watches a video lesson, then answers practice questions. Instant feedback shows at once whether an answer is right, while the idea is still fresh.
+Khan Academy is a nonprofit with a simple mission stated on its official site. It aims to provide a free, world class education for anyone, anywhere. The core platform is funded by donors and partners, so learners do not pay for courses and teachers do not pay for basic classroom tools. This differs from a course shop, where the best lessons often sit behind a paywall and the free part is only a sample.
 
-The method is mastery learning. The learner keeps working on a skill until practice shows a solid grasp of it. Only then does the next topic build on that skill. This matters most in math, where each new idea depends on earlier ones and a small gap can cause trouble for months.
+The model is built around practice and mastery. A course is split into units and lessons. You watch a video or read an article, then answer practice questions on the same skill. Feedback comes right away, so you can see whether you understood the idea or only recognised it while watching. The official homepage puts it plainly. Students learn when they can practice consistently, get feedback right away and get support when it matters most.
 
-Khan Academy is a nonprofit, and that shapes the product. The core platform is free for learners, teachers and families, with no payment needed for courses, lessons or practice. The company says it is available in 190+ countries and 55+ languages, based on its official about page.
+Coverage is broad. Official support pages list math, English language arts, science, social studies, computing, economics, life skills and test prep. Math is the best known strength, running from early math through algebra, geometry, statistics, calculus and linear algebra. Science includes biology, chemistry and physics. Computing includes programming and computer science. Test prep includes free official SAT practice created in partnership with College Board.
 
-One point must be clear. Khan Academy the platform and Khanmigo the AI tutor are two different products. The platform is the free course library. Khanmigo is a paid AI tutor alongside it. You can use the platform in full without paying for Khanmigo.
+Learners can study at their own pace, whether they need to catch up, keep pace or move ahead. Teachers can assign work and see what a class needs next. Parents can follow progress at home. Schools and districts can buy a partnership layer with wider reporting, rostering and support. That layer does not change the basic fact for an individual learner. The core platform remains free.
+
+One point needs care. Khanmigo is the separate AI tutor and teaching assistant from the same nonprofit. The official homepage lists Khanmigo for teachers in the free classroom offer. Khanmigo pricing pages list learner and family plans at $4 a month or $44 a year plus sales tax, with United States billing rules for direct sign up. You do not need to buy Khanmigo to use Khan Academy courses and practice. The homepage also lists 180M plus registered users, 63B plus minutes of learning and 50 plus languages, so the library and teacher tools are mature and well tested.
 
 ## Features
 
-1. **840+ free courses.** Courses run from kindergarten to grade 12 and into early college, so a learner can stay on one platform for many years of study.
-2. **Wide subject range.** Math is the best known subject, but the library also covers science, computing, humanities, economics and reading.
-3. **Video lessons.** Each topic starts with a clear video explanation that a learner can pause, replay and watch again at their own pace.
-4. **Practice with instant feedback.** Practice questions follow the lesson, and answers are marked at once, so mistakes become part of learning rather than a surprise later.
-5. **Mastery learning.** Learners repeat a skill until they show they understand it, then move on. This builds strong foundations before harder topics arrive.
-6. **Khan Academy Kids.** A separate free app for children ages 2 to 8, made for young learners who are not ready for the main platform yet.
+1. **Free course library.** Courses, videos, articles and practice are free for learners, teachers and families, with no paid core plan for individual study.
+2. **Practice and mastery learning.** Lessons pair with practice questions and fast feedback, so progress is based on skills you can show, not only videos you watched.
+3. **Wide subject range.** Math, English language arts, science, social studies, computing, economics, life skills and test prep sit in one account and one progress record.
+4. **Teacher tools.** Teachers can assign work, track progress and see what students need next, which makes the platform useful in a real classroom and not only at home.
+5. **Test prep.** Test prep is a named subject area, and official content describes free official SAT practice created in partnership with College Board.
+6. **Web and mobile apps.** Use Khan Academy in a browser or through official iOS and Android apps, with 50 plus languages listed on the official homepage.
 
 ## Use cases
 
-1. **Catching up in math.** A student works through missing topics in order and fills gaps before the next term.
-2. **Homework support.** A learner checks a video lesson when homework gets hard, then does extra practice.
-3. **Exam revision.** A student revises topic by topic and uses practice results to find weak areas.
-4. **Learning at home.** A family supports school learning in the evening, with no payment needed.
-5. **Class teaching.** A teacher assigns lessons and practice, then sees which students need help first.
-6. **Adult learning.** An adult returns to math, economics or science and learns at a steady pace.
-7. **Early college preparation.** A student studies early college topics before the next step in education.
-8. **Young children.** Parents of a child ages 2 to 8 use the free Khan Academy Kids app for early skills.
+1. **Catching up in math.** A student who missed algebra basics starts at the right unit and practices until the skill feels steady.
+2. **Homework support.** A parent learns the school method with the child and avoids a shortcut that conflicts with class.
+3. **Class practice.** A teacher assigns a skill set, then checks who needs help and who is ready for harder work.
+4. **SAT preparation.** A student builds math and reading skills with official practice over several weeks.
+5. **Learning to code.** A beginner tries computing lessons, then decides whether to take a deeper course elsewhere.
+6. **Science revision.** A learner revisits biology, chemistry or physics and uses practice to find weak topics early.
+7. **Adult skill building.** An adult returns to math, economics or financial literacy in short sessions at no cost.
+8. **District rollout.** A district adds reporting and support while students learn on the same core platform.
 
 ## Best for
 
-1. **School students.** The kindergarten to grade 12 range matches school years, and mastery suits step by step subjects.
-2. **Teachers and families.** Free access for both groups means a whole class or family can use it.
-3. **Learners who need practice.** Instant feedback helps people who learn best by doing questions.
-4. **Anyone who needs free learning.** Reach across 190+ countries and 55+ languages helps learners with few other options.
+1. **School students who need clear practice.** Short lessons plus many questions suit daily study, revision and filling gaps before they grow.
+2. **Parents who help with homework.** The free library lets a parent learn the topic first, then guide a child with calm and correct steps.
+3. **Teachers who want ready practice.** Assigning work and tracking progress saves time, and the content is organised by subject and skill.
+4. **Self learners on a tight budget.** A full library with no paid core plan is rare, and it covers both school subjects and useful adult topics.
 
 ## How to use Khan Academy
 
-1. **Open the official site or app.** Go to https://www.khanacademy.org or install the app for iOS or Android. The core platform is free to use.
-2. **Choose your role and level.** Pick whether you are a learner, teacher or family member, then choose the grade level or subject that fits you.
-3. **Start with one course.** Pick a single subject first, such as math for your grade. Starting small makes it easier to build a daily habit.
-4. **Watch, then practise.** Watch the video lesson, then answer the practice questions. Read the feedback on every answer, right or wrong.
-5. **Keep going until you master the skill.** Repeat practice until the platform shows you have mastered the topic, then move to the next lesson in order.
+1. **Go to the official site.** Open khanacademy.org in your browser or install the official iOS or Android app. Avoid copycat sites that ask for payment for free courses.
+2. **Create the right account.** Choose learner, teacher or parent as fits your role. A teacher account and a parent account give different views of progress and assignments.
+3. **Pick one subject and one goal.** Start with a single course, such as grade level math or algebra, rather than opening five subjects at once. A clear goal keeps practice focused.
+4. **Learn, then practice at once.** Watch the lesson or read the article, then answer the practice set while the idea is fresh. Read feedback on wrong answers before you retry.
+5. **Review progress each week.** Check which skills are mastered and which still need work. Repeat weak skills in short sessions, and ask a teacher or parent to review the record with you.
 
 ## How to get the best results
 
-1. **Study a little every day.** Short daily sessions beat one long session each week. Mastery grows through regular practice over time.
-2. **Do not skip the practice.** Watching a video feels like learning, but answering questions is where the skill becomes solid. Always do both parts.
-3. **Go back when you get stuck.** If a topic feels too hard, return to the lesson before it. The missing piece is usually an earlier skill.
-4. **Use feedback, do not fear it.** A wrong answer with instant feedback tells you exactly what to fix. Treat each mistake as a signpost, not a failure.
-5. **Add Khanmigo only if you need a tutor.** The courses are complete on their own. Pay for the AI tutor only if step by step guidance would help you or your child.
+1. **Study little and often.** Twenty focused minutes on most days beats one long weekly session.
+2. **Start below your pride level.** If algebra feels hard, test earlier skills first. A gap in fractions can make later topics look harder than they are.
+3. **Write your working.** Written steps show where an error began and make feedback more useful.
+4. **Use wrong answers.** Read the hint, close it, then solve a fresh question alone. A wrong answer points to the idea to repair.
+5. **Match your school plan.** Ask your teacher which units line up with class or exam topics, and keep effort there.
 
 ## Prompts to try
 
-These prompts are for Khanmigo, the AI tutor add on, or for planning your study. Replace the bracketed parts with your own details.
+Khan Academy is a course and practice platform, not a general chatbot. Use these prompts with Khanmigo if you have it, or as study questions with a teacher or parent. Replace the bracketed parts.
 
-1. **Ask for a hint, not the answer.** "I am working on [topic] and I am stuck on this question: [paste question]. Give me one hint at a time and let me try each step myself."
-2. **Plan a study week.** "I study [subject] at grade [grade level] for [number] minutes a day. Make a one week Khan Academy study plan that mixes video lessons and practice."
-3. **Explain a mistake.** "I answered [your answer] for this question: [paste question]. Explain where my thinking went wrong and ask me a similar question to try again."
-4. **Prepare for a test.** "My test on [topic] is in [number] days. Ask me practice questions one at a time, check my answers and tell me which skills I should revise first."
+1. **Guided hint.** "I am stuck on [topic]. Do not give me the answer. Ask one question at a time and hint only when I ask." Good for tutoring that keeps you thinking.
+2. **Error review.** "Here is my working for [question]. Find the first wrong step and explain it in simple words." Good after a practice set.
+3. **Study plan.** "I have [number] weeks before my [exam] and [minutes] a day. Which units should I do first?" Good for turning a big library into a short plan.
+4. **Teach back check.** "I will explain [concept]. Then ask me two questions to check my understanding." Good before a test.
 
 ## Pros and cons
 
-**Pros:** the core platform is fully free for learners, teachers and families, with 840+ courses across many subjects. Mastery learning with instant feedback builds strong foundations. Reach covers 190+ countries and 55+ languages, and Khan Academy Kids is free for ages 2 to 8.
+**Pros:** the core platform is truly free for learners, teachers and families, and the nonprofit model keeps focus on learning rather than selling upgrades. Coverage is wide, with math as a deep strength plus science, computing, humanities, economics, life skills and test prep. Practice with fast feedback suits classroom use and home study. Teacher tools, 50 plus languages and official iOS and Android apps add real value.
 
-**Cons:** it is built for school and early college learning, not advanced professional training. Some learners still need a human teacher for motivation and discussion. Khanmigo is a separate paid product, so guided AI help is not in the free platform. Learners must bring their own discipline each day.
+**Cons:** Khan Academy does not award a degree, so it does not replace school or college credit. Course fit varies by country and syllabus. The large library can feel overwhelming without a clear goal or teacher list. Khanmigo is separate, paid for learners and families, and tied to United States billing rules. District partnerships also cost schools money for wider reporting and support.
 
 ## Pricing
 
-The core Khan Academy platform is free. Learners, teachers and families can use the 840+ courses, video lessons and practice without paying. Prices below were checked on 12 December 2026 and apply only to Khanmigo, the separate AI tutor product.
+Khan Academy core pricing is simple. It is free. Prices checked 14 December 2026 on official Khan Academy and Khanmigo pages.
 
-Khanmigo is free for teachers. For learners and families, Khanmigo costs $4 a month or $44 a year. Sales tax is not included in those prices. District pricing is available on request, so schools and districts should contact Khan Academy for a quote.
+| Product | Price | Who it is for | Notes |
+| --- | --- | --- | --- |
+| Khan Academy core platform | Free | Learners, teachers and families | Courses, videos, articles, practice and progress tracking |
+| Khanmigo for teachers | Listed for teachers on the official homepage | Teachers | AI powered assistant, check current terms |
+| Khanmigo for learners and families | $4 a month or $44 a year plus sales tax | Learners and parents | Separate AI tutor with age and United States billing rules |
+| District partnerships | Paid per student, by agreement | Schools and districts | Wider reporting, rostering and support |
 
-To be plain about it: no payment is needed for the core courses on this page. The $4 starting price in the facts above is the Khanmigo AI tutor add on, not a fee for Khan Academy itself. If you only want the courses, you pay nothing.
+There is no paid core plan to unlock lessons, so this page lists no starting price for Khan Academy itself. If a site asks you to pay for Khan Academy courses, stop and check the address. You may be on a copycat site, or looking at Khanmigo or a district product. Donations support the nonprofit, but a donation is a gift, not a fee for access.
 
 ## Responsible use
 
-Use Khan Academy to learn, not to copy answers. Practice works only when you try each question yourself. With Khanmigo, ask for hints rather than finished answers for work you submit as your own. Parents should guide younger children and balance screen time with rest and play. Keep account details private. Khan Academy supports learning but does not replace your school, college or exam board.
+Use Khan Academy to learn, not to hide a lack of learning. Practice helps only when you try honestly, read feedback and redo weak skills. Copying answers may raise a score for a day, but the gap will return in exams. Parents and teachers should agree rules for accounts, screen time and who can see progress data. Children should use accounts approved by a parent, guardian or school, and private details should stay out of any AI tutor chat. Treat Khanmigo guidance as tutor help, not final authority, and check important answers against the lesson or your teacher.
 
 ## Khan Academy vs alternatives
 
-**Khanmigo** is not a rival course library. It is the AI tutor add on from the same nonprofit. Khan Academy gives free courses, videos and practice. Khanmigo adds guided AI help, free for teachers and $4 a month or $44 a year for learners and families.
+**Khanmigo** is the closest comparison and the easiest to confuse. Khan Academy gives the library, lessons and practice for free. Khanmigo adds guided AI help and teacher planning support. Many learners will do well with the free platform alone. Khanmigo may help when a learner gets stuck often, subject to price and eligibility.
 
-**Coursera** serves a different audience, with more focus on college and career courses for adults. Khan Academy focuses on kindergarten to grade 12 and early college. Check official site for current Coursera prices.
+**Coursera** serves a different stage. It is known for university and company courses for adults, often with certificates and paid options. Khan Academy is stronger for school subjects and free daily practice. Choose Coursera for a named certificate. Choose Khan Academy to master basics or support a school student at no cost.
 
-**CK-12 Flexi** is another study support option for school subjects. Khan Academy stands out for its large free library, mastery learning and reach across 190+ countries and 55+ languages. Check official site for current CK-12 Flexi prices.
+**Quizlet** focuses on flashcards and memorisation. It suits vocabulary and quick revision. Khan Academy goes deeper, with full lessons and skill practice that builds understanding over time. Use Quizlet to memorise terms and Khan Academy to learn the topic behind them.
 
-## Compare at a glance
+### Compare at a glance
 
-| Feature | Khan Academy | Khanmigo | Coursera | CK-12 Flexi |
+| Feature | Khan Academy | Khanmigo | Coursera | Quizlet |
 | --- | --- | --- | --- | --- |
-| What it is | Free learning platform | AI tutor add on | Online course platform | Study support tool |
-| Free to use | Yes, core platform free | Free for teachers | Check official site | Check official site |
-| Paid price | None for core courses | $4 a month or $44 a year | Check official site | Check official site |
-| Best for | Kindergarten to early college | Guided AI tutor help | College and career learning | School subject support |
-| Courses | 840+ free courses | Tutor support, not courses | Check official site | Check official site |
-| Platforms | Web, iOS, Android | Check official site | Check official site | Check official site |
+| Free core offer | Yes, free for learners, teachers and families | Free for teachers, paid for learners and families | Check official site | Check official site |
+| Paid plans from | No paid core plan | $4 a month or $44 a year plus sales tax | Check official site | Check official site |
+| Best for | School subjects, practice and mastery | Guided AI tutoring and teacher help | Adult courses and certificates | Flashcards and memorisation |
+| Standout feature | Free library with practice and progress tracking | AI tutor that guides without simply giving answers | University and company course catalogue | Study sets and flashcard practice |
+| Teacher tools | Assign work and track progress | Teaching assistant tools | Check official site | Check official site |
+| Platforms | Web, iOS and Android | Check official site | Check official site | Check official site |
 
-Prices checked 12 December 2026. Check the official site before you pay, because prices can change.
+Khan Academy and Khanmigo prices checked 14 December 2026. Check the official site of each rival before you pay, because prices, eligibility and plan limits change.
 
 ## Watch: Khan Academy in action
 
-No verified video is listed here yet. To see the platform in action, open the official site and start a free lesson: https://www.khanacademy.org
+No verified video is listed here yet. Search YouTube for recent Khan Academy course and teacher dashboard walkthroughs from the official Khan Academy channel, and favour videos that show the current site and practice system over older tours.
 
 ## Frequently asked questions
 
-Rendered from the frontmatter by the template.
+Rendered from the frontmatter by the template. Ten questions and answers, covering free access, subjects, the difference from Khanmigo, test prep, teacher tools, languages, apps and formal credit.
 
 ## Source
 
-Facts and prices checked 12 December 2026 on the official Khan Academy site, including its about page figures for countries and languages: https://www.khanacademy.org
+Facts and prices checked 14 December 2026 against the official Khan Academy site and official Khanmigo pricing pages, including the homepage statements on nonprofit status, free access, languages and scale, official support pages on subjects and apps, and Khanmigo learner and family pricing: https://www.khanacademy.org

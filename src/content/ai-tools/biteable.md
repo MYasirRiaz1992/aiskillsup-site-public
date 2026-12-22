@@ -1,38 +1,38 @@
 ---
-id: AIT-1587
+id: AIT-2488
 title: Biteable
 slug: biteable
-description: "Biteable is a paid online AI video maker for business ads, training and social clips. No free plan, 7 day trial, paid plans from $15 a month billed yearly."
+description: "Biteable is a template video maker with AI avatars and voices for business clips. No free plan, paid plans start at $15 a month billed yearly."
 category: ai-video-tools
-subcategory: Video Creation Tools
-topics: [video, avatars, marketing]
+subcategory: Template Video Makers
+topics: [video maker, templates, ai avatars]
 entities: [biteable]
 priority: P2
 status: published
-datePublished: 2026-12-12
-dateModified: 2026-12-12
+datePublished: 2026-12-14
+dateModified: 2026-12-14
 author: muhammad-yasir-riaz
 faq:
-  - q: Is Biteable free?
-    a: "No. Biteable has no free plan. It offers a free 7 day trial with no credit card, then paid plans start at $15 a month billed yearly."
-  - q: How much does Biteable cost?
-    a: "Pro costs $15 a month billed yearly, which is $180 a year, or $29 a month billed monthly. Premium costs $49 a month billed yearly or $99 a month billed monthly."
-  - q: What does the Biteable trial include?
-    a: "The 7 day trial includes features from the Pro and Premium plans, seats for up to three team members, and publishing and sharing from inside Biteable. No credit card is needed to start."
-  - q: What kinds of videos can I make with Biteable?
-    a: "Marketing ads, social media clips, training videos, explainer videos, product demos and internal updates. Templates cover many business uses."
-  - q: Does Biteable have AI avatars and voices?
-    a: "Yes. Pro includes 20 AI avatar clips a month and 100 AI voice clips a month. Premium raises avatars to 40 clips a month and makes voices unlimited."
-  - q: Can I use Biteable videos for commercial work?
-    a: "Yes. The pricing page lists commercial usage rights on Pro, Premium and Business plans."
-  - q: What video quality can I export?
-    a: "All paid plans include unlimited 1080p HD exports. Unlimited 4K exports need Premium or Business."
-  - q: How long can a Biteable video be?
-    a: "Pro videos can run up to 10 minutes. Premium and Business videos can run up to 20 minutes."
-  - q: Does Biteable work in the browser?
-    a: "Yes. Biteable is an online video maker that runs in the browser, with projects stored in the cloud."
-  - q: Can my team work in Biteable together?
-    a: "Yes. Collaborative editing is on every paid plan. Pro includes one publisher seat, Premium includes three, and Business includes unlimited seats."
+  - q: "Is Biteable free?"
+    a: "No. Biteable has no free plan. It offers a 7 day free trial with no card required, and the trial ends with no charge if you do not subscribe."
+  - q: "How much does Biteable cost?"
+    a: "Pro costs $29 a month, or $15 a month billed yearly at $180 a year. Premium costs $99 a month, or $49 a month billed yearly at $588 a year. Business is priced by quote."
+  - q: "What do you get in the Biteable trial?"
+    a: "The 7 day trial includes Pro and Premium features and room for 3 members. No card is required to start, and it ends with no charge."
+  - q: "Is Biteable an AI video generator?"
+    a: "Not at its core. Biteable is mainly a template video maker. AI sits inside it through features such as AI avatars and AI voices."
+  - q: "How long can a Biteable video be?"
+    a: "On Pro, videos can run up to 10 minutes. Premium raises the limit to 20 minutes."
+  - q: "What are AI avatar clips in Biteable?"
+    a: "They are presenter clips made with an AI avatar. Pro includes 20 AI avatar clips a month, each up to 10 minutes. Premium includes 40 a month."
+  - q: "What video quality does Biteable offer?"
+    a: "Pro includes unlimited HD video. Premium adds 4K video, along with captions, translation and custom fonts."
+  - q: "How many people can use Biteable?"
+    a: "Pro covers 1 user. Premium covers 3 users. Larger teams should ask about the Business plan, which is priced by quote and includes SSO."
+  - q: "What happens when the Biteable trial ends?"
+    a: "You can still edit your projects, but you cannot download them as MP4 files until you subscribe to a paid plan."
+  - q: "Are Biteable payments refundable?"
+    a: "No. Biteable terms state that payments are not refundable, so use the free trial to test the tool before you pay."
 vendor: Biteable
 officialUrl: https://biteable.com
 pricing:
@@ -40,178 +40,142 @@ pricing:
   from: 15
   currency: USD
 platforms: [web]
-factsCheckedOn: 2026-12-12
-alternatives: [pictory, invideo-ai, fliki]
+factsCheckedOn: 2026-12-14
+alternatives: [animaker, vyond, invideo]
 kind: tool
 ---
 
 ## Summary
 
-Biteable is a paid online video maker for business teams. You start from a template or a script, add stock clips, animation, an AI avatar or a voice, apply your brand, and export or share the finished video from the browser. It is built for people who need regular marketing, training and social videos without a production team. There is no free plan. Biteable offers a free 7 day trial with no credit card, and paid plans start at $15 a month billed yearly.
+Biteable is a template video maker for business clips, with AI avatars and AI voices added on top. You pick a ready made template, swap in your words, logo and media, and export a polished video without filming anything or learning complex editing software. There is no free plan. A 7 day trial with no card lets you test it first, and paid plans start at $15 a month billed yearly.
 
 ## Key facts
 
 | Fact | Detail |
-| --- | --- |
-| What it does | Online AI video maker with templates, avatars and voices |
+|---|---|
+| What it does | Template video maker with AI avatars and AI voices |
 | Vendor | Biteable |
-| Free plan | No free plan. Free 7 day trial, no credit card needed |
-| Paid plans from | $15 a month billed yearly for Pro, or $29 billed monthly |
-| Higher plan | Premium at $49 a month billed yearly, or $99 billed monthly |
+| Free plan | No. A 7 day trial is offered with no card required |
+| Paid plans from | $15 a month billed yearly on Pro, or $29 billed monthly |
+| Video length | Up to 10 minutes on Pro, up to 20 minutes on Premium |
+| AI avatar clips | 20 a month on Pro, 40 a month on Premium |
 | Platforms | Web |
 | Official site | https://biteable.com |
-| Facts checked on | 12 December 2026 |
+| Facts checked on | 14 December 2026 |
 
 ## What is Biteable?
 
-Biteable is a cloud video maker aimed at businesses. The official site calls it an online video maker powered by AI, and says more than 9 million people at over 10,000 companies use it. The core idea is simple. Instead of filming, hiring editors or learning complex software, you build a video from ready made scenes, stock footage, animation and text, then shape it with your own words, logo and colours.
+Biteable is a video maker built around templates. Instead of starting from a blank timeline, you start from a finished design made for a common business job, such as a product announcement, a training clip, a social post or an internal update. You then change the text, colours, logo, images and clips to match your own brand and message. The layout, timing and motion are already handled for you.
 
-AI now sits across the product. An AI video builder can turn a script or an idea into an editable storyboard and then into a video. AI avatars can present your message on screen, in animated or lifelike styles, and you can upload an image to create your own avatar. AI voices can read your text aloud in more than 50 voices, accents and languages, and an AI ad generator can produce a set of marketing ads from basic business details.
+It is important to be clear about what Biteable is and what it is not. It is not an AI video generator at its core, and it does not turn a text prompt into a full original film. The core product is a template editor that runs in your web browser. AI plays a supporting role through features such as AI avatars that present your script on screen and AI voices that read your words aloud.
 
-Biteable is not a full professional editing suite, and it is not free. It suits short, clear business videos where speed and brand consistency matter more than fine control over every frame. If you need long films, complex effects or a permanent free plan, look elsewhere. If you need a steady flow of ads, explainers and training clips made by a small team, Biteable fits that job well.
+Because the templates carry most of the design work, Biteable fits people who make videos now and then rather than every day. The trade off is control. You work inside the structure of the template, so a fully custom edit still belongs in a traditional video editor.
+
+Biteable has no free plan, which sets it apart from many rival tools. In its place there is a 7 day trial. The trial needs no card, includes Pro and Premium features, allows 3 members, and ends with no charge if you walk away. Make one real video during those 7 days, then decide whether the paid plans earn their price.
 
 ## Features
 
-1. **AI video builder.** Upload a script or let Biteable AI write one, then turn it into an editable storyboard and a finished video you can adjust scene by scene.
-2. **Templates.** Thousands of predesigned templates cover ads, social posts, training, explainers and more, so most projects start from a proven layout rather than a blank screen.
-3. **AI avatars and voices.** Choose animated or lifelike avatars, upload your own image, and pair them with AI voiceovers in many voices and languages. Clip limits depend on your plan.
-4. **Stock library and music.** Millions of stock clips and animations plus royalty free music are included on paid plans, which saves hunting for footage and licences elsewhere.
-5. **Brand tools and recording.** Save your brand and apply it to videos automatically. You can also record yourself or your screen, or invite someone else to record for your project.
-6. **Hosting, sharing and analytics.** Publish with a hosted link, add an interactive call to action button, collect comments, and see view counts, engagement and views by location.
+1. **Ready made templates.** Start from a finished design for common business videos, then swap in your own text, logo, colours and media. The structure and motion are already set, so you focus on the message.
+2. **AI avatars.** Put a digital presenter on screen to deliver your script. Pro includes 20 AI avatar clips a month of up to 10 minutes each, and Premium includes 40 a month.
+3. **AI voices.** Turn written words into spoken narration without recording your own voice. This helps when a video needs a clear voiceover in a hurry or in a consistent tone.
+4. **Brand styling.** Apply your logo and colours so each video looks like it came from your business. Premium adds custom fonts for teams with strict brand rules.
+5. **Captions and translation.** Premium includes captions and translation, which help viewers watch with the sound off and help the same video reach audiences in other languages.
+6. **HD and 4K export.** Pro includes unlimited HD video for everyday use. Premium raises export quality to 4K for large screens, events and high polish campaigns.
 
 ## Use cases
 
-1. **Social media ads.** A small shop turns a product photo and a short offer into several short ads sized for different feeds.
-2. **Training videos.** A human resources team makes onboarding and policy videos with an avatar presenter instead of booking meetings and cameras.
-3. **Explainer videos.** A software company shows what its product does in two minutes using animated scenes and a clear voiceover.
-4. **Product demos.** An online store builds a short demo for a product page and a matching clip for social media.
-5. **Internal updates.** A manager shares a weekly update as a hosted video with a call to action button linking to the full document.
-6. **Sales outreach.** A salesperson records a short personal video for a prospect and checks whether it was watched.
-7. **Event promotion.** An organiser makes a countdown clip and a speaker announcement from templates, then reuses the style for the next event.
-8. **Customer education.** A support team turns common questions into short help videos that customers can watch instead of reading long pages.
+1. **Product announcements.** A software team turns a feature launch into a short clip with screenshots, bold text and an avatar presenter, then posts it on social channels and the help centre.
+2. **Staff training.** A manager converts a written process into a training video that new starters can watch on their first day, without booking a room or a camera.
+3. **Internal updates.** A team lead records a weekly update as an avatar clip, so staff in other time zones can watch it when their day begins.
+4. **Social media adverts.** A small shop makes a bright product advert from a template, adds prices and a call to action, and exports it in the sizes social platforms expect.
+5. **Explainer videos.** A service business explains how booking, pricing or onboarding works in two minutes, using simple scenes and a calm AI voice.
+6. **Event promotion.** An organiser builds a countdown clip for a webinar or conference, then reuses the same template for reminders as the date gets closer.
+7. **Customer onboarding.** A support team makes a welcome video that shows new customers the first three steps, which cuts repeat questions in the inbox.
+8. **Sales outreach.** A salesperson sends a short personalised clip to a prospect instead of a long email, with the prospect name and problem stated in the opening scene.
 
 ## Best for
 
-1. **Small business owners.** Templates, stock footage and brand tools make decent ads possible without a designer or editor on staff.
-2. **Marketing teams.** A steady flow of social clips, ads and landing page videos can be made in one place with a consistent look.
-3. **Training and internal communications teams.** Avatar presenters and hosting with view tracking suit lessons and updates that staff must actually watch.
-4. **Agencies with many clients.** Premium and Business plans add multiple brand profiles, more seats and higher export quality for client work.
+1. **Small marketing teams.** Templates and brand styling let a tiny team publish regular videos without a designer or editor on staff.
+2. **Trainers and HR teams.** Avatar presenters and voiceover turn written lessons into watchable training, and Premium captions and translation help a mixed workforce.
+3. **Small business owners.** A clear trial, a simple editor and ready made designs suit owners who need adverts and explainers but have no video skills.
+4. **Internal communications teams.** Regular updates, announcements and reminders are fast to make, and Premium seats let a small team share the work.
 
 ## How to use Biteable
 
-1. **Start the trial or pick a plan.** Open biteable.com and begin the free 7 day trial. No credit card is needed, and the trial includes Pro and Premium features for up to three team members.
-2. **Choose a template or start from a script.** Pick a template that matches your goal, or give the AI video builder your script or idea and let it draft a storyboard.
-3. **Add your content.** Edit the text in each scene, swap stock clips, add your logo and brand colours, and upload your own photos or recordings where they help.
-4. **Pick a presenter and voice.** Choose an AI avatar and voice, or record your own voiceover. Read the script aloud first so the timing feels natural.
-5. **Export and share.** Export in 1080p on Pro or 4K on Premium, download a GIF if you need one, or share the hosted link and watch the view analytics.
+1. **Start the trial.** Go to the official site and begin the 7 day trial. No card is required, and you get Pro and Premium features with room for 3 members.
+2. **Pick a template.** Choose a design that matches your job, such as training, a product launch or a social advert. Judge the structure first and the colours second, because colours are easy to change.
+3. **Write your script.** Keep each scene to one idea and use short sentences. If an avatar or AI voice will speak the words, read the script aloud once to catch clumsy lines.
+4. **Add your brand and media.** Swap in your logo, colours, images and clips. On Premium, add your custom fonts so the video matches your other material.
+5. **Export and share.** Download the finished video as an MP4 while your trial or plan is active, then publish it where your audience already watches.
 
 ## How to get the best results
 
-1. **Write for one message.** A short video that says one thing clearly beats a long video that tries to say everything. Cut the script before you build scenes.
-2. **Use the trial with a real project.** There is no free plan, so spend the 7 trial days making a video you actually need. 
-3. **Set up your brand first.** Save your logo, colours and fonts once, then apply them to every video. Consistency is what makes template videos look professional.
-4. **Plan for sound off viewing.** Many social viewers watch with the sound off. Strong on screen text matters, and note that captions need Premium or Business.
-5. **Check your plan limits early.** Avatar clips, voice clips, video length and export quality all depend on the plan. Match the plan to your monthly output before you commit for a year.
+1. **Write the script before you open the editor.** Templates tempt you to fill boxes. A tight script written first keeps the video short, clear and focused on one message.
+2. **Keep scenes short.** One idea per scene holds attention far better than a wall of text. If a scene needs three sentences, split it into two scenes.
+3. **Use the avatar with purpose.** An avatar works well for training, updates and explainers where a presenter adds trust. For a fast social advert, bold text and product shots often work better.
+4. **Plan around the limits.** Pro videos run up to 10 minutes with 20 avatar clips a month. Premium doubles both. Count your planned videos before you choose a plan.
+5. **Test during the trial.** Make one real video, export it, and show it to real viewers inside the 7 days. Payments are not refundable, so the trial is your safety net.
 
 ## Prompts to try
 
-Biteable has AI tools that work from a script or an idea, rather than one open prompt box for everything. These script and planning prompts work well as starting points for the AI video builder and the ad generator.
+These prompts draft your script and scene plan before you build. Paste them into your usual writing tool.
 
-1. "Write a 30 second script for a local bakery promoting weekend sourdough, friendly tone, ending with an invitation to order ahead."
-2. "Turn this list of five onboarding steps into a two minute training video script with one clear action in each scene."
-3. "Give me three short ad angles for a home cleaning service aimed at busy parents, each under 40 words."
-4. "Rewrite this product description as a 45 second explainer script in plain English for first time buyers."
+1. **Training script.** "Write a 90 second training video script that teaches new staff how to [task]. Use short scenes, one idea per scene, and plain words a first day starter will follow." Good for avatar led training clips.
+2. **Product launch.** "Write a 45 second product announcement script for [product]. Open with the problem, show the fix in three scenes, and end with one clear call to action." Good for social and website clips.
+3. **Internal update.** "Turn these bullet points into a two minute spoken update for staff: [paste points]. Keep the tone warm and direct, and flag any date or deadline clearly." Good for weekly team videos.
+4. **Explainer outline.** "Outline a two minute explainer video that shows how [service] works for a first time customer. Give each scene a headline, one line of on screen text and one line of narration." Good for planning before you pick a template.
 
 ## Pros and cons
 
-**Pros**
+**Pros:** templates make good looking business videos fast, with no filming and no editing skills needed. AI avatars and voices add a presenter and narration without a studio. The 7 day trial needs no card, includes Pro and Premium features, and ends with no charge. Pro includes unlimited HD video, and Premium adds 4K, captions, translation and custom fonts.
 
-1. Fast to learn, with templates for common business videos.
-2. AI avatars, voices and an ad generator built into one tool.
-3. Stock clips, animation and royalty free music included on paid plans.
-4. Brand tools keep every video looking consistent.
-5. Hosting, comments and view analytics are built in.
-6. The 7 day trial needs no credit card,.
-
-**Cons**
-
-1. There is no free plan. After the trial, you pay or you stop publishing.
-2. Captions, 4K exports, custom fonts and text translation need Premium or Business.
-3. Pro limits videos to 10 minutes and includes only one publisher seat.
-4. Avatar and voice clips are capped each month, even on paid plans.
-5. Template based editing gives less fine control than a professional editor.
+**Cons:** there is no free plan, so ongoing use means paying every month or year. It is not an AI video generator at its core, so prompt led creation is limited. Avatar clips are capped each month, and Pro covers only 1 user. Payments are not refundable under the terms. After the trial ends you can still edit projects, but MP4 downloads stop until you subscribe.
 
 ## Pricing
 
-Biteable is a paid tool with no free plan. Read that plainly before you start. What it offers instead is a free 7 day trial that needs no credit card and includes features from the Pro and Premium plans, with seats for up to three team members. When the trial ends, you need a paid plan to keep publishing.
+Biteable has no free plan. Prices below were checked on 14 December 2026 and are in US dollars.
 
-December 2026 readings of the official pricing page put Pro at $15 a month billed yearly, which is $180 a year, or $29 a month billed monthly. Pro includes one publisher seat, thousands of templates, millions of stock clips and animations, royalty free music, the AI video builder, 20 AI avatar clips a month, 100 AI voice clips a month, unlimited 1080p exports, videos up to 10 minutes, hosting, analytics and commercial usage rights.
+| Plan | Monthly billing | Yearly billing | Users | Key limits |
+|---|---|---|---|---|
+| Trial | Free for 7 days | Not applicable | 3 members | Pro and Premium features, no card required, ends with no charge |
+| Pro | $29 a month | $15 a month, $180 a year | 1 user | Unlimited HD, 20 AI avatar clips a month up to 10 minutes each, videos up to 10 minutes |
+| Premium | $99 a month | $49 a month, $588 a year | 3 users | 4K video, captions, translation, custom fonts, 40 AI avatar clips a month, videos up to 20 minutes |
+| Business | By quote | By quote | Ask sales | Includes SSO for larger organisations |
 
-Premium was listed at $49 a month billed yearly, which is $588 a year, or $99 a month billed monthly. It includes three publisher seats, 40 AI avatar clips a month, unlimited AI voices, unlimited 4K exports, videos up to 20 minutes, captions, AI text translation, custom fonts and up to 20 brand profiles. Business is priced through sales and adds unlimited seats, enforceable single sign on, invoice billing, onboarding and training. An education plan at a reduced price is offered to teachers in approved institutions. Prices and plan details change, so confirm the current figures on the official pricing page before you pay, and use the trial to test the tool with a real project first.
+Yearly billing is cheaper per month but commits you for a year, and payments are not refundable. Use the trial hard, then take one month first if you are unsure. When the trial ends without a subscription, your projects remain editable, but you cannot download MP4 files. Export anything you need before day 7 runs out.
 
 ## Responsible use
 
-Only upload photos, logos, recordings and scripts you have the right to use, and get consent before turning a real person into an AI avatar or copying their voice. Tell viewers when a presenter is an AI avatar, especially in training, sales or customer messages where trust matters. Check every claim in an ad before you publish it, because AI drafted scripts can invent benefits, prices or results. Keep captions and clear on screen text in mind so your videos stay accessible, and remember that captions sit on the higher plans. Do not put private customer details, passwords or confidential company information into scripts or hosted videos that others can open.
+Tell viewers when a presenter is an AI avatar rather than a real person, especially in training, sales and public facing videos. Never use an avatar or AI voice to imitate a real person without that person clear written consent, and never put words in the mouth of a leader, customer or expert that they did not say. Check every claim, price and date in your script before export, because a polished template can make a wrong fact look authoritative. Add captions where your plan allows so deaf viewers and people watching without sound can follow. Keep private customer details, staff data and unreleased plans out of shared projects, and review who has access when team members leave.
 
 ## Biteable vs alternatives
 
-Pictory turns long text, articles and scripts into videos with stock footage and captions, which suits creators who publish a lot of narrated content. InVideo AI leans into generating whole videos from a prompt, with a large template and stock library for social and marketing clips. Fliki focuses on turning text into videos with AI voices and avatars, and is often chosen for simple narrated videos in many languages. Biteable stands out for business teams that want templates, brand control, avatar presenters, hosting and view analytics in one place. Its weakness is price structure. There is no free plan, and useful features such as captions and 4K sit on Premium.
+**Animaker** is the closest template rival, with a strong focus on animated videos and characters. Choose Biteable when you want a clean business look with avatar presenters, and Animaker when animation and cartoon style scenes suit your brand better.
+
+**Vyond** is aimed at larger organisations that make animated training and internal videos at scale. It suits teams that want character animation with deep control. Biteable is simpler and faster for small teams that want a finished look with less effort.
+
+**InVideo** leans further into AI led creation and editing from prompts and stock media. Choose InVideo when you want the AI to build more of the video for you, and Biteable when you want a fixed template structure with an avatar presenter.
 
 ### Compare at a glance
 
-| Tool | Best for | Free plan | Starting price |
-| --- | --- | --- | --- |
-| Biteable | Branded business videos, training and ads | No, 7 day trial only | $15 a month billed yearly |
-| Pictory | Turning text and articles into narrated videos | Check official site | Check official site |
-| InVideo AI | Prompt based social and marketing videos | Check official site | Check official site |
-| Fliki | Text to video with AI voices and avatars | Check official site | Check official site |
+| Feature | Biteable | Animaker | Vyond | InVideo |
+|---|---|---|---|---|
+| Main approach | Templates with AI avatars and voices | Animated template videos | Animated videos for organisations | AI led video creation and editing |
+| Free plan | No, 7 day trial with no card | Check official site | Check official site | Check official site |
+| Paid plans from | $15 a month billed yearly | Check official site | Check official site | Check official site |
+| Best for | Business clips, training and updates | Animated marketing and explainers | Training at scale | Fast prompt led videos |
+| AI avatar presenter | Yes, capped per month by plan | Check official site | Check official site | Check official site |
 
-## Watch
+Prices checked 14 December 2026 for Biteable. Check each official site before you pay, because prices and limits change.
 
-We do not list a verified video for Biteable here. For current demos, product tours and tutorials, use the official site at https://biteable.com and follow its links to help and learning material.
+## Watch: Biteable in action
 
-## FAQ
+See current product demos and template examples on the official site before you start the trial: [Biteable official site](https://biteable.com). Then repeat the same steps with your own content during the trial.
 
-### Is Biteable free?
+## Frequently asked questions
 
-No. Biteable has no free plan. It offers a free 7 day trial with no credit card, then paid plans start at $15 a month billed yearly.
-
-### How much does Biteable cost?
-
-Pro costs $15 a month billed yearly, which is $180 a year, or $29 a month billed monthly. Premium costs $49 a month billed yearly or $99 a month billed monthly.
-
-### What does the Biteable trial include?
-
-The 7 day trial includes features from the Pro and Premium plans, seats for up to three team members, and publishing and sharing from inside Biteable. No credit card is needed to start.
-
-### What kinds of videos can I make with Biteable?
-
-Marketing ads, social media clips, training videos, explainer videos, product demos and internal updates. Templates cover many business uses.
-
-### Does Biteable have AI avatars and voices?
-
-Yes. Pro includes 20 AI avatar clips a month and 100 AI voice clips a month. Premium raises avatars to 40 clips a month and makes voices unlimited.
-
-### Can I use Biteable videos for commercial work?
-
-Yes. The pricing page lists commercial usage rights on Pro, Premium and Business plans.
-
-### What video quality can I export?
-
-All paid plans include unlimited 1080p HD exports. Unlimited 4K exports need Premium or Business.
-
-### How long can a Biteable video be?
-
-Pro videos can run up to 10 minutes. Premium and Business videos can run up to 20 minutes.
-
-### Does Biteable work in the browser?
-
-Yes. Biteable is an online video maker that runs in the browser, with projects stored in the cloud.
-
-### Can my team work in Biteable together?
-
-Yes. Collaborative editing is on every paid plan. Pro includes one publisher seat, Premium includes three, and Business includes unlimited seats.
+Rendered from the frontmatter by the template. Ten questions and answers, covering the lack of a free plan, pricing, the trial, AI avatars, video length, quality, seats, trial expiry and refunds.
 
 ## Source
 
-Official site and pricing page, https://biteable.com and its pricing page, checked 12 December 2026. Plan prices were read from December 2026 readings of the official pricing page, since the price cards did not render in text form. Confirm current prices on the official site before paying.
+Facts and prices checked 14 December 2026 against the official Biteable site and its terms. Check again on the official site before you pay: https://biteable.com

@@ -1,174 +1,188 @@
 ---
-id: AIT-0983
+id: AIT-2483
 title: Babbel
 slug: babbel
-description: "Babbel teaches languages with short structured lessons, speech recognition and AI conversation practice. Free first lesson, paid plans after."
+description: "Babbel teaches 14 languages with short structured lessons and Babbel Speak AI conversation practice. Free first lessons, then plans from $8.95 a month."
 category: ai-education-tools
-subcategory: Language Learning
-topics: [language learning, conversation practice, speech recognition]
-entities: [babbel, babbel speak]
+subcategory: Language Learning Tools
+topics: [language learning, speaking practice, vocabulary]
+entities: [babbel]
 priority: P2
 status: published
-datePublished: 2026-12-12
-dateModified: 2026-12-12
+datePublished: 2026-12-14
+dateModified: 2026-12-14
 author: muhammad-yasir-riaz
 faq:
-  - q: Is Babbel free?
-    a: "You can create a free account and take a free first lesson. Babbel also says registered users can try sample Babbel Speak conversation practice for free. Full courses need a paid subscription."
-  - q: What is Babbel Speak?
-    a: "Babbel Speak is a beta feature inside the Babbel app. It uses AI conversation technology with prompts designed by language experts, so you can practise real life speaking scenarios step by step."
-  - q: Which languages does Babbel Speak cover?
-    a: "Babbel lists European Spanish, Mexican Spanish, French, German and Italian for Babbel Speak. The company says more options are planned, so check the official site for the current list."
-  - q: Does Babbel have speech recognition?
-    a: "Yes. Babbel says you can practise out loud with speech recognition, and Babbel Speak adds an AI conversation partner for speaking practice and feedback."
-  - q: How long are Babbel lessons?
-    a: "Babbel describes its lessons as bite sized and says you can learn in as little as 10 minutes a day. Lesson length can vary by course and level."
-  - q: Do I need a subscription for full Babbel courses?
-    a: "Yes. A subscription is required to access full courses. Free access covers the first lesson and sample practice, not the whole course."
-  - q: Can beginners use Babbel?
-    a: "Yes. Babbel says Babbel Speak gives beginners a calm space to practise and make mistakes, with guided scenarios and hints. Courses are built for speakers of your own language."
-  - q: Is Babbel good for travel?
-    a: "It can help with travel phrases and common situations such as ordering food or booking a hotel room. It works best if you practise a little each day before your trip."
-  - q: Does Babbel replace a human teacher?
-    a: "No. Babbel gives structured lessons and AI speaking practice, but a human teacher or conversation partner can still help with nuance, culture and open ended discussion."
-  - q: How much does Babbel cost?
-    a: "Prices vary by country, plan length and offers, so check the official site before you pay. Plans are sold for set periods and a lifetime option may be shown in some regions."
-vendor: Babbel GmbH
+  - q: "Is Babbel free?"
+    a: "Babbel has no free plan for full courses. The first lesson of each level is free with an email account and no credit card, and full access needs a paid subscription."
+  - q: "How much does Babbel cost?"
+    a: "On the official site checked on 14 December 2026, individual plans start at $8.95 a month for twelve months. A lifetime subscription for all languages was listed at $299.99. Prices and offers vary by country and term."
+  - q: "How many languages does Babbel teach?"
+    a: "Babbel lists 14 languages in total, including English. For English speakers the official free lesson page lists thirteen languages, from Spanish and French to Polish, Turkish, Russian and Indonesian."
+  - q: "What is Babbel Speak?"
+    a: "Babbel Speak is a beta AI conversation partner inside the Babbel mobile app. It guides you through structured speaking scenarios with hints and support. Babbel says its quality and availability may change and it may become a paid feature."
+  - q: "Which languages can I practise with Babbel Speak?"
+    a: "The official Babbel Speak page lists European Spanish, Mexican Spanish, French, German and Italian for English speakers. Availability depends on your display language, and Babbel says more options are planned."
+  - q: "Does Babbel explain grammar?"
+    a: "Yes. Grammar and cultural notes are built into lessons. Babbel explains a new rule in plain language, then brings the words and patterns back in conversations and review exercises."
+  - q: "What levels does Babbel cover?"
+    a: "Levels vary by language. European Spanish courses go up to C1, French up to B2 or C1, and some languages such as Danish, Norwegian and Indonesian go up to A2 on the official list."
+  - q: "Can I use Babbel on my phone and computer?"
+    a: "Yes. Babbel works on the web and in mobile apps. Babbel Speak is a mobile app feature and is not available on desktop, according to the Babbel help centre."
+  - q: "Is Babbel good for travel?"
+    a: "Yes, for common travel situations. Lessons focus on real conversations such as introductions, food, directions and everyday needs, and Babbel Speak lets you rehearse speaking before you go."
+  - q: "Does Babbel replace a teacher or real conversation?"
+    a: "No. Babbel builds vocabulary, grammar and speaking confidence, but real people add speed, accents and surprises. Use Babbel for daily practice and add real conversation when you can."
+vendor: Babbel
 officialUrl: https://www.babbel.com
 pricing:
-  free: true
+  free: false
+  from: 8.95
   currency: USD
 platforms: [web, ios, android]
-factsCheckedOn: 2026-12-12
+factsCheckedOn: 2026-12-14
 alternatives: [duolingo, busuu, memrise]
 kind: tool
 ---
 
 ## Summary
 
-Babbel is a language learning app for adults who want clear, structured lessons and real conversation practice. Courses are built by language experts, according to the company. You can start with a free account and a free first lesson. Babbel Speak, a beta feature in the app, adds AI conversation practice with guided prompts and hints. Full courses need a paid subscription, and prices vary by country and plan.
+Babbel is a subscription language learning app for adults who want a clear course rather than a game. It teaches 14 languages with short structured lessons, grammar explained inside each lesson, vocabulary review and speaking practice. Its newest feature is Babbel Speak, a beta AI conversation partner in the mobile app. There is no free plan for full courses. The first lesson of each level is free, then individual plans start at $8.95 a month on a twelve month term on the official site checked on 14 December 2026.
 
 ## Key facts
 
 | Fact | Detail |
 | --- | --- |
-| What it does | Structured language lessons with speech recognition and AI conversation practice |
-| Vendor | Babbel GmbH |
-| Free entry | Free account, free first lesson, and sample Babbel Speak practice for registered users |
-| AI feature | Babbel Speak, a beta AI conversation partner inside the Babbel app |
-| Babbel Speak languages | European Spanish, Mexican Spanish, French, German and Italian |
-| Platforms | Web, iOS and Android |
+| What it does | Structured language courses with lessons, review and AI speaking practice |
+| Vendor | Babbel |
+| Languages | 14 in total including English, thirteen listed for English speakers |
+| Lessons | Over 60,000 lessons across 14 languages, built by over 200 language experts |
+| AI feature | Babbel Speak, a beta AI conversation partner in the mobile app |
+| Free plan | No free plan for full courses, first lesson of each level free |
+| Paid plans from | $8.95 a month for twelve months on the official site |
+| Lifetime | $299.99 for all languages on the official site checked |
+| Platforms | Web, iOS and Android, with Babbel Speak on mobile only |
 | Official site | https://www.babbel.com |
-| Facts checked on | 12 December 2026 |
+| Facts checked on | 14 December 2026 |
 
 ## What is Babbel?
 
-Babbel is a subscription language learning service that runs on the web and in mobile apps. The company says its courses are built by language experts and tailored to your native language.
+Babbel is a language course you follow in small daily steps. You choose a language, answer questions about your level and goals, and start lessons built around real situations such as introductions, food, family and directions. Babbel teaches the words you need, shows how sentences are built, explains grammar when it first appears, and adds cultural notes on how phrases are really used.
 
-Lessons are short and practical. Babbel describes them as bite sized and says you can learn in as little as 10 minutes a day. A lesson usually mixes listening, speaking, reading and writing. The aim is everyday conversation for travel, work, family and daily life.
+The official site lists 14 languages: English, Spanish, French, Italian, German, Portuguese, Russian, Polish, Turkish, Norwegian, Danish, Swedish, Dutch and Indonesian. Spanish comes in European and Mexican versions. For English speakers, thirteen languages are listed to try. Depth varies a lot. European Spanish goes up to C1, French to B2 or C1, and German and Italian to B2 in main courses. Several other languages stop at A2 or B1. Babbel is deepest in the big western European languages, so check your language before paying for a long term.
 
-The AI part is Babbel Speak. It is a beta feature in the Speak tab of the app. Babbel says it uses conversations and prompts designed by real language experts and brought to life by AI. You tap a scenario, follow the prompts, and speak your answers. Hints help when you get stuck. The company says the feature is free for all registered users for now, with sample lessons and conversation practice, and it may change availability or charge for it later. Treat that free access as a trial of the feature, not a promise forever.
+Babbel says its courses hold over 60,000 lessons built by over 200 language experts, tailored to your native language. That is a real strength, because an English speaker learning Spanish meets different traps from a German speaker learning Spanish. Review is built in too. Words return in new contexts, conversations and matching exercises.
 
-Babbel is not a full free course. Free access lets you judge the style before you pay. Full courses need a subscription.
+The AI part is Babbel Speak, a beta feature that uses AI conversation technology for supported speaking practice. You talk through structured scenarios with an AI partner that gives hints as you go. For English speakers it covers European Spanish, Mexican Spanish, French, German and Italian. Babbel warns that quality and availability may change, it may be withdrawn, and it may become a paid feature. Treat it as a helpful extra today, not a promise.
+
+Babbel is a paid product with a free taste. Register with an email, no credit card, and take the first lesson of each level free. Babbel Magazine is free too. Full courses need a subscription, so Babbel will never match a free app on price. The question is whether its structure saves you time.
 
 ## Features
 
-1. **Structured expert lessons.** Courses follow a clear path through grammar, vocabulary and everyday phrases. Babbel says language experts design the material, so lessons build on each other instead of feeling random.
-2. **Lessons tailored to your language.** Babbel builds courses for speakers of your own language. Explanations focus on the mistakes and grammar points that matter for your starting language.
-3. **Babbel Speak AI conversation.** A beta AI partner guides you through real life scenarios step by step. Prompts and hints keep you speaking in full sentences at your own pace.
-4. **Speech recognition practice.** You speak out loud and the app checks your pronunciation. This helps you build speaking confidence before you talk to real people.
-5. **Short daily sessions.** Lessons fit into a busy day, with Babbel saying you can learn in as little as 10 minutes a day. Short sessions make a daily habit easier to keep.
-6. **Conversation first topics.** Practice centres on situations such as travel, food, hotels, work and family. You learn phrases you can use soon, not only words from a list.
+1. **Structured courses by level.** Lessons follow a set path from beginner topics upward, with levels that vary by language, so you always know what to study next.
+2. **Grammar and culture inside lessons.** New rules are explained in plain language at the moment you need them, with cultural notes that show how phrases are really used.
+3. **Babbel Speak AI partner.** A beta AI conversation partner in the mobile app guides you through speaking scenarios with hints, for Spanish, French, German and Italian for English speakers.
+4. **Vocabulary review.** Words return in varied contexts, including conversations and matching exercises, so review is part of the course rather than a separate chore.
+5. **Lessons tailored to your native language.** Courses are built for speakers of a specific language, so examples and warnings match the mistakes you are most likely to make.
+6. **Free first lessons and magazine.** The first lesson of each level is free with an email account, and Babbel Magazine offers hundreds of free articles on grammar and culture.
 
 ## Use cases
 
-1. **Preparing for a trip.** A traveller practises ordering food, asking directions and checking in at a hotel before flying. The phrases are fresh when the trip starts.
-2. **Learning a partner language.** Someone dating or married to a speaker practises greetings and family conversation. Small daily lessons build confidence for real talks at home.
-3. **Starting from zero.** A complete beginner takes the first lesson, then uses guided speaking scenarios with hints. Early wins make the language feel possible.
-4. **Refreshing school language.** An adult who studied French years ago returns with structured lessons. Grammar explanations fill gaps that memory alone cannot fix.
-5. **Speaking with less fear.** A shy learner makes mistakes with an AI partner first. The low pressure practice helps before speaking with colleagues or strangers.
-6. **Work basics.** A professional learns polite greetings, introductions and simple meeting phrases. The goal is courtesy and clarity, not full business fluency in a week.
-7. **Family roots.** A learner studies the language of parents or grandparents. Conversation practice helps with calls, visits and family events.
-8. **Daily habit building.** A busy parent does one short lesson with morning coffee. Ten focused minutes a day beats a long session once a month.
+1. **Preparing for a trip.** A traveller learns greetings, food words, numbers and directions in short daily lessons, then rehearses ordering and asking for help with Babbel Speak.
+2. **Building a daily habit.** A busy worker does one short lesson with morning coffee. The set path removes the daily decision about what to study.
+3. **Fixing shaky grammar.** A learner who picked up words from films uses Babbel to learn verb forms and sentence order properly, with rules explained step by step.
+4. **Speaking without fear.** A shy learner practises aloud with the AI partner first, where mistakes feel private, before trying the same phrases with real people.
+5. **Learning for work.** A nurse, teacher or shop worker builds everyday vocabulary for the people they serve, starting with introductions and common needs.
+6. **Moving to a new country.** A new resident works through practical topics such as housing, shopping and appointments while settling into daily life.
+7. **Returning to a school language.** An adult who studied French years ago restarts at a higher free lesson to find their level, then fills the gaps in order.
+8. **Supporting a child or partner.** A parent learns the basics of a partner language or a child school language, enough for greetings, meals and simple conversation at home.
 
 ## Best for
 
-1. **Adult beginners.** Clear structure, plain grammar help and guided speaking suit adults who want order, not only games.
-2. **Travel learners.** Practical scenarios match common trip needs, from food and hotels to directions and small talk.
-3. **Anxious speakers.** Babbel Speak gives a calm, private space to practise out loud and make mistakes without an audience.
-4. **Spanish, French, German and Italian learners.** These are the languages Babbel lists for Babbel Speak, so AI conversation practice is clearest here. Check your language before you pay.
+1. **Adult beginners who want structure.** A clear course path, plain grammar notes and practical topics suit learners who dislike guessing what to study.
+2. **Travellers with a deadline.** Short lessons and speaking rehearsal focus on the phrases you will actually use on a trip.
+3. **Learners of major European languages.** Spanish, French, German and Italian have the deepest courses and access to Babbel Speak for English speakers.
+4. **People who value expert made lessons.** Courses built by language experts and tailored to your native language are the core of the paid offer.
 
 ## How to use Babbel
 
-1. **Create a free account.** Go to the official site or download the app for iOS or Android. Choose the language you want to learn and your starting level if asked.
-2. **Take the free first lesson.** Speak out loud when the lesson asks you to. Notice whether the pace, explanations and voice practice suit you.
-3. **Open the Speak tab.** Try a Babbel Speak scenario in Spanish, French, German or Italian. Follow the prompts and use hints when you need them.
-4. **Set a small daily goal.** Pick a time you can keep, such as 10 minutes after breakfast. Short daily practice is the point of the design.
-5. **Decide on a subscription.** If the free lesson fits your style, compare plan lengths on the official site. Check the renewal terms and total price before you confirm payment.
+1. **Register and take a free lesson.** Sign up with your email on babbel.com or in the app. No credit card is needed for the first lesson of each level.
+2. **Choose your language and level.** Answer the questions about your goals and experience. If you are not a beginner, try a free lesson at a higher level to place yourself.
+3. **Follow the course path daily.** Do one lesson a day and finish the review exercises. Short and daily beats long and rare for memory.
+4. **Speak out loud from day one.** Say every phrase aloud during lessons, then open the Speak tab in the mobile app and work through a Babbel Speak scenario.
+5. **Subscribe only when the free lessons convince you.** Compare term lengths on the official site, check the renewal terms, and pick the shortest term that fits your goal if you are unsure.
 
 ## How to get the best results
 
-1. **Speak out loud every time.** Speech recognition only helps if the app can hear you. Quiet reading in your head will not build speaking skill.
-2. **Repeat scenarios until they feel easy.** Do the same hotel or restaurant conversation again a few days later. Fluency grows when phrases become automatic.
-3. **Review before new lessons.** Spend the first minutes of a session on words you missed last time. Review stops old material from fading.
-4. **Learn full sentences.** Copy the pattern of a sentence and swap one word at a time. This builds grammar you can reuse in new situations.
-5. **Use it with real people.** After AI practice, try the same phrases with a friend, tutor or language partner. Real conversation tests what the app taught you.
+1. **Study a little every day.** Fifteen focused minutes daily will carry you further than one long session each week, because review works best when it is frequent.
+2. **Say it, do not just tap it.** Reading and tapping build recognition. Speaking aloud builds the skill you need in a real conversation.
+3. **Write your own sentences.** After each lesson, write three sentences about your own life using the new words. Personal sentences stick in memory.
+4. **Use Babbel Speak for rehearsal.** Practise the exact situation you face next, such as a hotel desk or a family dinner, until the phrases feel easy.
+5. **Add real people early.** Join a language exchange, a class or a conversation group. Babbel prepares you, but real talk is where fluency grows.
 
 ## Prompts to try
 
-These are practice scenarios and phrases to try inside Babbel lessons and Babbel Speak. Use them in the language you are learning.
+Babbel is a course, not a chatbot, so these are speaking tasks to use inside Babbel Speak scenarios or with a practice partner. Replace the bracketed parts with your own details.
 
-1. **Hotel check in.** "I have a reservation for two nights under the name [your name]." Good for travel practice with names, dates and polite requests.
-2. **Ordering food.** "I would like [dish] and a glass of water, please." Good for restaurant vocabulary and polite sentence patterns.
-3. **Asking directions.** "Excuse me, how do I get to [place] from here?" Good for listening practice, because answers use left, right and street names.
-4. **Talking about your day.** "Today I worked, then I cooked dinner and called my family." Good for past tense practice in a simple, personal story.
+1. **Travel rehearsal.** "I am at a hotel in [city]. Help me check in, ask about breakfast and ask for a quiet room." Good before a trip.
+2. **Food and drink.** "I am in a cafe. Help me order [drink] and [food], ask what is in a dish and ask for the bill." Good for everyday confidence.
+3. **Talk about your life.** "Ask me about my job, my family and my weekend. Keep questions simple and correct my mistakes gently." Good for building fluency.
+4. **Plans and invitations.** "Help me invite a friend to [activity] on [day], suggest a time and agree where to meet." Good for social language.
 
 ## Pros and cons
 
-**Pros:** lessons are structured and expert designed, according to Babbel. Courses are tailored to your own language, which helps with grammar. Babbel Speak adds guided AI conversation in a private, low pressure setting. Speech recognition encourages speaking from the start. Short lessons fit daily life. The free first lesson and sample speaking practice let you test the style before paying.
+**Pros:** a clear course path with grammar explained in plain language, lessons tailored to your native language, practical topics for travel and daily life, built in vocabulary review, and Babbel Speak for private AI speaking practice in major languages. Free first lessons at each level let you test the teaching style with no credit card, and Babbel Magazine adds free reading.
 
-**Cons:** free access is limited. The first lesson and sample practice do not unlock full courses, and Babbel may change or charge for Babbel Speak later because it is in beta. Babbel Speak covers only the listed languages, so check yours first. A subscription is needed for serious progress, and prices and offers vary by country. AI practice cannot fully replace human conversation, cultural nuance or a teacher who knows your goals.
+**Cons:** there is no free plan for full courses, so cost is a real barrier next to free rivals. Course depth drops sharply outside the major languages, with several languages stopping at A2 level. Babbel Speak is still beta, covers only some languages, works only in the mobile app, and may change or become a paid extra. Prices and offers also vary by country and term, so the headline monthly figure needs a careful read before you subscribe.
 
 ## Pricing
 
-Babbel has a free entry and paid subscriptions. Prices vary by country, plan length, platform and current offers, so check the official site for your exact price before you pay.
+Babbel pricing is honest in one way and tricky in another. The free part is clear. Register with an email, take the first lesson of each level free, and read Babbel Magazine free. No credit card is asked for until you choose to subscribe. Full courses are paid only.
 
-- **Free account.** Create an account, take a free first lesson, and try sample Babbel Speak conversation practice as a registered user. Babbel says this beta access is free for now and may change.
-- **Paid subscription.** A subscription is required for full courses. The app store listing shows plans for 3 months, 6 months and 12 months, plus a lifetime option.
-- **Renewal.** Subscriptions renew automatically unless cancelled in time. Read the renewal date, total charge and cancellation steps before you confirm.
+On the official free lesson page checked on 14 December 2026, individual plans start at $8.95 a month for twelve months, and lifetime access to all languages was $299.99. Group pricing is also available. The monthly figure is a twelve month term divided by twelve, so shorter terms cost more per month. Offers and prices vary by country and where you buy.
 
-Prices change often, so the official pricing page for your country is the source to trust.
+| Option | Price checked 14 December 2026 | Notes |
+| --- | --- | --- |
+| Free first lessons | $0 | First lesson of each level, email account, no credit card |
+| Individual plan, twelve months | From $8.95 a month | Official site figure for a twelve month term |
+| Lifetime, all languages | $299.99 | One payment listed on the official site checked |
+| Group plan | Check official site | Shared plan for several learners, priced separately |
+
+Before you pay, check the total charged today, the renewal price and date, and whether your language has enough levels for your goal. A cheap year in a language that stops at A2 is poor value if you aim for fluent conversation.
 
 ## Responsible use
 
-Use Babbel as a learning aid, not as proof of fluency for a job, exam or legal matter. AI conversation can make mistakes. For medical care, contracts or immigration interviews, use a qualified interpreter or teacher. Review renewal terms so a plan does not renew by surprise.
+Language apps collect voice recordings and study habits, so read the privacy terms before you speak into the app. Babbel terms explain that voice and text entered into Babbel Speak may be processed by its AI provider. Never share addresses, passwords or medical facts in practice conversations. Keep expectations honest too. An app builds basics and confidence but cannot certify your level for a job, visa or exam. If a certificate matters, take an official test.
 
 ## Babbel vs alternatives
 
-**Duolingo** is the best known free language app, with game like lessons and a wide language list. Babbel feels more structured and adult, with grammar explained in context and guided AI speaking scenarios. Choose Duolingo for free daily drills, and Babbel if you want a clearer course path and conversation focus.
+**Duolingo** is the free and playful rival, with a large language list and game style lessons. Babbel charges for full courses but explains grammar more directly and follows a steadier adult course path. Choose Duolingo to start free, Babbel for structure and speaking rehearsal.
 
-**Busuu** also mixes lessons with community feedback from other learners. Babbel leans more on expert designed courses and its own AI speaking partner. If feedback from real people matters most, compare Busuu closely. If private, guided speaking practice matters most, Babbel Speak is the draw.
+**Busuu** also offers structured courses with grammar and community feedback from native speakers. Babbel puts more weight on its own expert made path and now adds an AI speaking partner in beta. Compare course depth in your language before you choose.
 
-**Memrise** focuses heavily on vocabulary, phrases and video style learning. Babbel gives more weight to grammar structure and full sentence conversation. Choose Memrise for word building and listening clips, and Babbel for a step by step course that pushes you to speak.
+**Memrise** focuses on vocabulary, phrases and video clips of real speakers. Babbel covers grammar, reading, writing, listening and speaking in one course. Choose Memrise for word building, Babbel for a full course.
 
 ### Compare at a glance
 
 | Feature | Babbel | Duolingo | Busuu | Memrise |
 | --- | --- | --- | --- | --- |
-| Free entry | Free first lesson and sample speaking practice | Check official site | Check official site | Check official site |
-| AI conversation | Babbel Speak beta | Check official site | Check official site | Check official site |
-| Speech recognition | Yes | Check official site | Check official site | Check official site |
-| Paid price | Check official site | Check official site | Check official site | Check official site |
-| Best for | Structured adult lessons and speaking confidence | Free daily drills | Lessons with community feedback | Vocabulary and phrases |
+| Free plan | No, free first lessons only | Check official site | Check official site | Check official site |
+| Paid plans from | $8.95 a month for twelve months | Check official site | Check official site | Check official site |
+| Best for | Structured adult courses and speaking practice | Free daily practice | Courses with community feedback | Vocabulary and phrases |
+| Standout feature | Babbel Speak beta AI partner | Game style lessons | Native speaker corrections | Real speaker video |
+| Languages | 14 including English | Check official site | Check official site | Check official site |
+| Grammar teaching | Explained inside lessons | Check official site | Check official site | Check official site |
+
+Babbel prices checked 14 December 2026. Check the official site of each rival before you pay, because prices, free limits and course depth change.
 
 ## Watch: Babbel in action
 
-To see Babbel Speak and the current lesson style, visit the official Babbel site at [babbel.com](https://www.babbel.com) and open the conversation practice page. That page shows how the AI scenarios work and which languages are covered.
+No verified video is listed here yet. Search YouTube for recent Babbel Speak walkthroughs and full lesson examples in your language, and favour videos that show the current app and course levels over older reviews.
 
 ## Frequently asked questions
 
-Rendered from the frontmatter by the template. Ten questions and answers, covering free access, Babbel Speak, languages, speech recognition, lesson length, subscriptions, beginners, travel, human teachers and cost.
+Rendered from the frontmatter by the template. Ten questions and answers, covering free lessons, pricing, languages, Babbel Speak, grammar, levels, devices, travel use and the limits of app learning.
 
 ## Source
 
-Facts checked 12 December 2026 against the official Babbel site, including the Babbel Speak conversation practice page: [https://www.babbel.com](https://www.babbel.com)
+Facts and prices checked 14 December 2026 against the official Babbel site, including its free lesson page, Babbel Speak page and help centre: https://www.babbel.com

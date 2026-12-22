@@ -1,175 +1,183 @@
 ---
-id: AIT-0872
+id: AIT-2445
 title: urlscan.io
 slug: urlscan-io
-description: "urlscan.io loads a suspicious website in a sandbox and records its screenshot, requests, domains and verdict. Free account for personal use."
+description: "urlscan.io loads a link in a real browser and records requests, redirects, a screenshot and safety verdicts so you can check a suspicious page."
 category: ai-security-tools
-subcategory: Website Security
-topics: [website security, phishing, url scanning]
-entities: [urlscan-io]
-priority: P2
+subcategory: URL and Phishing Analysis
+topics: [phishing, url-analysis, threat-hunting, web-security]
+entities: [urlscan.io, virustotal, greynoise, shodan]
+priority: P1
 status: published
-datePublished: 2026-12-12
-dateModified: 2026-12-12
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+factsCheckedOn: 2026-12-14
 author: muhammad-yasir-riaz
 faq:
   - q: "What does urlscan.io do?"
-    a: "It loads a website address in a controlled browser and records what the page does. The result can include a screenshot, the page structure, requests, contacted domains, certificates and a verdict."
+    a: "It loads a web address in a real browser and records what happens. You get a screenshot, the requests the page made, any redirects, page content details and safety verdicts."
   - q: "Is urlscan.io free?"
-    a: "Yes. A free account is available for personal and noncommercial use. Reported daily quotas are 50 private scans, 1,000 unlisted scans, 5,000 public scans and 1,000 searches."
-  - q: "Are public scans visible to everyone?"
-    a: "Yes. A public scan is visible to everyone and can appear in public search results. Use a private or unlisted scan when the address or page should not be shared widely."
+    a: "Yes, for personal and noncommercial use only. The free plan has daily quotas of 50 private scans, 1,000 unlisted scans, 5,000 public scans, 1,000 searches and 10,000 search results."
+  - q: "Can other people see my scan?"
+    a: "Yes, if you choose a public scan. Public scans are visible to everyone. Use a private or unlisted scan for anything sensitive, and never scan a link that contains a password or a private token."
+  - q: "How much does urlscan.io cost for work?"
+    a: "Automate costs $5,000 a year for API access. Professional costs $1,250 a month or $12,500 a year. Enterprise costs $2,500 a month or $25,000 a year. Ultimate costs $5,000 a month or $50,000 a year."
+  - q: "Is urlscan.io an AI tool?"
+    a: "Not at its core. It is a browser based scanning and search service for web addresses. It sits in this directory because security teams use it for phishing and threat work, often next to AI tools."
+  - q: "Does a clean scan mean a page is safe?"
+    a: "No. A clean result means nothing bad was seen in that one visit. A page can behave well for the scanner and badly for a real visitor, or it can change later."
   - q: "What is the difference between public, unlisted and private scans?"
-    a: "Public scans are open to everyone. Unlisted scans are not listed in the same public way. Private scans are restricted to your account. Choose the visibility before you submit the address."
-  - q: "Can urlscan.io tell me if a link is phishing?"
-    a: "It can give a verdict that may mark a page as phishing or malicious. Treat that verdict as strong evidence, not as a final guarantee. Check the screenshot, final address and contacted domains too."
-  - q: "What does a scan result show?"
-    a: "A result can show a screenshot, the rendered page structure known as the DOM, network requests, contacted domains, certificates, redirects and verdict information."
-  - q: "Can I use the free plan for business work?"
-    a: "No. The free service is for personal and noncommercial use under its terms. A business or commercial workflow needs a paid plan that allows that use."
-  - q: "How much do paid plans cost?"
-    a: "Reported prices checked on 12 December 2026 were Automate at $5,000 a year, Professional at $1,250 a month, Enterprise at $2,500 a month and Ultimate at $5,000 a month. Check the official pricing page before you buy."
-  - q: "Should I scan a link that contains a password or token?"
-    a: "No. Never submit an address that contains a password, private token, personal data or a private reset link. Remove sensitive parts first or do not scan it at all."
-  - q: "Is urlscan.io an antivirus program?"
-    a: "No. It is a website scanner and sandbox for inspecting what a page does when it loads. It does not clean your computer or replace antivirus protection on your device."
-vendor: urlscan GmbH
+    a: "A public scan is visible to everyone. An unlisted scan is not listed in public results but can still be opened by anyone with its link. A private scan is kept for your account only."
+  - q: "Can I use the free plan inside my own product?"
+    a: "No. The free plan is for personal and noncommercial use only. Commercial use and putting the service inside a product need a paid plan."
+  - q: "What does the Professional plan add?"
+    a: "It adds threat hunting, data feeds, saved searches, alerts and team seats, with higher limits than the free plan. It costs $1,250 a month or $12,500 a year."
+  - q: "Why did two scans of the same link give different results?"
+    a: "Pages can change by time, place, device and visitor. Some harmful pages hide from scanners. Always read the scan date and check again before you act."
+vendor: urlscan
 officialUrl: https://urlscan.io
 pricing:
   free: true
+  from: 416
   currency: USD
 platforms: [web]
-factsCheckedOn: 2026-12-12
-alternatives: [virustotal, guardio, malwarebytes]
+alternatives: [virustotal, greynoise, shodan]
 kind: tool
 ---
 
 ## Summary
 
-urlscan.io is a website scanner and sandbox. You give it a web address, and it loads the page in a controlled browser instead of your own browser. It records what happened during that visit, including a screenshot, the rendered page structure, requests, contacted domains, certificate details and a verdict about phishing or malicious behaviour. A free account covers personal and noncommercial use, and public scans are visible to everyone.
+urlscan.io checks a suspicious link without you opening it yourself. It loads the address in a real browser and records the visit. You see a screenshot, every request the page made, each redirect, details from the page content and safety verdicts. There is a free plan for personal use. Paid plans start with Automate at $5,000 a year, shown as $416 a month. It is a security tool first. AI is not its core.
 
 ## Key facts
 
 | Fact | Detail |
 | --- | --- |
-| What it does | Loads a website in a sandbox and records what the page does |
-| Vendor | urlscan GmbH |
-| Free plan | Yes, for personal and noncommercial use |
-| Free daily quotas | 50 private scans, 1,000 unlisted scans, 5,000 public scans and 1,000 searches |
-| Scan visibility | Public, unlisted or private |
-| Result details | Screenshot, DOM, requests, domains, certificates and verdicts |
-| Paid plans | Automate, Professional, Enterprise and Ultimate |
+| What it does | Loads a web address in a real browser and records requests, redirects, a screenshot, page content and verdicts |
+| Vendor | urlscan |
+| Free plan | Yes, for personal and noncommercial use only, with daily quotas |
+| Paid plans from | $5,000 a year for Automate, shown as $416 a month |
 | Platforms | Web |
 | Official site | https://urlscan.io |
-| Facts checked on | 12 December 2026 |
+| Facts checked on | 14 December 2026 |
 
 ## What is urlscan.io?
 
-urlscan.io describes itself as a sandbox for the web. A sandbox is a controlled place where something can run while you watch it from a safe distance. Here, the thing being watched is a web page. Instead of opening a suspicious link on your laptop or phone, you submit the address and its browser loads the page and records the visit.
+urlscan.io is a service for looking at a web page from a safe distance. You give it an address. It opens that address in a real browser on its own systems. It then shows you what the browser saw and did during that visit.
 
-That record is the real value. A simple safe or unsafe label rarely tells the whole story. With urlscan.io you can see what the page looked like, where the address landed after redirects, which domains it contacted, what requests it made and which certificates it used. You can also inspect the DOM, the structured form of the page after the browser has built it. 
-The verdict adds another layer, and it can mark a page as phishing or malicious. Read it with the evidence beside it. A page can change after a scan or wait for a click before acting, so a clean result is not a promise of safety.
+That record is the useful part. A screenshot shows what a visitor would see. The request list shows which servers the page contacted. The redirect chain shows where a short or hidden link really leads. Page content details help you search for words, file names, scripts and other clues. Verdicts sum up whether known bad signs were found.
 
-urlscan.io is not an antivirus program and does not clean an infected device. Its job is to inspect an address and give you a record you can study and share.
+This matters for phishing. A phishing page often copies a bank or a sign in page, with an address close to the real one. Opening it yourself is risky. A scan gives you evidence first.
+
+You can also search past scans. If a bad page uses a rare script name or a strange server, a search may find other pages with the same clue.
+
+Be clear about what it is not. It is not a chatbot. It does not write text for you. It does not promise that a page is safe. It records one visit, at one time, from one place. A careful reader treats that record as strong evidence, not as a final guarantee.
 
 ## Features
 
-1. **Sandboxed page loading.** The page loads in a controlled browser, so you can inspect a suspicious address without opening it in your own browser first.
-2. **Screenshot and DOM capture.** Results can show how the page looked and the rendered structure behind it, which helps spot fake brands and login forms.
-3. **Request and domain records.** The scan records requests and contacted domains, so hidden redirects and unusual outside calls become easier to see.
-4. **Certificate details.** Certificate information helps you check the connection and whether details match the site the page claims to be.
-5. **Phishing and malicious verdicts.** Verdicts flag pages that look harmful. Read them with the screenshot and domain list, not on their own.
-6. **Public, unlisted and private scans.** You choose visibility before submitting. Public scans are visible to everyone, while private scans stay restricted to your account.
+1. **Real browser scans.** The service loads the address in a real browser, so scripts run and the page builds much as it would for a visitor. You get a screenshot of the result.
+2. **Request and redirect records.** Each scan lists the requests the page made and the path it took to reach the final page. Hidden hops and outside servers become visible.
+3. **Page content details.** The scan records details from the loaded page, including its structure and the files it used. These details make later searches possible.
+4. **Safety verdicts.** A scan ends with verdicts that flag known bad signs. They help you sort a clear threat from a page that needs a closer human look.
+5. **Search across past scans.** You can search earlier results for addresses, words, files and other clues. This is how one bad link can lead you to a family of related pages.
+6. **Visibility choices and an API.** Scans can be public, unlisted or private. Paid plans add API access, and higher plans add threat hunting, feeds, saved searches, alerts and seats.
 
 ## Use cases
 
-1. **Checking a suspicious email link.** A message claims to be from a bank. The scan screenshot shows a copied login page on an unrelated domain.
-2. **Investigating a text message scam.** A message promises a parcel update. The scan shows where the link really goes and which domains load behind it.
-3. **Reviewing a fake shop.** A store offers very low prices. The record helps check the page, contacted domains and verdict before payment details are entered.
-4. **Triage for a security team.** An analyst receives many reported links. Each result gives a first record with a screenshot and domains for the next step.
-5. **Studying a phishing campaign.** Shared domains, certificates and page structure across scans can show that several pages belong to one campaign.
-6. **Checking a redirect chain.** A short link hides its destination. The scan follows the visit and shows where the browser ended up.
-7. **Verifying your own website.** A site owner scans a public page to see which outside domains it contacts and whether any request is unexpected.
-8. **Teaching link safety.** A teacher uses a public result in a lesson so students can see a fake page and learn why the domain matters.
+1. **Checking a strange email link.** A worker receives a delivery notice with an odd address. A scan shows the final page before anyone clicks on a work computer.
+2. **Reviewing a reported phishing page.** A help desk gets a report from staff. The screenshot and redirect chain confirm whether the page copies a real sign in page.
+3. **Tracing a short link.** A short address hides its true home. The redirect record shows each hop and the final address in plain view.
+4. **Hunting related pages.** One bad page uses a rare file name. A search for that name finds other pages that may belong to the same campaign.
+5. **Checking a new supplier site.** A buyer wants a first look at an unknown shop. A scan shows where the page loads files from and whether verdicts flag it.
+6. **Watching a brand name.** A team searches for pages that copy its name or logo text. Saved searches and alerts on paid plans make this a routine job.
+7. **Teaching staff about phishing.** A trainer uses a real scan record in a lesson. Staff see the fake page, the true address and the outside servers in one place.
+8. **Feeding other security tools.** A paid API plan lets a team send addresses for scanning from its own systems and pull the results back for review.
 
 ## Best for
 
-1. **Careful everyday users.** Anyone who receives odd links can check one before clicking, within personal and noncommercial free use.
-2. **Security analysts.** The detailed record suits first checks, evidence gathering and comparison across related phishing pages.
-3. **Researchers and journalists.** Screenshots, domains and certificates help document what a page did at scan time.
-4. **Website owners.** A scan can reveal outside requests and redirects on a public page that the owner did not expect.
+1. **Security and IT staff.** They get fast evidence about a link, with a record they can share, search and act on.
+2. **Help desk teams.** They can answer the question staff ask most, which is whether a strange link is real, without opening it first.
+3. **Careful home users.** The free plan suits a personal check of a strange message, as long as the scan stays private when it should.
+4. **Threat hunters.** Search, feeds, saved searches and alerts on paid plans support steady hunting for related bad pages.
 
 ## How to use urlscan.io
 
-1. **Copy the link without opening it.** Copy the address from the message or page. Do not click it first to see where it goes.
-2. **Remove anything sensitive.** Check for passwords, tokens, personal data or private reset details. If those are present, do not submit the full address.
-3. **Choose the visibility.** Pick public only when everyone may see the result. Pick unlisted or private when the address should not be shared widely.
-4. **Submit the scan and wait.** The controlled browser loads the page and builds the record. Let it finish before you judge it.
-5. **Read the evidence in order.** Start with the verdict, then check the screenshot, final address, contacted domains, requests and certificates.
+1. **Open the official site.** Go to https://urlscan.io and create an account if you want private scans, higher control or a record of your own work.
+2. **Paste the address with care.** Copy the full address from the message. Do not click the link in the message itself. Check that the address holds no password or private token.
+3. **Choose who can see the scan.** Pick private for anything sensitive. Pick unlisted only when you plan to share the result link. Pick public only when the address is safe for everyone to see.
+4. **Read the result in order.** Start with the screenshot and the final address. Then read the verdicts, the redirect chain and the request list. Note any outside server you do not expect.
+5. **Act on the evidence.** Warn the people who got the link, block the address where you can and report it through the right channel. Keep the scan link with your notes.
 
 ## How to get the best results
 
-1. **Search before you scan again.** A recent public result may already exist. Searching first saves quota and may show useful history.
-2. **Use private scans for sensitive work.** Public scans are visible to everyone. If an address reveals a client or private system, keep it private or do not scan it.
-3. **Compare the claim with the domain.** A page can copy a famous logo in seconds. The domain and certificate deserve more trust than the design.
-4. **Scan again when timing matters.** Phishing pages change fast. A result from last week may not describe the page today.
-5. **Keep notes with the result.** Record who sent the link, when it arrived and what the scan showed, in case the case is reviewed later.
+1. **Scan the exact address.** Small changes in an address can lead to a different page. Copy it in full, including the part after the main name, and check it before you submit.
+2. **Compare with the real site.** Open the known real site in a separate scan or tab. Compare the address, the page words and the servers each page contacts.
+3. **Search for one strong clue.** A rare file name, a strange word or an unusual server makes a better search than a common word. Strong clues return fewer false matches.
+4. **Read the date and place.** A scan is a record of one visit. Note when it ran. If the page may have changed, run a fresh scan and compare the two records.
+5. **Use a second source for big calls.** Before you block a supplier or clear a page for staff, check the address with another trusted source as well. Two views beat one.
 
 ## Prompts to try
 
-Use these prompts with your notes after a scan, replacing the bracketed parts.
+urlscan.io is not a chatbot, so these prompts are for planning your check with an AI assistant or a colleague. Never paste a sensitive address, a password, a private token or a personal link into a prompt or a public scan. Describe the link in general words instead.
 
-1. **Explain the verdict.** "Explain this scan result in plain words. Verdict: [verdict]. Final domain: [domain]. Contacted domains: [list]. Say what looks normal and what looks suspicious."
-2. **Write a warning for staff.** "Write a short warning about a phishing link. The page copied [brand] and used the domain [domain]. Tell staff not to click and to report similar messages."
-3. **Compare two scans.** "Compare these scan results. First domain: [domain]. Second domain: [domain]. Shared contacted domains: [list]. List signs that the pages may be related."
-4. **Make a checklist from evidence.** "Turn these scan details into a checklist for blocking and reporting: [details]. Include the domain, final address and related domains."
+1. **Plan the check.** "I received a message that claims to be from [company]. Give me a short list of signs to compare between the message address and the real company address, without opening the link."
+2. **Read a scan record.** "Here is a summary of a scan with names removed. The final address differs from the first address and the page contacts [number] outside servers. What should I check next?"
+3. **Write a staff warning.** "Write a short warning for staff about a fake [company] sign in page. Tell them not to click, how to report the message and where to get help. Keep it calm and plain."
+4. **Plan a hunt.** "A bad page used a rare file name. List search clues I can try in a scan database to find related pages, from strongest clue to weakest clue, and say why each may help."
 
 ## Pros and cons
 
-**Pros:** urlscan.io shows evidence, not just a label. The screenshot, DOM, requests, domains and certificates make a result easy to study and share. A free account covers personal checks with generous public scan quotas. Visibility choices keep sensitive scans away from public view, and phishing or malicious verdicts give a clear starting point.
+**Pros:** it opens the page for you in a real browser, so you see the page as a visitor would. The record is rich, with a screenshot, requests, redirects, page details and verdicts in one place. Search across past scans helps you find related pages. The free plan is generous for personal checks, with clear daily quotas.
 
-**Cons:** Public scans are visible to everyone, so a careless submission can expose a sensitive address. Free use is personal and noncommercial only. Paid plans are priced for organisations, not casual buyers. A scan is one visit, so a changing page may look cleaner than it is.
+**Cons:** the free plan is for personal and noncommercial use only, so work use needs a paid plan and the first paid step is steep. A public scan is visible to everyone, which is a real privacy risk if you choose it by habit. A clean scan is not proof that a page is safe. Pages can hide from scanners, change by place or time, or turn bad after your scan. It is also not an AI tool at its core, so do not expect chat or writing help from it.
 
 ## Pricing
 
-Prices were checked on 12 December 2026. Read the official pricing page before you buy, because plans and quotas can change.
+Prices checked on the official pricing page on 14 December 2026. The free plan is for personal and noncommercial use only. It is not for commercial use and not for putting the service inside a product. Daily free quotas are 50 private scans, 1,000 unlisted scans, 5,000 public scans, 1,000 searches and 10,000 search results.
 
-Free costs $0 for personal and noncommercial use. Reported daily quotas for a free account are 50 private scans, 1,000 unlisted scans, 5,000 public scans and 1,000 searches. It is not a free business plan.
+| Plan | Price | Main points |
+| --- | --- | --- |
+| Free | $0 | Personal and noncommercial use only. Daily quotas of 50 private, 1,000 unlisted and 5,000 public scans, plus 1,000 searches and 10,000 results |
+| Automate | $5,000 a year, shown as $416 a month | API access only. Daily quotas of 2,500 private, 5,000 unlisted and 10,000 public scans |
+| Professional | $1,250 a month or $12,500 a year | Threat hunting, feeds, saved searches, alerts and seats, with higher limits |
+| Enterprise | $2,500 a month or $25,000 a year | Higher limits and more room for larger teams |
+| Ultimate | $5,000 a month or $50,000 a year | The highest tier for the largest needs |
 
-Automate was reported at $5,000 a year. Professional was reported at $1,250 a month. Enterprise was reported at $2,500 a month. Ultimate was reported at $5,000 a month. These are organisation level prices for higher volume and commercial use.
+Paid plans offer a 30 day trial. There is no small monthly plan for a solo worker. Paid work means a jump from free personal use to $5,000 a year for API access, or $1,250 a month for Professional.
 
 ## Responsible use
 
-Never submit an address that contains a password, private token, personal data or a private account reset link. A public scan is visible to everyone, and even a private scan is not a place to store secrets. When in doubt, remove the sensitive part or do not scan the address.
+Treat every scan as a record that may be seen by others. Public scans are visible to everyone. Never submit an address that contains a password, a private token, a reset link or personal details. Use a private scan for sensitive work, and think before you share an unlisted result link, since anyone with that link can open it.
 
-Respect the free plan terms. If your employer, clients or a commercial product depend on the scans, use a paid plan that allows that use. A verdict can be wrong, so check the evidence before you accuse a person or business. If a link already led to a password entry or payment, change the password and contact the bank or service involved.
+Use the evidence fairly. A verdict is a sign, not a court ruling. Before you block a partner, check the record with care. Do not probe sites you have no right to test. When you find a live phishing page, report it and warn the people at risk. Keep notes with dates, addresses and scan links.
 
 ## urlscan.io vs alternatives
 
-**VirusTotal** checks files, addresses and domains against many security engines and blocklists. It is often the faster first opinion when you want many verdicts at once. urlscan.io is stronger when you want to see what one page did in a browser, with a screenshot and request record.
+**VirusTotal** checks files and addresses against many security engines and a large history of past results. It is strong when you want many opinions on one address or file. urlscan.io is stronger when you want to see the page itself, with a screenshot, requests and redirects from a real browser visit.
 
-**Guardio** works in the browser and aims to block scams and phishing while you surf. urlscan.io does not sit in your browser; it inspects an address when asked and gives a deeper record.
+**GreyNoise** focuses on internet wide scanning noise. It helps teams tell mass background probing from a focused attack on their own systems. That is a different job from opening one suspicious page. urlscan.io fits the single link question. GreyNoise fits the question of who is scanning everyone.
 
-**Malwarebytes** protects devices against malware and offers browser protection against malicious pages and scams. urlscan.io will not clean a device, but it can explain a suspicious page before anyone visits it.
+**Shodan** searches devices and services exposed on the internet. It shows what a server offers to the world and how it is set up. urlscan.io shows what a web page does in a browser. A team may use both, one for the server and one for the page.
 
 ### Compare at a glance
 
-| Feature | urlscan.io | VirusTotal | Guardio | Malwarebytes |
+| Feature | urlscan.io | VirusTotal | GreyNoise | Shodan |
 | --- | --- | --- | --- | --- |
-| Main job | Inspect what a page does in a sandbox | Check items against many engines and blocklists | Block scams and phishing in the browser | Protect devices and browsing from malware and scams |
-| Free option | Yes, personal and noncommercial use | Yes | Yes, limited | Browser Guard is free |
-| Screenshot and DOM | Yes | Limited page detail | No scan record focus | No scan record focus |
-| Best for | Evidence about one suspicious page | Many opinions on a file or address | Everyday browsing protection | Device protection and cleanup |
-| Paid focus | High volume and commercial scanning | Advanced intelligence services | Consumer protection plans | Consumer and business security plans |
+| Main job | Open a page in a real browser and record the visit | Check files and addresses with many engines | Sort mass scanning noise from focused attacks | Search exposed devices and services |
+| Screenshot of the page | Yes | No | No | No |
+| Request and redirect record | Yes | Limited | No | No |
+| Free plan | Yes, personal use only | Yes | Check official site | Check official site |
+| Paid plans from | $5,000 a year | Check official site | Check official site | Check official site |
+| Best for | Checking and hunting suspicious pages | Many opinions on a file or address | Cutting alert noise | Finding exposed systems |
 
-## Watch: urlscan.io in action
+## Watch
 
-No verified video is included on this page. See https://urlscan.io for the scanner and documentation.
+No video is listed here, because none was verified for this page. Start with the official site instead and run a private scan of a harmless address to learn the layout: https://urlscan.io
 
 ## Frequently asked questions
 
-Rendered from the frontmatter by the template, with ten questions and answers.
+Rendered from the frontmatter by the template. Ten questions and answers cover the free plan, quotas, scan visibility, prices, safety limits and the Professional plan.
 
 ## Source
 
-Checked on 12 December 2026 against https://urlscan.io and its reported plan details.
+Facts and prices checked on 14 December 2026 against the official urlscan.io site and its pricing page. Check again before you pay: https://urlscan.io

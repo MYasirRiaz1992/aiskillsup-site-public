@@ -1,177 +1,201 @@
 ---
-id: AIT-1151
+id: AIT-2450
 title: Mercury
 slug: mercury
-description: "Mercury is US business banking for startups and online companies, with a free plan, cards, bill pay, invoicing and accounting sync."
+description: "Mercury is online business banking for US companies, with a free core plan, cards, bill pay and invoicing. Paid plans start at $29.90 a month."
 category: ai-finance-tools
 subcategory: Business Banking
-topics: [business banking, startups, invoicing, bill pay, treasury]
-entities: [mercury, mercury technologies]
+topics: [business-banking, checking, invoicing, payments]
+entities: [mercury, choice-financial-group, column-na]
 priority: P2
 status: published
-datePublished: 2026-12-12
-dateModified: 2026-12-12
+datePublished: 2026-12-14
+dateModified: 2026-12-14
 author: muhammad-yasir-riaz
 faq:
-  - q: "Is Mercury free?"
-    a: "Yes. The free plan costs $0, with no minimum balance and no overdraft fees, based on the official pricing page checked on 12 December 2026."
-  - q: "How much does Mercury Plus cost?"
-    a: "Plus costs $35 a month, or $29.90 a month billed yearly. It adds recurring invoices, ACH debit invoicing, unlimited 1099 filings and priority support."
-  - q: "How much does Mercury Pro cost?"
-    a: "Pro costs $350 a month, or $299 a month billed yearly. It adds a relationship manager, no per pull fee for ACH debit invoicing and NetSuite categorisations."
   - q: "Is Mercury a bank?"
-    a: "No. Mercury is a fintech, not a bank. Banking services are provided through Choice Financial Group and Column N.A., Members FDIC."
-  - q: "Does Mercury charge for wires and ACH?"
-    a: "ACH, domestic wires, USD international wires, real time payments and mailed checks are free on all plans. A non USD wire costs 1 percent, and non USD card use costs 3 percent."
-  - q: "Can I deposit cash into Mercury?"
-    a: "No. Mercury does not accept cash deposits, so it is a poor fit for a business that takes in a lot of cash."
-  - q: "What cards does Mercury offer?"
-    a: "Mercury offers debit cards and the IO credit card. Card use in a currency other than USD carries a 3 percent fee."
-  - q: "Does Mercury connect with accounting software?"
-    a: "Yes. Mercury syncs with QuickBooks and Xero, and Pro adds NetSuite categorisations."
+    a: "No. Mercury is a fintech company, not an FDIC insured bank. Banking services are provided through Choice Financial Group and Column N.A., Members FDIC, in official readings."
+  - q: "Is Mercury free?"
+    a: "The core Mercury plan was $0 in December 2026 official readings, with no monthly fee, no minimum balance and no overdraft fees listed. Paid plans and some transaction fees still apply."
+  - q: "How much is Mercury Plus?"
+    a: "Plus was $35 a month billed monthly, or $29.90 a month on annual pricing, in December 2026 readings. A 30 day trial was listed. Confirm the current price before you subscribe."
+  - q: "How much is Mercury Pro?"
+    a: "Pro was $350 a month billed monthly, or $299 a month on annual pricing, in December 2026 readings. Some readings mention custom pricing, so confirm your quote with Mercury."
+  - q: "Are Mercury deposits FDIC insured?"
+    a: "Mercury itself is not FDIC insured. Deposits are held through partner banks Choice Financial Group and Column N.A., Members FDIC, subject to the terms and limits that apply."
+  - q: "Who can open a Mercury account?"
+    a: "Mercury is for US companies that meet its eligibility rules. Founders and controllers from some countries are prohibited, so check the official eligibility list before you apply."
+  - q: "Does Mercury charge for ACH and wires?"
+    a: "USD ACH payments and USD wires were free in December 2026 readings. Payments in other currencies carried a 1 percent fee in those readings, so check the fee schedule."
+  - q: "What accounting tools does Mercury connect to?"
+    a: "Official readings list sync with QuickBooks, Xero and NetSuite. The depth of each connection can vary by plan, so check what your plan includes before you rely on it."
   - q: "What is Mercury Treasury?"
-    a: "Treasury is a yield product run by Mercury Advisory LLC. It opens at $250,000 across accounts, so it suits companies holding larger cash balances."
-  - q: "Is Mercury an AI adviser?"
-    a: "No. The AI in Mercury is limited to categorisation and workflow automation. It is not an AI adviser for your business finances."
-vendor: Mercury Technologies
+    a: "Treasury is a Mercury option for larger balances. It unlocks at a $250,000 balance in December 2026 readings. Treasury is not a normal deposit account, so read its terms with care."
+  - q: "Is Mercury an AI tool?"
+    a: "No. Mercury is business banking and finance software. It may use automation in places, but banking, payments and invoicing are its core job, not AI content generation."
+vendor: Mercury
 officialUrl: https://mercury.com
 pricing:
   free: true
   from: 29.90
   currency: USD
 platforms: [web, ios, android]
-factsCheckedOn: 2026-12-12
-alternatives: [wise, ramp, zoho-books]
+factsCheckedOn: 2026-12-14
+alternatives: [relay, novo, bluevine]
 kind: tool
 ---
 
 ## Summary
 
-Mercury is business banking for startups and online companies in the United States. It brings checking and savings accounts, debit cards, the IO credit card, bill pay and invoicing into one online dashboard. The free plan costs $0, with no minimum balance and no overdraft fees. Mercury is a fintech, not a bank, and its AI is limited to categorisation and workflow automation. It is not an AI adviser.
+Mercury is online business banking for US companies. The core plan costs $0 in December 2026 official readings, with checking, savings, cards, bill pay and invoicing included. Paid plans add recurring invoices, unlimited 1099 filing and closer support. Mercury is a fintech company, not an FDIC insured bank. Banking services come through Choice Financial Group and Column N.A., Members FDIC. It is not an AI tool at its core.
 
 ## Key facts
 
 | Fact | Detail |
 |---|---|
-| What it does | US business banking for startups and online companies |
-| Vendor | Mercury Technologies |
-| Free plan | Yes, $0, no minimum balance, no overdraft fees |
-| Paid plans from | $29.90 a month billed yearly for Plus |
-| Accounts | Checking and savings, debit cards, IO credit card |
-| Payments | ACH, domestic wires, USD international wires, real time payments and mailed checks free on all plans |
-| Accounting sync | QuickBooks and Xero, NetSuite categorisations on Pro |
-| Platforms | Web, iOS, Android |
+| What it does | Online business banking with checking, savings, cards, bill pay and invoicing |
+| Vendor | Mercury |
+| Bank or fintech | Fintech company, not an FDIC insured bank |
+| Partner banks | Choice Financial Group and Column N.A., Members FDIC |
+| Free plan | Yes, core plan $0 in December 2026 readings |
+| Paid plans from | $29.90 a month on annual pricing for Plus, or $35 billed monthly |
+| Pro plan | $299 a month on annual pricing, or $350 billed monthly, in readings |
+| Platforms | Web, iOS and Android |
+| Accounting sync | QuickBooks, Xero and NetSuite in official readings |
+| Treasury | Unlocks at a $250,000 balance in readings |
+| AI core | No, this is business banking and finance software |
 | Official site | https://mercury.com |
-| Facts checked on | 12 December 2026 |
+| Facts checked on | 14 December 2026 |
 
 ## What is Mercury?
 
-Mercury is an online banking platform built for startups and companies that run their business on the internet. You manage everything from a web dashboard or the mobile app. You can hold checking and savings accounts, issue debit cards, use the IO credit card, pay bills and send invoices from the same place.
+Mercury gives a US company a business bank account that lives online, with no branch visit in the normal flow. You apply on the website, prove who owns and controls the company, then run the account from a web dashboard or the mobile apps. You can hold money in checking and savings, issue cards, pay bills, send invoices and connect accounting software.
 
-The company behind it is Mercury Technologies. Mercury itself is a fintech, not a bank. Banking services are provided through its partner banks, Choice Financial Group and Column N.A., both Members FDIC. Mercury says its sweep network offers up to $5 million of FDIC eligibility per company.
+The key fact is the legal shape. Mercury states plainly that it is a fintech company, not an FDIC insured bank. Banking services come through Choice Financial Group and Column N.A., Members FDIC. That is a common online banking model, but you should still read where deposits sit and how insurance applies.
 
-Two limits matter before you sign up. First, Mercury does not accept cash deposits, so a shop, cafe or trades business that takes cash every day will still need another way to bank that money. Second, the AI in Mercury is modest. It helps with categorisation and workflow automation, such as sorting transactions for your books. It does not give financial advice.
+The core plan is the headline. In December 2026 readings it had no monthly fee, no minimum balance and no overdraft fees. That makes Mercury easy to try for a new company that is still small. Checking and savings, cards, bill pay, invoicing and accounting sync sit inside that free core, which is generous next to older business accounts that charge for basic activity.
 
-For a company paid online that wants banking and bookkeeping in step, that trade can make sense. Many small companies can start on the free plan and pay only when they need extra invoicing or support.
+Paid plans add finance workflow, not the bank account itself. Plus adds recurring invoices, ACH debit invoicing, unlimited 1099 filing and priority support. Pro adds a relationship manager and removes the ACH debit invoice fee in readings. Bookkeeping and payroll add ons sit on top. A small company may never need to pay.
+
+Eligibility needs care. Mercury is for US companies, and founders and controllers from some countries are prohibited. A US formed company can still fail because of who owns or controls it, so check the official list before you apply.
+
+Mercury is listed in a finance directory because money tools matter to small teams, not because it is an AI product. Automation helps with sync and categorisation, but the core job is banking. Judge it on fees, payment rails, support, eligibility and trust, in that order.
 
 ## Features
 
-1. **Checking and savings accounts.** Hold your operating money and your reserves in one dashboard, with no minimum balance and no overdraft fees on the free plan.
-2. **Cards.** Issue debit cards for everyday spending and use the IO credit card where credit suits the purchase better. Spending in a currency other than USD carries a 3 percent fee.
-3. **Free core payments.** ACH, domestic wires, USD international wires, real time payments and mailed checks are free on all plans. A wire in another currency costs 1 percent.
-4. **Bill pay and invoicing.** Pay supplier bills from the dashboard and send unlimited invoices. Plus adds recurring invoices and ACH debit invoicing at $1 per pull, and Pro removes the per pull fee.
-5. **Accounting sync.** Transactions sync with QuickBooks and Xero, which cuts manual entry at month end. Pro adds NetSuite categorisations for larger finance teams.
-6. **Treasury and 1099 filing.** The Treasury yield product, run by Mercury Advisory LLC, opens at $250,000 across accounts. Filing a 1099 costs $5 each on the free plan, while Plus includes unlimited 1099 filings.
+1. **Checking and savings accounts.** Hold operating money and spare cash in separate accounts, managed online, with deposits held through partner banks.
+2. **Cards for the team.** Issue cards for company spending and control who can spend, instead of sharing one card across the whole team.
+3. **Bill pay and payments.** Pay vendors and move money by ACH and wire, with free USD ACH and USD wires in December 2026 readings.
+4. **Invoicing.** Send invoices from Mercury, with recurring invoices and ACH debit collection added on paid plans.
+5. **Accounting sync.** Connect to QuickBooks, Xero or NetSuite so transactions flow into your books with less manual entry.
+6. **Treasury for larger balances.** Companies with at least $250,000 can unlock Treasury in readings, for cash that sits beyond daily operating needs.
 
 ## Use cases
 
-1. **A new startup opens its first account.** The founders need checking, a debit card and a way to pay contractors. The free plan covers that without a minimum balance to maintain.
-2. **An online store collects and pays out.** Sales arrive by transfer, suppliers are paid by ACH or wire, and the owner checks the balance from the mobile app.
-3. **A small agency sends monthly invoices.** On Plus, recurring invoices go out on schedule, and clients can pay by ACH debit at $1 per pull.
-4. **A finance lead closes the month.** Transactions sync into QuickBooks or Xero with categories attached, so the books need review rather than retyping.
-5. **A company pays overseas suppliers in USD.** USD international wires are free on all plans,.
-6. **A funded company parks spare cash.** With $250,000 or more across accounts, the team can look at Treasury for yield on money that is not needed day to day.
-7. **A business files contractor forms.** On the free plan each 1099 filing costs $5. A company with many contractors may save money with unlimited filings on Plus.
-8. **A growing team needs a named contact.** On Pro, a relationship manager gives the finance team one person to call.
+1. **A new startup opens its first account.** Founders form a US company, apply online, and receive investor or customer money without a branch visit.
+2. **A small agency invoices clients monthly.** Recurring invoices on Plus reduce manual chasing for retainer clients who pay the same amount each month.
+3. **A remote team needs cards.** Each person gets a card for tools and travel, and finance can see spending by person.
+4. **A company pays contractors.** Bill pay and 1099 filing tools help a team that pays many freelancers and must report those payments.
+5. **Finance closes the month faster.** Accounting sync moves transactions into QuickBooks or Xero, so the bookkeeper spends less time typing.
+6. **A company receives USD wires.** Free USD wires in readings suit companies paid by overseas clients in dollars.
+7. **A funded company parks spare cash.** Treasury at a $250,000 balance gives larger companies an option beyond a plain savings account.
+8. **Founders separate tax money.** A savings account can hold money set aside for taxes, away from daily spending.
 
 ## Best for
 
-1. **Startups and online companies.** The product is built for businesses that earn and spend online and rarely touch cash.
-2. **Small teams that want free core banking.** Checking, savings, cards, bill pay and invoicing come with the $0 plan.
-3. **Companies that bill clients every month.** Recurring invoices and ACH debit invoicing on Plus suit retainers and subscriptions.
-4. **Funded companies holding larger balances.** Treasury and the sweep network are aimed at businesses with serious cash reserves.
+1. **US startups and small companies.** The free core plan, online setup and modern dashboard fit companies that live online.
+2. **Teams that invoice and pay bills often.** Bill pay, invoicing and accounting sync in one place save switching between tools.
+3. **Companies paid in USD.** Free USD ACH and wires in readings help when most money moves in dollars.
+4. **Growing finance teams.** Plus and Pro add workflow and support as invoice volume, contractor count and bookkeeping load rise.
 
 ## How to use Mercury
 
-1. **Check the fit first.** Confirm that your business can live without cash deposits and that US business banking through partner banks suits your company.
-2. **Open your accounts.** Apply through the official site, then set up checking and savings for operating money and reserves.
-3. **Issue cards and set up payments.** Add debit cards for the team, consider the IO credit card, and save the suppliers you pay by ACH, wire or mailed check.
-4. **Connect your accounting.** Link QuickBooks or Xero so transactions and categories flow into your books without manual entry.
-5. **Send invoices and review monthly.** Bill clients from the dashboard, then review balances, card spending and categories once a month before you close the books.
+1. **Check eligibility first.** Confirm your company is a US company and that no founder or controller sits on the prohibited country list.
+2. **Apply on the official site.** Start at https://mercury.com and prepare company documents and identity details for owners and controllers.
+3. **Fund the account and set up accounts.** Move opening money in, name your checking and savings accounts by purpose, and set aside tax money early.
+4. **Issue cards and set controls.** Give cards only to people who need them, with sensible limits, and review spending each week.
+5. **Connect accounting and test payments.** Link QuickBooks, Xero or NetSuite, send a small test payment, and confirm it lands in your books correctly.
 
 ## How to get the best results
 
-1. **Start on the free plan.** Use the $0 plan until a paid feature solves a real problem, such as recurring invoices or unlimited 1099 filings.
-2. **Pay in USD where you can.** USD international wires are free, while a non USD wire costs 1 percent and non USD card use costs 3 percent. Check the currency before you confirm a payment.
-3. **Keep categories tidy.** Review the automatic categorisation each week. Clean categories make the QuickBooks or Xero sync far more useful at tax time.
-4. **Separate reserves from spending money.** Keep tax money and runway in savings, away from the checking account your cards draw on.
-5. **Read the partner bank terms.** Mercury is a fintech, so understand how Choice Financial Group, Column N.A. and the sweep network protect your balance before you hold large sums.
+1. **Stay on the free plan until it hurts.** Upgrade when recurring invoices, 1099 volume or support needs cost you real time, not before.
+2. **Watch currency costs.** Non USD payments carried a 1 percent fee in readings. Price that into overseas vendor and client terms.
+3. **Keep clean records from day one.** Name accounts clearly, attach receipts, and sync accounting weekly instead of at year end.
+4. **Read the partner bank terms.** Know which bank holds your deposits and how insurance and sweep arrangements apply to your balance.
+5. **Confirm Pro pricing in writing.** Readings show set prices and also mention custom pricing. Get your quote confirmed before you budget around it.
 
 ## Prompts to try
 
-Use these prompts with your own AI assistant or finance team. Replace the bracketed parts with your details.
+These prompts are for an AI assistant used alongside Mercury. They do not run inside Mercury. Never paste passwords, account numbers, card numbers or private customer data into a chatbot. Use totals and labels only.
 
-1. **Compare the plans.** "My company sends [number] invoices a month and files [number] 1099 forms a year. Compare Mercury Free at $0 with Plus at $29.90 a month billed yearly and tell me which costs less."
-2. **Plan your accounts.** "Design a simple account structure for a [type of business] that receives [income source] and pays [main costs]. Say what belongs in checking and what belongs in savings."
-3. **Check payment costs.** "I pay suppliers in [currencies] each month. List which Mercury payments are free and where the 1 percent and 3 percent fees would apply."
-4. **Prepare a monthly review.** "Write a monthly money checklist for a [size] person company using Mercury, QuickBooks and contractor payments. Keep it to ten checks."
+1. **Plan comparison.** "Compare a free business banking plan with a paid plan at [monthly price] for a company that sends [number] invoices and files [number] 1099 forms a year. Show where the paid plan starts to pay for itself."
+2. **Cash set aside plan.** "My company receives about [amount] a month and pays tax quarterly. Suggest a simple rule for moving money to a savings account each week, and list the risks."
+3. **Fee check.** "I pay vendors in [currencies] each month. A 1 percent fee applies to non USD payments. Estimate my yearly fee on [monthly amount] and suggest questions to ask the provider."
+4. **Month end checklist.** "Write a month end checklist for a small company using online banking, cards, bill pay and [accounting tool], covering receipts, card reviews, invoices and tax set aside."
 
 ## Pros and cons
 
-**Pros:** a genuinely free plan with no minimum balance and no overdraft fees. Core payments such as ACH and USD wires are free on every plan. Invoicing, bill pay, cards and accounting sync sit in one dashboard. Plus is priced for small companies, and Treasury gives larger balances a place to earn yield.
+**Pros:** free core plan with no monthly fee, minimum balance or overdraft fees in readings, checking and savings with cards and bill pay, invoicing built in, accounting sync with QuickBooks, Xero and NetSuite, free USD ACH and wires in readings, and paid tiers that add workflow only when you need it.
 
-**Cons:** Mercury is a fintech, not a bank, so you rely on partner banks for the accounts. There are no cash deposits, which rules it out as the only account for a cash heavy business. Non USD wires and card use carry fees of 1 percent and 3 percent. Treasury needs $250,000 across accounts, and Pro at $299 a month billed yearly is a big step up from Plus.
+**Cons:** Mercury is not a bank, so you rely on partner banks and must read those terms. Eligibility is limited to US companies and some founders and controllers are prohibited. Non USD payments cost 1 percent in readings. Treasury needs a $250,000 balance. Pro pricing readings are not fully consistent, with custom pricing mentioned. Not an AI tool.
 
 ## Pricing
 
-Prices from the official pricing page, checked on 12 December 2026. Confirm them before you commit.
+Mercury pricing in December 2026 readings has three plans plus two add ons. The core plan is $0. Plus is $35 a month billed monthly, or $29.90 a month on annual pricing, with a 30 day trial listed. Pro is $350 a month billed monthly, or $299 a month on annual pricing. Some readings mention custom pricing for Pro, so confirm your figure with Mercury before you commit.
 
-- **Free, $0.** Checking and savings, debit cards, the IO credit card, bill pay and unlimited invoices. No minimum balance and no overdraft fees. Filing a 1099 costs $5 each.
-- **Plus, $35 a month or $29.90 a month billed yearly.** Adds recurring invoices, ACH debit invoicing at $1 per pull, unlimited 1099 filings and priority support.
-- **Pro, $350 a month or $299 a month billed yearly.** Adds a relationship manager, no per pull fee for ACH debit invoicing and NetSuite categorisations.
+Plus adds recurring invoices, invoicing by ACH debit at $1 per transaction, unlimited 1099 filing and priority support. On the free plan, 1099 filing costs $5 each in readings. Pro adds a relationship manager and ACH debit invoicing at $0 per transaction in readings.
 
-On all plans, ACH, domestic wires, USD international wires, real time payments and mailed checks are free. A non USD wire costs 1 percent, and card use in a currency other than USD costs 3 percent. Treasury is separate from the plans. It is a yield product run by Mercury Advisory LLC and opens at $250,000 across accounts.
+Books costs $35 a month and Payroll costs $100 a month plus $50 per person paid. Both were waived until 31 December 2026 in readings, so a free looking price can become a real cost in January.
+
+Transaction fees matter as much as plan fees. USD ACH and USD wires were free in readings. Payments in other currencies carried a 1 percent fee. For a company that pays overseas contractors every month, that percentage can cost more than the Plus plan itself.
+
+### Price at a glance
+
+| Plan or item | Price checked 14 December 2026 |
+|---|---|
+| Mercury core plan | $0 a month, no minimum balance or overdraft fees in readings |
+| Mercury Plus | $35 a month billed monthly, or $29.90 a month on annual pricing, 30 day trial listed |
+| Mercury Pro | $350 a month billed monthly, or $299 a month on annual pricing, custom pricing mentioned in some readings |
+| Books add on | $35 a month, waived until 31 December 2026 in readings |
+| Payroll add on | $100 a month plus $50 per person paid, waived until 31 December 2026 in readings |
+| USD ACH and USD wires | Free in readings |
+| Non USD payments | 1 percent fee in readings |
+| 1099 filing on free plan | $5 each in readings, unlimited on Plus and Pro |
+
+Prices and fees change. Check the official site before you apply or subscribe, and read the full fee schedule, not only the plan price.
 
 ## Responsible use
 
-Treat Mercury as banking software, not as a financial adviser. Its AI is limited to categorisation and workflow automation, so check categories before you file taxes and take advice from a qualified accountant for tax and investment decisions. Protect your login with a strong password, limit who on your team can move money, and review card spending and new payees every month. Before holding a large balance, read how the partner banks and sweep network provide FDIC eligibility, and keep your own records outside the platform too.
+Use strong passwords and two factor sign in, limit who can move money, and review card spending and new payees weekly. Verify changed vendor bank details by a second channel before paying, since invoice fraud targets this workflow. Never share login codes.
 
 ## Mercury vs alternatives
 
-**Wise** is known for holding and converting money across currencies. It may suit a company that is paid in several currencies. Mercury is built first for US business banking, with invoicing, bill pay and accounting sync in one place.
+**Relay** is another online business banking option aimed at small companies that want multiple accounts for budgeting by purpose. Compare account structure, fees and eligibility on the official site.
 
-**Ramp** focuses on company cards and spending control. A team whose main problem is tracking employee spend may look there first. Mercury starts from the bank account itself and adds cards, payments and invoicing around it.
+**Novo** targets small businesses and freelancers with online checking and simple money tools. Compare invoicing, fees and support against your monthly volume.
 
-**Zoho Books** is accounting software rather than a banking platform. It suits a business that wants books, invoices and tax records in one system. Mercury handles the money movement and syncs with accounting tools such as QuickBooks and Xero instead of replacing them.
+**Bluevine** offers online business checking with a focus on small business cash flow. Compare interest terms, fees and payment options before you choose.
 
 ### Compare at a glance
 
-| Feature | Mercury | Wise | Ramp | Zoho Books |
+| Feature | Mercury | Relay | Novo | Bluevine |
 |---|---|---|---|---|
-| Main job | US business banking | Multi currency money movement | Cards and spend control | Accounting and invoicing |
-| Free plan | Yes, $0 | Check official site | Check official site | Check official site |
-| Paid plans from | $29.90 a month billed yearly | Check official site | Check official site | Check official site |
-| Cash deposits | No | Check official site | Check official site | Not a bank account |
-| Best for | Startups and online companies | Businesses paid in many currencies | Teams controlling card spend | Businesses that need full books |
+| Main job | Business banking, cards, bill pay, invoicing | Check official site | Check official site | Check official site |
+| Free core plan | Yes, $0 in readings | Check official site | Check official site | Check official site |
+| Paid plans from | $29.90 a month on annual pricing | Check official site | Check official site | Check official site |
+| Partner bank model | Choice Financial Group and Column N.A., Members FDIC | Check official site | Check official site | Check official site |
+| Best use | US companies that bank and invoice online | Check official site | Check official site | Check official site |
 
-## Watch
+Rival prices are shown as check official site where a fair like for like figure was not verified on 14 December 2026. Compare the same company type, balance and payment volume before you decide.
 
-No video is embedded here, because none had been verified for length and content on 12 December 2026. See the official site for product tours.
+## Watch: Mercury in action
+
+No verified video with a confirmed length is listed here, so no video is embedded. Start from the official site, https://mercury.com, and use its own product pages, pricing page and help pages for current screens, fees and eligibility rules. Treat third party videos as opinions, and check any price or feature they mention against the official page before you act.
 
 ## Frequently asked questions
 
-The ten questions and answers are stored in the frontmatter and rendered here by the template.
+Rendered from the frontmatter by the template. Ten questions and answers covering bank status, free and paid pricing, deposit insurance, eligibility, payment fees, accounting sync, Treasury and whether Mercury is an AI tool.
 
 ## Source
 
-Facts and prices checked on 12 December 2026 against the official Mercury pricing page. Mercury is a fintech, not a bank. Banking services are provided through Choice Financial Group and Column N.A., Members FDIC. Official site: https://mercury.com
+Facts and prices checked 14 December 2026 against official Mercury readings at https://mercury.com, covering fintech status, partner banks Choice Financial Group and Column N.A., core, Plus and Pro pricing, Books and Payroll add ons waived until 31 December 2026, Treasury at a $250,000 balance, USD and non USD payment fees, 1099 filing costs and US company eligibility. Pro pricing readings also mention custom pricing, so confirm your quote. Recheck eligibility, fees and terms on the official site before you apply.

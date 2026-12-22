@@ -1,181 +1,197 @@
 ---
-id: AIT-0713
-title: Akool
+id: AIT-2463
+title: AKOOL
 slug: akool
-description: "Akool is an AI video suite for talking avatars, video translation, face swap and model based video generation. Free plan, paid from $12 a month."
+description: "AKOOL creates AI avatar videos, images and voice content from text and photos. Free plan available, paid plans from $12 a seat a month."
 category: ai-video-tools
-subcategory: AI Avatar Video
-topics: [avatar video, video translation, face swap, video generation]
+subcategory: AI Avatar Generators
+topics: [ai avatar, video generator, voice generator, image generator]
 entities: [akool]
 priority: P2
 status: published
-datePublished: 2026-12-12
-dateModified: 2026-12-12
+datePublished: 2026-12-14
+dateModified: 2026-12-14
 author: muhammad-yasir-riaz
 faq:
-  - q: Is Akool free?
-    a: "Yes. The free plan includes watermarked avatar video up to 720p and ten minutes, 5 GB of storage and small trial allowances for tools such as text to speech."
-  - q: How much does Akool cost?
-    a: "Starter is $12 a seat a month. Pro is $30 monthly or $21 billed yearly, Pro Max is $59 or $41.30 yearly, and Business is $249 or $174.30 yearly."
-  - q: What are Akool credits?
-    a: "Credits are the shared balance that pays for generation across tools. Starter includes 200 credits a month, Pro 600, Pro Max 1200 and Business 6000."
-  - q: Can Akool translate a video?
-    a: "Yes. Video translation with lip sync is listed in more than 155 languages, with upload length and proofreading tools depending on your plan."
-  - q: Can Akool make a talking avatar?
-    a: "Yes. You can create talking avatars and talking photos from a script, and higher plans add instant, studio and streaming avatar options."
-  - q: Does Akool include outside video models?
-    a: "Yes. Its model hub gives access to third party video and image models, with fuller model access on Pro and above."
-  - q: Do Akool credits expire?
-    a: "Monthly credits expire and do not roll over on standard plans. Enterprise is the tier listed with non expiring credits."
-  - q: Can I use Akool output in ads?
-    a: "Check your license carefully. Starter, Pro and Pro Max list a personal license, while Business lists a business license. Paid ads may need the higher tier."
-  - q: Does Akool have an API?
-    a: "Yes, API access is listed from the Pro Max plan for tools such as streaming avatars, talking photos, translation and face swap."
-  - q: How is Akool different from HeyGen?
-    a: "Akool bundles avatars, translation, swaps and many outside models on one credit balance. HeyGen focuses more tightly on avatar video and localisation workflows."
-vendor: Akool
-officialUrl: https://akool.com
+  - q: "Is AKOOL free to use?"
+    a: "Yes. AKOOL has a free Basic plan with a watermark and standard resolution. Official readings on 14 December 2026 conflict on the free allowance, so check your account before you plan work around it."
+  - q: "How much does AKOOL cost?"
+    a: "Official readings on 14 December 2026 showed Starter at $12 a seat a month as a limited time annual price, Pro at $21 a seat a month billed yearly, and Business at $174.30 a seat a month billed yearly. Other official blog pricing conflicts with those figures, so confirm the price at checkout."
+  - q: "What avatar types does AKOOL offer?"
+    a: "AKOOL lists Photo, Instant, Studio and Ultra avatar types. Studio was shown for Business and above in the readings, and Ultra was shown through sales."
+  - q: "Does AKOOL remove the watermark on paid plans?"
+    a: "Yes. The Starter reading showed no watermark, along with 4K upscale and a commercial licence. The free Basic plan keeps a watermark."
+  - q: "How many languages does AKOOL support?"
+    a: "AKOOL claims support for more than 150 languages. That figure is a vendor claim from the official site, so test your exact language and voice before you rely on it for a public video."
+  - q: "How do AKOOL credits work?"
+    a: "Credit cost varies by model and settings. A longer video, a higher quality model or extra options can cost more, so check the cost shown before you generate."
+  - q: "What is the Pro plan credit allowance?"
+    a: "One official reading showed 600 credits on Pro at $21 a seat a month billed yearly, with a list price of $30. Check the current pricing page because plan details can change."
+  - q: "Does AKOOL offer API access and single sign on?"
+    a: "The Business reading showed API access, single sign on and SOC 2. Business was shown at $174.30 a seat a month billed yearly, with a list price of $249."
+  - q: "Can I use AKOOL for commercial videos?"
+    a: "The Starter reading included a commercial licence. Read the current terms for your plan and your exact use before you publish or sell work made with the tool."
+  - q: "Can I clone another person's face or voice with AKOOL?"
+    a: "Only with clear consent from that person. Do not use AKOOL to impersonate someone, deceive viewers or present a synthetic person as real without disclosure."
+vendor: AKOOL
+officialUrl: https://akool.com/
 pricing:
   free: true
   from: 12
   currency: USD
 platforms: [web]
-factsCheckedOn: 2026-12-12
+factsCheckedOn: 2026-12-14
 alternatives: [heygen, synthesia, d-id]
 kind: tool
 ---
 
 ## Summary
 
-Akool is an AI video suite that puts talking avatars, video translation, face and character swaps, voice tools and a hub of outside video models behind one credit balance. It suits marketing teams that localise ads, personalise outreach and test many video formats. There is a watermarked free plan, and paid plans start at $12 a seat a month.
+AKOOL is an AI avatar and media tool for making videos with a synthetic presenter. You give it text, a photo or source media, choose an avatar and voice, and it produces a talking video without a camera shoot. It also covers related image and voice work in one place. There is a free Basic plan for testing, and paid plans in the official readings on 14 December 2026 started at $12 a seat a month. Pricing pages conflict in places, so this page flags those conflicts instead of treating one figure as settled.
 
 ## Key facts
 
 | Fact | Detail |
 | --- | --- |
-| What it does | Avatar video, translation, swaps and AI video generation |
-| Vendor | Akool |
-| Free plan | Yes, watermarked, 720p avatar video up to ten minutes |
-| Paid plans from | $12 a seat a month for Starter |
-| Credits | 200 a month on Starter, up to 6000 on Business |
-| Translation | Lip sync in more than 155 languages, by plan |
-| Platforms | Web, with API access from Pro Max |
-| Official site | https://akool.com |
-| Facts checked on | 12 December 2026 |
+| What it does | AI avatar videos, images and voice content from text and photos |
+| Vendor | AKOOL |
+| Category | AI video tools, AI avatar generators |
+| Free plan | Yes, Basic with a watermark and standard resolution |
+| Paid plans from | $12 a seat a month in the Starter reading, limited time annual price |
+| Avatar types | Photo, Instant, Studio and Ultra |
+| Languages | More than 150, vendor claim |
+| Platforms | Web |
+| Official site | https://akool.com/ |
+| Facts checked on | 14 December 2026 |
 
-## What is Akool?
+## What is AKOOL?
 
-Akool is a browser based video platform built for people led marketing content. Instead of buying one tool for avatars, another for dubbing and another for video generation, you buy seats and credits in one place. A script becomes a talking avatar video. A winning ad becomes versions in other languages with lip sync. A photo becomes a talking presenter. A short clip can be generated with an outside model from the model hub.
+AKOOL is built around the idea that a presenter video should not need a studio, a camera crew or a reshoot for every script change. Instead of filming a person reading lines, you write the script, pick or create an avatar, choose a voice and let the system generate the speaking video. Edit the words and generate again when details change.
 
-The breadth is real, and it is also the risk. Akool lists talking avatars, talking photos, streaming avatars with a knowledge base, instant and studio avatars, video translation, face, character, motion, head, hair and clothing swaps, voice tools, an editor, short form tools and access to models such as Kling, Veo, Seedance, Wan and others. Feature access depends heavily on tier, so the plan comparison table matters more than the homepage.
+The avatar range matters because different jobs need different levels of realism and control. The official readings listed Photo, Instant, Studio and Ultra avatar types. Studio was shown for Business and above, and Ultra was shown through sales. Check the current plan page before you assume a given avatar type is included in a lower plan.
 
-Credits decide whether a plan is enough. Every generation spends from the same monthly balance, and video models, swaps and avatar minutes cost different amounts. Monthly credits expire on standard plans. A team that buys a large annual plan before measuring real usage can waste money in quiet months.
+Image and voice tools sit alongside the avatar work, which helps when a video needs a thumbnail or voice track. Credit cost varies by model and settings, so read the cost shown for the exact model, length and settings before you press generate.
 
-Licensing needs the same care. Lower paid plans list a personal license, while Business lists a business license. If the output will run in paid ads or client campaigns, confirm the license for your exact use before you produce at volume.
+AKOOL claims support for more than 150 languages. Treat that as a vendor claim, not proof that every voice will sound natural. Test a short script and listen for names, numbers, pauses and tone.
+
+AKOOL cannot check whether your claims are true or whether you have rights to a face or voice. Those decisions stay with you.
 
 ## Features
 
-1. **Talking avatars and photos.** Turn a script into a presenter video, animate a photo, or build instant and studio avatars for repeat campaigns.
-2. **Video translation with lip sync.** Dub existing video into many languages, with subtitles and proofreading tools on higher plans.
-3. **Swap tools.** Face, character, motion, head, hair and clothing swaps support localisation and personalised creative tests.
-4. **Model hub.** Generate video and images with outside models in one account instead of holding separate subscriptions for each model.
-5. **Streaming avatars.** Real time interactive avatars can answer from a knowledge base for demos, support and sales pages.
-6. **Editor, voice and API.** Finish clips in the built in editor, use voice tools for narration, and connect products through the API from Pro Max.
+1. **AI avatars.** Create a speaking presenter from the Photo, Instant, Studio and Ultra avatar types listed by AKOOL. Studio was shown for Business and above, and Ultra was shown through sales.
+2. **Text to video workflow.** Turn a written script into a presenter video without filming. Edit the script and generate again when details change.
+3. **Voice generation.** Pair the avatar with a synthetic voice, with language support claimed at more than 150 languages by the vendor.
+4. **Image tools.** Make supporting images for videos and campaigns in the same account instead of moving between separate tools for every asset.
+5. **Higher resolution output.** The Starter reading included no watermark and 4K upscale, while the free Basic plan was limited to standard resolution with a watermark.
+6. **Business controls.** The Business reading included single sign on, API access and SOC 2, which matter for larger teams that need account control and system links.
 
 ## Use cases
 
-1. **Localising a winning ad.** A marketer takes one proven video and produces dubbed versions for new markets without a reshoot.
-2. **Avatar product explainers.** A small team scripts weekly feature videos with the same presenter and no camera days.
-3. **Personalised outreach.** A sales team makes short avatar videos that name the prospect company and the problem it solves.
-4. **Training in many languages.** A company translates onboarding and safety videos while keeping lip movement natural.
-5. **Talking photo campaigns.** A creator animates a portrait for a launch teaser, then tests several scripts against each other.
-6. **Creative variation testing.** A growth team swaps outfits, backgrounds and presenters to learn which version earns clicks.
-7. **Interactive demos.** A software firm puts a streaming avatar on a landing page to answer common product questions.
-8. **Short form volume.** A social team turns scripts and clips into a steady run of vertical videos for testing hooks.
+1. **Product explainers.** A seller writes a short script for a new feature and generates a presenter video for the product page the same day.
+2. **Training videos.** A trainer turns written steps into a consistent presenter video, then updates one section when the process changes.
+3. **Social media clips.** A creator tests several hooks with the same avatar before spending time on a full filmed version.
+4. **Localised versions.** A marketer makes the same announcement in several languages and tests each voice before publishing.
+5. **Internal updates.** A manager sends a clear spoken update to staff in different places without booking a recording session.
+6. **Course lessons.** A teacher drafts lesson introductions and summaries with an avatar, then adds slides, examples and exercises around them.
+7. **Sales outreach.** A sales team prepares a short personal introduction video for a campaign, with consent and disclosure handled properly.
+8. **Support answers.** A support team turns common answers into short videos that customers can watch instead of reading a long page.
 
 ## Best for
 
-1. **Marketing teams with video volume.** One credit pool across avatars, dubbing and generation suits teams that publish every week.
-2. **Brands entering new languages.** Translation with lip sync is faster and cheaper than reshooting every market version.
-3. **Agencies testing creative.** Swap tools and model choice make it easy to produce variants and keep the winners.
-4. **Product teams building avatar features.** Streaming avatars and API access support demos and in product presenters.
+1. **Small marketing teams.** One person can draft, revise and publish presenter videos without a shoot, as long as credits and claims are checked.
+2. **Trainers and course makers.** Repeatable lessons benefit from a consistent presenter and easy script updates.
+3. **Businesses testing video.** The free Basic plan lets you test the workflow before paying, within watermark and resolution limits.
+4. **Teams that need many versions.** Language versions, offer changes and script updates are faster when the presenter is generated rather than filmed.
 
-## How to use Akool
+## How to use AKOOL
 
-1. **Start on the free plan.** Make one watermarked avatar video and one short translation so you learn the interface and credit costs.
-2. **Read the plan table closely.** Check resolution, video length, model access, license type and API access for the tier you plan to buy.
-3. **Write short scripts.** Avatar video works best with clear sentences, one idea per line and words that are easy to pronounce.
-4. **Spend credits on tests first.** Generate small batches, measure cost per finished video, and only then commit to a larger or annual plan.
-5. **Review rights and quality.** Confirm consent for every face and voice, proofread translations, and check lip sync before publishing.
+1. **Create an account and start free.** Open the official site, sign up and use the free Basic plan first. Expect a watermark and standard resolution while you test.
+2. **Choose the job and avatar type.** Pick the video type you need, then choose from Photo, Instant, Studio or Ultra where your plan allows it.
+3. **Write a short script.** Use plain sentences, one idea per sentence, and spell out numbers or names in the way you want them spoken.
+4. **Pick the voice and language.** Test a short section first. Listen closely before you generate a long video in a language you do not speak well.
+5. **Check credits, generate and review.** Confirm the credit cost for the model and settings, generate the video, then watch the full result for lip movement, pauses, spelling and claims before publishing.
 
 ## How to get the best results
 
-1. **Measure cost per finished video.** Credits feel abstract until you divide plan price by publishable outputs. Track that number for each tool you use.
-2. **Keep source video clean.** Translation and lip sync work best with one clear speaker, good light and little background noise.
-3. **Proofread every language.** Automatic dubbing can miss names, numbers and legal wording. A native speaker check protects your brand.
-4. **Start monthly, not annual.** Credits expire, so prove steady usage for a month or two before taking a yearly discount.
-5. **Match license to use.** Personal license tiers may not cover paid ads or client work. Confirm in writing when money depends on the output.
+1. **Test with thirty seconds first.** A short test reveals voice quality, pacing and avatar movement before you spend credits on a long video.
+2. **Write for the ear.** Short sentences, clear pauses and simple words sound better than dense written paragraphs read aloud.
+3. **Check the credit cost every time.** Model and settings change the cost. Do not assume the last job predicts the next one.
+4. **Keep the background simple.** A clean background keeps attention on the presenter and makes text, logos and product shots easier to read.
+5. **Review like a viewer.** Watch once without pausing, then check names, numbers, prices and calls to action. Fix the script rather than hoping viewers will not notice.
 
 ## Prompts to try
 
-These four briefs are ready to adapt for avatar scripts and video generation prompts.
+These four prompts are ready to adapt. Replace the bracketed parts with your own details, then use the result as the script or brief inside AKOOL.
 
-1. **Avatar explainer script.** "Hello, I am [name] from [company]. In the next thirty seconds I will show you how [product] helps [audience] solve [problem] without [pain point]." Good for a clear presenter opening.
-2. **Localised ad brief.** "Translate this thirty second ad into [language]. Keep the offer, price and call to action exact. Use a friendly tone and keep each sentence short enough for natural lip sync." Good for market versions of a proven ad.
-3. **Product video prompt.** "A bright kitchen counter, a hand places [product] beside a cup of coffee, soft morning light, slow push in, clean background, no text." Good for a model hub test clip.
-4. **Talking photo script.** "Welcome to [event]. Today we will cover three ideas that help you [result]. Stay to the end for a simple checklist you can use this week." Good for teasers and reminders.
+1. **Product explainer script.** "Write a 45 second spoken script for [product] for [audience]. Start with the problem, give three benefits, end with one clear next step. Use short sentences." Good for a first avatar video.
+2. **Training update script.** "Turn these steps into a clear 60 second training script: [paste steps]. Use plain words and number each step in speech." Good for staff updates.
+3. **Localised announcement.** "Rewrite this announcement for viewers in [country] who speak [language]. Keep names and numbers clear, and keep the tone friendly: [paste text]." Good before a language test.
+4. **Support answer script.** "Write a 30 second spoken answer to this customer question: [question]. Give the fix first, then one warning, then where to get help." Good for help centre videos.
 
 ## Pros and cons
 
-**Pros:** avatars, translation, swaps and outside models share one account and one credit balance. The free plan lets you test real workflows. Translation language coverage is wide. Higher plans add strong model access, longer videos and API tools. Per seat pricing is published, which helps budgeting.
+**Pros:** a free Basic plan, several avatar types, image and voice work in one account, no watermark and 4K upscale in the Starter reading, and single sign on, API access and SOC 2 in the Business reading.
 
-**Cons:** credits expire monthly, so unused value disappears. Feature gates push serious users toward Pro Max or Business. Lower tiers carry a personal license, which may not fit paid advertising. Free output has a full screen watermark. With so many tools, quality varies by feature and model, so each workflow needs its own test.
+**Cons:** official pricing readings conflict, so confirm price and allowance at checkout. The free plan has a watermark and standard resolution. Credit cost varies by model and settings. Studio was shown for Business and above and Ultra through sales.
 
 ## Pricing
 
-Akool prices per seat, with monthly credits on every paid plan. Prices below were checked on 12 December 2026. Taxes may apply.
+Prices below come from official readings on 14 December 2026. They are not settled, because official pages conflict. One set of readings showed the plans in the table. Other official blog pricing showed starts at $19 and $29, which does not match the Starter reading of $12. Confirm the final price, billing period, seat count and credit allowance on the checkout page before you pay.
 
-- **Free, $0.** Watermarked output, avatar video up to 720p and ten minutes, 5 GB storage and small tool allowances.
-- **Starter, $12 a seat a month.** 200 credits a month, up to 1080p, videos to fifteen minutes, no watermark, personal license.
-- **Pro, $30 monthly or $21 billed yearly.** 600 credits, up to 4K, videos to thirty minutes, fuller model access and more swap models.
-- **Pro Max, $59 monthly or $41.30 billed yearly.** 1200 credits, videos to forty five minutes, API access and workspace collaboration.
-- **Business, $249 monthly or $174.30 billed yearly.** 6000 credits, videos to sixty minutes, a fine tuned studio avatar and a business license.
-- **Enterprise, custom.** Custom credits that do not expire, single sign on and dedicated support.
+The free allowance also conflicts. One reading described 25 images or 1.5 minutes of video, while another described 5 minutes a month. Both readings agreed that free Basic output is watermarked at standard resolution. Check the allowance inside your own account rather than planning a launch around either figure.
 
-Start with the smallest plan that covers your license and model needs. Credit burn, not seat price, decides the real cost.
+| Plan | Price in official reading | Notes |
+| --- | --- | --- |
+| Basic | Free | Watermark, standard resolution, allowance readings conflict |
+| Starter | $12 a seat a month | Limited time annual price, no watermark, 4K upscale, commercial licence |
+| Pro | $21 a seat a month billed yearly | List price $30, one reading showed 600 credits |
+| Business | $174.30 a seat a month billed yearly | List price $249, single sign on, API access, SOC 2 |
+
+### Price at a glance
+
+| Plan | Monthly price per seat in US dollars |
+| --- | --- |
+| Basic | 0 |
+| Starter | 12 |
+| Pro | 21 |
+| Business | 174.30 |
+
+Starter was shown as a limited time annual price. Pro and Business were shown billed yearly against higher list prices. Credits vary by model and settings, so a lower seat price does not always mean a lower cost per finished video. Work out your cost from the credit price of the exact jobs you plan to run.
 
 ## Responsible use
 
-Only use faces, voices and likenesses you have clear permission to use. Never make an avatar or swap that impersonates a real person, fakes an endorsement or hides that content is AI generated where disclosure is required. Akool community rules ban pornography, non consensual intimate content and misleading impersonation, and your own duties go further. Proofread translations, keep consent records, and label synthetic presenters in ads, training and public messages.
+Get clear consent before you use any real person's face, likeness or voice. That includes staff, customers, creators and public figures. Consent for a photo is not automatically consent for a synthetic speaking video, and consent for one campaign is not consent for every future use. Keep a record of who agreed, what they agreed to and where the result may appear.
 
-## Akool vs alternatives
+Tell viewers when a presenter is synthetic where that fact could affect trust. Disclosure matters most in news, health, finance, education, testimonials and any video that sounds like a personal endorsement. Never use AKOOL for impersonation, deepfake deception, fake reviews, false claims or pressure selling built on a person who did not say the words. Check scripts for accuracy, keep private material out of uploads unless you have the right to use it, and follow the law and platform rules in the places where the video will be seen.
 
-**HeyGen** focuses on avatar video, localisation and presenter workflows with a polished product feel. It suits teams that mainly need talking presenters. Akool suits teams that also want swaps and many outside generation models.
+## AKOOL vs alternatives
 
-**Synthesia** is a corporate favourite for training and internal communication avatars. It suits large organisations with governance needs. Akool is broader and more experimental, with marketing creative tools beside the avatars.
+**HeyGen** is a close rival for avatar presenter videos. AKOOL may suit you better if you also want image and voice work in the same account. Compare both with the same test script.
 
-**D-ID** is known for talking photos and avatar agents. It suits quick presenter clips from images. Akool covers that job plus translation, swaps and a model hub, at the cost of a more complex credit system.
+**Synthesia** is known for corporate training videos with avatars. AKOOL is worth testing when you want a broader media tool, subject to the pricing conflict noted above.
+
+**D-ID** focuses on talking photos and avatar presenters. AKOOL offers a wider set of avatar types in its readings, so test whether that range improves your result.
 
 ### Compare at a glance
 
-| Feature | Akool | HeyGen | Synthesia | D-ID |
+| Feature | AKOOL | HeyGen | Synthesia | D-ID |
 | --- | --- | --- | --- | --- |
-| Free plan | Yes, watermarked | Yes | Yes | Check official site |
-| Paid plans from | $12 a seat a month | Check official site | Check official site | Check official site |
-| Best for | Avatars, dubbing, swaps, models | Avatar localisation | Corporate training video | Talking photos and agents |
-| Video translation | Yes, many languages | Yes | Yes | Yes |
-| Outside model hub | Yes | Limited | Limited | Limited |
+| Main focus | Avatar video, image and voice | Avatar presenter video | Corporate avatar training video | Talking photo and avatar video |
+| Free route | Basic plan with watermark | Check official site | Check official site | Check official site |
+| Paid plans from | $12 a seat a month in Starter reading | Check official site | Check official site | Check official site |
+| Avatar types | Photo, Instant, Studio, Ultra | Check official site | Check official site | Check official site |
+| Best fit | Broad media work in one account | Marketing presenter videos | Company training at scale | Photo based speaking presenters |
 
-Prices checked 12 December 2026. Check each official site before you pay, because credits, models and licenses change.
+Prices and plan limits change, and AKOOL official readings conflicted on 14 December 2026. Check each official site with the same script and the same output settings before you choose.
 
-## Watch: Akool in action
+## Watch: AKOOL in action
 
-No video with a verified length was used for this page. Start with the product demos and pricing table on the official site at https://akool.com and test one workflow on the free plan.
+No video was verified for this page on 14 December 2026, so no video link is listed here. Start with a free Basic test using a thirty second script, then judge the avatar movement, voice and credit cost from your own result rather than from a sales demo.
 
 ## Frequently asked questions
 
-Rendered from the frontmatter by the template. Ten questions and answers, covering the free plan, pricing, credits, translation, avatars, outside models, credit expiry, ad licensing, API access and HeyGen.
+Rendered from the frontmatter by the template. Ten questions and answers, covering the free plan, price conflicts, avatar types, watermark removal, language claims, credits, Pro allowance, business features, commercial use and consent.
 
 ## Source
 
-Facts and prices checked 12 December 2026 against the official Akool site, with plan details cross checked against recent reports of the live pricing page. Re-check before paying: https://akool.com
+Facts and prices checked on 14 December 2026 against official AKOOL readings. Official readings conflicted on the free allowance and on starting prices, including blog pricing at $19 and $29 against a Starter reading of $12, so those points are flagged rather than settled. Re-check before you pay: https://akool.com/

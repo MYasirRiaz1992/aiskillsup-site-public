@@ -1,214 +1,200 @@
 ---
-id: AIT-1226
+id: AIT-2452
 title: Finviz
 slug: finviz
-description: "Finviz is a stock screener and market map tool for US listed shares. Free with delayed quotes, Elite adds real time data, alerts and exports."
+description: "Finviz is a US stock screener with maps and charts for NASDAQ, NYSE and AMEX. Free quotes are delayed 1 minute. Elite adds real time data."
 category: ai-finance-tools
-subcategory: "Stock Screener"
-topics: [stock screener, market data, stock charts, investing research]
-entities: [finviz]
+subcategory: Stock Screeners
+topics: [stock-screener, stocks, charts, market-maps, investing]
+entities: [finviz, finviz-elite, nasdaq, nyse, amex]
 priority: P2
 status: published
-datePublished: 2026-12-12
-dateModified: 2026-12-12
+datePublished: 2026-12-14
+dateModified: 2026-12-14
 author: muhammad-yasir-riaz
 faq:
-  - q: Is Finviz free?
-    a: "Yes. Finviz has a permanent free tier with the stock screener, market maps and delayed quotes. A free registered account adds saved screens and portfolios."
-  - q: How much does Finviz Elite cost?
-    a: "Elite costs $39.50 a month billed monthly, or $299.50 a year billed annually, which works out to about $24.96 a month. Prices were checked on 12 December 2026."
-  - q: Is Finviz data delayed on the free plan?
-    a: "Yes. Free stock quotes are delayed by about one minute. Elite adds real time stock quotes, including premarket and after hours sessions."
-  - q: Is Finviz a broker?
-    a: "No. Finviz is a screener and market data tool. You cannot buy or sell shares through Finviz, and it does not hold your money or your investments."
-  - q: Is Finviz an AI adviser?
-    a: "No. Finviz shows market data, filters and charts. It does not give personal financial advice and it does not tell you what to buy or sell."
-  - q: Which markets does Finviz cover?
-    a: "Finviz focuses on shares listed in the United States, on exchanges such as Nasdaq, NYSE and AMEX. It also shows pages for futures, forex and crypto."
-  - q: What does Elite add over the free plan?
-    a: "Elite adds real time quotes, more than 20 extra screener filters, unlimited saved presets, alerts, data export, API access, interactive charts and no ads."
-  - q: Can I export data from Finviz?
-    a: "Yes, on Elite. Elite lets you export screens, prices and portfolios to CSV or Excel files. Export is not included on the free plan."
-  - q: Does Finviz have a mobile app?
-    a: "Yes. Finviz offers a mobile app for iOS and Android, as well as the main website. Check the official site for the current app features."
-  - q: Can beginners use Finviz?
-    a: "Yes. The free screener and market maps are a simple way to learn how sectors and shares move. Start with a few filters and read the results slowly."
+  - q: "Is Finviz free?"
+    a: "Yes. Finviz has a free plan with a stock screener, market maps and charts for NASDAQ, NYSE and AMEX. Free stock quotes are delayed 1 minute and the free plan shows ads."
+  - q: "How much is Finviz Elite?"
+    a: "Elite costs $39.50 a month on monthly billing, or $299.50 a year on annual billing, which works out to $24.96 a month. Prices were checked on 14 December 2026."
+  - q: "Does Finviz Elite have a free trial?"
+    a: "Yes. Readings of the official Elite page describe a 7 day trial. A card is required, and you are charged when the trial ends unless you cancel before then."
+  - q: "Which markets does Finviz cover?"
+    a: "Finviz covers NASDAQ, NYSE and AMEX only. It does not cover stock markets outside the United States in the official readings checked for this page."
+  - q: "Are Finviz quotes real time?"
+    a: "Free stock quotes are delayed 1 minute. Elite stock quotes are real time, including premarket and after hours sessions. Futures data is delayed 20 minutes on both plans."
+  - q: "How many saved presets does free Finviz allow?"
+    a: "Readings conflict. Some readings of the official plan table say 5 saved presets on the free plan and others say 50. This page does not settle that conflict, so check your account before you rely on either number."
+  - q: "Can I export data from Finviz?"
+    a: "Elite readings list export to Excel and CSV for screeners, prices, portfolios and groups. Readings also mention API access, so check the current Elite terms before you build a workflow around it."
+  - q: "Does Finviz still offer backtesting?"
+    a: "No. Finviz backtesting ended on 26 March 2026 in the readings checked for this page. Do not buy Elite expecting a backtesting tool."
+  - q: "Is Finviz a broker?"
+    a: "No. Finviz is a research and screening website. It is not a broker, it does not place trades for you, and it does not give financial advice."
+  - q: "Is Finviz an AI tool?"
+    a: "No, not at its core. Finviz is a stock screener with charts, maps, data tables and alerts. Some export features can feed other tools, but screening and market data are the product."
 vendor: Finviz
 officialUrl: https://finviz.com
 pricing:
   free: true
   from: 24.96
   currency: USD
-platforms: [web, ios, android]
-factsCheckedOn: 2026-12-12
-alternatives: [tradingview, seeking-alpha, marketbeat]
+platforms: [web, ios]
+factsCheckedOn: 2026-12-14
+alternatives: [tradingview, koyfin, tipranks]
 kind: tool
 ---
 
 ## Summary
 
-Finviz is a stock screener and market data tool for shares listed in the United States. You set filters, such as price, market size, sector or dividend yield, and Finviz lists the shares that match. It also shows market maps, charts, news and insider activity. The free tier is permanent, with quotes delayed by about one minute. Elite adds real time quotes, more filters, alerts and export. Finviz is not a broker and not an AI adviser. Nothing on the site is personal financial advice.
+Finviz is a stock screener and market data website for NASDAQ, NYSE and AMEX stocks. The free plan is genuinely useful. It gives you a screener, colour coded market maps and charts, with stock quotes delayed 1 minute and ads on the page. Elite is the paid plan. It adds real time quotes, premarket and after hours data, advanced filters, alerts, export and an ad free screen. Elite costs $39.50 a month, or $299.50 a year, which is $24.96 a month. Finviz is not a broker, it is not financial advice, and it is not an AI tool at its core.
 
 ## Key facts
 
 | Fact | Detail |
 |---|---|
-| What it does | Stock screener, market maps, charts, news and insider data |
+| What it does | Stock screener, market maps, charts and stock data tables |
 | Vendor | Finviz |
-| Free plan | Yes, permanent free tier with delayed quotes and basic filters |
-| Paid plan | Elite at $39.50 a month, or $299.50 a year billed annually |
-| Data delay | Free quotes delayed about one minute, Elite quotes in real time |
-| Markets covered | US listed shares, plus futures, forex and crypto pages |
-| Platforms | Web, iOS and Android |
+| Markets covered | NASDAQ, NYSE and AMEX only |
+| Free plan | Yes, with ads, 20 results per page and a 3 minute refresh in readings |
+| Free quote delay | Stock quotes delayed 1 minute |
+| Futures delay | Delayed 20 minutes on free and Elite |
+| Elite price | $39.50 a month, or $299.50 a year at $24.96 a month |
+| Elite trial | 7 days in readings, card required, charged at the end unless you cancel |
+| Saved presets | Free limit readings conflict at 5 and 50. Elite showed 200 on the official page checked |
+| Backtesting | Ended 26 March 2026 |
+| Broker | No |
+| AI core | No, this is a market data and screening tool |
+| Platforms | Web and iOS in the readings checked |
 | Official site | https://finviz.com |
-| Facts checked on | 12 December 2026 |
+| Facts checked on | 14 December 2026 |
 
 ## What is Finviz?
 
-Finviz is a research website built around one main idea. Instead of reading about shares one by one, you describe the kind of share you want and the screener finds every match. You might ask for large technology shares with strong profit growth, or small shares trading near their lowest price of the year. The filters do the searching, and you study the short list that remains.
+Finviz cuts a large stock market down to a short list you can study. You set filters, such as profitable companies with low debt, stocks near a 52 week high with rising volume, or dividend payers in one sector. The screener returns matches, and you open charts and data pages to judge each one yourself.
 
-The site is known for its market maps. A map shows hundreds of shares as coloured boxes. Bigger boxes mean bigger companies. Green means the price rose and red means it fell, so sector strength is visible in seconds.
+The market maps show sectors and companies as coloured boxes. Green usually means prices are up, red means prices are down, and larger boxes usually mean larger companies. One glance shows whether a move is broad or limited to a few names.
 
-Each share page also gathers news, earnings dates, analyst ratings and insider trading reports, showing when directors and large holders buy or sell their own shares.
+Coverage is narrow. Official readings say Finviz covers NASDAQ, NYSE and AMEX only, with no current plan to add other markets. Stocks listed outside the United States will not screen here. Elite does not widen coverage. It makes the same coverage faster and deeper.
 
-Finviz is a screener and data tool, not a broker. It does not take orders, hold cash or keep your shares. It is not an AI adviser and does not recommend shares for you. The decision, and the risk, stay with you.
+The free plan suits study after the close, when a 1 minute delay matters little. It matters more for daytime trading, premarket moves and price alerts. That timing gap is the main reason to pay.
+
+Elite adds real time stock quotes, premarket data from 4 AM to 9:30 AM, after hours data from 4 PM to 8 PM, advanced filters, faster refresh, more results per page, alerts, Excel and CSV export, and no ads. The official page checked on 14 December 2026 showed 200 saved presets and a 10 second auto refresh. Readings also mention API access. Check current terms before you depend on that.
+
+Futures stay delayed 20 minutes on both plans, so Elite is not a real time futures product. Backtesting ended on 26 March 2026, so screens cannot be tested inside Finviz against past years.
 
 ## Features
 
-1. **Stock screener.** Combine filters for price, market size, sector, dividend yield, profit margins, debt and recent price moves. Results appear as a table or chart grid, sortable by any column.
-2. **Market maps.** Heat maps of the whole market, grouped by sector and industry. Maps make it easy to spot strength and weakness at a glance, and Elite adds intraday map views.
-3. **Charts.** Every share page carries a price chart with common technical indicators. Elite adds an interactive charting suite with intraday charts, multi chart layouts and saved templates.
-4. **News and events.** Headlines, earnings dates and economic calendar items sit beside the data, so a price move and its possible cause are easy to compare.
-5. **Insider trading data.** Reports of buying and selling by directors, officers and large holders, listed by ticker with dates, prices and values.
-6. **Watchlists and portfolios.** Save shares you follow and track how they move. Elite adds alerts, plus export to CSV or Excel.
+1. **Stock screener.** Filter by price, volume, valuation, growth, dividends and technical signals. Elite adds advanced filters in readings.
+2. **Market maps.** See sectors and large companies as coloured boxes and judge market mood in seconds.
+3. **Charts.** View price charts. Elite readings list interactive and intraday charts and multi chart layouts.
+4. **Stock data pages.** See key figures, financial data and news links for one ticker in one place.
+5. **Watchlists and portfolios.** Save tickers you follow. Elite readings list higher limits.
+6. **Alerts and export.** Elite readings list alerts for price, news, ratings, insider trades and filings, plus Excel and CSV export.
 
 ## Use cases
 
-1. **Finding dividend shares.** A saver filters for a chosen dividend yield, moderate debt and steady profits, then reads about each company.
-2. **Watching sector strength.** A student opens the market map each morning to see which sectors lead and which lag.
-3. **Building a watchlist.** An investor screens for shares near a price level they care about, saves the list, and reviews it once a week instead of checking prices all day.
-4. **Checking insider activity.** A researcher reviews recent insider buying to find companies worth a closer look.
-5. **Preparing for earnings season.** A trader lists companies reporting this week, notes their size and recent price trend, and plans which results to read first.
-6. **Comparing similar companies.** An analyst screens one industry, sorts by profit margin and debt, and sees how rivals stack up on the same measures.
-7. **Learning market language.** A beginner learns terms such as market capitalisation and price to earnings ratio from real examples.
-8. **Reviewing a portfolio.** A holder enters their shares as a portfolio and checks sector balance, dividend yield and recent performance in one view.
+1. **Building a watchlist.** Screen by your rules, then save the best names to study.
+2. **Checking market mood.** Open the map to see which sectors lead and which lag.
+3. **Finding dividend candidates.** Filter for payers, then check payout history, debt and earnings.
+4. **Spotting unusual volume.** Find stocks trading far above normal volume and look for the news.
+5. **Comparing valuation.** Sort a sector by valuation measures against peers.
+6. **Preparing for earnings.** Review charts and figures for companies reporting soon.
+7. **Tracking a portfolio.** Watch holdings in one list and set Elite alerts.
+8. **Exporting a screen.** Send Elite results to a spreadsheet for your own ranking and notes.
 
 ## Best for
 
-1. **Beginners learning the market.** The free screener and maps teach how shares and sectors behave, with no account needed to look and no card required.
-2. **Investors who research after the close.** If delayed quotes are fine for your routine, the free tier already covers most evening research.
-3. **Active traders who need speed.** Elite real time quotes, alerts and faster refresh suit people who watch prices during the trading day.
-4. **Data minded researchers.** Filters, sorting, export and API access on Elite help people who like to test ideas against numbers.
+1. **US stock investors.** You follow NASDAQ, NYSE and AMEX names and want fast filters with clear tables.
+2. **Beginners learning screening.** The free plan teaches filters and market maps with no card and no cost.
+3. **Active traders who need speed.** Real time quotes, extended hours data, fast refresh and alerts are the Elite reasons to pay.
+4. **Spreadsheet users.** Elite export lets you take a screen into Excel or CSV and apply your own checks.
 
 ## How to use Finviz
 
-1. **Open the official site.** Go to https://finviz.com and look at the market map first.
-2. **Open the screener.** Choose the Screener section and start with one or two filters, such as a sector and a minimum market size. A short list you understand beats a long list you do not.
-3. **Add filters one at a time.** Watch the result count. If the list empties, remove the last filter and widen the range.
-4. **Open a share page.** Click a ticker to see its chart, key ratios, news and insider activity together. Compare two or three similar companies side by side.
-5. **Save your work.** Create a free account to save screen presets and watchlists, so you can return to the same view later without rebuilding it.
+1. **Open the screener.** Start broad so you see how many stocks you begin with.
+2. **Add a few filters.** Choose one or two rules first. Too many at once can empty the list.
+3. **Sort and inspect.** Sort by the measure you care about, then open each chart and data page.
+4. **Save your work.** Save the preset and add strong names to a watchlist. Check the free preset limit in your account.
+5. **Check elsewhere before acting.** Read filings and news and confirm the quote with your broker. Finviz narrows the field. It does not decide.
 
 ## How to get the best results
 
-1. **Start wide, then narrow.** Begin with a broad screen and tighten it step by step. Starting with ten strict filters often leaves nothing and teaches you nothing.
-2. **Check the delay.** Free quotes run about one minute behind the market. For slow research that is fine. For fast trading decisions it is not, and Elite exists for that reason.
-3. **Read beyond the numbers.** A cheap share may be cheap for a good reason, such as heavy debt. Check news and statements first.
-4. **Use the map for context.** A share falling on a day when its whole sector falls is a different story from a share falling alone. The map shows that difference quickly.
-5. **Keep a written note.** Write one line on why each watchlist share is there. Review monthly and delete stale ideas.
+1. **Start broad, then tighten.** Add filters one at a time and watch the result count.
+2. **Write your rules down.** Match a clear idea such as quality, value, income or momentum.
+3. **Check the delay.** Remember the 1 minute free stock delay and 20 minute futures delay.
+4. **Look at the whole company.** A low valuation ratio can hide weak earnings or high debt.
+5. **Review saved screens.** Remove names that no longer fit and keep notes on why each name stays.
 
 ## Prompts to try
 
-Finviz has no chatbot prompt box. It is a data and screening tool, so these four prompts are planning prompts for a separate chatbot. Use them to plan a screen, then run the screen yourself in Finviz and check every number on the site.
+These prompts are for an AI assistant used alongside Finviz. They do not run inside Finviz. Never paste your broker password, account numbers or private portfolio details into a chatbot.
 
-1. **Plan a dividend screen.** "I want to research US dividend shares. Suggest five screener filters with sensible ranges, and explain what each filter protects me from." Then set those filters in Finviz.
-2. **Understand a ratio.** "Explain the price to earnings ratio in plain English, with one example of a high value and one of a low value, and tell me what else to check." Then compare real shares in the screener.
-3. **Prepare questions.** "Give me eight questions to ask about a company before I invest, covering profits, debt, competition and risks." Then look for the answers on the Finviz share page and in company reports.
-4. **Review a watchlist.** "Here is my watchlist with sectors and yields. Point out where it is concentrated and what risks that creates. Do not tell me what to buy." Then check the figures in Finviz yourself.
+1. **Explain a filter.** "Explain what the price to earnings ratio means for a beginner, what a low value can hide, and three checks I should make before I trust it."
+2. **Plan a screen.** "I want dividend paying US stocks with steady earnings. Suggest screener filters in plain words and explain what each filter is meant to remove."
+3. **Read a result list.** "Here are public figures for five companies: [paste public data]. Compare valuation, debt and growth, and list questions I should research next. Do not tell me what to buy."
+4. **Learn the map.** "Explain how to read a stock market heat map, what box size and colour usually mean, and what mistakes beginners make when they read one."
 
 ## Pros and cons
 
-**Pros:** a useful permanent free tier, a fast screener, clear market maps, insider data beside every chart, and Elite real time data, alerts and export at a clear price.
+**Pros:** a free screener that is useful without a card, clear market maps, fast filtering of US stocks, a free quote delay of only 1 minute, and an Elite plan with real time data, extended hours sessions, advanced filters, alerts, export and no ads. Annual billing lowers the monthly cost to $24.96.
 
-**Cons:** coverage centres on US listed shares. Free quotes are delayed and free pages carry ads. Alerts, export and advanced filters sit behind Elite. Futures data stays delayed even on Elite. Finviz shows numbers only. It cannot tell you whether a share suits your income or tolerance for loss.
+**Cons:** coverage is NASDAQ, NYSE and AMEX only, futures stay delayed 20 minutes even on Elite, backtesting ended on 26 March 2026, and the free plan shows ads with 20 results per page and a 3 minute refresh in readings. Saved preset limits conflict across readings. The trial needs a card and turns into a paid plan unless you cancel. It is not a broker and not financial advice.
 
 ## Pricing
 
-Finviz has two levels, a free tier and one paid plan called Elite. Prices below were checked on 12 December 2026 in US dollars. Check the official site before you pay, because prices and offers change.
+Finviz has a free plan and one paid plan called Elite. Prices were checked on 14 December 2026 in US dollars. A Cyber Sale price of $149 for the first year ended on 11 December 2026 in readings, so plan around the regular prices now.
 
-**Free, $0.** Screener with basic filters, maps, charts and news. Quotes delayed about one minute. A free account saves presets and portfolios. Pages show ads, refresh runs every three minutes, and there are no alerts or export.
+Free costs $0, with the screener, maps and charts, quotes delayed 1 minute, 20 results per page, a 3 minute refresh and ads in readings. Saved presets are unclear. Some readings say 5 free presets and others say 50. This page flags that conflict and does not settle it. Check your free account before you pay on that ground alone.
 
-**Elite, $39.50 a month billed monthly, or $299.50 a year billed annually.** That annual price is about $24.96 a month. Elite adds real time quotes including premarket and after hours, more than 20 extra filters, unlimited presets, refresh every ten seconds, unlimited alerts, export, API access, interactive charts, longer financial history and no ads. Futures data remains delayed.
+Elite costs $39.50 a month, or $299.50 a year at $24.96 a month. Both unlock the same features in official readings: real time quotes, premarket and after hours data, advanced filters, faster refresh, more results per page, alerts, Excel and CSV export, longer financial data and no ads. Futures remain delayed 20 minutes.
+
+Readings describe a 7 day trial. A card is required, and the paid plan begins when the trial ends unless you cancel. Set a reminder if you only want to test it. App Store readings from late November 2026 listed Elite in the iPhone app higher than the website, at $45.49 a month or $344.99 a year. Compare app and website prices before you subscribe.
+
+### Price at a glance
+
+| Plan | Price checked 14 December 2026 | Main limits and gains |
+|---|---|---|
+| Free | $0 | Screener, maps and charts. Quotes delayed 1 minute. Ads. 20 results per page and 3 minute refresh in readings |
+| Elite monthly | $39.50 a month | Real time quotes, extended hours data, advanced filters, alerts, export, no ads |
+| Elite annual | $299.50 a year, $24.96 a month | Same Elite features as monthly, lower monthly cost, paid for a year |
+| Elite trial | 7 days in readings | Card required. Charged at the end unless you cancel in time |
+| Cyber Sale first year | $149, ended 11 December 2026 | Sale price in readings. Regular price applies now |
+
+Prices and plan limits change. Check the official site before you subscribe, and read the renewal price, not only the first price.
 
 ## Responsible use
 
-Finviz shows data, not financial advice. A screen result is not a recommendation. Shares can fall and you can lose money. Never invest money needed for rent, food, debts or emergencies. Free prices are about a minute old, and fast markets move quickly. Check figures against company reports, and speak to a qualified adviser for large decisions. Use a unique password.
+Finviz shows data and filters. It does not know your income, debts, goals or risk tolerance, and it does not give financial advice. A screen can surface weak companies as easily as strong ones, because filters only match numbers you chose. Delayed quotes can mislead during fast moves, and even real time data can change before an order reaches a broker. Check company filings, understand what the business does, and consider qualified advice for large decisions. Never share your broker login with any website or chatbot, and be careful with exported files that contain your holdings.
 
 ## Finviz vs alternatives
 
-**TradingView** is chart first, with deep charting, drawing tools, a large community and global screeners. Finviz is simpler for a quick US stock screen and market map.
+**TradingView** is the chart first choice for many traders, with detailed charts and wider market coverage. Finviz is simpler when your main job is screening US stocks and reading a market map.
 
-**Seeking Alpha** is research first, with analyst articles, ratings and dividend data, much behind a subscription. Finviz shows raw numbers with little opinion.
+**Koyfin** leans toward dashboards and custom financial data views. Finviz is more direct for a quick screen and heat map check.
 
-**MarketBeat** focuses on analyst ratings, price targets, earnings calendars and email alerts. Finviz covers similar ground inside a broader screener and map experience.
+**TipRanks** centres on analyst ratings and expert views. Finviz shows market data and lets you filter it. Analyst views can be wrong, so check the underlying figures either way.
 
 ### Compare at a glance
 
-| Feature | Finviz | TradingView | Seeking Alpha | MarketBeat |
+| Feature | Finviz | TradingView | Koyfin | TipRanks |
 |---|---|---|---|---|
-| Free plan | Yes, delayed quotes | Yes | Yes, limited | Yes, limited |
+| Main job | US stock screener, maps and charts | Charts and trading analysis | Dashboards and financial data | Analyst ratings and expert views |
+| Markets | NASDAQ, NYSE and AMEX only | Check official site | Check official site | Check official site |
+| Free plan | Yes, quotes delayed 1 minute, with ads | Check official site | Check official site | Check official site |
 | Paid plans from | $24.96 a month billed annually | Check official site | Check official site | Check official site |
-| Main strength | Screener and market maps | Charts and community | Research and analysis | Ratings and alerts |
-| Market focus | US listed shares | Global markets | US shares and funds | US listed shares |
-| Broker | No | No, connects to brokers | No | No |
+| Best use | Fast US screening and market mood | Deep chart work | Custom data dashboards | Checking analyst opinion |
 
-Prices checked 12 December 2026. Check each official site before you pay, because prices change.
+Rival prices are shown as check official site where a fair like for like figure was not verified for this page on 14 December 2026. Compare the same billing period, data delay and market coverage before you decide.
 
-## Watch
+## Watch: Finviz in action
 
-We have not verified a specific video for this page, so no video is listed here. For current features, pricing and help pages, use the official Finviz site at https://finviz.com and follow its own guides and announcements.
+No verified video with a confirmed length is listed here, so no video is embedded. Start from the official Elite page, https://finviz.com/elite, and use the screener and maps on the free plan to learn the screens with real data. Treat third party videos as opinions, and check any price, limit or feature they mention against the official page before you pay.
 
-## FAQ
+## Frequently asked questions
 
-### Is Finviz free?
-
-Yes. Finviz has a permanent free tier with the stock screener, market maps and delayed quotes. A free registered account adds saved screens and portfolios.
-
-### How much does Finviz Elite cost?
-
-Elite costs $39.50 a month billed monthly, or $299.50 a year billed annually, which works out to about $24.96 a month. Prices were checked on 12 December 2026.
-
-### Is Finviz data delayed on the free plan?
-
-Yes. Free stock quotes are delayed by about one minute. Elite adds real time stock quotes, including premarket and after hours sessions.
-
-### Is Finviz a broker?
-
-No. Finviz is a screener and market data tool. You cannot buy or sell shares through Finviz, and it does not hold your money or your investments.
-
-### Is Finviz an AI adviser?
-
-No. Finviz shows market data, filters and charts. It does not give personal financial advice and it does not tell you what to buy or sell.
-
-### Which markets does Finviz cover?
-
-Finviz focuses on shares listed in the United States, on exchanges such as Nasdaq, NYSE and AMEX. It also shows pages for futures, forex and crypto.
-
-### What does Elite add over the free plan?
-
-Elite adds real time quotes, more than 20 extra screener filters, unlimited saved presets, alerts, data export, API access, interactive charts and no ads.
-
-### Can I export data from Finviz?
-
-Yes, on Elite. Elite lets you export screens, prices and portfolios to CSV or Excel files. Export is not included on the free plan.
-
-### Does Finviz have a mobile app?
-
-Yes. Finviz offers a mobile app for iOS and Android, as well as the main website. Check the official site for the current app features.
-
-### Can beginners use Finviz?
-
-Yes. The free screener and market maps are a simple way to learn how sectors and shares move. Start with a few filters and read the results slowly.
+Rendered from the frontmatter by the template. Ten questions and answers covering the free plan, Elite price and trial, market coverage, quote delays, the saved preset conflict, export, backtesting, broker status and whether Finviz is an AI tool.
 
 ## Source
 
-Facts and prices checked 12 December 2026 against the official Finviz site and its Elite plan information. Re-check current pricing and features before you subscribe: https://finviz.com
+Facts and prices checked 14 December 2026 against the official Finviz Elite page at https://finviz.com/elite, covering Elite at $39.50 a month and $299.50 a year, real time Elite quotes, premarket and after hours sessions, NASDAQ, NYSE and AMEX coverage, free stock quotes delayed 1 minute, futures delayed 20 minutes on both plans, advanced filters, alerts and Excel and CSV export. Free limits, the 7 day trial terms, the Cyber Sale end, the backtesting end date and app store pricing come from dated readings of official pages, as noted in the text. The free saved preset limit conflicts across readings at 5 and 50 and is flagged rather than settled. Recheck prices and limits at https://finviz.com before you subscribe.
