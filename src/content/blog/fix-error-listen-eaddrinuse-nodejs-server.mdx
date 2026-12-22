@@ -1,0 +1,173 @@
+---
+id: BLG-10892
+title: "How to fix \"Error: listen EADDRINUSE\" when you start a Node.js server"
+slug: fix-error-listen-eaddrinuse-nodejs-server
+description: "The EADDRINUSE error means another process already uses your port. Learn how to find that process, stop it, or move your server to a free port."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+topics: [Node.js, EADDRINUSE, ports, server errors, debugging, terminal]
+entities: [Node.js, npm]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Fix an error
+mainPhrase: "fix error listen eaddrinuse nodejs"
+level: Beginner
+readingMinutes: 12
+checkedOn: 2026-12-13
+faq:
+  - q: "What does Error listen EADDRINUSE mean?"
+    a: "It means the port your server wants is already in use by another process. Only one process can listen on a port at a time, so the second server cannot start."
+  - q: "Is EADDRINUSE a bug in my code?"
+    a: "Usually not. It is a clash over a port, not a mistake in your logic. The usual cause is an old copy of your own server still running, or another app using the same port."
+  - q: "How do I find which process uses a port?"
+    a: "Use a port lookup command for your system, such as lsof or ss on Mac and Linux, or netstat on Windows. The result shows the process id, and you can stop that process by its id."
+  - q: "Should I kill the old process or change my port?"
+    a: "Kill the old process when it is your own server left running by mistake. Change your port when the other process is a real app you need, or when the port belongs to another tool."
+  - q: "Why does my server work after a restart but fail later?"
+    a: "A restart clears the old process, so the port is free again. The error comes back when you start the server twice, or when a crash leaves the old copy running in the background."
+---
+
+The `Error: listen EADDRINUSE` error means another process already uses the port your server wants. Only one process can listen on a port at a time. Your server asked for the port, the operating system said no, and the server crashed before it could serve a single request. The fix is simple. Either stop the old process that holds the port, or move your server to a free port.
+
+This is one of the most common Node.js errors, and it is also one of the least scary. It is not a bug in your code. It is a clash over a shared resource. This article shows you how to find the process that holds the port, how to stop it safely, and how to pick a new port when stopping it is the wrong move. The error was reproduced for real while writing this article, with two servers fighting over one port, and the exact output is shown below. The course {{link:CRS-0035}} teaches Node.js from the start, and the article {{link:BLG-10092}} shows how to fix the same clash when it appears as a port already in use message.
+
+<KeyFacts facts={[
+  { label: 'Error', value: 'Error: listen EADDRINUSE: address already in use' },
+  { label: 'Meaning', value: 'Another process already listens on your port' },
+  { label: 'Usual cause', value: 'An old copy of your own server is still running' },
+  { label: 'First check', value: 'Look up the port, then stop the old process' },
+  { label: 'Other fix', value: 'Move your server to a free port' },
+  { label: 'Checked on', value: '2026-12-13 against the Node.js docs' },
+]} />
+
+## What EADDRINUSE means
+
+A port is a numbered door that network traffic uses to reach a program. When your server starts, it asks the operating system to listen on one port, such as port 3000. The operating system gives that port to the first program that asks. A second program that asks for the same port gets an error instead. That error is `EADDRINUSE`, which is short for error, address in use.
+
+The full error usually looks like the block below. It names the port, and it names the system call that failed, which is `listen`. The stack trace that follows is the path the code took to reach the failed call. You do not need to read the whole trace. The port number on the first line is the part that matters.
+
+```text
+Error: listen EADDRINUSE: address already in use :::3456
+    at Server.setupListenHandle [as _listen2] (node:net:2390:16)
+    at Server.listen (node:net:2624:7)
+  code: 'EADDRINUSE',
+  errno: -98,
+  syscall: 'listen',
+  address: '::',
+  port: 3456
+```
+
+The output above is real. It was produced on the machine used to write this article by starting one small server on port 3456 and then starting a second copy of the same server on the same port. The first copy printed `listening on 3456`. The second copy crashed with the error above and exited. That test proves the cause. Two servers, one port, and the second one loses.
+
+The error is an unhandled error event, which is why the whole process crashes instead of printing a warning and carrying on. Node.js does not know what you want to do about the clash, so it stops. Your job is to decide, then tell it, by freeing the port or by choosing another one. The article {{link:BLG-10055}} builds a small Node.js server that returns JSON, and it is the server this kind of error stops before it can answer.
+
+## Why the port is already in use
+
+The most common cause is an old copy of your own server still running. You started the server in one terminal, then you started it again in another terminal, or you ran it again after a crash without noticing the first copy was still alive. The first copy holds the port. The second copy crashes. This happens most often while you are learning, because you open many terminal windows and lose track of which ones are still running a server.
+
+The second cause is a crash that left the server running in the background. You closed the terminal window, but the server kept running, or you stopped the code in your editor while the process stayed alive. The terminal window is gone, so you cannot see the process, but it still holds the port. The article {{link:BLG-10057}} connects Node.js to a database, and a database connection that stays open can keep a process alive in the same way.
+
+The third cause is another app using the same port. Port 3000 is popular, and many tools use it. A different project, a development tool, or a service you installed may already listen on the port you picked. In that case the other process is not a mistake, and you should not kill it. Move your server to a different port instead.
+
+The fourth cause is a port that is still closing. When a server stops, the operating system may hold the port for a short time while old connections finish. If you restart the server at once, you can hit the clash for a few seconds, and then it clears on its own. If the error lasts more than a minute, the cause is a live process, not a closing port, and the checks below will find it.
+
+## Find the process that holds the port
+
+Do not guess which process holds the port. Look it up. The command depends on your system, so read the part that matches your computer.
+
+On Mac and Linux, the `lsof` command lists open files, and a network port counts as an open file for this purpose. Run `lsof -i :3000`, replacing 3000 with your port. The result shows the process name and the process id, which is the number you need to stop it. The `ss` command shows the same information in a different form. Run `ss -ltnp` and look for your port in the list. Both commands were checked on the machine used to write this article, where `lsof` and `ss` are both installed and both list the listening process.
+
+On Windows, open a terminal as an administrator and run `netstat -ano | findstr :3000`, replacing 3000 with your port. The last column of the result is the process id. Then open the Task Manager, find that process id, and check what it is before you stop it. The Node.js error docs at [nodejs.org](https://nodejs.org/api/errors.html), checked on `2026-12-13`, describe the error code itself, and the Node.js introduction at [nodejs.org](https://nodejs.org/en/learn/getting-started/introduction-to-nodejs), checked on `2026-12-13`, explains how a server listens on a port.
+
+```bash
+lsof -i :3000
+ss -ltnp
+```
+
+Always check what the process is before you stop it. If it is your own server, stopping it is safe. If it is a database, a system service, or a tool you do not recognise, do not kill it. Move your server to a different port instead. Killing a process you do not understand can break something else on your computer, and a port clash is never worth that risk.
+
+## Stop the old process safely
+
+When the process is your own server, stop it by its process id. On Mac and Linux, the command is `kill 12345`, where 12345 is the process id from the lookup. The `kill` command asks the process to stop cleanly. It does not delete files, and it does not harm your project. It only ends that one running process.
+
+If the process does not stop, wait a few seconds and check again. A server that is busy may take a moment to shut down. Only use the force option, `kill -9`, when the normal stop fails and you are sure the process is yours. Force stopping skips the clean shutdown, so a server that is writing a file may leave that file half written. For a small development server, that risk is low, but it is still better to stop cleanly first.
+
+On Windows, stop the process from the Task Manager by its process id, or use the `taskkill` command with the process id from `netstat`. Either way, check the process name first, and only stop it when you are sure it is your server. Then try to start your server again. If it starts and prints its listening message, the port is free and the fix is done.
+
+Another safe way to stop a server is to go back to the terminal window where it runs and press `Ctrl+C`. That sends the stop signal to the process in that window. It is the simplest method when you know which window holds the server, and it is the method you should reach for first. The lookup commands are for the times when you cannot find the window, or the window is already closed.
+
+## Pick a different port instead
+
+Sometimes stopping the old process is the wrong move. When the other process is a real app you need, or a service that must keep running, move your server instead. A port is just a number, and your server can listen on almost any free one.
+
+Change the port in your code. If your code says `server.listen(3000)`, change 3000 to a different number, such as 3001 or 4000. Save the file, start the server again, and open the new port in your browser. For a small project, the exact number does not matter, as long as nothing else uses it. Ports above 1024 are free for your own programs to use, so pick a number in that range.
+
+A cleaner way is to read the port from an environment variable, so you can change it without editing code. Many projects use a line such as `const port = process.env.PORT || 3000`. That line means use the port from the environment when one is set, and use 3000 when none is set. Then you can start the server with a different port from the terminal, and the code stays the same. The article {{link:BLG-10056}} builds a REST API with Express that saves data, and it uses the same listen pattern, so the same port fix applies there.
+
+When you change the port, remember to change the address you open in the browser too. A server on port 3001 does not answer on port 3000. If the browser shows a connection error after you change the port, check the address bar first. That mistake is more common than the port clash itself, and it looks like a new problem when it is really just an old address.
+
+## Worked example: two servers, one port
+
+Here is the full test that was run while writing this article. It uses a tiny server file with ten lines of code. The file creates a server, tells it to listen on port 3456, and prints a message when it starts.
+
+```js
+const http = require('http');
+const server = http.createServer((req, res) => {
+  res.end('ok');
+});
+server.listen(3456, () => console.log('listening on 3456'));
+```
+
+Step one, start the first copy. Run `node server.js` in a terminal. It prints `listening on 3456` and keeps running. Step two, start a second copy in another terminal. Run `node server.js` again. The second copy crashes at once with `Error: listen EADDRINUSE: address already in use :::3456`, with the code `EADDRINUSE` and the port `3456` in the error object. Step three, find the process. Run `lsof -i :3456`. It shows the first copy of the server and its process id. Step four, stop the first copy with `kill` and its process id, or press `Ctrl+C` in its terminal window. Step five, run `node server.js` again. This time it prints `listening on 3456` and stays up.
+
+That test also shows what the fix looks like when you change the port instead. Start the first copy on port 3456. Then edit the second copy to listen on port 3457 and start it. Both servers run at once, each on its own port, and neither one crashes. The port is the only thing that clashed, so giving each server its own port removes the clash completely.
+
+The table below lists the fixes in the order you should try them.
+
+<DataTable
+  caption="Fixes for EADDRINUSE, in the order to try them"
+  columns={['Fix', 'When to use it', 'How to check it worked']}
+  rows={[
+    ['Press Ctrl+C in the server window', 'You know which window runs the server', 'The window returns to the prompt'],
+    ['Look up the port and kill the process', 'The window is closed or lost', 'lsof shows no process on the port'],
+    ['Wait a minute and retry', 'The old server just stopped', 'The server starts on the second try'],
+    ['Change to a free port', 'Another app needs the port', 'The server prints its listening message'],
+  ]}
+/>
+
+<Callout type="tip" title="One server, one terminal window">
+  Keep one terminal window per server, and give each window a clear name or a clear place on screen. Most EADDRINUSE errors come from starting the same server twice by mistake, and one window per server makes that mistake easy to spot.
+</Callout>
+
+## Common mistakes
+
+### Killing a process you do not recognise
+
+A port lookup shows a process id, but the id alone does not say what the process is. Always read the process name before you stop it. If it is a database or a system service, leave it alone and change your port instead. The article {{link:BLG-10090}} explains a different npm error, and it carries the same lesson, which is to read the error before you act.
+
+### Changing the port in the wrong file
+
+A project can have several files that mention a port, such as a server file, a test file, and a client file that calls the server. Change the port where the server listens. Then change the address the client uses to call it, or the two will not match. The article {{link:BLG-10091}} fixes a missing `node` command, and it is worth reading if your server will not start at all, before you chase a port problem.
+
+### Restarting the computer for a port clash
+
+Restarting the computer does clear the port, because it stops every process. It is also the slowest fix, and it teaches you nothing about which process held the port. Learn the lookup command once, and you can fix the clash in under a minute for the rest of your career. Restarting is a last resort, not a first step.
+
+### Using a port below 1024
+
+Ports below 1024 are reserved for system services, and using one needs special permission on most systems. Your server may fail with a permission error instead of a port clash, which sends you down the wrong path. Pick a port above 1024, such as 3000, 4000, or 8080, and save yourself the trouble.
+
+### Starting the server twice after a code change
+
+Some tools restart the server when you save a file. If you also start it by hand, you can end up with two copies, and the second one crashes with EADDRINUSE. When a tool manages restarts for you, let it do the job, and do not start a second copy by hand. The article {{link:BLG-10094}} explains the permission error that appears on global installs, which is another error that looks like a code problem but is really about the setup around your code.
+
+## Go deeper
+
+Start with the official pages, both checked on `2026-12-13`: the Node.js error docs at [nodejs.org](https://nodejs.org/api/errors.html), which describe the EADDRINUSE code, and the Node.js introduction at [nodejs.org](https://nodejs.org/en/learn/getting-started/introduction-to-nodejs), which explains how a server listens on a port. The npm install guide at [docs.npmjs.com](https://docs.npmjs.com/downloading-and-installing-node-js-and-npm) is useful when the tools themselves are missing rather than the port.
+
+On this site, continue with the course {{link:CRS-0035}} for the full Node.js course. The article {{link:BLG-10092}} fixes the same clash as a port already in use message, {{link:BLG-10055}} builds your first Node.js server, {{link:BLG-10056}} builds a REST API with Express, {{link:BLG-10057}} connects Node.js to a database, and {{link:BLG-10090}} fixes an npm install error.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

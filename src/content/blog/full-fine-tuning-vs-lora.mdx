@@ -1,0 +1,164 @@
+---
+id: BLG-10728
+title: "Full Fine Tuning vs LoRA: Which One Fits a Small Budget?"
+slug: full-fine-tuning-vs-lora
+description: "Full fine tuning updates every weight. LoRA updates two small matrices instead. Compare cost, memory and quality, and pick the one that fits."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+topics: [fine tuning, LoRA, full fine tuning, parameter efficient tuning, small budget]
+entities: [Hugging Face, PEFT]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Comparison
+mainPhrase: "full fine tuning vs LoRA"
+level: Beginner
+readingMinutes: 11
+checkedOn: 2026-12-13
+faq:
+  - q: "What is full fine tuning?"
+    a: "Full fine tuning updates every weight in a pretrained model on your own data. It can learn the most from your data, and it needs the most memory, the most compute, and the most care to avoid breaking what the model already knows."
+  - q: "What is LoRA?"
+    a: "LoRA stands for low rank adaptation. It freezes the model weights and trains two small matrices that adjust the result. The small matrices hold far fewer numbers than the full model, so training needs far less memory."
+  - q: "Which one gives better quality?"
+    a: "Full fine tuning can give better quality when you have a lot of data and a large budget, because it can change every part of the model. LoRA often matches it on small data, and it wins clearly on cost and on safety."
+  - q: "Can I switch from LoRA to full fine tuning later?"
+    a: "Yes. Start with LoRA to learn what your data teaches and to test the result cheaply. Move to full fine tuning later only when the LoRA result shows a clear gap that more training could close."
+  - q: "Does LoRA change the model file?"
+    a: "No. LoRA keeps the base model untouched and saves only the small trained matrices, called an adapter. You can load the adapter on top of the base model, or merge it in, and you can swap adapters without touching the base."
+---
+
+Full fine tuning updates every weight in a model. LoRA updates two small matrices and leaves the rest frozen. Both teach a pretrained model to do your job better, and the difference is how much they change, how much they cost, and how much can go wrong. On a small budget, LoRA is usually the right first try. Full fine tuning is the right choice when you have a lot of data, a large budget, and a gap that LoRA cannot close. This article compares the two on the same model, with the parameter counts worked out in plain numbers, and gives you the selection rules up front so you can pick with confidence.
+
+The comparison is fair only when the two methods train on the same data and are tested on the same questions. A LoRA run on clean data will beat a full run on messy data, and that says nothing about the methods. The numbers in this article come from the shapes of the matrices, not from a training run. No model was trained for this article, and no GPU was used. The parameter counts are computed from the matrix sizes, and the quality guidance comes from the Hugging Face PEFT docs and the original LoRA paper, both linked below.
+
+The article {{link:BLG-10172|What Is Fine Tuning and When Should You Use It?}} explains what fine tuning is and when it earns its cost. The article {{link:BLG-10171|RAG vs Fine Tuning: Which One Should You Use?}} explains when to fine tune at all and when retrieval is the better answer. The course {{link:CRS-0022|Large Language Models}} covers fine tuning as part of the wider field.
+
+<KeyFacts facts={[
+  { label: 'Full fine tuning', value: 'Updates every weight in the model' },
+  { label: 'LoRA', value: 'Trains two small matrices, base frozen' },
+  { label: 'LoRA on 768 by 768', value: '12,288 numbers vs 589,824 full' },
+  { label: 'Small budget pick', value: 'LoRA first, full only when needed' },
+  { label: 'Key risk of full', value: 'Forgetting what the model knew' },
+  { label: 'Checked on', value: '2026-12-13 against the Hugging Face docs' },
+]} />
+
+## How to choose: the selection rules up front
+
+This is a comparison, so here are the rules first. Pick LoRA when your budget is small, your data is small, and you want a result this week. LoRA trains on a single modest GPU, or even on a good CPU for a tiny model, and it keeps the base model safe because the base weights never change. Pick full fine tuning when you have thousands of examples, a large budget, and evidence that LoRA leaves a real gap. Full fine tuning can reshape the whole model, which is what you need when the job is far from what the base model was trained to do.
+
+A second rule looks at risk. Full fine tuning can damage the model. A high learning rate or too many steps can wash away the general knowledge the model arrived with, a problem called catastrophic forgetting. LoRA limits the damage by design, because only the small adapter changes and the base stays frozen. A third rule looks at reuse. One base model can carry many LoRA adapters, one per job, and you can swap them in seconds. Full fine tuning makes one model per job, and each one is a full copy. When you need many small skills on one base, LoRA is the natural shape.
+
+## What full fine tuning does
+
+Full fine tuning takes a pretrained model and keeps training it on your own data, with every weight free to move. The model reads your examples, makes its predictions, measures the error, and updates all of its weights a little in the direction that lowers the error. Because every weight can move, the model can adapt deeply: it can learn a new style, a new format, and new facts, all at once. That depth is its strength, and it is also its cost.
+
+The cost shows up in three places. Memory is the first. Training needs the weights, the gradients, and the optimiser state, and for a large model that state can be several times the size of the model itself. A model that fits on one GPU for reading may need several GPUs for full training. Time is the second. Every weight must be updated at every step, so each step is slow, and a long run takes days. Risk is the third. With every weight free to move, a bad setting can push the model far from its pretrained skill in a few steps, and the damage is hard to undo. The Hugging Face training guide at [huggingface.co](https://huggingface.co/docs/transformers/en/training), checked on `2026-12-13`, explains the settings that control a full training run, including the learning rate and the number of steps.
+
+## What LoRA does
+
+LoRA stands for low rank adaptation, and it was introduced in the paper "LoRA: Low-Rank Adaptation of Large Language Models", available at [arxiv.org](https://arxiv.org/abs/2106.09685), checked on `2026-12-13`. The idea is simple. Take one weight matrix in the model, with size 768 by 768. Instead of updating all 589,824 numbers in it, LoRA freezes the matrix and trains two small matrices that adjust its output. The first small matrix has size 768 by r, and the second has size r by 768, where r is a small number called the rank. The two matrices multiply together to make an update of the same shape as the original, and that update is added to the frozen result.
+
+The saving is large. With a rank of 8, the two small matrices hold 8 times 768 plus 8 times 768, which is 12,288 numbers. That is 2.08 percent of the 589,824 numbers in the full matrix. With a rank of 4, the count drops to 6,144 numbers, which is 1.04 percent. The code below runs these counts with plain Python, and you can run it yourself to check every number.
+
+```python
+d = 768
+full = d * d
+for r in [4, 8, 16]:
+    lora = r * (d + d)
+    print(f"rank {r}: LoRA numbers {lora}, full numbers {full}, share {lora / full * 100:.2f}%")
+```
+
+It prints:
+
+```text
+rank 4: LoRA numbers 6144, full numbers 589824, share 1.04%
+rank 8: LoRA numbers 12288, full numbers 589824, share 2.08%
+rank 16: LoRA numbers 24576, full numbers 589824, share 4.17%
+```
+
+The saving grows with the size of the model. A matrix of 4,096 by 4,096 holds 16,777,216 numbers, and a LoRA adapter with rank 16 holds 131,072 numbers, which is 0.78 percent of the full matrix. The adapter is small enough to save, share, and swap. The base model stays untouched, so the general knowledge it arrived with is safe. The Hugging Face PEFT docs at [huggingface.co](https://huggingface.co/docs/peft/en/index), checked on `2026-12-13`, explain how to build and train a LoRA adapter with the PEFT library, which is the standard tool for this work.
+
+The rank is the one knob that matters most. A rank of 4 is cheap and often enough for a narrow job, such as matching a house style. A rank of 16 costs more and can learn a wider change, such as a new format with many rules. A rank that is too high wastes the saving and starts to behave like full training. Start low, test, and raise the rank only when the result shows a clear gap.
+
+## Worked example: the same small model tuned both ways
+
+Take a small language model that writes product descriptions for a soap shop. The shop has 500 examples of good descriptions, each with the soap name, the scent, and the price. The job is to teach the model to write descriptions in the shop voice: short, plain, and always with the price at the end.
+
+Tune it with LoRA first. Freeze the base model, add an adapter with rank 8 to the key matrices, and train the adapter on the 500 examples. The training runs on one modest GPU in under an hour, because only the small matrices are updated. The adapter file is a few megabytes, and the base model is untouched. Test the result on 20 fresh descriptions. The model writes in the shop voice, and the price appears at the end in most of them. The cost is small, and the result is good enough to ship.
+
+Now imagine tuning the same model with full fine tuning. Every weight moves, so the training needs more memory, more time, and a careful learning rate. The run takes longer, and if the learning rate is too high, the model starts to forget how to write plain English and produces odd sentences. The result on the same 20 test descriptions may be a little better than the LoRA result, or it may be worse, because 500 examples are few for moving every weight in the model. The extra cost buys little when the data is small, and that is the usual finding: on a small dataset, LoRA matches full fine tuning, and on a large dataset, full fine tuning pulls ahead.
+
+The table below sums up the comparison. Read it as a checklist for your own project, and test both methods on your own data before you commit to one.
+
+<DataTable
+  caption="Full fine tuning against LoRA on the same job"
+  columns={['Question', 'Full fine tuning', 'LoRA']}
+  rows={[
+    ['What changes', 'Every weight in the model', 'Two small matrices only'],
+    ['Numbers trained, 768 by 768', '589,824', '12,288 at rank 8'],
+    ['Memory needed', 'High, several times the model', 'Low, near the model size'],
+    ['Training time', 'Long', 'Short'],
+    ['Risk to base knowledge', 'Real, can forget', 'Low, base stays frozen'],
+    ['Reuse', 'One model per job', 'Many adapters on one base'],
+    ['Best when', 'Large data and large budget', 'Small data and small budget'],
+  ]}
+/>
+
+<Callout type="tip" title="Start with LoRA, prove the gap, then go full">
+  Run LoRA first and test it on fresh questions. Only when the test shows a clear gap that more training could close should you pay for full fine tuning. The LoRA run is also the test that tells you whether your data is clean enough to train on at all.
+</Callout>
+
+## Common mistakes
+
+### Picking full fine tuning because it sounds stronger
+
+Full fine tuning sounds like the serious choice, so a beginner picks it first and pays for memory and time they did not need. On a small dataset, LoRA usually matches it, and it fails more safely. Start with LoRA, test it, and let the test decide whether full training is worth the cost.
+
+### Setting the LoRA rank too high
+
+A rank of 64 on a small job wastes the saving and behaves like full training with extra steps. The adapter grows, the training slows, and the result gains nothing. Start with a rank of 8, test, and raise it only when the result shows a clear gap. The article {{link:BLG-10172|What Is Fine Tuning and When Should You Use It?}} explains how to test a tuned model fairly.
+
+### Training on messy data and blaming the method
+
+A model trained on messy data gives messy answers, whether the method is LoRA or full fine tuning. Clean the data first: fix the labels, remove the duplicates, and check that every example shows the behaviour you want. The article {{link:BLG-10171|RAG vs Fine Tuning: Which One Should You Use?}} explains when fine tuning is the wrong answer entirely and retrieval is the better tool.
+
+### Forgetting to test on fresh questions
+
+A model tested on its own training data will score too high, because it has already seen the answers. Always hold back a test set the model never sees during training, and judge both methods on that set. The article {{link:BLG-10164|What Is Machine Learning and How Does It Work?}} explains how a test set keeps the score honest.
+
+### Merging the adapter without keeping a copy
+
+Merging a LoRA adapter into the base model gives you one model file that works anywhere, but it throws away the separation between base and adapter. Keep a copy of the adapter on its own, so you can swap it, update it, or roll back to the base. The article {{link:BLG-10179|What Is Natural Language Processing? NLP Explained Simply}} explains how tuned models are used in real products, and the course {{link:CRS-0414|Python for AI}} teaches the code behind the parameter counts in this article.
+
+## Frequently asked questions
+
+### What is full fine tuning?
+
+Full fine tuning updates every weight in a pretrained model on your own data. It can learn the most from your data, and it needs the most memory, the most compute, and the most care to avoid breaking what the model already knows.
+
+### What is LoRA?
+
+LoRA stands for low rank adaptation. It freezes the model weights and trains two small matrices that adjust the result. The small matrices hold far fewer numbers than the full model, so training needs far less memory.
+
+### Which one gives better quality?
+
+Full fine tuning can give better quality when you have a lot of data and a large budget, because it can change every part of the model. LoRA often matches it on small data, and it wins clearly on cost and on safety.
+
+### Can I switch from LoRA to full fine tuning later?
+
+Yes. Start with LoRA to learn what your data teaches and to test the result cheaply. Move to full fine tuning later only when the LoRA result shows a clear gap that more training could close.
+
+### Does LoRA change the model file?
+
+No. LoRA keeps the base model untouched and saves only the small trained matrices, called an adapter. You can load the adapter on top of the base model, or merge it in, and you can swap adapters without touching the base.
+
+## Go deeper
+
+Start with the Hugging Face PEFT docs at [huggingface.co](https://huggingface.co/docs/peft/en/index), checked on `2026-12-13`, and the LoRA paper at [arxiv.org](https://arxiv.org/abs/2106.09685), checked on `2026-12-13`. The Hugging Face training guide at [huggingface.co](https://huggingface.co/docs/transformers/en/training), checked on `2026-12-13`, covers full training runs. All are free, and all were checked on the date shown.
+
+On this site, continue with {{link:BLG-10172|What Is Fine Tuning and When Should You Use It?}} for when fine tuning earns its cost. {{link:BLG-10171|RAG vs Fine Tuning: Which One Should You Use?}} explains when retrieval beats tuning. {{link:BLG-10164|What Is Machine Learning and How Does It Work?}} explains how training changes weights. {{link:BLG-10178|15 AI Terms Every Beginner Should Know in 2026}} defines the terms in this article. The course {{link:CRS-0022|Large Language Models}} covers fine tuning in full.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

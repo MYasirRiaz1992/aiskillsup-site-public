@@ -1,0 +1,164 @@
+---
+id: BLG-10723
+title: "Why Do LLMs Have a Token Limit and What Happens When You Hit It?"
+slug: why-do-llms-have-a-token-limit
+description: "Every LLM has a fixed context window measured in tokens. Learn why the limit exists, what gets cut when you hit it, and how to work around it."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+topics: [token limit, context window, LLM, tokens, GPT-4o, Claude]
+entities: [OpenAI, Anthropic]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Q&A
+mainPhrase: "why LLMs have a token limit"
+level: Beginner
+readingMinutes: 11
+checkedOn: 2026-12-13
+faq:
+  - q: "What is a token?"
+    a: "A token is a small chunk of text, often part of a word. A model reads and writes tokens, not words, so a limit stated in tokens is a limit on how much text the model can take in one request."
+  - q: "What is a context window?"
+    a: "A context window is the total amount of tokens a model can hold in one request, counting your prompt, the conversation so far, and the answer it is about to write. Every model has a fixed window size."
+  - q: "What happens when I hit the token limit?"
+    a: "The model stops taking new input, or it drops the oldest messages to make room. In a chat, old messages fade from memory. In an API call, the request fails unless you shorten the input first."
+  - q: "Why do models not have an unlimited window?"
+    a: "A longer window costs more memory and more compute, and the cost grows fast with length. The model must compare every token with the ones around it, so doubling the window costs far more than double the work."
+  - q: "How can I fit a long document into a model?"
+    a: "Split the document into chunks, summarise each chunk, and work with the summaries. Or use retrieval, where the model reads only the chunks that match your question instead of the whole document."
+---
+
+LLMs have a token limit because a model can only hold a fixed amount of text in its working memory at once. That fixed amount is called the context window, and it is measured in tokens. When you hit the limit, the oldest text gets dropped, or the request fails outright. The limit is not a rule the company made up to annoy you. It comes from how the model reads, how much memory the reading needs, and how much that memory costs. This article explains what a token is, why the window is fixed, what happens when you hit it, and the plain workarounds that fit long documents into a small window.
+
+A token is a small chunk of text. A short word such as "cat" is usually one token. A long word such as "unbelievable" may be split into two or three tokens. Punctuation and spaces can be tokens too. Models read and write tokens, not words, so every limit you see is stated in tokens. A rough guide is that 100 tokens are about 75 English words, but the exact count depends on the text. The article {{link:BLG-10167|What Are Tokens in AI and Why Do They Matter?}} explains tokens in full, with counted examples. The article {{link:BLG-10166|What Is a Large Language Model? LLMs Explained in Plain Words}} explains how a model turns those tokens into an answer.
+
+<KeyFacts facts={[
+  { label: 'Token', value: 'A small chunk of text, often part of a word' },
+  { label: 'Context window', value: 'All tokens the model holds in one request' },
+  { label: 'GPT-4o window', value: '128,000 tokens, input and output together' },
+  { label: 'Claude Sonnet 4.5 window', value: '200,000 tokens, input and output together' },
+  { label: 'When you hit it', value: 'Old text drops out or the request fails' },
+  { label: 'Checked on', value: '2026-12-13 against the OpenAI and Anthropic docs' },
+]} />
+
+## What the numbers mean
+
+The context window counts everything in one request: your system prompt, every message in the conversation so far, any files or tool results, and the answer the model is about to write. The input and the output share the same window, so a long conversation leaves less room for a long answer.
+
+Two widely used models show the scale. `GPT-4o` has a context window of 128,000 tokens and a maximum output of 16,384 tokens in one reply, according to the OpenAI model page at [developers.openai.com](https://developers.openai.com/api/docs/models/gpt-4o), checked on `2026-12-13`. Claude Sonnet 4.5 has a context window of 200,000 tokens and a maximum output of 64,000 tokens, according to the Anthropic models page at [docs.anthropic.com](https://docs.anthropic.com/en/docs/about-claude/models), checked on `2026-12-13`. Limits change as new models arrive, so check the model page for the model you actually use, and do not trust a number from memory.
+
+The size of the window in words is easy to estimate. Take a plain English passage of 180 words, made by repeating one sentence twenty times, and count its tokens with the `tiktoken` library, which is the tokenizer OpenAI publishes. The count is 201 tokens, or about 1.1 tokens per word. At that rate, a 128,000 token window holds about 114,627 words, which is roughly a full novel. A 200,000 token window holds about 179,000 words. Those are large numbers, and they still run out fast when you paste a whole manual, a long chat history, and a request for a long answer into one request.
+
+```python
+import tiktoken
+
+enc = tiktoken.get_encoding("cl100k_base")
+doc = "The quick brown fox jumps over the lazy dog. " * 20
+print("words:", len(doc.split()))
+print("tokens:", len(enc.encode(doc)))
+print("tokens per word:", round(len(enc.encode(doc)) / len(doc.split()), 2))
+```
+
+It prints:
+
+```text
+words: 180
+tokens: 201
+tokens per word: 1.12
+```
+
+This count comes from the `cl100k_base` tokenizer. Other models use other tokenizers, so the same text can count a little differently elsewhere. Count with the tokenizer that matches your model when the exact number matters.
+
+## Why the window cannot be unlimited
+
+The model reads by comparing tokens with each other. To understand a sentence, it looks at how each word relates to the words around it. That comparison is the core of the transformer, and its cost grows fast with length. Doubling the number of tokens costs far more than double the work, because each new token must be compared with every token already there. A window ten times longer can cost roughly a hundred times more compute for that step.
+
+Memory grows too. The model stores a record of every token it has read, so it can look back at them while it writes. A longer window means a larger record, and the record must live in fast memory while the answer is being written. The hardware has a fixed amount of that memory, and the record for a very long window will not fit. Bigger windows also need more time. A request that reads a whole book takes longer to answer than a request that reads one page, and the wait grows with the window.
+
+There is a quality reason as well. A model given a huge pile of text does not always use it well. It can lose track of the important facts in the middle of a long document, and it can be pulled off track by an odd line buried far from the question. A longer window holds more text, but it does not guarantee that the model will read that text with care. The article {{link:BLG-10181|Why AI Sometimes Gives Wrong Answers: Hallucinations Explained}} explains what happens when a model loses track of its own context, and the article {{link:BLG-10168|How Do LLMs Actually Work? A Beginner Guide to Prediction}} explains how the model reads tokens in the first place.
+
+## What happens when you hit the limit
+
+What happens depends on where you use the model. In a chat app, the usual answer is silent forgetting. The app keeps the newest messages and drops the oldest ones to make room. The model then answers as if the early messages never happened. It may forget your name, your earlier instructions, and the facts you gave it at the start. The chat feels as if the model has a short memory, and in a real sense it does: the memory is the window, and the window is full.
+
+In an API call, the usual answer is an error. The request is too large, and the model refuses it outright. Nothing is answered, and you must shorten the input and try again. Some apps trim the input for you before they send it, and some split the work into smaller calls. Either way, the limit is a hard wall, not a soft warning. The model never reads past the end of its window.
+
+A third result is a short answer. When the conversation has filled most of the window, only a little room is left for the reply, and the model must stop early. You ask for a long report and you get two paragraphs, because the window ran out in the middle of the answer. The fix is the same in all three cases: make room before you send the request.
+
+<DataTable
+  caption="Two model windows, checked on 2026-12-13"
+  columns={['Model', 'Context window', 'Max output in one reply']}
+  rows={[
+    ['GPT-4o', '128,000 tokens', '16,384 tokens'],
+    ['Claude Sonnet 4.5', '200,000 tokens', '64,000 tokens'],
+    ['What counts', 'Prompt, history, files, answer', 'Part of the window above'],
+    ['When it runs out', 'Old text drops or the call fails', 'The reply stops early'],
+    ['Check before you use', 'The model page for your model', 'Limits change with new models'],
+  ]}
+/>
+
+<Callout type="warning" title="Do not paste secrets to test the limit">
+  A long paste that hits the limit still sends your text to the model provider. Never paste passwords, private keys, or personal data into a chat to see how much it can hold. Test the limit with public text, such as a page from a book you own the rights to quote.
+</Callout>
+
+## Worked example: one long document pasted until the chat stops
+
+Take a user guide of 120,000 words, which is about 134,000 tokens at the rate counted above. The user pastes the whole guide into a chat with a model whose window is 128,000 tokens, and asks for a summary. The paste alone is already larger than the window, so the model cannot see the whole guide. If the app trims the input, it will cut the end of the guide, and the summary will cover only the start. If the app refuses the paste, the user gets an error and no summary at all.
+
+Now the user works in a smarter way. They split the guide into twelve chunks of 10,000 words each. They ask the model to summarise each chunk in five bullet points. Each call uses about 11,000 tokens of input and a short reply, which fits easily. Then they paste the twelve short summaries together, about 60 bullet points, and ask for one final summary. The final call uses a few thousand tokens. The user read the whole guide, the model never saw more than one chunk at a time, and the total work stayed inside the window at every step. The article {{link:BLG-10170|What Is RAG? Retrieval Augmented Generation Explained for Beginners}} explains a stronger version of this idea, where the model reads only the chunks that match the question.
+
+The same trick works for a long conversation. When the chat grows long, ask the model to summarise the conversation so far into a short note of facts and decisions. Start a new chat with that note pasted at the top. The new chat carries the facts without carrying the full history, and the window stays free for new work. The article {{link:BLG-10169|What Is an Embedding in AI? A Simple Explanation with Examples}} explains how retrieval picks the right chunks, and the article {{link:BLG-10175|What Is a Vector Database and Why Does AI Need One?}} explains where those chunks are stored.
+
+## Common mistakes
+
+### Pasting a whole document and trusting the summary
+
+A summary of a document the model could not fully read is a summary of part of the document. The model will not tell you which part it missed. Always check the size of your paste against the window first, and split the document when it does not fit.
+
+### Counting words instead of tokens
+
+A limit of 128,000 tokens is not a limit of 128,000 words. At about 1.1 tokens per word for plain English, the window holds about 114,627 words, and code, numbers, and other languages count differently again. Count tokens with the tokenizer for your model, or use the tokenizer page at [platform.openai.com](https://platform.openai.com/tokenizer), checked on `2026-12-13`, before you assume a document fits.
+
+### Letting the chat grow until it forgets your instructions
+
+A long chat silently drops your earliest instructions first. The model stops following a rule you set at the start, and you blame the model for disobeying. Keep the key rules short, repeat them in the newest message when they matter, and start a fresh chat with a summary when the history grows long.
+
+### Asking for a very long answer in a full window
+
+A window that is nearly full leaves almost no room for the reply. The model stops in the middle of its answer, and you get half a report. Shorten the input, or split the answer into parts and ask for one part at a time, so each reply has room to finish.
+
+### Assuming a bigger window fixes bad retrieval
+
+A model with a 200,000 token window can still lose the key fact in the middle of a long paste. A bigger window holds more text, but it does not make the model read with more care. Retrieval, where the model reads only the chunks that match the question, often beats a bigger window. The article {{link:BLG-10167|What Are Tokens in AI and Why Do They Matter?}} explains how to count what you send, and the article {{link:BLG-10166|What Is a Large Language Model? LLMs Explained in Plain Words}} explains what the model does with it.
+
+## Frequently asked questions
+
+### What is a token?
+
+A token is a small chunk of text, often part of a word. A model reads and writes tokens, not words, so a limit stated in tokens is a limit on how much text the model can take in one request.
+
+### What is a context window?
+
+A context window is the total amount of tokens a model can hold in one request, counting your prompt, the conversation so far, and the answer it is about to write. Every model has a fixed window size.
+
+### What happens when I hit the token limit?
+
+The model stops taking new input, or it drops the oldest messages to make room. In a chat, old messages fade from memory. In an API call, the request fails unless you shorten the input first.
+
+### Why do models not have an unlimited window?
+
+A longer window costs more memory and more compute, and the cost grows fast with length. The model must compare every token with the ones around it, so doubling the window costs far more than double the work.
+
+### How can I fit a long document into a model?
+
+Split the document into chunks, summarise each chunk, and work with the summaries. Or use retrieval, where the model reads only the chunks that match your question instead of the whole document.
+
+## Go deeper
+
+Start with the OpenAI model page at [developers.openai.com](https://developers.openai.com/api/docs/models/gpt-4o), checked on `2026-12-13`, and the Anthropic models page at [docs.anthropic.com](https://docs.anthropic.com/en/docs/about-claude/models), checked on `2026-12-13`. The OpenAI tokenizer at [platform.openai.com](https://platform.openai.com/tokenizer), checked on `2026-12-13`, counts tokens for your own text. All are free, and all were checked on the date shown.
+
+On this site, continue with {{link:BLG-10167|What Are Tokens in AI and Why Do They Matter?}} for counted token examples. {{link:BLG-10170|What Is RAG? Retrieval Augmented Generation Explained for Beginners}} explains retrieval as a way around the limit. {{link:BLG-10168|How Do LLMs Actually Work? A Beginner Guide to Prediction}} explains how the model reads tokens. {{link:BLG-10169|What Is an Embedding in AI? A Simple Explanation with Examples}} explains how chunks are matched to questions. The course {{link:CRS-0022|Large Language Models}} covers tokens and context windows in full.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

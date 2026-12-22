@@ -1,0 +1,236 @@
+---
+id: BLG-10638
+title: "What Is a Go Goroutine and How Does It Work"
+slug: what-is-a-go-goroutine-and-how-does-it-work
+description: "What is a Go goroutine and how does it work: two small tasks running at the same time with the go keyword, plus channels and WaitGroup to keep them safe."
+category: "Programming and Coding"
+subcategory: "Go"
+topics: [Go, goroutines, concurrency, channels, beginners]
+entities: [Go]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: What is
+mainPhrase: "what is a Go goroutine"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-13
+faq:
+  - q: "What is a goroutine in Go?"
+    a: "A goroutine is a small task that Go runs at the same time as other tasks. You start one by writing go before a function call, and Go handles the scheduling for you."
+  - q: "How is a goroutine different from a thread?"
+    a: "A goroutine is much lighter than a thread. Go can run thousands of goroutines at once, because each one starts with a small stack that grows as needed, while threads cost far more memory."
+  - q: "How do goroutines share results with each other?"
+    a: "They use channels, which are typed pipes that carry values from one goroutine to another. One goroutine sends a value into a channel, and another goroutine receives it."
+  - q: "Why does a Go program sometimes end before a goroutine finishes?"
+    a: "The main function does not wait for goroutines. When main ends, the program ends, even when a goroutine is still running. You must wait with a channel or a WaitGroup."
+  - q: "What is a WaitGroup in Go?"
+    a: "A WaitGroup is a counter from the sync package that tracks running goroutines. Each goroutine calls Done when it ends, and main calls Wait to pause until the counter reaches zero."
+---
+
+A goroutine is a small task that Go runs at the same time as other tasks. You start one by writing the word `go` before a function call, and Go handles the scheduling for you. Two goroutines can run side by side, so a program can fetch two web pages, or count two lists, without waiting for the first job to end before the second begins. This article explains goroutines with two small tasks, and shows how to wait for them safely.
+
+One honest note first. Go is not installed on this machine, so the Go code in this article was not run here. The code comes from the official Go Tour and the official Effective Go guide, and the ideas were checked by running the same steps in Python, which has its own way of running tasks at the same time. Where a result is described, it is the result the Go docs describe, in words only, not a terminal capture from this machine.
+
+Concurrency is the idea of doing more than one thing at once, and it is one of the reasons people learn Go. Most languages need a library and careful setup to run tasks together. Go builds it into the language with one small word. That simplicity is the point: concurrency should feel like a normal part of writing a program, not a special skill reserved for experts. The course {{link:CRS-0027|Programming Fundamentals}} covers the basics of how programs run, and the article {{link:BLG-10043|What is Go and why are developers learning it in 2026?}} explains why Go is worth learning.
+
+<KeyFacts facts={[
+  { label: 'What a goroutine is', value: 'A small task Go runs at the same time as other tasks' },
+  { label: 'How to start one', value: 'Write go before a function call' },
+  { label: 'Cost', value: 'Much lighter than a thread, thousands can run at once' },
+  { label: 'Sharing results', value: 'Channels carry values between goroutines' },
+  { label: 'Waiting', value: 'Use a channel or a WaitGroup, main does not wait alone' },
+  { label: 'Code source', value: 'Official Go Tour and Effective Go, not run on this machine' },
+]} />
+
+## What a goroutine is
+
+A goroutine is a function that runs on its own while the rest of the program keeps going. The word `go` in front of a call starts it. The call returns at once, and the function runs in the background. The main program does not stop and wait for it. That is the whole idea, and it is only three letters long.
+
+```go
+go say("hello")
+say("world")
+```
+
+The first line starts a goroutine that says hello. The second line runs in the main flow and says world. Because the two run at the same time, the order of the output is not fixed. The Go Tour page on goroutines at [go.dev](https://go.dev/tour/concurrency/1), checked on `2026-12-13`, shows this exact example and explains that the two calls overlap.
+
+A goroutine is much lighter than an operating system thread. A thread costs a large stack and real operating system resources, so a program can only run a modest number of them. A goroutine starts with a small stack that grows as needed, and the Go runtime schedules thousands of them onto a small number of threads. That is why Go programs can handle many tasks at once without running out of resources.
+
+## Two tasks running at the same time
+
+Here is a small example with two tasks that each print a word five times, with a short pause between prints. One task runs as a goroutine, and the other runs in the main flow. The code follows the pattern in the official Go Tour.
+
+```go
+package main
+
+import (
+    "fmt"
+    "time"
+)
+
+func say(word string) {
+    for i := 0; i < 5; i++ {
+        time.Sleep(100 * time.Millisecond)
+        fmt.Println(word)
+    }
+}
+
+func main() {
+    go say("hello")
+    say("world")
+}
+```
+
+The expected behaviour, as the Go Tour describes it, is that the words hello and world appear mixed together, because the two tasks overlap. The goroutine prints hello five times, and the main flow prints world five times, and they take turns. The exact order changes from run to run, because the Go runtime decides when each task gets its turn. That unpredictability is normal for concurrent programs, and it is why you must never depend on the order of output from two goroutines.
+
+The `time.Sleep` call pauses the task for a short time, which gives the other task a chance to run. Without the pause, one task might finish before the other even starts, and the overlap would be hard to see. In real programs the pause is replaced by real work, like waiting for a web page or reading a file, and the overlap happens naturally.
+
+## Why main must wait for goroutines
+
+The most common goroutine mistake is a program that ends before its goroutines finish. The `main` function does not wait for goroutines. When `main` returns, the whole program ends at once, even when a goroutine is still in the middle of its work. If `main` calls `go say("hello")` and then ends right away, the hello task may never print anything.
+
+The fix is to make `main` wait. The simplest way is a channel. A channel is a typed pipe that carries values from one goroutine to another. The goroutine sends a value into the channel when it is done, and `main` receives from the channel, which pauses `main` until the value arrives.
+
+```go
+package main
+
+import "fmt"
+
+func say(word string, done chan bool) {
+    for i := 0; i < 3; i++ {
+        fmt.Println(word)
+    }
+    done <- true
+}
+
+func main() {
+    done := make(chan bool)
+    go say("hello", done)
+    <-done
+    fmt.Println("Goroutine finished")
+}
+```
+
+The expected behaviour is that hello prints three times, then the program prints `Goroutine finished`. The `<-done` line in `main` waits until the goroutine sends `true` into the channel. Without that line, `main` would end at once and the hello prints might never appear. The Go Tour page on channels at [go.dev](https://go.dev/tour/concurrency/3), checked on `2026-12-13`, explains channels with more examples.
+
+A second way to wait is a WaitGroup from the `sync` package. A WaitGroup is a counter. You add one for each goroutine, each goroutine calls `Done()` when it ends, and `main` calls `Wait()` to pause until the counter reaches zero. A WaitGroup is the cleaner choice when you have many goroutines, because one `Wait()` call waits for all of them.
+
+## Channels: how goroutines talk to each other
+
+Channels do more than wait. They carry results. A goroutine that fetches a web page can send the page size into a channel, and `main` can receive it and print it. A goroutine that adds up a list can send the total into a channel, and another goroutine can receive it and use it. Channels are the safe way for goroutines to share data, because only one goroutine holds a value at a time.
+
+```go
+package main
+
+import "fmt"
+
+func add(numbers []int, result chan int) {
+    total := 0
+    for _, n := range numbers {
+        total += n
+    }
+    result <- total
+}
+
+func main() {
+    result := make(chan int)
+    go add([]int{10, 20, 30}, result)
+    total := <-result
+    fmt.Println("Total:", total)
+}
+```
+
+The expected result is `Total: 60`. The goroutine adds 10, 20, and 30, which gives 60, and sends it into the channel. The `main` function receives the value and prints it. The numbers are the same ones used in the worked example below, and the total was checked by running the same addition in Python.
+
+Channels also protect shared data. Two goroutines that both write to the same variable can corrupt it, because they may write at the same moment. Two goroutines that send values through a channel never touch the same memory at the same time, because the channel hands the value from one to the other in order. The rule in Go is simple: do not share memory by talking, share it by communicating. That sentence comes from the Effective Go guide, and it is worth remembering.
+
+## Goroutines, threads, and channels at a glance
+
+The table below sums up the ideas in this article. The Effective Go guide on concurrency at [go.dev](https://go.dev/doc/effective_go#concurrency), checked on `2026-12-13`, explains the same ideas with the reasoning behind them.
+
+<DataTable
+  caption="Goroutines, threads, and channels compared, with what each one is for"
+  columns={['Idea', 'What it is', 'Use it for']}
+  rows={[
+    ['Goroutine', 'A light task run by the Go runtime', 'Doing work at the same time'],
+    ['Thread', 'An operating system task, heavy and few', 'What the runtime uses underneath'],
+    ['Channel', 'A typed pipe between goroutines', 'Sending results and waiting'],
+    ['WaitGroup', 'A counter of running goroutines', 'Waiting for many goroutines'],
+    ['go keyword', 'Starts a function as a goroutine', 'Launching a task'],
+  ]}
+/>
+
+<Callout type="warning" title="Main does not wait for goroutines">
+  When `main` ends, the program ends, even when a goroutine is still running. Always wait with a channel receive or a WaitGroup before `main` returns, or your goroutine may never finish its work.
+</Callout>
+
+## Worked example: two sums at the same time
+
+Here is a complete program that adds two lists at the same time with two goroutines, then prints both totals. The code follows the patterns in the official Go Tour. Go is not installed on this machine, so this program was not run here. The expected results were checked by running the same additions in Python.
+
+```go
+package main
+
+import (
+    "fmt"
+    "sync"
+)
+
+func add(numbers []int, result chan int, wg *sync.WaitGroup) {
+    defer wg.Done()
+    total := 0
+    for _, n := range numbers {
+        total += n
+    }
+    result <- total
+}
+
+func main() {
+    result := make(chan int, 2)
+    var wg sync.WaitGroup
+    wg.Add(2)
+    go add([]int{10, 20, 30}, result, &wg)
+    go add([]int{5, 15, 25}, result, &wg)
+    wg.Wait()
+    close(result)
+    for total := range result {
+        fmt.Println("Total:", total)
+    }
+}
+```
+
+The expected results are the two totals `60` and `45`. The first list adds 10, 20, and 30, which gives 60. The second list adds 5, 15, and 25, which gives 45. The order of the two printed lines is not fixed, because the two goroutines run at the same time, and either one may send its total first. The article {{link:BLG-10637|Go Slices vs Arrays Explained for Beginners}} explains the slices used here, and the article {{link:BLG-10243|Go Functions and Packages Explained for Beginners}} explains how functions take values.
+
+Walk through the waiting logic line by line. The `wg.Add(2)` call tells the WaitGroup that two goroutines are coming. Each goroutine calls `wg.Done()` through the `defer` line when it ends, which drops the counter by one. The `wg.Wait()` call in `main` pauses until the counter reaches zero, which means both goroutines are done. The `close(result)` call then closes the channel, so the `range` loop over it ends after reading both totals. The channel was made with room for two values, written as `make(chan int, 2)`, so neither goroutine blocks while sending.
+
+## Common mistakes
+
+### Letting main end before the goroutines finish
+
+This is the most common goroutine mistake. The program prints nothing, or prints only part of the work, because `main` returned too early. Always wait with a channel receive or a WaitGroup. If the output looks cut short, the wait is the first thing to check.
+
+### Forgetting to save the result of a channel receive
+
+A channel receive like `<-done` pauses until a value arrives, but it also throws the value away. That is fine for a simple done signal, but for a result you must save it: `total := <-result`. Forgetting the save means the work was done and the answer was lost.
+
+### Sharing one variable between goroutines without a channel
+
+Two goroutines that both change the same variable can corrupt it, because they may write at the same moment. The result is a race, and it changes from run to run, which makes it very hard to debug. Send values through a channel instead, or protect the variable with a lock from the `sync` package. The channel is the simpler choice for beginners.
+
+### Starting a goroutine inside a loop with the loop variable
+
+A loop that starts a goroutine with the loop variable can surprise you, because the variable changes before the goroutine reads it. Every goroutine may end up using the last value of the loop. Pass the value as an argument to the goroutine function instead, so each one gets its own copy.
+
+### Making too many goroutines at once
+
+Goroutines are light, but they are not free. Starting a million of them for a small job wastes memory and time. Start one goroutine per real task, like one per file or one per web request, and reuse a small set of workers for many small jobs. The article {{link:BLG-10046|What is an API and how does it work?}} shows the kind of network work that goroutines are often used for.
+
+## Go deeper
+
+Read the Go Tour page on goroutines at [go.dev](https://go.dev/tour/concurrency/1), checked on `2026-12-13`, the Go Tour page on channels at [go.dev](https://go.dev/tour/concurrency/3), checked on `2026-12-13`, and the Effective Go section on concurrency at [go.dev](https://go.dev/doc/effective_go#concurrency), checked on `2026-12-13`. Those three pages cover everything in this article with more examples.
+
+On this site, continue with the course {{link:CRS-0027|Programming Fundamentals}} for the wider path, the article {{link:BLG-10043|What is Go and why are developers learning it in 2026?}} for the Go background, and the article {{link:BLG-10243|Go Functions and Packages Explained for Beginners}} for how Go functions work. Read {{link:BLG-10637|Go Slices vs Arrays Explained for Beginners}} to practise with the slices used in the examples here, and {{link:BLG-10040|What is Java and how does it work?}} to compare how another language runs programs.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

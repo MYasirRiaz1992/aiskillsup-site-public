@@ -1,0 +1,218 @@
+---
+id: BLG-10825
+title: "What Is a SQL Transaction and How Does It Work"
+slug: what-is-a-sql-transaction-and-how-does-it-work
+description: "Learn what a SQL transaction is and how it works. See BEGIN, COMMIT and ROLLBACK with real queries, and why multi step changes need them."
+category: "Programming and Coding"
+subcategory: "SQL"
+topics: [SQL transaction, BEGIN COMMIT ROLLBACK, database transaction, ACID, SQL basics, "2026"]
+entities: [SQL, SQLite, PostgreSQL, SQLite docs]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: What is
+mainPhrase: "what is a SQL transaction"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-13
+faq:
+  - q: "What is a SQL transaction in simple words?"
+    a: "A transaction is a group of SQL changes that succeed together or fail together, so the database never keeps half of a multi step change."
+  - q: "What does COMMIT do in SQL?"
+    a: "COMMIT saves every change in the open transaction for good, so the changes stay in the database after the transaction ends."
+  - q: "What does ROLLBACK do in SQL?"
+    a: "ROLLBACK throws away every change in the open transaction, so the database goes back to the state it had before the transaction began."
+  - q: "What happens if a transaction fails halfway?"
+    a: "The database throws away the whole transaction, so none of its changes stay, and the data stays in a clean and consistent state."
+  - q: "Do I need a transaction for a single INSERT or UPDATE?"
+    a: "No. A single statement is already safe on its own, and transactions matter when two or more changes must succeed or fail together."
+---
+
+A SQL transaction is a group of changes that succeed together or fail together, so the database never keeps half of a multi step job. You open a transaction, run the changes, and then either save them all with `COMMIT` or throw them all away with `ROLLBACK`. This article explains how that works with real queries run in SQLite on `2026-12-13`, and every result shown is the real result. The course {{link:CRS-0032}} teaches SQL from the first query, and transactions are the safety net under its multi step changes.
+
+Think of a book order. A sale must do two things: lower the stock count and record the sale. If the stock falls but the sale record fails, the shop loses a book with no record of where it went. If the sale records but the stock never falls, the shop sells the same copy twice. A transaction ties the two changes together. Both save, or neither saves, and the database is never left in between. The article {{link:BLG-10031}} explains what SQL is and how it works, and this article covers the part that keeps multi step work safe.
+
+<KeyFacts facts={[
+  { label: 'Transaction', value: 'A group of changes that succeed or fail together' },
+  { label: 'BEGIN', value: 'Opens a transaction' },
+  { label: 'COMMIT', value: 'Saves every change in the transaction' },
+  { label: 'ROLLBACK', value: 'Throws away every change in the transaction' },
+  { label: 'Single statement', value: 'Already safe without a transaction' },
+  { label: 'Checked on', value: '2026-12-13 with real SQLite queries' },
+]} />
+
+## The test table
+
+Every query in this article runs against one small table called `books`, with five rows. The table was built in SQLite on `2026-12-13`, and the queries and results below come from that real run.
+
+```sql
+CREATE TABLE books (
+  id INTEGER PRIMARY KEY,
+  title TEXT,
+  author TEXT,
+  price REAL,
+  stock INTEGER,
+  in_print INTEGER
+);
+
+INSERT INTO books VALUES (1, 'Learn Python', 'Ayesha Khan', 25.00, 12, 1);
+INSERT INTO books VALUES (2, 'SQL Basics', 'Bilal Ahmed', 18.50, 0, 1);
+INSERT INTO books VALUES (3, 'Web Design', 'Ayesha Khan', 30.00, 5, 0);
+INSERT INTO books VALUES (4, 'Data Science', 'Sara Malik', 45.00, 8, 1);
+INSERT INTO books VALUES (5, 'HTML Guide', 'Bilal Ahmed', 12.00, 20, 1);
+```
+
+The book that matters here is Learn Python, with id 1 and a stock of 12. The examples below sell one copy, watch the stock fall, and then either keep the change or undo it.
+
+## BEGIN: open a transaction
+
+A transaction starts with `BEGIN`, sometimes written as `BEGIN TRANSACTION`. After that line, every change you make is held inside the transaction. Other readers may not see the changes yet, and nothing is final until you end the transaction one way or the other.
+
+```sql
+BEGIN TRANSACTION;
+UPDATE books SET stock = stock - 1 WHERE id = 1;
+SELECT stock FROM books WHERE id = 1;
+```
+
+The real result of the `SELECT` inside the transaction is:
+
+```text
+11
+```
+
+The stock fell from 12 to 11, but the change is not saved yet. It sits inside the open transaction, waiting for the ending command. If the connection closed right now without an ending command, SQLite would throw the change away, because an unfinished transaction never saves. That rule is the safety net: a crash cannot leave a half finished job in the database.
+
+## ROLLBACK: throw the changes away
+
+`ROLLBACK` ends a transaction by throwing away every change made inside it. The database goes back to the state it had before the `BEGIN`. Run the rollback after the update above, and the stock returns to 12.
+
+```sql
+ROLLBACK;
+SELECT stock FROM books WHERE id = 1;
+```
+
+The real result is:
+
+```text
+12
+```
+
+The stock is 12 again, exactly as it was before the transaction began. The update happened, the select showed 11, and then the rollback erased it as if it never ran. Use `ROLLBACK` when a later step in the job fails, or when you test a change and decide you do not want it. The article {{link:BLG-10235}} shows how to insert, update and delete rows safely, and rollback is the undo button behind those safe patterns.
+
+## COMMIT: save the changes for good
+
+`COMMIT` ends a transaction by saving every change inside it. After a commit, the changes are permanent, and a later rollback cannot undo them. Run the same sale again, this time ending with a commit, and the stock stays at 11.
+
+```sql
+BEGIN TRANSACTION;
+UPDATE books SET stock = stock - 1 WHERE id = 1;
+COMMIT;
+SELECT stock FROM books WHERE id = 1;
+```
+
+The real result is:
+
+```text
+11
+```
+
+The stock is 11, and this time it stays 11, because the commit saved the change. The two runs looked the same from the inside, and only the ending command decided the outcome. That is the whole transaction in one sentence: `BEGIN` opens, the changes run, and `COMMIT` or `ROLLBACK` decides whether they stay.
+
+## Worked example: a sale with two changes
+
+A real sale needs two changes, not one. The stock must fall by one, and the sale must be recorded in a second table. The worked example below does both inside one transaction, so the two changes succeed together or fail together.
+
+```sql
+CREATE TABLE sales (
+  id INTEGER PRIMARY KEY,
+  book_id INTEGER,
+  amount REAL
+);
+
+BEGIN TRANSACTION;
+UPDATE books SET stock = stock - 1 WHERE id = 4;
+INSERT INTO sales VALUES (1, 4, 45.00);
+COMMIT;
+SELECT stock FROM books WHERE id = 4;
+SELECT * FROM sales;
+```
+
+The real results are:
+
+```text
+7
+1|4|45.0
+```
+
+Read the run step by step. The `BEGIN` opens the transaction. The `UPDATE` drops the stock of Data Science from 8 to 7. The `INSERT` records a sale of one copy for 45.00. The `COMMIT` saves both changes. The first select shows the new stock of 7, and the second shows the sale row with id 1, book id 4 and amount 45.0. If the insert had failed, a `ROLLBACK` would have undone the stock change too, and the shop would never lose a book without a record.
+
+Now imagine the same sale without a transaction. The update runs and saves. The insert fails. The stock is 7, but no sale exists, and nobody can tell whether the book was sold, stolen or miscounted. That gap is what transactions close. The PostgreSQL tutorial on transactions at [postgresql.org](https://www.postgresql.org/docs/current/tutorial-transactions.html), checked on `2026-12-13`, explains the same two change pattern with its own examples.
+
+The table below sums up the three transaction commands with the job each one does.
+
+<DataTable
+  caption="SQL transaction commands at a glance"
+  columns={['Command', 'Job', 'Effect on changes']}
+  rows={[
+    ['BEGIN', 'Open a transaction', 'Changes are held, not saved'],
+    ['COMMIT', 'End and save', 'Every change becomes permanent'],
+    ['ROLLBACK', 'End and discard', 'Every change is thrown away'],
+    ['Single statement', 'No transaction needed', 'Saved on its own when it runs'],
+  ]}
+/>
+
+<Callout type="tip" title="Keep transactions short">
+  Open a transaction, run the changes, and close it at once. A long open transaction blocks other writers and grows the risk of a conflict, so never wait for user input inside one.
+</Callout>
+
+## The four guarantees behind transactions
+
+Database books describe transactions with four guarantees, often shortened to ACID. Atomicity means the whole transaction succeeds or fails as one unit, which is the rule this article shows. Consistency means the database moves from one valid state to another, with no rule broken in between. Isolation means one transaction cannot see the half finished work of another. Durability means a committed change survives a crash, because the database writes it to disk before it reports success.
+
+You do not need to memorise the four words to use transactions well. The habit that matters is the shape: group related changes, close the transaction promptly, and roll back on any error. The SQLite transaction page at [sqlite.org](https://www.sqlite.org/lang_transaction.html), checked on `2026-12-13`, documents the exact commands and the rules for nested transactions, which use savepoints instead of a plain `BEGIN`.
+
+## When to use a transaction
+
+Use a transaction when two or more changes must succeed or fail together. Moving money between two accounts, recording a sale and lowering stock, and creating an order with its line items are all transaction jobs. Use one when a script runs several updates and any single failure should undo the rest.
+
+Do not use a transaction for a single `INSERT`, `UPDATE` or `DELETE`. A single statement already runs as its own unit, and wrapping it adds nothing. Do not use a transaction for a long report either. A `SELECT` reads data and changes nothing, so it needs no protection. The article {{link:BLG-10236}} explains primary keys and foreign keys, which are the rules that keep related rows valid, and transactions are the tool that keeps related changes valid.
+
+## What happens when two transactions touch the same row
+
+Two transactions can try to change the same row at the same time, and the database must decide who goes first. SQLite handles this with a lock: the first transaction to write to the database takes the lock, and the second one waits. When the first transaction commits or rolls back, the lock frees, and the second transaction runs. That wait is usually short, because transactions should be short.
+
+A long transaction makes the wait long, and other writers queue up behind it. That is the practical reason for the rule in the callout above: gather input first, open the transaction, run the changes, and close it at once. A transaction that waits for a user while holding a lock can block the whole application, and the user never sees the queue forming behind them.
+
+Readers are a different case. A transaction that only reads never blocks another reader, so two reports can run at the same time without trouble. The trouble starts only when two writers touch the same data. If your application often has two writers on the same row, the fix is usually to make each transaction shorter, not to remove the transactions. Shorter transactions hold the lock for less time, and the queue stays short.
+
+## Common mistakes
+
+### Forgetting to close the transaction
+
+A transaction left open holds its changes and blocks other writers. Always end with `COMMIT` or `ROLLBACK`, and treat an open transaction as unfinished work.
+
+### Committing after an error
+
+A failed step does not end the transaction by itself. Check each step, and roll back when any step fails, instead of committing a half finished job.
+
+### Waiting for input inside a transaction
+
+A transaction that waits for a user holds locks while the user thinks. Gather all input first, then open the transaction, run the changes and close it.
+
+### Assuming a single statement needs a transaction
+
+One statement is already atomic. Wrapping it in `BEGIN` and `COMMIT` adds code and no safety, so save transactions for multi step jobs.
+
+### Mixing a report with a transaction
+
+A `SELECT` does not change data, so it needs no transaction. Keep reads simple and save transactions for writes that belong together.
+
+## Go deeper
+
+Start with the official references, both checked on `2026-12-13`: the SQLite transaction page at [sqlite.org](https://www.sqlite.org/lang_transaction.html) and the PostgreSQL tutorial on transactions at [postgresql.org](https://www.postgresql.org/docs/current/tutorial-transactions.html).
+
+On this site, continue with the course {{link:CRS-0032}} for the full SQL course. The article {{link:BLG-10031}} explains what SQL is and how it works, {{link:BLG-10235}} shows how to insert, update and delete rows safely, {{link:BLG-10236}} explains primary keys and foreign keys, and {{link:BLG-10035}} is a SQL cheat sheet with the queries you will actually use. The article {{link:BLG-10034}} lists SQL tips that save time for beginners.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

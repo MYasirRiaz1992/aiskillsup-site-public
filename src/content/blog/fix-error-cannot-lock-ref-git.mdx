@@ -1,0 +1,159 @@
+---
+id: BLG-10876
+title: "How to fix \"error: cannot lock ref\" in Git"
+slug: fix-error-cannot-lock-ref-git
+description: "Git locks a ref file while it updates a branch, and a stale lock blocks the next command. Learn why the lock appears and how to clear it safely."
+category: "Troubleshooting and Fixes"
+subcategory: "Git Errors"
+topics: [git cannot lock ref, git lock file, git error fix, git refs, version control, "2026"]
+entities: [Git, GitHub]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Fix an error
+mainPhrase: "fix error cannot lock ref git"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-13
+faq:
+  - q: "What does error cannot lock ref mean in Git?"
+    a: "It means Git tried to update a branch reference and could not lock its file, usually because a lock file was left behind by a crashed process. Git stops rather than risk writing a half finished update."
+  - q: "Is it safe to delete a Git lock file?"
+    a: "Yes, when no Git process is running. Check that no editor, terminal or background job is using Git, then delete the lock file. The next Git command will work again."
+  - q: "Where are Git lock files kept?"
+    a: "Branch locks live in the refs folder inside the git directory, with names like main.lock. The index lock lives at the top of the git directory as index.lock. Both are small empty files."
+  - q: "Why does the lock error keep coming back?"
+    a: "It comes back when a process keeps crashing mid command, when two tools fight over the same repository, or when a file sync tool locks the git folder. Fix the cause, not just the lock file."
+  - q: "What is the difference between cannot lock ref and unable to create index lock?"
+    a: "Cannot lock ref blocks an update to a branch reference, so commits and branch moves fail. Unable to create index lock blocks an update to the staging area, so add and status fail. Both come from stale lock files."
+---
+
+The error `error: cannot lock ref` means Git tried to update a branch and could not lock the file that stores the branch position. Git stops rather than risk a half finished update. This article explains why the lock appears, shows how to reproduce it, and gives the safe steps that clear the block.
+
+The error looks alarming, but the fix is usually one file deletion. The danger is deleting the wrong file, or deleting the lock while another Git process is still running. This article shows you how to check first, delete second, and confirm the fix third. The course {{link:CRS-0014}} teaches Git from the start, and the article {{link:BLG-10036}} explains what Git is and how it works.
+
+<KeyFacts facts={[
+  { label: 'Error', value: 'Git cannot lock a branch ref file' },
+  { label: 'Usual cause', value: 'A lock file left by a crashed Git process' },
+  { label: 'Safe fix', value: 'Delete the lock file when no Git process runs' },
+  { label: 'Lock location', value: 'The refs folder inside the git directory' },
+  { label: 'Related error', value: 'Unable to create index.lock, same cause' },
+  { label: 'Checked on', value: '2026-12-13 against the Git docs and a local test repo' },
+]} />
+
+## What a ref and a lock are
+
+A ref is a pointer to a commit. The branch `main` is a ref, stored as a small file that holds the hash of the latest commit on that branch. When you commit, Git writes the new hash into that file. When you switch branches, Git reads the file to find where the branch points. The refs live in the `.git/refs` folder, with one file per branch, plus a file for each remote tracking branch.
+
+A lock is how Git protects that write. Before Git updates a ref, it creates a lock file next to it, with `.lock` added to the name. While the lock exists, no other Git process may touch that ref. When the update finishes, Git deletes the lock. The whole thing takes a fraction of a second, and you never see it. The lock only becomes visible when something goes wrong: a process crashes, a computer loses power, or an editor is killed while a commit is running. Then the lock file stays behind, and the next Git command finds it and refuses to continue. The article {{link:BLG-10435}} explains git log and git diff, which are useful for checking the state of the repository before you touch any lock file.
+
+## How the error looks
+
+The most common form of the error appears when you try to commit. The output below is the real terminal output from a test in a local scratch repository, where a stale lock file was placed on the current branch on purpose. A local bare repository was the stand in remote. No push to a real GitHub remote was made.
+
+```bash
+$ git commit --allow-empty -m "second"
+fatal: cannot lock ref 'HEAD': Unable to create '/tmp/gitlab2/work/.git/refs/heads/main.lock': File exists.
+
+Another git process seems to be running in this repository, e.g.
+an editor opened by 'git commit'. Please make sure all processes
+are terminated then try again. If it still fails, a git process
+may have crashed in this repository earlier:
+remove the file manually to continue.
+```
+
+Git tells you the file it could not create, and it tells you to remove it by hand when no process is running. The exit code is 128, which is the code Git uses for a fatal error. The message is clear once you know what a lock file is: Git found a lock where it expected none, so it stopped.
+
+A related error appears when the staging area is locked instead of a branch. The output from the same test run was:
+
+```bash
+$ git add a.txt
+fatal: Unable to create '/tmp/gitlab2/work/.git/index.lock': File exists.
+
+Another git process seems to be running in this repository, e.g.
+an editor opened by 'git commit'. Please make sure all processes
+are terminated then try again. If it still fails, a git process
+may have crashed in this repository earlier:
+remove the file manually to continue.
+```
+
+The fix is the same: confirm no Git process is running, then delete the lock file. The article {{link:BLG-10075}} explains how to fix the "not a git repository" error, which is the error you see when you run Git outside a repository, and the article {{link:BLG-10076}} explains how to fix a failed push, which is the error you may see after the lock is cleared and the push is retried.
+
+## Worked example: reproduce the error and clear it step by step
+
+Take a small test repository with one branch called main and two commits. The goal is to see the error, clear it safely, and confirm the repository works again. Do this in a test copy first if the repository holds important work, because the steps touch files inside the git directory.
+
+Step one is the check. Run `git status` and confirm the repository is healthy and the working tree is clean. Run `git log --oneline -2` and note the latest commit. This gives you a baseline to compare against after the fix.
+
+Step two is the error. Place a stale lock file on the current branch by creating an empty file at `.git/refs/heads/main.lock`. This is exactly what a crashed process leaves behind. Run `git commit --allow-empty -m "second"`. Git fails with the fatal cannot lock ref message shown above. The commit does not happen. Nothing in the repository changes except the lock file you placed.
+
+Step three is the process check. Before you delete anything, confirm no Git process is running. Close any editor that Git may have opened for a commit message. Check for background jobs, file sync tools, and other terminals that might be running Git on the same repository. On Linux and Mac, run `ps aux | grep git` and look for live Git processes. On Windows, check the Task Manager. When nothing is running, it is safe to delete the lock.
+
+Step four is the delete. Remove only the lock file, and nothing else inside the git directory. Run `rm .git/refs/heads/main.lock` on Linux and Mac, or delete the file in Explorer on Windows. Do not delete the branch file itself, which is `.git/refs/heads/main` without the `.lock` ending. Deleting the branch file deletes the branch pointer, which is a much bigger problem.
+
+Step five is the confirm. Run the same commit again. The output from the test run was:
+
+```bash
+$ git commit --allow-empty -m "Third commit after lock removed"
+$ git log --oneline -1
+cb746cb Third commit after lock removed
+```
+
+The commit works, and the log shows the new commit on top. Run `git status` and confirm the working tree is clean. The repository is fixed. The article {{link:BLG-10078}} explains how to fix a Git merge conflict step by step, which is the next error you may meet after a lock is cleared.
+
+<Callout type="warning" title="Delete the lock, never the ref">
+  The lock file ends in .lock. The branch file does not. Deleting the branch file removes the branch pointer, and Git will think the branch never existed. Check the file name twice before you delete anything inside the git directory.
+</Callout>
+
+## When the lock keeps coming back
+
+Deleting the lock fixes the symptom. When the error returns again and again, find the cause. The table below lists the common causes and the fix for each one.
+
+<DataTable
+  caption="Why the lock keeps coming back and what to do"
+  columns={['Cause', 'How you spot it', 'Fix']}
+  rows={[
+    ['A Git process crashed', 'Lock appears after a power cut or kill', 'Delete the lock and check the repo with git fsck'],
+    ['An editor is stuck open', 'Commit message editor never closed', 'Close the editor, then delete the lock'],
+    ['Two tools use the same repo', 'IDE and terminal run Git at once', 'Let one tool finish before the other starts'],
+    ['A file sync tool locks the folder', 'Dropbox or OneDrive syncs the git folder', 'Exclude the git folder from sync'],
+    ['A hook script hangs', 'Commit starts but never finishes', 'Check the hook scripts in the hooks folder'],
+    ['Disk is full', 'Git cannot write the lock or the ref', 'Free disk space, then retry the command'],
+  ]}
+/>
+
+A file sync tool is a common cause that people miss. Dropbox, OneDrive, and similar tools watch the folder and lock files while they copy them. When the tool syncs the `.git` folder, it can lock a ref file at the exact moment Git tries to update it. The fix is to keep the repository outside the synced folder, or to exclude the `.git` folder from sync. A repository inside a synced folder will keep producing lock errors.
+
+A hanging hook script is another cause. Git runs hook scripts at certain points, such as before a commit. When a hook waits for input or loops forever, the commit never finishes, and the lock stays. Check the scripts in the `.git/hooks` folder, and test them by hand when a commit hangs. The Git docs for the command line at [git-scm.com](https://git-scm.com/docs/git-reset), checked on `2026-12-13`, describe the ref update behaviour, and the Git docs for the branch command at [git-scm.com](https://git-scm.com/docs/git-branch), checked on `2026-12-13`, explain how branch refs are stored.
+
+## Common mistakes
+
+### Deleting the branch file instead of the lock
+
+The branch file is `.git/refs/heads/main`. The lock file is `.git/refs/heads/main.lock`. They sit next to each other, and they look alike. Deleting the branch file removes the branch. Always check for the `.lock` ending before you delete.
+
+### Deleting the whole refs folder
+
+Never delete the refs folder to clear a lock. It holds every branch and tag pointer in the repository. Deleting it is the same as deleting all your branches at once. Delete one lock file, not the folder.
+
+### Deleting the lock while Git is running
+
+When a Git process is still running, deleting its lock lets two processes write the same ref at once. The result can be a corrupt branch pointer. Close every editor and terminal that uses Git first, then delete the lock.
+
+### Running git gc to fix a lock
+
+Garbage collection cleans up old objects. It does not remove a lock file, and it cannot run while the lock exists. Delete the lock first, then run `git gc` only when you need to clean up.
+
+### Ignoring a lock that returns every day
+
+A lock that returns every day has a cause: a sync tool, a stuck editor, or a failing disk. Deleting the lock each morning is not a fix. Find the cause with the table above and fix it once.
+
+## Go deeper
+
+Start with the official pages, both checked on `2026-12-13`: the Git docs for reset at [git-scm.com](https://git-scm.com/docs/git-reset) and the Git docs for branch at [git-scm.com](https://git-scm.com/docs/git-branch). Each page is free to open and explains how Git stores and updates refs. The Git docs for reflog at [git-scm.com](https://git-scm.com/docs/git-reflog) explain how to recover a branch pointer when one is lost.
+
+On this site, continue with the course {{link:CRS-0014}} for the full Git course, the article {{link:BLG-10036}} for what Git is and how it works, the article {{link:BLG-10075}} for the "not a git repository" error, and the article {{link:BLG-10076}} for a failed push. The article {{link:BLG-10237}} explains git stash, which is the safe way to set work aside before you touch the git directory, and the article {{link:BLG-10675}} explains how to fix the pathspec error, which is another common Git error with a simple fix.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

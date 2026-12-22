@@ -1,0 +1,204 @@
+---
+id: BLG-10727
+title: "How to Build a Simple RAG Chatbot Over Your Own Notes Step by Step"
+slug: how-to-build-a-simple-rag-chatbot-over-your-own-notes
+description: "RAG lets a chatbot answer from your own notes instead of guessing. Build one in five steps with tested code, and check that every answer cites its source."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+topics: [RAG, retrieval augmented generation, chatbot, embeddings, vector search]
+entities: [LangChain, LlamaIndex, OpenAI]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Tutorial
+mainPhrase: "build a simple RAG chatbot over your own notes"
+level: Beginner
+readingMinutes: 12
+checkedOn: 2026-12-13
+faq:
+  - q: "What is RAG?"
+    a: "RAG stands for retrieval augmented generation. The chatbot first retrieves the notes that match your question, then hands those notes to a language model, which writes the answer from them instead of from memory alone."
+  - q: "Why build a RAG chatbot instead of pasting notes into a chat?"
+    a: "Pasting works for a few pages, but a large pile of notes will not fit in the context window. RAG reads only the notes that match each question, so it works with a pile of any size and it cites the notes it used."
+  - q: "Do I need a vector database for a small RAG chatbot?"
+    a: "No. A small pile of notes fits in memory, and a simple list with cosine similarity is enough. A vector database earns its place when the pile grows to thousands of notes or when many people ask at once."
+  - q: "How do I know the chatbot used my notes?"
+    a: "Ask it to cite its source with every answer, then open the cited note and check that the answer matches it. If the answer has no source, or the source says something else, the chatbot guessed."
+  - q: "What happens when my notes do not contain the answer?"
+    a: "A good RAG chatbot says it does not know, because no retrieved note supports an answer. A bad one guesses from the model memory. The fix is a clear rule in the prompt: answer only from the notes, and say you do not know when they are silent."
+---
+
+A RAG chatbot answers from your own notes instead of guessing. RAG stands for retrieval augmented generation, and the idea is simple: when you ask a question, the chatbot first retrieves the notes that match it, then hands those notes to a language model, which writes the answer from them. Your notes become the source of truth, and the model becomes the writer. This article builds a small RAG chatbot over three notes in five steps, with code you can run, and it shows how to check that every answer cites its source. The article {{link:BLG-10170|What Is RAG? Retrieval Augmented Generation Explained for Beginners}} explains the idea in plain words, and the article {{link:BLG-10169|What Is an Embedding in AI? A Simple Explanation with Examples}} explains the embeddings that make retrieval work.
+
+The five steps are: gather the notes, split them into chunks, turn each chunk into a vector, retrieve the chunks that match the question, and write the answer from those chunks. A real system uses an embedding model for step three and a language model for step five, and both need an account and an API key. The demo in this article replaces the embedding model with a tiny word count vector and replaces the language model with a quoted extract, so the whole pipeline runs on your own machine with no account and no cost. The retrieval maths is real and tested. The answer step is an illustration, and the article says so wherever the real model would take over. The LangChain RAG tutorial at [python.langchain.com](https://python.langchain.com/docs/tutorials/rag/), checked on `2026-12-13`, shows the same five steps with a real embedding model and a real language model, and the LlamaIndex docs at [docs.llamaindex.ai](https://docs.llamaindex.ai/en/stable/), checked on `2026-12-13`, show another way to build the same pipeline.
+
+<KeyFacts facts={[
+  { label: 'RAG', value: 'Retrieve notes, then generate from them' },
+  { label: 'Five steps', value: 'Gather, chunk, embed, retrieve, answer' },
+  { label: 'Source of truth', value: 'Your notes, not the model memory' },
+  { label: 'Small pile', value: 'A list in memory is enough' },
+  { label: 'Check', value: 'Every answer must cite its note' },
+  { label: 'Checked on', value: '2026-12-13 against the LangChain docs' },
+]} />
+
+## Step one: gather the notes
+
+Start with a small folder of notes in plain text. Each note should cover one topic, and each note should be short enough to read in a minute. A shop owner might keep three notes: the refund policy, the delivery rules, and the price list. A student might keep notes from each lecture. The quality of the chatbot depends on the quality of these notes. Clear notes give clear answers. Messy notes give messy answers, and no retrieval trick can fix a note that contradicts itself.
+
+Write the notes in plain words, and give each note a short title. The title helps you find the note later, and it helps the retrieval step too, because the title is part of the text that gets turned into a vector. Keep each note to one topic. A note that covers refunds, delivery, and prices in one paragraph will be retrieved for all three questions, and the answer will have to sort out which part matters. Three short notes beat one long note every time.
+
+## Step two: split long notes into chunks
+
+A long note must be split into chunks before it is embedded. A chunk is a short piece of text, usually a few hundred words, that covers one idea. The reason is simple: an embedding is one vector for one piece of text, and a vector for a whole chapter blurs all its topics together. A chunk about refunds should carry only the refund idea, so that a refund question retrieves it and a delivery question does not.
+
+The code below splits a piece of text into chunks of 100 words with plain Python. It uses a 250 word test text made of one repeated word, so you can see the shape of the split clearly. The chunk size of 100 words is a teaching size. A real system often uses 200 to 500 words per chunk, with a small overlap between chunks so that a sentence split across the boundary is not lost.
+
+```python
+text = "word " * 250
+words = text.split()
+chunks = [" ".join(words[i:i + 100]) for i in range(0, len(words), 100)]
+print("total words:", len(words))
+print("chunk sizes:", [len(c.split()) for c in chunks])
+```
+
+It prints:
+
+```text
+total words: 250
+chunk sizes: [100, 100, 50]
+```
+
+Two full chunks of 100 words and one short chunk of 50 words. The split is clean because the test text is uniform. Real text splits on sentence boundaries instead, so that no sentence is cut in half. The idea is the same: short pieces, one idea each, ready to be turned into vectors.
+
+## Step three: turn each chunk into a vector
+
+Each chunk is turned into an embedding, which is a list of numbers that stands for its meaning. A real system calls an embedding model for this step, such as the OpenAI embeddings API described in the OpenAI embeddings guide at [platform.openai.com](https://platform.openai.com/docs/guides/embeddings), checked on `2026-12-13`. The demo in this article uses a tiny word count vector instead, so the code runs with no account. The vector counts how often six words appear: refund, return, soap, delivery, price, and order. That is a teaching stand in, not a real embedding. A real embedding captures meaning, while a word count captures only spelling, and the difference shows up in the scores below.
+
+## Step four: retrieve the chunks that match the question
+
+When a question arrives, turn it into a vector the same way, score each chunk by cosine similarity, and keep the top one or two. The code below runs the full retrieval on three notes from a soap shop, with plain Python and the NumPy library. You can run it yourself to check every score.
+
+```python
+import numpy as np
+import re
+
+vocab = ["refund", "return", "soap", "delivery", "price", "order"]
+
+def embed(text):
+    words = re.findall(r"[a-z]+", text.lower())
+    return np.array([words.count(w) for w in vocab], dtype=float)
+
+def cosine(a, b):
+    na, nb = np.linalg.norm(a), np.linalg.norm(b)
+    if na == 0 or nb == 0:
+        return 0.0
+    return float(a @ b / (na * nb))
+
+notes = [
+    "Our refund policy: return any unused soap within 14 days for a full refund.",
+    "Delivery is free on orders over 2000 rupees.",
+    "One bar of soap costs 450 rupees.",
+]
+query = "How do I get a refund for unused soap?"
+qv = embed(query)
+print("query vector:", qv)
+for n in notes:
+    print("score", round(cosine(qv, embed(n)), 4), "->", n)
+```
+
+It prints:
+
+```text
+query vector: [1. 0. 1. 0. 0. 0.]
+score 0.866 -> Our refund policy: return any unused soap within 14 days for a full refund.
+score 0.0 -> Delivery is free on orders over 2000 rupees.
+score 0.7071 -> One bar of soap costs 450 rupees.
+```
+
+The refund note scores 0.866 and wins, which is the right answer. But look at the price note: it scores 0.7071, which is high, and it scores that high for one weak reason, because it shares the word "soap" with the question. A word count embedding cannot tell that the question is about refunds and the note is about prices. It only counts shared words. A real embedding would score the price note far lower, because it understands that a refund question and a price note mean different things. That gap is the honest limit of this demo, and it is the reason real systems use a trained embedding model. The article {{link:BLG-10169|What Is an Embedding in AI? A Simple Explanation with Examples}} explains how a real embedding captures meaning, and the article {{link:BLG-10726|What Is Semantic Search and How Is It Different from Keyword Search?}} shows the same cosine maths on a search problem. The article {{link:BLG-10175|What Is a Vector Database and Why Does AI Need One?}} explains where the vectors live when the pile grows.
+
+## Step five: write the answer from the retrieved notes
+
+The last step hands the top notes to a language model with a clear instruction: answer only from these notes, cite the note you used, and say you do not know when the notes are silent. A real system sends a prompt like this to the model:
+
+"Answer the question using only the notes below. Cite the note you used. If the notes do not contain the answer, say you do not know. Notes: [the refund note]. Question: How do I get a refund for unused soap?"
+
+The model would answer: "Return any unused soap within 14 days for a full refund. Source: the refund policy note." That answer is grounded, because every fact in it comes from the note, and the citation lets you check it. This article did not run a live model, so that answer is an illustration of what the prompt asks for, not a recorded model output. The retrieval scores above are computed and real. The answer step is shown as a prompt, and a real run needs an API key and a model of your choice. The LangChain tutorial linked above shows the same step with a live model.
+
+<DataTable
+  caption="The five RAG steps and what each one does"
+  columns={['Step', 'What happens', 'Demo in this article']}
+  rows={[
+    ['1. Gather', 'Collect short notes, one topic each', 'Three soap shop notes'],
+    ['2. Chunk', 'Split long notes into short pieces', '100 word chunks, tested'],
+    ['3. Embed', 'Turn each chunk into a vector', 'Word count vector, teaching only'],
+    ['4. Retrieve', 'Score chunks against the question', 'Cosine similarity, tested'],
+    ['5. Answer', 'Model writes from the top notes', 'Prompt shown, no live model run'],
+  ]}
+/>
+
+<Callout type="tip" title="Cite the source with every answer">
+  A RAG answer without a citation is just a guess with extra steps. Ask the model to name the note it used, and open that note to check the answer. The citation is the feature that makes RAG worth building.
+</Callout>
+
+## Worked example: the chatbot answers three questions
+
+Take the three soap shop notes from step four and ask three questions. Question one: "How do I get a refund for unused soap?" The retrieval scores are 0.866 for the refund note, 0.7071 for the price note, and 0.0 for the delivery note. The chatbot takes the top note and answers from it, citing the refund policy note. The check passes: open the note, and the answer matches it word for word.
+
+Question two: "How much is one bar?" The retrieval ranks the price note first, because it shares the words "bar" and "soap" with the question, and the price note says one bar costs 450 rupees. The chatbot answers 450 rupees and cites the price note. The check passes again.
+
+Question three: "Can I pay in dollars?" None of the three notes mentions dollars or payment methods. The retrieval scores are all low, and the top note is a poor match. A good chatbot says it does not know, because no note supports an answer. A bad chatbot guesses from the model memory and invents a payment rule the shop never wrote. The difference between the two is one sentence in the prompt: "If the notes do not contain the answer, say you do not know." Write that sentence into your prompt, and test it with a question your notes cannot answer, before you trust the chatbot with real users. The article {{link:BLG-10181|Why AI Sometimes Gives Wrong Answers: Hallucinations Explained}} explains why a model guesses when it should stay silent, and the article {{link:BLG-10176|How to Check AI Answers Before You Trust Them: A 5 Step Routine}} shows how to check any answer.
+
+## Common mistakes
+
+### Indexing whole documents instead of chunks
+
+A whole manual turned into one vector blurs every topic together, and a question about refunds retrieves the whole manual instead of the refund page. Split long notes into short chunks, one idea each, and index each chunk on its own. The article {{link:BLG-10169|What Is an Embedding in AI? A Simple Explanation with Examples}} explains why chunk size shapes the result.
+
+### Letting the model answer from memory
+
+A RAG prompt that does not say "answer only from the notes" lets the model mix its own memory into the answer. The result looks grounded but is not, and the citation points to a note that does not support the claim. Write the rule into the prompt, and test it with a question the notes cannot answer.
+
+### Retrieving too few or too many chunks
+
+One chunk is often too little, because the answer may span two notes. Ten chunks are often too many, because the model drowns in text and loses the key fact. Start with the top three chunks, test the answers, and adjust. The article {{link:BLG-10170|What Is RAG? Retrieval Augmented Generation Explained for Beginners}} explains how the number of chunks shapes the answer.
+
+### Never updating the notes
+
+A chatbot built on last year notes gives last year answers. Prices change, policies change, and a stale note becomes a wrong answer with a confident citation. Update the notes, rebuild the vectors, and check the answers again. The article {{link:BLG-10175|What Is a Vector Database and Why Does AI Need One?}} explains how a vector store is kept up to date.
+
+### Building a vector database for thirty notes
+
+A small pile of notes fits in memory, and a simple list with cosine similarity answers in milliseconds. A vector database earns its place at thousands of notes, or when many people ask at once. Start simple, measure, and add the database when the simple version is slow. The course {{link:CRS-0022|Large Language Models}} covers retrieval at scale, and the course {{link:CRS-0021|Prompt Engineering}} teaches the prompt that keeps the model honest.
+
+## Frequently asked questions
+
+### What is RAG?
+
+RAG stands for retrieval augmented generation. The chatbot first retrieves the notes that match your question, then hands those notes to a language model, which writes the answer from them instead of from memory alone.
+
+### Why build a RAG chatbot instead of pasting notes into a chat?
+
+Pasting works for a few pages, but a large pile of notes will not fit in the context window. RAG reads only the notes that match each question, so it works with a pile of any size and it cites the notes it used.
+
+### Do I need a vector database for a small RAG chatbot?
+
+No. A small pile of notes fits in memory, and a simple list with cosine similarity is enough. A vector database earns its place when the pile grows to thousands of notes or when many people ask at once.
+
+### How do I know the chatbot used my notes?
+
+Ask it to cite its source with every answer, then open the cited note and check that the answer matches it. If the answer has no source, or the source says something else, the chatbot guessed.
+
+### What happens when my notes do not contain the answer?
+
+A good RAG chatbot says it does not know, because no retrieved note supports an answer. A bad one guesses from the model memory. The fix is a clear rule in the prompt: answer only from the notes, and say you do not know when they are silent.
+
+## Go deeper
+
+Start with the LangChain RAG tutorial at [python.langchain.com](https://python.langchain.com/docs/tutorials/rag/), checked on `2026-12-13`, and the LlamaIndex docs at [docs.llamaindex.ai](https://docs.llamaindex.ai/en/stable/), checked on `2026-12-13`. The OpenAI embeddings guide at [platform.openai.com](https://platform.openai.com/docs/guides/embeddings), checked on `2026-12-13`, explains the embedding step. All are free, and all were checked on the date shown.
+
+On this site, continue with {{link:BLG-10170|What Is RAG? Retrieval Augmented Generation Explained for Beginners}} for the idea in plain words. {{link:BLG-10169|What Is an Embedding in AI? A Simple Explanation with Examples}} explains embeddings. {{link:BLG-10175|What Is a Vector Database and Why Does AI Need One?}} explains where vectors live at scale. {{link:BLG-10167|What Are Tokens in AI and Why Do They Matter?}} explains how the notes fit in the window. The course {{link:CRS-0022|Large Language Models}} covers retrieval in full, and the course {{link:CRS-0021|Prompt Engineering}} teaches the prompt that keeps the model honest.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

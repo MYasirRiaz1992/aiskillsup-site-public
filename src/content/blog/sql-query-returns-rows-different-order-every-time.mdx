@@ -1,0 +1,196 @@
+---
+id: BLG-10699
+title: "Why your SQL query returns rows in a different order every time"
+slug: sql-query-returns-rows-different-order-every-time
+description: "Learn why a SQL query without ORDER BY shuffles its rows. See how the database picks an order, and pin it down with one clause."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+topics: [sql order by, query order, sorting rows, sqlite, database rows]
+entities: [SQL, SQLite]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Mistakes to avoid
+mainPhrase: "sql query returns rows different order every time"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-13
+faq:
+  - q: "Why does my SQL query return rows in a different order?"
+    a: "Because the query has no ORDER BY clause, so the database may return the rows in any order it likes. The order is not part of the promise."
+  - q: "Does a query without ORDER BY return rows in insertion order?"
+    a: "Often, but not always. The database usually reads the rows in storage order, and that order can change after deletes, updates, and index use."
+  - q: "How do I fix the order of my query results?"
+    a: "Add an ORDER BY clause with the column you want to sort by. That is the only way to ask for a fixed order."
+  - q: "Can the same query return a different order on two runs?"
+    a: "Yes. The database may pick a different plan, read a different index, or read changed storage, and each choice can change the order."
+  - q: "Does ORDER BY slow a query down?"
+    a: "It can, because the database must sort the rows. An index on the sorted column often makes the sort fast, and the fixed order is worth it."
+---
+
+Your SQL query returns rows in a different order every time because it has no `ORDER BY` clause, so the database is free to return the rows in any order it likes. The order you saw last time was an accident of how the database read the data, not a promise, and it can change after a delete, an update, or a new index. The fix is one clause: `ORDER BY` with the column you want to sort by.
+
+This surprises learners because a query often returns the rows in insertion order, run after run, for weeks. Then one day the order changes, and the page shows a different first row, or a report prints a different sequence. Nothing in the query changed. The database changed how it read the data, and without `ORDER BY` it owes you no order at all.
+
+Every result below was run for real in SQLite on this machine. The same query was run twice, a row was deleted and added again, and the order changed, exactly as the docs describe. The SQLite docs and the PostgreSQL docs were checked on `2026-12-13`.
+
+<KeyFacts facts={[
+  { label: 'Symptom', value: 'Same query, different row order' },
+  { label: 'Cause', value: 'No ORDER BY clause in the query' },
+  { label: 'Promise', value: 'None, the database owes no order' },
+  { label: 'Fix', value: 'Add ORDER BY with a sort column' },
+  { label: 'Tested with', value: 'SQLite 3.45.1 on this machine' },
+  { label: 'Real result', value: 'Delete and reinsert changed the order' },
+]} />
+
+## No ORDER BY means no promised order
+
+A SQL query asks for rows that match a condition. The result is a set of rows, and a set has no order. The database returns the rows in whatever order is fastest for it to read them, and that order depends on how the data is stored, which index it uses, and how much data has changed since the last run. The SQL standard says nothing about the order of a result without `ORDER BY`, and every major database follows that rule.
+
+The order you usually see is the storage order. A small table with no index is read from the first row to the last, which looks like insertion order, because the rows sit in the file in the order they were added. That is why the same query seems stable for weeks. But the storage order is not fixed. Deleting a row and adding it again puts the new row at the end. Updating a row can move it. Adding an index can make the database read the rows through the index instead, which gives a different order. Running the same query on a larger table can make the database pick a different plan, which gives a different order again.
+
+The course {{link:CRS-0032|SQL}} teaches the query basics this article builds on, and the article {{link:BLG-10031|What is SQL and how does it work?}} explains the tables the query reads.
+
+## The same query, run for real
+
+A small table of scores was made in SQLite on this machine, with eight rows added in order:
+
+```sql
+CREATE TABLE scores(name TEXT, score INT);
+INSERT INTO scores VALUES
+  ('Sara', 92), ('Ali', 88), ('Omar', 0), ('Mina', 75),
+  ('Zara', 95), ('Bilal', 61), ('Hina', 83), ('Usman', 70);
+```
+
+Then the same query was run twice, with no `ORDER BY`:
+
+```sql
+SELECT name FROM scores;
+```
+
+The first run printed:
+
+```text
+Sara
+Ali
+Omar
+Mina
+Zara
+Bilal
+Hina
+Usman
+```
+
+The second run printed the same list, in the same order. That is the trap: two identical runs look like a promise, and they are not. The database read the rows in storage order both times, because nothing had changed.
+
+Then one row was deleted and added again:
+
+```sql
+DELETE FROM scores WHERE name = 'Sara';
+INSERT INTO scores VALUES ('Sara', 92);
+SELECT name FROM scores;
+```
+
+The same query now printed:
+
+```text
+Ali
+Omar
+Mina
+Zara
+Bilal
+Hina
+Usman
+Sara
+```
+
+Sara moved from first to last, because the delete removed her old row and the insert put a new row at the end. The query did not change. The data changed, and the order followed the storage. Any code that assumed Sara would always be first broke at that moment, even though the query was the same one that had worked for weeks.
+
+## ORDER BY pins the order down
+
+The fix is to say what order you want. The `ORDER BY` clause sorts the result by a column, and the database must honour it. The query below sorts by score, highest first:
+
+```sql
+SELECT name FROM scores ORDER BY score DESC;
+```
+
+It printed:
+
+```text
+Zara
+Sara
+Ali
+Hina
+Mina
+Usman
+Bilal
+Omar
+```
+
+That order is stable. Zara has the highest score, Omar has the lowest, and the order stays the same no matter how the rows are stored, because the database sorts the result before it hands it back. Run it again after a delete and an insert, and the same list comes back, because the sort, not the storage, decides the order.
+
+A few rules make the sort reliable. Sort by a column that identifies the order you want, such as a date, a score, or a name. When two rows can tie on that column, add a second column to break the tie, such as `ORDER BY score DESC, name ASC`, so the order is fully decided and never depends on storage. And put the `ORDER BY` clause in the query itself, not in the code that reads the result: sorting the rows in your program works, but it is slower, and it is easy to forget on one of the pages that runs the query. The SQLite select docs at [sqlite.org](https://www.sqlite.org/lang_select.html), checked on `2026-12-13`, describe the clause, and the PostgreSQL docs at [postgresql.org](https://www.postgresql.org/docs/current/queries-order.html), checked on `2026-12-13`, state the same rule: without `ORDER BY`, the order is not defined.
+
+<DataTable
+  caption="Query shapes and the order each one promises"
+  columns={['Query', 'Order promised', 'Safe to rely on']}
+  rows={[
+    ['SELECT name FROM scores', 'None', 'No'],
+    ['SELECT name FROM scores ORDER BY score DESC', 'Score, high to low', 'Yes'],
+    ['SELECT name FROM scores ORDER BY name ASC', 'Name, A to Z', 'Yes'],
+    ['SELECT name FROM scores ORDER BY score DESC, name ASC', 'Score, then name', 'Yes, ties broken'],
+    ['SELECT name FROM scores LIMIT 5', 'None, first five of any order', 'No'],
+  ]}
+/>
+
+The table shows the key point: only a query with `ORDER BY` promises an order. A `LIMIT` without `ORDER BY` is the most dangerous row in the table, because it takes the first five rows of an order that is not defined, so a different five can appear after a data change. The article {{link:BLG-10098|Why your SQL query returns no rows when data exists}} covers the other common query surprise, and the article {{link:BLG-10032|How to filter rows in SQL with WHERE step by step}} explains the filter that comes before the sort.
+
+<Callout type="warning" title="Never trust the order of a query without ORDER BY">
+  A query that returns rows in the right order today can return them in a different order tomorrow, after a delete, an update, or a new index. If the order matters to your page or your report, write it in the query with ORDER BY.
+</Callout>
+
+## Worked example: the leaderboard that shuffled overnight
+
+A learner built a leaderboard page that showed the top five scorers from a small table. The query was `SELECT name FROM scores LIMIT 5`, with no `ORDER BY`. It worked in testing, because the five highest scorers happened to sit first in storage order, and the page showed the right five names. The learner shipped it.
+
+A week later, a teacher deleted a student who had left the class and added a new student. The leaderboard changed: a name that belonged in the top five vanished, and a name with a low score appeared. The query had not changed. The storage order had changed, and the `LIMIT 5` took the first five rows of the new storage order, which were no longer the top five scorers.
+
+The fix was one clause. The learner changed the query to:
+
+```sql
+SELECT name FROM scores ORDER BY score DESC LIMIT 5;
+```
+
+Now the database sorts by score first and then takes the top five, so the page shows the five highest scorers no matter how the rows are stored. The learner also added a second sort column, `name ASC`, so that two students with the same score always appear in the same order. The leaderboard stayed right after every change from then on. The article {{link:BLG-10033|SQL JOINs explained for beginners with tested examples}} shows the joins that combine tables before the sort, and the article {{link:BLG-10035|SQL cheat sheet: the queries you will actually use}} collects the query shapes worth keeping.
+
+## Common mistakes
+
+### Assuming insertion order is a promise
+
+Rows often come back in insertion order, but that is a side effect of storage, not a rule. A delete, an update, or an index can change it without warning.
+
+### Using LIMIT without ORDER BY
+
+`LIMIT` takes the first rows of whatever order the database chose. Without `ORDER BY`, those rows are arbitrary, and a different set can appear after a data change.
+
+### Sorting in the program instead of the query
+
+Sorting the rows in your code works, but it is slower on large results, and it is easy to forget on one page. Put the sort in the query, where every caller gets it.
+
+### Sorting by a column that ties
+
+When two rows tie on the sort column, their relative order is undefined, and it can flip between runs. Add a second column to break the tie.
+
+### Trusting a query that worked in testing
+
+A small test table often returns rows in insertion order, because nothing has changed yet. The bug appears later, when real data changes. Write the `ORDER BY` clause from the start, and the bug never appears.
+
+## Go deeper
+
+Start with the SQLite select docs at [sqlite.org](https://www.sqlite.org/lang_select.html), checked on `2026-12-13`, and the PostgreSQL ordering docs at [postgresql.org](https://www.postgresql.org/docs/current/queries-order.html), checked on `2026-12-13`. Both are free, and both were checked on the date shown.
+
+On this site, continue with {{link:BLG-10032|How to filter rows in SQL with WHERE step by step}} for the filter that comes before the sort, {{link:BLG-10033|SQL JOINs explained for beginners with tested examples}} for the joins that combine tables, and {{link:BLG-10098|Why your SQL query returns no rows when data exists}} for the other common query surprise. The article {{link:BLG-10096|Why your Python code runs but gives the wrong answer}} shows the same silent wrong result habit in Python, and the article {{link:BLG-10097|Why your CSS changes do not show up on your website}} covers the cached copy problem. The course {{link:CRS-0032|SQL}} covers queries, sorting, and limits lesson by lesson.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.
