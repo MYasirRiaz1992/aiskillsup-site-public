@@ -1,0 +1,195 @@
+---
+id: BLG-11726
+title: "How to choose embedding dimensions: 384 vs 1,536 numbers"
+slug: how-to-choose-embedding-dimensions-384-vs-1-536-numbers
+description: "Embedding dimensions trade storage and speed against search quality. Compare 384 and 1,536 numbers across 10,000 chunks with exact size arithmetic."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+topics: ["embedding dimensions", "vector search", "rag storage", "semantic search"]
+entities: ["embeddings", "vector database", "OpenAI", "Gemini"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Comparison"
+mainPhrase: "embedding dimensions 384 vs 1536"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "What does embedding dimension mean?"
+    a: "It is the count of numbers in each embedding vector. A 384 dimension embedding stores 384 numbers per chunk. A 1,536 dimension embedding stores four times as many numbers for the same chunk."
+  - q: "Are more dimensions always better for search quality?"
+    a: "No. Quality depends on the model that produced the vectors, not the count alone. A strong smaller model can beat a weak larger one. Compare models on your own questions with known good answers."
+  - q: "How much storage do 10,000 chunks need at each size?"
+    a: "At four bytes per number, 10,000 chunks need about 15.36 megabytes at 384 dimensions. The same chunks need about 61.44 megabytes at 1,536 dimensions. Index overhead and metadata add more on top."
+  - q: "Can I shrink a large embedding after creating it?"
+    a: "Some models support requesting fewer dimensions directly, and some vectors tolerate truncation. Others lose quality badly when cut. Follow the model documentation and measure search quality before and after any shrinking."
+  - q: "Can I mix dimensions in one index?"
+    a: "No. Every vector in an index must share the same dimension count, and normally the same model. Changing dimension or model means re-embedding every chunk and rebuilding the index."
+---
+
+Embedding dimensions are the count of numbers stored for each chunk of text. A 384 dimension embedding stores 384 numbers. A 1,536 dimension embedding stores exactly four times as many, so storage and comparison work grow by that factor.
+
+More numbers can carry finer distinctions between meanings. They also cost more disk, more memory, and more arithmetic per search. The right choice depends on your chunk count, your latency budget, and measured search quality on your own questions.
+
+This guide compares both sizes across 10,000 chunks with exact arithmetic. Storage figures and operation counts were computed in Python. Search quality is treated honestly, because no dimension count alone guarantees better results.
+
+The course {{link:CRS-0024}} teaches working with AI APIs on this site. The article {{link:BLG-10169}} explains what an embedding is. The article {{link:BLG-10170}} explains retrieval augmented generation. The article {{link:BLG-10175}} explains vector databases that store these numbers.
+
+<KeyFacts facts={[
+  { label: "384 dimensions", value: "384 numbers per chunk" },
+  { label: "1,536 dimensions", value: "Four times the numbers per chunk" },
+  { label: "10,000 chunks at 384", value: "About 15.36 MB as float32" },
+  { label: "10,000 chunks at 1,536", value: "About 61.44 MB as float32" },
+  { label: "Quality rule", value: "Measure on your own questions" },
+]} />
+
+## What the dimension count really controls
+
+An embedding model reads a chunk and outputs a fixed length list of numbers. That length is set by the model design. Some models output 384 numbers. Others output 768, 1,536, or more. You choose a model, and the dimension usually comes with it.
+
+Each number is one coordinate in a meaning space. Similar chunks land near each other. Search compares a question vector against chunk vectors, often with cosine similarity or a dot product. Every comparison touches every coordinate, so dimension count multiplies the work.
+
+OpenAI documents that its text-embedding-3-small model outputs 1,536 numbers by default, with an option to request fewer. Smaller open models commonly output 384. Neither fact alone says which searches better on your documents. The model training matters as much as the width.
+
+Think of it like photo resolution. More pixels can hold more detail. They also quadruple file size when width and height double. A sharp small photo still beats a blurry large one. Embeddings follow the same logic.
+
+## Worked example: storage and work for 10,000 chunks
+
+The code below computes exact storage at four bytes per number, which is the float32 format most systems start with. It also counts multiplications for one brute force search across all 10,000 chunks. I ran this code before writing the output.
+
+Brute force means comparing the question against every chunk directly. Real vector databases use indexes that skip most comparisons. The counts still show the relative cost, because index work also grows with dimension.
+
+```python
+chunks = 10000
+for dimensions in (384, 1536):
+    total_bytes = chunks * dimensions * 4
+    print(dimensions, "dimensions:", total_bytes, "bytes,",
+          round(total_bytes / 1_000_000, 2), "MB")
+    print("  multiplications per brute force query:",
+          chunks * dimensions)
+print("ratio", 1536 / 384)
+for dimensions in (384, 1536):
+    print(dimensions, "at one million chunks:",
+          round(1_000_000 * dimensions * 4 / 1_000_000, 1), "MB")
+```
+
+The real output is exact arithmetic, not an estimate.
+
+```text
+384 dimensions: 15360000 bytes, 15.36 MB
+  multiplications per brute force query: 3840000
+1536 dimensions: 61440000 bytes, 61.44 MB
+  multiplications per brute force query: 15360000
+ratio 4.0
+384 at one million chunks: 1536.0 MB
+1536 at one million chunks: 6144.0 MB
+```
+
+At 10,000 chunks both sizes fit comfortably in memory. The difference is 15.36 MB against 61.44 MB. At one million chunks the gap becomes about 1.5 GB against about 6.1 GB, before index overhead. Scale is where dimension choice starts to bite.
+
+The multiplication counts tell the same story. One brute force query needs 3.84 million multiplications at 384 dimensions. It needs 15.36 million at 1,536 dimensions. In a timing test on the machine used for this guide, twenty such queries took about four times longer at the larger size, matching the arithmetic. Your hardware will differ, so measure locally.
+
+Storage formats can soften the cost. Float16 storage halves the bytes, giving 7.68 MB and 30.72 MB for 10,000 chunks. Quantisation goes further by storing compact codes. Each step trades a little precision, so remeasure search quality after adopting one.
+
+<Callout type="note" title="Metadata and indexes add their own weight">
+The figures above count vectors only. Chunk text, titles, permissions, and index structures add storage on top. Budget for the whole record, not just the embedding.
+</Callout>
+
+## Judging search quality without fooling yourself
+
+Do not choose by dimension count or by a vendor benchmark alone. Build a small test set from your own documents. Write twenty to fifty real questions. Note which chunk should answer each one. Then embed with each candidate model and check how often the right chunk appears in the top five results.
+
+That top five check mirrors how retrieval systems actually work. The language model usually receives a handful of chunks. If the right chunk sits at rank nine, the answer may never see it. The article {{link:BLG-11727}} shows how rankings from two search methods merge.
+
+Keep the test honest. Use the same chunks, the same questions, and the same top five rule for both models. Record the score for each. If the smaller model matches the larger one on your questions, take the smaller one and enjoy the savings.
+
+Also test hard cases on purpose. Include questions with exact names, numbers, and rare terms. Vector search can miss exact strings that keyword search catches. That weakness argues for hybrid search, whatever dimension you pick.
+
+<DataTable caption="384 and 1,536 dimensions compared" columns={["Measure", "384 dimensions", "1,536 dimensions"]} rows={[["Numbers per chunk", "384", "1,536"], ["Storage for 10,000 chunks", "15.36 MB as float32", "61.44 MB as float32"], ["Storage for one million chunks", "About 1.5 GB", "About 6.1 GB"], ["Multiplications per brute force query", "3.84 million", "15.36 million"], ["Quality guarantee", "None, measure it", "None, measure it"]]} />
+
+## A practical way to decide
+
+Start with your scale. Under roughly 100,000 chunks, both sizes are cheap, so let measured quality decide. Past a million chunks, storage and memory costs deserve a hard look, and smaller vectors or quantisation earn their place.
+
+Next, consider where search runs. A browser or phone app favours small vectors that download fast and search locally. A server with generous memory can afford larger vectors if they measurably help.
+
+Then consider change cost. Switching dimension later means re-embedding every chunk and rebuilding the index. That is a planned migration, not a settings tweak. Pick a model you can live with, and keep the raw chunk text so re-embedding stays possible.
+
+Finally, remember the rest of the pipeline. Chunk size, overlap, and question quality often move results more than dimension does. The article {{link:BLG-10170}} covers the retrieval pipeline around the vectors. The article {{link:BLG-10171}} helps decide when retrieval beats fine tuning.
+
+The article {{link:BLG-10169}} refreshes embedding basics. The article {{link:BLG-10178}} defines surrounding terms. The article {{link:BLG-11724}} shows the token budget that retrieved chunks then consume.
+
+## Building a fair test set for the decision
+
+Your test set decides this question, so build it with care. Gather real questions from users, support tickets, or search logs. For each question, record the chunk or document that should answer it. Aim for at least twenty questions, and fifty if you can.
+
+Include the awkward categories on purpose. Exact names and codes test keyword strength. Paraphrased questions test meaning matching. Questions with no good answer test whether the system admits defeat. A test set of only easy questions flatters every model equally.
+
+Score simply and consistently. For each question, note whether the right chunk appears in the top five results. Also note its rank. A model that places the right chunk first beats one that places it fifth, even if both pass the top five test.
+
+Run both candidate models over identical chunks. Embed the questions with the matching model for each index. Mixing a question vector from one model against chunk vectors from another invalidates the whole comparison.
+
+Keep the test set alive after launch. Add questions that failed in production. Rerun it whenever you change chunking, model, or dimension. The decision then stays evidence based as your collection grows.
+
+## Latency, memory, and where search runs
+
+Storage is only one cost. Search also needs the vectors in memory for speed, or an index that pages them from disk. Four times the dimensions means roughly four times the memory for the same chunk count.
+
+Latency follows the arithmetic. Each comparison touches every dimension. Indexes reduce how many comparisons happen, but each surviving comparison still costs in proportion to dimension. On small devices, that difference decides whether search feels instant.
+
+Batch jobs care less. Embedding a million chunks overnight tolerates slower search. Interactive products care a lot, because users feel every hundred milliseconds. Match the dimension to the setting where search actually runs.
+
+## Common mistakes
+
+### 1. Assuming more dimensions means better search
+
+Dimension is capacity, not quality. A well trained 384 dimension model can outrank a weak larger model on your questions. Measure with your own test set before paying four times the storage.
+
+### 2. Comparing models with different chunking
+
+If chunk size changes between tests, you are measuring chunking, not embeddings. Hold chunks and questions fixed. Change only the model, then compare top five results.
+
+### 3. Forgetting index and metadata overhead
+
+Vector bytes are only part of the bill. Indexes, text, and metadata grow with chunk count too. Budget from a real loaded index, not from the formula alone.
+
+### 4. Truncating vectors without checking support
+
+Cutting a 1,536 vector to 384 numbers destroys meaning for models not trained for it. Some models support shorter outputs properly. Follow the documentation and remeasure quality either way.
+
+### 5. Mixing models or dimensions in one index
+
+Vectors from different models live in different meaning spaces. Comparing them produces confident nonsense. One index, one model, one dimension count, and re-embed everything when you switch.
+
+## Go deeper
+
+OpenAI documents its embedding sizes and the dimensions option, [vector embeddings](https://developers.openai.com/api/docs/guides/embeddings), checked on `2026-12-14`. Google documents embeddings for its Gemini models, [embeddings](https://aistudio.google.com/docs/embeddings), checked on `2026-12-14`.
+
+Then revisit {{link:CRS-0024}} for API practice, {{link:BLG-10169}} for embedding basics, and {{link:BLG-11727}} for merging search rankings. The article {{link:BLG-10175}} covers the databases that hold the vectors.
+
+## Frequently asked questions
+
+**What does embedding dimension mean?**
+
+It is the count of numbers in each embedding vector. A 384 dimension embedding stores 384 numbers per chunk. A 1,536 dimension embedding stores four times as many numbers for the same chunk.
+
+**Are more dimensions always better for search quality?**
+
+No. Quality depends on the model that produced the vectors, not the count alone. A strong smaller model can beat a weak larger one. Compare models on your own questions with known good answers.
+
+**How much storage do 10,000 chunks need at each size?**
+
+At four bytes per number, 10,000 chunks need about 15.36 megabytes at 384 dimensions. The same chunks need about 61.44 megabytes at 1,536 dimensions. Index overhead and metadata add more on top.
+
+**Can I shrink a large embedding after creating it?**
+
+Some models support requesting fewer dimensions directly, and some vectors tolerate truncation. Others lose quality badly when cut. Follow the model documentation and measure search quality before and after any shrinking.
+
+**Can I mix dimensions in one index?**
+
+No. Every vector in an index must share the same dimension count, and normally the same model. Changing dimension or model means re-embedding every chunk and rebuilding the index.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

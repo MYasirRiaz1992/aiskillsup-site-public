@@ -1,0 +1,238 @@
+---
+id: BLG-12104
+title: "How to measure signup funnel conversion step by step in SQL"
+slug: how-to-measure-signup-funnel-conversion-step-by-step-in-sql
+description: "Measure signup funnel conversion in SQL by counting visitors at each step, then calculating step conversion and drop off with window functions."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+topics: ["sql funnel conversion", "signup funnel", "drop off rate", "window functions"]
+entities: ["SQL", "SQLite", "funnel analysis"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "sql signup funnel conversion steps example"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is funnel conversion in SQL?"
+    a: "It is the share of visitors who move from one signup step to the next. You count distinct visitors per step, then divide neighbouring counts."
+  - q: "Why count distinct visitors per step?"
+    a: "One visitor can trigger the same step many times. Distinct counts measure people moving through the funnel, not repeated clicks."
+  - q: "What does the LAG function do here?"
+    a: "It reads the visitor count from the previous step row. Dividing by that value gives the conversion rate for the current step."
+  - q: "What is the difference between step and overall conversion?"
+    a: "Step conversion compares a step with the one before it. Overall conversion compares a step with the very first step of the funnel."
+  - q: "Why can a later step show more visitors than an earlier step?"
+    a: "Usually the step definitions overlap or visitors enter mid funnel. Check the event rules before trusting the percentages."
+---
+Signup funnel conversion in SQL comes from counting distinct visitors at each step, then dividing each count by the count before it. Window functions do the dividing inside one query. The result shows both the conversion rate and the drop off at every step.
+
+This tutorial uses synthetic events from 10,000 visitors. Four steps lead from a first visit to a completed signup. We ran every query in SQLite in this workspace. The course {{link:CRS-0032}} teaches the SQL path behind this work. Beginners can start with {{link:BLG-10118}} for the core ideas. Practice datasets are listed in {{link:BLG-10131}}. The comparison {{link:BLG-10125}} helps you choose between SQL and spreadsheets.
+
+<KeyFacts facts={[
+  { label: "Visitors at start", value: "10,000 synthetic visitors" },
+  { label: "Funnel steps", value: "4 steps to signup" },
+  { label: "Completed signup", value: "2,480 visitors" },
+  { label: "Overall conversion", value: "24.8 percent" },
+  { label: "Biggest drop", value: "3,800 before pricing" },
+  { label: "Tested with", value: "SQLite 3.45 in this workspace" },
+]} />
+
+## What a funnel table answers
+
+A funnel follows people through a sequence with a goal at the end. Signup is the classic case. Visitors arrive, view pricing, start the form and finish it. Each step loses some people. The table shows where the losses concentrate.
+
+Two rates matter, and they answer different questions. Step conversion asks how well one step hands people to the next. Overall conversion asks how the whole journey performs. A step can look healthy while the overall rate stays poor. You need both views before choosing what to fix. The dashboard guide {{link:BLG-10128}} shows how to present rates without misleading readers.
+
+## Shape the events table
+
+You need one events table with a visitor identifier and a step name. Real systems also store a timestamp. Timestamps let you limit the funnel to one week or one campaign. Our synthetic data keeps the two essential columns.
+
+```sql
+CREATE TABLE events (
+  visitor_id INTEGER,
+  step TEXT
+);
+```
+
+The four step names are visited, viewed pricing, started signup and completed signup. In code they use underscores, as visited and viewed_pricing. Consistent names matter. One stray capital letter creates a phantom step. The cleaning guide {{link:BLG-10119}} covers label discipline in depth.
+
+## Count distinct visitors per step
+
+The first query counts distinct visitors for each step. It also assigns a step number, because alphabetical order is not funnel order. Completed signup would sort first alphabetically, which would wreck the rates.
+
+```sql
+WITH counts AS (
+  SELECT step,
+    COUNT(DISTINCT visitor_id) AS visitors,
+    CASE step
+      WHEN 'visited' THEN 1
+      WHEN 'viewed_pricing' THEN 2
+      WHEN 'started_signup' THEN 3
+      ELSE 4
+    END AS step_no
+  FROM events
+  GROUP BY step
+)
+SELECT step, visitors FROM counts ORDER BY step_no;
+```
+
+Our data gives 10,000 visitors, then 6,200, then 3,100, then 2,480. Each count falls, as a funnel should. A rising count would signal overlapping definitions or mid funnel entry. Check that shape before computing any rate. The cohort tutorial {{link:BLG-12103}} uses the same distinct counting discipline.
+
+## Add conversion rates with window functions
+
+Window functions read neighbouring rows without collapsing them. LAG reads the previous step count. FIRST VALUE reads the opening count. Dividing by those values gives step conversion and overall conversion in one pass.
+
+```sql
+WITH counts AS (
+  SELECT step,
+    COUNT(DISTINCT visitor_id) AS visitors,
+    CASE step
+      WHEN 'visited' THEN 1
+      WHEN 'viewed_pricing' THEN 2
+      WHEN 'started_signup' THEN 3
+      ELSE 4
+    END AS step_no
+  FROM events
+  GROUP BY step
+)
+SELECT step, visitors,
+  ROUND(100.0 * visitors
+    / FIRST_VALUE(visitors) OVER (ORDER BY step_no), 1)
+    AS pct_of_start,
+  ROUND(100.0 * visitors
+    / LAG(visitors) OVER (ORDER BY step_no), 1)
+    AS pct_of_previous
+FROM counts
+ORDER BY step_no;
+```
+
+The first row has no previous step, so its step rate is empty. That empty value is correct, not an error. Multiplying by 100.0 keeps decimal places in SQLite. Integer division would round your rates into uselessness. The quartile guide {{link:BLG-12105}} uses another window function for customer groups.
+
+<Callout type="tip" title="Order steps by number, never by name">
+  Alphabetical sorting puts completed signup first. Assign an explicit step number and order every window function by it.
+</Callout>
+
+## Worked example: reading the four steps
+
+Start with the overall view. Of 10,000 visitors, 2,480 finished signup. Overall conversion is 24.8 percent. Roughly one visitor in four completes the journey.
+
+Now read step by step. Viewing pricing keeps 62.0 percent of visitors, so 3,800 people leave before pricing. Starting signup keeps 50.0 percent of pricing viewers, losing another 3,100 people. Completing the form keeps 80.0 percent of starters, losing 620 people.
+
+The form itself performs well. Four of five starters finish. The bigger leaks sit earlier, before and at pricing. Fixing form fields would chase the smallest loss. The pricing step deserves attention first, because half its audience never starts. That ordering of effort is the real product of a funnel table. The testing guide {{link:BLG-10127}} covers how to test a pricing page change fairly.
+
+<DataTable
+  caption="Signup funnel counts and conversion rates"
+  columns={["Step", "Visitors", "Share of start", "Step conversion", "Drop off"]}
+  rows={[
+    ["Visited", 10000, "100.0 percent", "not applicable", "not applicable"],
+    ["Viewed pricing", 6200, "62.0 percent", "62.0 percent", 3800],
+    ["Started signup", 3100, "31.0 percent", "50.0 percent", 3100],
+    ["Completed signup", 2480, "24.8 percent", "80.0 percent", 620],
+  ]}
+  source="Synthetic visitor events queried in SQLite in this workspace"
+/>
+
+## Drop off counts beside the rates
+
+Rates alone can mislead priorities. A weak rate on a small step may lose fewer people than a decent rate on a huge step. Print the drop off count beside each rate. In our funnel the counts are 3,800, 3,100 and 620. The ranking by people lost matches the ranking by rate here. That agreement will not always happen.
+
+Subtract the current count from the previous count to get drop off. The LAG function supplies the previous count again. One query can show visitors, both rates and drop off together. A complete table stops readers from inventing the missing pieces. The exploration guide {{link:BLG-10123}} shows how complete first tables guide later work.
+
+## Time windows and fair comparisons
+
+A funnel without a time window mixes old and new behaviour. Limit events to a defined period, such as one month. Then compare that month with the month before. Step rates that move together suggest traffic changes. One step moving alone suggests that step changed.
+
+Also consider how long visitors get to finish. Someone who visited yesterday may sign up tomorrow. Counting them as lost today understates conversion. Mature windows avoid this trap. Wait until most visitors have had a fair chance to finish. The statistics guide {{link:BLG-10129}} explains such timing bias in plain words.
+
+## Segments that sharpen the story
+
+Split the funnel by traffic source or device once the basic table works. One segment may convert at twice the rate of another. That gap often explains overall movement better than any page change. Keep segment counts visible, because small segments swing wildly.
+
+Resist splitting by everything at once. Each split shrinks every cell and multiplies noise. Start with the one split your team suspects most. The crosstab tutorial {{link:BLG-12100}} shows grouped counting in Pandas for comparison. The multiple comparisons guide {{link:BLG-12107}} warns what happens when you test every split.
+
+## Checking the funnel before you trust it
+
+Run three checks. First, counts should fall or stay flat down the steps. Second, step rates should sit between zero and 100 percent. Third, the final count should match your signup records for the period.
+
+That third check catches tracking gaps. If the database holds 2,480 new accounts but the funnel shows 2,100 completions, events are missing. Fix tracking before debating page design. Numbers built on missing events waste everyone's week. The pipeline guide {{link:BLG-10132}} covers reliable event collection.
+
+## Ordered funnels versus loose counts
+
+Our query counts visitors at each step independently. A visitor could complete signup without a pricing view and still count at the end. Strict funnels require steps in order, each after the previous one. Ordered funnels give lower, cleaner numbers. Loose counts give faster, rougher numbers.
+
+Decide which question you are answering. Loose counts suit quick health checks. Ordered funnels suit diagnosing a designed journey. Mixing the two across reports creates arguments about whose number is right. Label the method in the report title. The cohort tutorial {{link:BLG-12103}} labels its definitions with the same care.
+
+Timestamps make ordered funnels possible. Join each step to the previous step for the same visitor, with later time required. The query grows, but the logic stays readable. Test it on a small known sample before trusting production numbers.
+
+## Setting targets from the table
+
+A funnel table invites target setting. Pick the step with the largest people loss and a plausible fix. In our data that is the pricing step, losing 3,100 people. A target might lift its step conversion from 50 percent to 55 percent. That gain would add about 310 starters, before later losses.
+
+Translate rate targets into people and revenue. Stakeholders fund people and revenue, not percentages. Keep targets tied to a defined window and segment. Otherwise traffic mix changes can fake success or hide it. The testing guide {{link:BLG-10127}} covers proving that a change caused the lift.
+
+## Comparing funnels across periods
+
+Place two period funnels side by side to see movement. Step rates that rise together suggest better traffic quality. One step rising alone suggests that step improved. One step falling alone points at a recent change or breakage.
+
+Keep definitions frozen across the comparison. Renaming a step mid period splits its counts. Changing what counts as started signup breaks the trend. Freeze the event rules, or restart the baseline honestly. The cohort tutorial {{link:BLG-12103}} faces the same definition discipline.
+
+## Presenting the funnel to stakeholders
+
+Lead with overall conversion and the biggest people loss. Then show the full step table. Rates and drop off counts belong side by side. End with the one step you propose to fix first, and why the numbers point there.
+
+## Common mistakes
+
+### 1. Counting events instead of visitors
+
+Repeated clicks inflate early steps. Count distinct visitor identifiers at every step.
+
+### 2. Sorting steps alphabetically
+
+The funnel order scrambles and rates turn nonsense. Assign step numbers explicitly.
+
+### 3. Chasing the weakest rate only
+
+People lost matters as much as rate lost. Rank steps by both measures before acting.
+
+### 4. Mixing time periods
+
+Old behaviour hides new problems. Fix a window and compare like with like.
+
+### 5. Ignoring unfinished journeys
+
+Recent visitors may still convert. Give the window time to mature before judging.
+
+## Go deeper
+
+The SQLite documentation on [window functions](https://www.sqlite.org/windowfunctions.html) explains LAG and FIRST VALUE. The PostgreSQL documentation on [window functions](https://www.postgresql.org/docs/current/functions-window.html) shows the same tools in that database.
+
+On this site, continue with the course {{link:CRS-0032}} for the full SQL path. The Parquet guide {{link:BLG-12102}} stores analysis tables with types intact. The odds ratio guide {{link:BLG-12108}} reads effect sizes in studies.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What is funnel conversion in SQL?**
+
+It is the share of visitors who move from one signup step to the next. You count distinct visitors per step, then divide neighbouring counts.
+
+**Why count distinct visitors per step?**
+
+One visitor can trigger the same step many times. Distinct counts measure people moving through the funnel, not repeated clicks.
+
+**What does the LAG function do here?**
+
+It reads the visitor count from the previous step row. Dividing by that value gives the conversion rate for the current step.
+
+**What is the difference between step and overall conversion?**
+
+Step conversion compares a step with the one before it. Overall conversion compares a step with the very first step of the funnel.
+
+**Why can a later step show more visitors than an earlier step?**
+
+Usually the step definitions overlap or visitors enter mid funnel. Check the event rules before trusting the percentages.

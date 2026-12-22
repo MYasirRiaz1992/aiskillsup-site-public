@@ -1,0 +1,224 @@
+---
+id: BLG-12276
+title: "How to Fix \"fatal: early EOF\" and \"index-pack failed\" When Cloning a Large Git Repository"
+slug: how-to-fix-fatal-early-eof-and-index-pack-failed-when-cloning-a-large-git-repository
+description: "Fix early EOF and index pack failed clone errors with a larger HTTP buffer and a shallow first fetch that you deepen later."
+category: "Troubleshooting and Fixes"
+subcategory: "Git Errors"
+topics: ["git clone error", "early EOF", "index pack failed", "shallow clone"]
+entities: ["Git"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "git clone early eof index pack failed"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What does early EOF mean during a clone?"
+    a: "The data stream ended before Git received the full pack. The connection dropped or stalled, so the download is incomplete."
+  - q: "Why does index pack failed follow it?"
+    a: "Git indexes the downloaded pack to build your repository. An incomplete pack cannot be indexed, so that step fails as a knock on effect."
+  - q: "What does a larger HTTP buffer change?"
+    a: "It lets Git send and receive larger chunks over HTTP. On some networks and proxies, larger chunks survive the transfer more reliably."
+  - q: "Why clone shallow first?"
+    a: "A shallow clone downloads only recent history, so the first transfer is much smaller. You can fetch the rest of history afterwards in a second step."
+  - q: "When is the problem not your connection?"
+    a: "If every retry fails at the same point on a good network, the remote or a proxy may be at fault. Try another network and ask the host owner."
+---
+To fix fatal early EOF and index pack failed errors when cloning a large Git repository, retry with a larger HTTP buffer and a shallow first fetch. A smaller first download survives a shaky connection. You deepen the history afterwards once the clone exists.
+
+Early EOF means the stream ended early. Git expected more pack data and the connection closed or stalled. Index pack failed is the knock on effect, because an incomplete pack cannot be indexed.
+
+The course {{link:CRS-0014}} teaches Git on this site. The article {{link:BLG-10076}} fixes failed to push some refs. The article {{link:BLG-10077}} fixes remote origin already exists. The article {{link:BLG-10075}} fixes the not a git repository error.
+
+<KeyFacts facts={[
+  { label: "Error pair", value: "early EOF, index pack failed" },
+  { label: "Cause", value: "Pack download cut short" },
+  { label: "Retry one", value: "Larger HTTP buffer" },
+  { label: "Retry two", value: "Shallow clone, then deepen" },
+  { label: "Last resort", value: "Another network or protocol" },
+]} />
+
+## Why large clones fail this way
+
+A clone downloads history as a pack file. Large repositories mean a large pack and a long transfer. Long transfers meet more chances to drop, stall or hit a proxy limit. Size turns a rare glitch into a likely one.
+
+The failure point tells a story. Random points suggest an unstable connection. The same point every time suggests a proxy, a size limit or a remote problem. Note the percentage where it dies before you retry.
+
+Partial clones do not resume by themselves. A failed clone leaves a folder you should delete before retrying. Keeping the broken folder invites confusing errors. Start each attempt clean.
+
+The lesson {{link:CRS-001403}} covers creating a repository and the three states. The lesson {{link:CRS-001402}} covers installing Git and first setup. The lesson {{link:CRS-001408}} builds a complete Git workflow. These ground the retry steps.
+
+## Retry one: a larger HTTP buffer
+
+Git sends HTTP requests in chunks. The `http.postBuffer` setting controls chunk size for large transfers. Raising it helps on some networks, proxies and hosts. It is a retry aid, not magic, and it costs nothing to try.
+
+```bash
+git -c http.postBuffer=524288000 clone https://host.example.test/team/big-repo.git
+```
+
+The value above sets a buffer of about five hundred megabytes for this command only. The `-c` flag keeps the change temporary. If the clone succeeds, you may save the setting for that repository later.
+
+Delete the failed folder before the retry. Run the command on the steadiest connection you have. Wired beats busy wireless for a multi gigabyte transfer. Pause other large downloads during the attempt.
+
+## Retry two: shallow first, deepen later
+
+A shallow clone fetches only recent history. Depth one means the latest snapshot plus minimal history. The first transfer shrinks dramatically, so it finishes even on a weak connection. Then you fetch the rest in a calmer second step.
+
+```bash
+git clone --depth 1 https://host.example.test/team/big-repo.git
+cd big-repo
+git fetch --unshallow
+```
+
+The unshallow fetch downloads the remaining history into the working clone. If that step drops, your clone still works for current code. Run the fetch again when the connection improves. Progress becomes incremental instead of all or nothing.
+
+A middle path fetches in slices. Depth values such as 100 or 1000 deepen history in stages. Each stage is a smaller transfer than the whole history. Choose slice sizes your connection can finish.
+
+<DataTable
+  caption="Clone retry options compared"
+  columns={["Option", "First transfer", "Best when"]}
+  rows={[
+    ["Plain retry", "Full history again", "One random drop only"],
+    ["Larger HTTP buffer", "Full history, bigger chunks", "Proxy or host chunk limits"],
+    ["Shallow depth one", "Latest snapshot only", "Weak or unstable connection"],
+    ["Staged deepening", "History in slices", "Huge history, modest bandwidth"],
+    ["SSH instead of HTTPS", "Full history, other protocol", "HTTP path keeps failing"],
+  ]}
+  source="Git clone documentation checked for this guide"
+/>
+
+## Worked example: shallow clone against a local remote
+
+An honest limit comes first. The writing environment has no network remote, so the early EOF failure itself cannot be reproduced here. What ran for real is the retry pattern, against a local bare repository as a stand in. The shallow and unshallow steps below are genuine Git output.
+
+The stand in repository holds a three megabyte random blob plus a second commit. A plain local clone ignores depth, so the example clones through a `file://` address. That forces the same pack transfer path a network clone uses.
+
+```bash
+git -c http.postBuffer=524288000 clone --depth 1 file:///path/to/remote.git shallow
+cd shallow
+git log --oneline
+git rev-parse --is-shallow-repository
+```
+
+```text
+Cloning into 'shallow'...
+exit=0
+d2e72c1 second
+true
+```
+
+Only the newest commit arrived, and Git confirms the clone is shallow. The first transfer stayed small, exactly as the retry strategy intends. Now deepen it.
+
+```bash
+git fetch --unshallow
+git log --oneline
+git rev-parse --is-shallow-repository
+```
+
+```text
+exit=0
+d2e72c1 second
+7aea52f big blob
+false
+```
+
+Full history is present and the shallow flag reads false. On a real network, the same two steps split one fragile transfer into two survivable ones. The buffer setting rides along on the first command.
+
+<Callout type="tip" title="Small first transfer, then deepen">
+  A shallow clone that finishes beats a full clone that dies at ninety percent. Deepen history after the clone exists.
+</Callout>
+
+## Other causes worth checking
+
+Proxies and firewalls can cut long transfers. A company network may limit response size or idle time. Trying a home connection or a phone hotspot separates network faults from repository faults. One test on another network saves hours of guessing.
+
+Protocol choice matters too. If HTTPS clones keep dying, SSH may pass cleanly, or the reverse. Hosts usually offer both addresses. Switching protocol changes the whole transfer path.
+
+Disk space is the quiet culprit. A clone needs room for the pack and the checked out files. A nearly full disk can end a transfer with confusing messages. Check free space before the third retry.
+
+Antivirus and endpoint tools sometimes scan large pack files mid write. That scanning can stall Git long enough to fail. Your IT team can confirm whether the clone folder needs an exception. Do not disable protection on your own authority.
+
+The article {{link:BLG-10079}} fixes permission denied publickey errors when pushing. The lesson {{link:CRS-001407}} covers stashing, tags and rewriting history. Both help once the clone finally lands.
+
+## After the clone succeeds
+
+Confirm the history depth you actually have. A shallow clone limits blame, bisect and old checkouts. Deepen it fully when the connection allows. Note the state in your project notes so nobody trusts missing history.
+
+Run a quick health check. A status command and a short log confirm the working tree. Then build or test the project once. A clone that checks out cleanly and builds is a clone you can trust.
+
+## Reducing the size of future clones
+
+A repository that is hard to clone today will be harder next year. Large binary files in history are the usual weight. Build outputs, videos and datasets belong outside Git history. Moving them out is a team project, but the payoff is permanent.
+
+Partial clone options offer another path. Git can fetch file contents on demand instead of all at once. That suits huge monorepos where you touch a small corner. Ask your host whether partial clone is supported before relying on it.
+
+Sparse checkout trims the working tree after cloning. It does not shrink the download by itself, yet it speeds daily work in a giant tree. Combined with shallow history, it makes large repositories feel small.
+
+Document the clone recipe that worked for you. New teammates will hit the same wall. A short note with the buffer setting and depth steps saves each of them an afternoon. Put the note where onboarding actually happens.
+
+## Planning the attempt like a download
+
+Treat a huge clone like any large download. Pick a quiet network window and plug in power. A laptop sleeping mid transfer kills the clone as surely as a dropped connection. Small logistics prevent repeat failures.
+
+Estimate the size before you start when the host shows it. Knowing whether you face two hundred megabytes or five gigabytes sets expectations. It also tells you whether depth one is optional or essential.
+
+Keep the terminal visible during the attempt. Progress output shows receiving and resolving stages. A stall at the same stage across attempts is diagnostic gold. Note the stage and percentage for any support request.
+
+One last reassurance. A failed clone damages nothing on the remote. Your repository and its history sit safely on the host. Only the local copy is incomplete, and a smaller first transfer usually completes it.
+
+## Common mistakes
+
+### 1. Retrying into the same broken folder
+
+Leftovers from a failed clone confuse the next attempt. Delete the folder and start clean.
+
+### 2. Raising the buffer and changing nothing else
+
+If the connection itself drops, chunk size will not save you. Add the shallow first step.
+
+### 3. Staying shallow forever without noting it
+
+Missing history surprises later work. Deepen the clone or record its state clearly.
+
+### 4. Ignoring where the transfer dies
+
+The same failure point every time points at limits or the remote. Note the percentage and use the clue.
+
+### 5. Cloning over busy wireless for hours
+
+A steadier connection finishes sooner. Wired or quiet hours beat repeated failures.
+
+## Frequently asked questions
+
+**What does early EOF mean during a clone?**
+
+The data stream ended before Git received the full pack. The connection dropped or stalled, so the download is incomplete.
+
+**Why does index pack failed follow it?**
+
+Git indexes the downloaded pack to build your repository. An incomplete pack cannot be indexed, so that step fails as a knock on effect.
+
+**What does a larger HTTP buffer change?**
+
+It lets Git send and receive larger chunks over HTTP. On some networks and proxies, larger chunks survive the transfer more reliably.
+
+**Why clone shallow first?**
+
+A shallow clone downloads only recent history, so the first transfer is much smaller. You can fetch the rest of history afterwards in a second step.
+
+**When is the problem not your connection?**
+
+If every retry fails at the same point on a good network, the remote or a proxy may be at fault. Try another network and ask the host owner.
+
+## Go deeper
+
+The official [git clone documentation](https://git-scm.com/docs/git-clone), checked on `2026-12-14`, documents depth and shallow options. The [git config documentation](https://git-scm.com/docs/git-config), checked on `2026-12-14`, documents the HTTP buffer setting.
+
+On this site, continue with {{link:CRS-0014}} for Git skills and {{link:BLG-10076}} for push failures. The lesson {{link:CRS-001403}} covers repository basics.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

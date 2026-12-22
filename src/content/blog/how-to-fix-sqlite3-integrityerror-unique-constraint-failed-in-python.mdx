@@ -1,0 +1,215 @@
+---
+id: BLG-12082
+title: "How to Fix \"sqlite3.IntegrityError: UNIQUE constraint failed\" in Python"
+slug: how-to-fix-sqlite3-integrityerror-unique-constraint-failed-in-python
+description: "Fix the sqlite3 UNIQUE constraint failed error in Python by catching duplicates and using insert or ignore, with tested code examples."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+topics: ["sqlite3 integrityerror", "unique constraint failed", "python sqlite", "duplicate insert"]
+entities: ["Python", "sqlite3", "IntegrityError", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "sqlite3 integrityerror unique constraint failed python"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What does UNIQUE constraint failed mean?"
+    a: "It means the value already exists in a column that must stay unique. SQLite refused the insert to protect that rule."
+  - q: "Should I remove the unique constraint?"
+    a: "Almost never. The constraint guards against duplicate accounts and codes. Handle the error in code instead."
+  - q: "What is insert or ignore used for?"
+    a: "It skips rows that would clash and keeps going. That suits imports and seed data where repeats are expected."
+  - q: "How do I know which column clashed?"
+    a: "Read the error message. It names the table and column, such as users.email, so you can report the right field."
+  - q: "Does the failed insert change other rows?"
+    a: "No. The clashing statement is refused and existing rows stay unchanged. Your code can then report or skip safely."
+---
+This error means you tried to insert a value that already exists in a column marked unique. The fix is to catch the IntegrityError and report the duplicate, or use an insert or ignore pattern when repeats are expected. The constraint is doing its job by protecting your data.
+
+Do not rush to remove the unique rule. Duplicate emails, usernames or product codes usually break real features later. The error is the database refusing a bad state. Your code should handle that refusal with a clear message or a planned skip. The course {{link:CRS-0029}} teaches the language path behind this error in order. Keep {{link:BLG-10083}} open as a companion while you work through the steps below. The error guide {{link:BLG-10080}} shows the same careful reading habit on a different message.
+
+<KeyFacts facts={[
+  { label: "Error type", value: "sqlite3.IntegrityError" },
+  { label: "Usual cause", value: "Duplicate value in a unique column" },
+  { label: "Quick fix", value: "Catch it or insert or ignore" },
+  { label: "Message names", value: "The table and column involved" },
+  { label: "Tested with", value: "Python 3.12 in memory database" },
+  { label: "Design point", value: "The constraint protects your data" },
+]} />
+
+## What this error message means
+
+A unique constraint promises that one column, or one set of columns, never repeats. When an insert would break that promise, SQLite stops the statement and Python raises IntegrityError. The message names the table and column, such as users.email, so you know which value clashed.
+
+The failed insert changes nothing. Earlier rows stay as they were. That safety lets you catch the error, explain the problem and continue. Without the constraint, duplicates would pile up quietly and break logins or reports much later. You can compare your approach with {{link:BLG-10084}} once this fix is working.
+
+## Reproduce the error first
+
+This script creates a users table with a unique email column. It inserts one address, then inserts the same address again. The second insert raises the error from the title. We ran this against an in memory database in Python 3.12 and saw the exact message.
+
+```python
+from sqlite3 import connect
+
+con = connect(":memory:")
+con.execute("CREATE TABLE users (email TEXT UNIQUE)")
+con.execute("INSERT INTO users VALUES (?)", ("a@site.test",))
+con.execute("INSERT INTO users VALUES (?)", ("a@site.test",))
+  # sqlite3.IntegrityError: UNIQUE constraint failed: users.email
+```
+
+Notice that the error names users.email. That detail matters in bigger schemas with several unique columns. Read it before guessing which value clashed. Then query the table for that value to see the row that already exists. The companion article {{link:BLG-10081}} covers the next error many readers meet after this one.
+
+## Why it happens
+
+Duplicates arrive from double clicks, retried requests and imports run twice. A signup form submitted twice sends the same email twice. An import script restarted from the top inserts rows it already saved. The database sees the second copy and refuses it.
+
+A check first, then insert pattern does not fully solve this. Two requests can both check, both see no row, and both insert. One still fails. The unique constraint is the final guard, so your code must handle its error either way.
+
+<Callout type="tip" title="Keep the constraint">
+  Keep the unique constraint and handle the error in code. Removing the rule trades one clear error now for messy duplicate data later.
+</Callout>
+
+## The fix, step by step
+
+Wrap the insert in a try block and catch sqlite3.IntegrityError. Tell the reader which value already exists. When repeats are normal, such as in imports, use insert or ignore instead. That statement skips clashing rows and keeps the rest of the batch moving.
+
+```python
+from sqlite3 import connect, IntegrityError
+
+con = connect(":memory:")
+con.execute("CREATE TABLE users (email TEXT UNIQUE)")
+con.execute("INSERT OR IGNORE INTO users VALUES (?)", ("a@site.test",))
+con.execute("INSERT OR IGNORE INTO users VALUES (?)", ("a@site.test",))
+print(con.execute("SELECT count(*) FROM users").fetchone())
+  # (1,)
+```
+
+After insert or ignore, the table still holds one row for the address. Our test confirmed a count of one after the repeated insert. Check the cursor rowcount if you need to know whether a row was added or skipped. Reading {{link:BLG-10082}} next helps you spot the pattern before it reaches production code. The guide {{link:BLG-12080}} gives more practice with the same debugging routine.
+
+## Worked example: saving signups without duplicates
+
+Imagine a small signup saver for a course site. Each email may register once. The saver tries the insert, commits on success and reports a friendly message on a clash. A second signup with the same address gets a clear answer instead of a crash.
+
+```python
+from sqlite3 import connect, IntegrityError
+
+con = connect(":memory:")
+con.execute("CREATE TABLE users (email TEXT UNIQUE)")
+
+def signup(email):
+    try:
+        con.execute("INSERT INTO users VALUES (?)", (email,))
+        con.commit()
+        return "saved"
+    except IntegrityError:
+        return "already registered"
+
+print(signup("a@site.test"))
+print(signup("a@site.test"))
+  # saved
+  # already registered
+```
+
+The same shape works for product codes and usernames. Only the message changes. Keep the message honest and specific. Saying the email is already registered helps the reader act, while a raw traceback helps nobody outside development. Save {{link:BLG-12081}} for your next study session on error handling.
+
+<DataTable
+  caption="Ways to handle a duplicate insert"
+  columns={["Approach", "Duplicate result", "Best for"]}
+  rows={[
+    ["Plain insert", "IntegrityError raised", "Cases that must never repeat"],
+    ["Catch the error", "Friendly message shown", "Signup and account forms"],
+    ["Insert or ignore", "Row skipped quietly", "Imports and seed data"],
+    ["Upsert on conflict", "Existing row updated", "Settings and profile saves"],
+    ["Remove unique rule", "Duplicates allowed", "Almost never the right fix"],
+  ]}
+  source="Python sqlite3 documentation and tested examples"
+/>
+
+## Variations you may meet
+
+The error also fires for primary key clashes and for unique pairs of columns. A pair rule might allow the same email in two different courses, but not twice in one course. The message then names both columns. Read it fully before changing code.
+
+An upsert is another option when the new row should update the old one. That pattern inserts, or updates on conflict. Choose it only when overwriting is truly wanted. For signups, reporting the duplicate is usually the safer behaviour. The article {{link:BLG-12083}} explains a sibling error with the same structure as this guide. Work through {{link:BLG-12084}} after this one to build a small error fixing toolkit.
+
+## Checking your fix properly
+
+Insert the same value twice and confirm the second attempt is handled, not crashing. Query the table and confirm exactly one row exists. Then insert a different value and confirm normal saves still work. Both paths need a test, not only the error path.
+
+Also test the message your reader sees. It should name the field that clashed in plain words. Keep the raw database message in logs for developers. Readers need guidance, while logs need detail. The related guide {{link:BLG-12067}} walks through a nearby problem in the same family. Keep {{link:BLG-12069}} open as a companion while you work through the steps below.
+
+## Reading the error like a map
+
+The final line of the traceback names the table and column that clashed. Start there. Query that table for the value you tried to insert. Seeing the existing row confirms the duplicate and often reveals how it got there. A row created seconds earlier points at a double submit. A row from last week points at a returning reader or a repeated import. The fix differs, so the evidence matters.
+
+Check the schema as well. Confirm which columns carry the unique rule and whether the rule covers one column or a pair. Beginners sometimes add a unique rule to the wrong column, then fight errors that should not exist. Reading the table definition settles that question quickly. If the rule is correct, keep it and handle the error. If the rule is wrong, change the schema on purpose, with a migration, not by accident.
+
+## A small practice drill
+
+Create a small table for course codes with a unique code column. Insert three codes, then insert one of them again inside a try block. Print a friendly message from the except block. Then switch the insert to insert or ignore and run the batch twice. Count the rows after each run. The count staying steady proves the pattern is safe to repeat.
+
+Finish the drill by trying an upsert that updates a title on conflict. Compare the three behaviours side by side. Reporting, skipping and updating each suit different features. Choosing among them deliberately is a design skill. The error itself is only the messenger that forces the choice.
+
+## Preventing it next time
+
+Decide the duplicate behaviour when you design each table, not when the first error appears. Write the choice beside the schema. Signups report, imports skip and settings update. Add a test that inserts the same value twice and checks the chosen behaviour. That test also guards the unique rule itself, because removing the rule would make the test fail. Keep friendly messages for readers and raw messages in logs. With those pieces in place, the constraint becomes a quiet guard instead of a recurring surprise.
+
+## What to tell a teammate
+
+When you hand this fix over, state the duplicate behaviour you chose and why. Reporting, skipping and updating look similar in code but mean different things to readers. Naming the choice prevents a teammate from swapping one pattern for another during cleanup. Mention the test that inserts twice, so the guard stays protected when the schema changes later.
+
+## Common mistakes
+
+### 1. Removing the unique constraint to stop the error
+
+Duplicates then enter quietly and break features later. Handle the error instead.
+
+### 2. Checking first and assuming safety
+
+Two requests can pass the check together. The constraint error still needs handling.
+
+### 3. Catching every exception the same way
+
+A broad catch hides real bugs. Catch IntegrityError for duplicates specifically.
+
+### 4. Showing the raw database message to readers
+
+Readers need plain guidance. Log the raw message and show a friendly one.
+
+### 5. Forgetting to commit successful inserts
+
+Without a commit, saved rows may vanish when the connection closes. Commit after success.
+
+## Go deeper
+
+The Python documentation for [sqlite3](https://docs.python.org/3/library/sqlite3.html) covers connections, cursors and exceptions. The tutorial on [errors and exceptions](https://docs.python.org/3/tutorial/errors.html) explains try and except blocks for handling failures.
+
+On this site, continue with the course {{link:CRS-0029}} for the full path. The error guide {{link:BLG-10065}} shows the same careful reading habit on a different message. You can compare your approach with {{link:BLG-10066}} once this fix is working.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What does UNIQUE constraint failed mean?**
+
+It means the value already exists in a column that must stay unique. SQLite refused the insert to protect that rule.
+
+**Should I remove the unique constraint?**
+
+Almost never. The constraint guards against duplicate accounts and codes. Handle the error in code instead.
+
+**What is insert or ignore used for?**
+
+It skips rows that would clash and keeps going. That suits imports and seed data where repeats are expected.
+
+**How do I know which column clashed?**
+
+Read the error message. It names the table and column, such as users.email, so you can report the right field.
+
+**Does the failed insert change other rows?**
+
+No. The clashing statement is refused and existing rows stay unchanged. Your code can then report or skip safely.

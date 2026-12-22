@@ -1,0 +1,146 @@
+---
+id: BLG-12329
+title: "What are warmup steps in fine-tuning and why does the learning rate start low?"
+slug: what-are-warmup-steps-in-fine-tuning-and-why-does-the-learning-rate-start-low
+description: "Warmup steps raise the learning rate gradually at the start of fine tuning. See the schedule numbers and why a gentle start protects the model."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+topics: ["warmup steps", "learning rate schedule", "fine tuning", "training stability"]
+entities: ["learning rate", "cosine schedule", "Adam optimizer", "Hugging Face"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+articleType: "What is"
+mainPhrase: "warmup steps fine-tuning learning rate start low"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What are warmup steps in fine tuning?"
+    a: "They are the first training steps where the learning rate rises gradually from near zero to its peak value. After warmup, the schedule usually holds or decays the rate."
+  - q: "Why does the learning rate start low?"
+    a: "Early gradients are noisy and the optimizer state is empty. A low rate limits damage from those first updates while the optimizer gathers reliable statistics."
+  - q: "How many warmup steps should I use?"
+    a: "A small share of total steps is common, often a few percent. Short fine tuning runs may use a fixed count such as 10 to 100 steps, depending on dataset size."
+  - q: "What happens if I skip warmup entirely?"
+    a: "Training may still work, especially with a modest peak rate. With a high peak rate, early updates can damage pretrained weights and the run may never recover."
+  - q: "Is warmup only for fine tuning?"
+    a: "No. Training from scratch also uses warmup, often for longer. Fine tuning warmup is usually shorter because the model already holds useful weights."
+---
+Warmup steps are the opening steps of training where the learning rate rises gradually from near zero to its peak value, instead of starting at full strength. The rate starts low because early gradients are noisy and the optimizer has no history yet. Small early updates protect the useful weights a pretrained model already holds, while the optimizer gathers the statistics it needs for stable steps.
+
+The course {{link:CRS-0022}} teaches large language models on this site. The article {{link:BLG-10172}} explains fine tuning and when to use it. The article {{link:BLG-10171}} compares RAG and fine tuning. The article {{link:BLG-10170}} explains RAG, the option that skips training entirely.
+
+<KeyFacts facts={[
+  { label: "Warmup", value: "Learning rate rises from near zero to peak" },
+  { label: "Reason", value: "Noisy early gradients, empty optimizer state" },
+  { label: "Typical length", value: "A few percent of total steps" },
+  { label: "After warmup", value: "Hold, then decay toward zero" },
+  { label: "Skipping it", value: "Risky at high peak learning rates" },
+]} />
+
+## What the learning rate controls
+
+The learning rate sets the size of each weight update. At every training step, gradients say which direction would reduce the loss. The learning rate says how far to move in that direction. Too small, and training crawls. Too large, and updates overshoot, loss jumps around, and training can diverge.
+
+Fine tuning adds a special concern. The model starts with weights that already encode language, learned during pretraining. Those weights are valuable. A few oversized early updates can damage them before the model adapts to your data. This damage has a name, catastrophic forgetting, and the article {{link:BLG-11131}} explains how it hurts a fine tuned model. Warmup is one of the standard defences.
+
+The article {{link:BLG-11531}} follows how learning rate changes a fine tuning run step by step. The article {{link:BLG-10734}} explains what a neural network weight is and how it changes during training. Together they ground the schedule discussion in this article.
+
+## Why the first steps are the dangerous ones
+
+Two things are unreliable at the start. First, the gradients. Your fine tuning data is new to the model, so early loss is high and gradients are large. The first batches may also be unrepresentative of the dataset as a whole. Big gradients multiplied by a peak learning rate give big updates in a poorly estimated direction.
+
+Second, the optimizer state. Modern training uses adaptive optimizers such as Adam. Adam keeps running averages of gradients and their squares, and uses them to scale updates per weight. At step one, those averages are based on a single batch. The scaling is therefore crude. As steps accumulate, the averages stabilise and updates become better judged. Warmup covers exactly this shaky period. By the time the learning rate reaches its peak, the optimizer statistics describe the data reasonably well.
+
+There is a third, quieter reason. Fine tuning often adds new pieces, such as a fresh classification head or LoRA adapters. The article {{link:BLG-10528}} explains how to choose LoRA settings step by step. New pieces start random, so their early gradients are large and meaningless in direction. A gentle start lets them settle without dragging the pretrained weights around.
+
+## Worked example: the learning rate over the first 100 steps
+
+This example ran for real with Python 3.12.3 and NumPy 1.26.4. It computes a schedule, it does not train a model. No GPU fine tuning was run for this article. The schedule uses linear warmup over 100 steps to a peak learning rate of 0.00002, written as 2e-5, then cosine decay over a total run of 1,000 steps. These values are typical shapes for fine tuning, chosen for teaching.
+
+The exact learning rates were step 0 at 0, step 1 at 2.000e-07, step 10 at 2.000e-06, step 25 at 5.000e-06, step 50 at 1.000e-05, step 75 at 1.500e-05 and step 100 at 2.000e-05, the peak. After warmup, cosine decay takes over. Step 200 sits at 1.940e-05, step 500 at 1.174e-05, step 900 at 6.031e-07 and step 1,000 at 0.
+
+Read the first step closely. The learning rate is 2e-7, which is one hundredth of the peak. An update at step 1 moves weights about one hundred times less than the same gradient would at peak rate. That is the protection in concrete form. Even if the first gradient is wild, the damage is capped at a hundredth of full strength.
+
+The totals tell the same story. The sum of learning rates over the first 100 steps with warmup is 9.900e-04. Running at peak rate for those 100 steps would sum to 2.000e-03, about double. Warmup halves the total early movement and, more importantly, puts the smallest movement first, when gradients and optimizer state are least trustworthy.
+
+<DataTable
+  caption="Linear warmup then cosine decay, peak rate 2e-5"
+  columns={["Step", "Learning rate", "Phase"]}
+  rows={[
+    ["1", "2.000e-07", "Warmup, one hundredth of peak"],
+    ["25", "5.000e-06", "Warmup, quarter of peak"],
+    ["50", "1.000e-05", "Warmup, half of peak"],
+    ["100", "2.000e-05", "Peak reached"],
+    ["500", "1.174e-05", "Cosine decay"],
+    ["1000", "0", "Run ends"],
+  ]}
+  source="Schedule computed with NumPy 1.26.4 for this article"
+/>
+
+<Callout type="tip" title="Count warmup in optimizer steps">
+  Warmup length counts weight updates, not batches seen. With gradient accumulation, several batches make one update, so warmup in batches is longer than warmup in steps. Check which count your trainer uses.
+</Callout>
+
+## Choosing warmup length and peak rate together
+
+Warmup and peak rate are a pair. A modest peak rate may need little or no warmup. A high peak rate, chosen to learn fast from a small dataset, needs warmup to survive its own opening steps. Judging one without the other leads to bad conclusions, such as declaring warmup useless after testing it at a timid peak rate.
+
+Length guidance is proportional. A few percent of total steps is a common starting point. Very short runs, such as 200 total steps, may use 10 warmup steps. Longer runs scale up. Extremely long warmup wastes training, since the model spends many steps at rates too low to learn much. If loss barely moves for the first stretch and then drops, warmup may be too long.
+
+Step counting interacts with gradient accumulation. The article {{link:BLG-12328}} explains gradient accumulation and effective batch size. With accumulation, one optimizer step covers several micro batches. A warmup of 100 optimizer steps then spans 400 micro batches at 4 accumulation steps. Frameworks differ in what they count, so verify with a short run and read the logged learning rate. The log is the truth. Your intention is a guess.
+
+Evaluation closes the loop. The article {{link:BLG-10729}} explains how to tell if fine tuning actually improved your model. Warmup changes should be judged by that evaluation, not by whether the loss curve looks prettier. A smooth curve that ends at a worse model is still a worse model.
+
+## Warmup shapes and schedule families
+
+Linear warmup is the common default. The rate climbs in equal increments from zero to peak. Some schedules start from a small fraction of peak instead of zero, so the first steps still learn something. Others use a curved climb that rises slowly at first and faster later. The differences are second order. Having a warmup at all matters more than its exact curve.
+
+What follows warmup matters as much. Cosine decay lowers the rate smoothly to zero, which suits a fixed step budget. Linear decay does the same in straight steps. A constant rate with warmup keeps learning at full strength until training stops, which can leave the model bouncing around a good solution rather than settling into it. Decay helps the final steps make small, careful adjustments. That settling is often where the last quality gains appear.
+
+Restart schedules repeat the pattern. The rate warms up, decays, then jumps back up for another cycle. Restarts can escape poor solutions and produce several candidate models from one run. They are less common in fine tuning, where runs are short and the goal is gentle adaptation. For fine tuning, one warmup and one decay is the standard, calm shape.
+
+Schedule choice also interacts with dataset size. A tiny dataset seen for many epochs needs a lower peak and careful decay, because the model can memorise the data. A large dataset seen once tolerates a higher peak. Warmup length follows total steps in both cases. The schedule is part of the recipe, and copying it without the dataset context is copying half a recipe.
+
+## Common mistakes
+
+The first mistake is copying warmup steps from a recipe with a different dataset size. One hundred warmup steps in a 100,000 step run is a blink. The same 100 steps in a 300 step run is a third of training. Scale warmup to your total steps.
+
+The second mistake is setting warmup as a ratio in one tool and a count in another without noticing. Some trainers accept a warmup ratio, others a step count, and some accept both with one overriding the other. Read the option name carefully.
+
+The third mistake is raising the peak rate to fix slow learning while leaving warmup at zero. The run then diverges early, and the peak rate gets blamed. Add warmup first, then judge the peak.
+
+The fourth mistake is never logging the learning rate. Schedules are easy to misconfigure silently. A logged rate that matches your intended curve is cheap proof the schedule is real.
+
+## Frequently asked questions
+
+**What are warmup steps in fine tuning?**
+
+They are the first training steps where the learning rate rises gradually from near zero to its peak value. After warmup, the schedule usually holds or decays the rate.
+
+**Why does the learning rate start low?**
+
+Early gradients are noisy and the optimizer state is empty. A low rate limits damage from those first updates while the optimizer gathers reliable statistics.
+
+**How many warmup steps should I use?**
+
+A small share of total steps is common, often a few percent. Short fine tuning runs may use a fixed count such as 10 to 100 steps, depending on dataset size.
+
+**What happens if I skip warmup entirely?**
+
+Training may still work, especially with a modest peak rate. With a high peak rate, early updates can damage pretrained weights and the run may never recover.
+
+**Is warmup only for fine tuning?**
+
+No. Training from scratch also uses warmup, often for longer. Fine tuning warmup is usually shorter because the model already holds useful weights.
+
+## Go deeper
+
+The Hugging Face guide to [optimizer schedules](https://huggingface.co/docs/transformers/en/main_classes/optimizer_schedules), checked on `2026-12-15`, documents linear warmup and cosine decay options. The PyTorch documentation for [optimizers](https://docs.pytorch.org/docs/stable/optim.html), checked on `2026-12-15`, covers learning rate schedulers and Adam. The Hugging Face reference for the [Trainer class](https://huggingface.co/docs/transformers/en/main_classes/trainer), checked on `2026-12-15`, lists the warmup steps and warmup ratio options.
+
+On this site, continue with the course {{link:CRS-0022}} for the full LLM path. The article {{link:BLG-10172}} covers fine tuning basics next. The article {{link:BLG-12328}} explains gradient accumulation, which changes how steps are counted.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

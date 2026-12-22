@@ -1,0 +1,208 @@
+---
+id: BLG-11895
+title: "Why Your useEffect Runs an Infinite Loop When State Changes"
+slug: why-your-useeffect-runs-an-infinite-loop-when-state-changes
+description: "Your useEffect loops because it sets the state it depends on, with a new value each render. Spot the cycle and break it with the right dependencies."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+topics: ["React hooks", "useEffect", "infinite loop", "state updates"]
+entities: ["React", "useEffect", "useState", "dependency array"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Mistakes to avoid"
+mainPhrase: "useeffect infinite loop state changes"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "Why does useEffect loop when it sets state?"
+    a: "The effect runs after render, sets state, and that state change renders again. If the effect depends on the state it sets, it runs again after the new render, and the cycle repeats without end."
+  - q: "Does an empty dependency array fix every loop?"
+    a: "No. An empty array runs the effect once, which suits a single fetch on mount. If the effect truly needs a changing value, hiding that value creates stale data bugs instead of a loop."
+  - q: "Why does a new array or object restart the effect?"
+    a: "React compares dependencies by identity, not by contents. A fresh array with the same items is a different object, so React treats the dependency as changed and runs the effect again."
+  - q: "What does the maximum update depth error mean?"
+    a: "React stopped a component that kept updating itself during render or effects. It is a safety brake on the same loop described here, and the stack points at the component to fix."
+  - q: "Should derived values live in state and effects?"
+    a: "Usually no. A value you can compute from props or state during render does not need its own state or an effect. Computing it directly removes the cycle and keeps values in sync."
+---
+
+Your effect loops because it sets the same state it depends on. The effect runs, state changes, the component renders again, and the effect runs again. Each pass creates a fresh value, so React never sees a reason to stop.
+
+The pattern often starts innocently. You fetch data in an effect and store the result in state. That part is normal. The loop begins when the state you set also sits in the dependency list, or when you leave the dependency list out entirely. Then every update schedules the next one.
+
+The course {{link:CRS-0034}} teaches React from the start. The article {{link:BLG-10099}} explains why a site looks different on a phone. The article {{link:BLG-10097}} explains why CSS changes may not show up. The article {{link:BLG-10095}} collects beginner Git mistakes, another set of cycles worth breaking early.
+
+<KeyFacts facts={[
+  { label: "Loop cause", value: "Effect sets state it depends on" },
+  { label: "Fresh values", value: "New array or object each render" },
+  { label: "Comparison rule", value: "React checks identity, not contents" },
+  { label: "Fetch fix", value: "Depend on inputs, not the result" },
+  { label: "Derived values", value: "Compute during render, skip state" },
+  { label: "Tested with", value: "Node model of the cycle, no React here" },
+]} />
+
+## The cycle, step by step
+
+React renders your component, then runs effects whose dependencies changed. If an effect sets state, React renders again with the new state. After that render, React checks effect dependencies once more. A changed dependency runs its effect again.
+
+Now place the trap. The effect depends on a state value, and the effect also sets that value. Render, effect, set state, render, effect, set state. Nothing in that circle ever settles, because each set creates a new value that counts as a change.
+
+Identity is the key detail. React compares old and new dependencies with a strict equality check. Two arrays with identical items are still different objects. Your fetch returns a fresh array every time, so the dependency always looks changed. Even a careful guard on contents will not help if the reference keeps changing.
+
+Leaving out the dependency array makes it worse. Without the array, the effect runs after every render. An effect that sets state then guarantees another render, which guarantees another effect run. That is the fastest version of the loop, and browsers may freeze or React may throw its maximum update depth error.
+
+<Callout type="warning" title="The linter is trying to help">
+The React hooks linter warns about missing or needless dependencies. Silencing it to stop a loop usually hides the cycle instead of breaking it. Read the warning as a map. It names the value that connects your effect back to itself.
+</Callout>
+
+## Worked example: a fetch effect that feeds itself
+
+Here is the buggy shape. The effect fetches items and stores them. The dependency list includes the items state, perhaps added to satisfy a warning or copied from an example. That one entry closes the loop.
+
+```jsx
+function ItemList() {
+  const [items, setItems] = useState(null);
+
+  useEffect(() => {
+    fetchItems().then((data) => setItems(data));
+  }, [items]);
+
+  if (items === null) {
+    return <p>Loading</p>;
+  }
+  return <p>{items.length} items loaded</p>;
+}
+```
+
+Walk the cycle. First render shows loading. The effect runs and fetches. The fetch resolves and sets items to a fresh array. React renders the count. Items changed, so the effect runs again and fetches again. The new array differs from the old one, so the cycle repeats forever. Your network tab fills with requests.
+
+The fix depends on intent. If the fetch should run once when the component appears, the dependency list should be empty, and the effect should not read items at all. If the fetch depends on a prop such as a category, depend on that prop, not on the result state.
+
+```jsx
+function ItemList({ category }) {
+  const [items, setItems] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchItems(category).then((data) => {
+      if (!cancelled) {
+        setItems(data);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [category]);
+
+  if (items === null) {
+    return <p>Loading</p>;
+  }
+  return <p>{items.length} items loaded</p>;
+}
+```
+
+Now the effect runs when category changes. Setting items renders again, but category did not change, so the effect stays quiet. The cleanup flag also guards against a late response overwriting newer data. The article {{link:BLG-10263}} explains useEffect in plain words. The article {{link:BLG-10458}} covers fetching data and showing a loading message step by step.
+
+I modelled this cycle in Node.js, since React is not installed in the writing environment. The model renders, runs an effect that always sets a fresh array, and renders again, with a cap so it stops. It printed six renders and stopped only because of the cap. The fixed model ran its effect once, rendered twice, and settled. The model also confirmed the identity rule. Two fresh arrays with the same item are not equal, while the same reference equals itself. A model is not React, and browser behaviour was not tested here. It does prove the shape of the cycle honestly.
+
+## Other shapes of the same loop
+
+Not every loop involves fetching. A common one syncs state from props inside an effect, then depends on that state. Another computes a filtered list in an effect and stores it, depending on the stored list. A third updates a counter in an effect with no dependency array at all.
+
+Derived values deserve special attention. If a value comes from props or other state by simple calculation, compute it during render. Storing it in state and syncing with an effect adds a render, a delay, and a loop risk. Direct calculation is shorter and always current.
+
+Objects created during render cause a subtler version. An options object built inline gets a fresh identity every render. Passing it as a dependency restarts the effect each time. Move constant options outside the component, depend on the primitive values inside, or memoise when the cost justifies it. The article {{link:BLG-10457}} explains useRef, which sometimes holds values that should not trigger effects. The article {{link:BLG-10261}} covers useState for beginners.
+
+<DataTable
+  caption="Loop shapes and their fixes"
+  columns={["Shape", "Why it loops", "Fix"]}
+  rows={[
+    ["Fetch sets depended state", "Fresh result restarts effect", "Depend on inputs only"],
+    ["No dependency array", "Effect runs every render", "Add the true dependencies"],
+    ["Sync state from props", "Effect chases its own update", "Compute during render"],
+    ["Inline object dependency", "New identity every render", "Move out or depend on fields"],
+    ["Counter in effect", "Each update schedules next", "Update from events instead"],
+  ]}
+/>
+
+## Debugging a loop you already have
+
+Start by finding effects that set state. For each one, list what it reads and what it writes. Overlap between those lists is your suspect. Then check the dependency array against the read list. A dependency the effect writes is the smoking gun.
+
+Watch the network tab and the console. Repeated identical requests point at a fetch loop. Repeated renders with growing values point at a counter or append loop. React developer tools can highlight components that render often, which narrows the search.
+
+Fix by intent, not by silencing warnings. Ask when the effect should run. On mount, on a prop change, or never, because the work belongs in render or in an event handler. The honest answer gives you the dependency list. The article {{link:BLG-10698}} covers list key warnings, another React message worth reading closely. The article {{link:BLG-10897}} explains double renders in development, which is a different behaviour from a true loop. The article {{link:BLG-10060}} introduces hooks with tested examples. The article {{link:BLG-10262}} covers passing data with props, which often removes the need for syncing effects.
+
+## Habits that prevent loops
+
+Keep effects for talking to the outside world. Fetching, subscriptions, timers, and manual DOM work belong there. Calculating values from data you already hold belongs in render. Responding to clicks belongs in event handlers. That sorting alone prevents most loops.
+
+Write the dependency list from what the effect reads, and let the linter check you. When the linter complains, treat it as a design question. Either the effect reads something it should not, or the list is missing a true input. Both answers improve the code.
+
+Finally, be suspicious of state that mirrors other state. Mirrors drift, need syncing, and invite cycles. One source of truth, with derived values computed on the spot, keeps components calm.
+
+## A short checklist before you ship an effect
+
+Ask four questions about every effect you write. What outside system does it talk to? What inputs does it read? What state does it write? When should it run again? If you cannot answer the first question, the code may belong in render or in an event handler instead of an effect.
+
+Then compare the read list with the write list. Overlap is the warning sign this article is about. Sometimes overlap is honest, such as an effect that appends to a list when a prop changes. In that case, depend on the prop and use the functional update form, so the effect never needs the current list as a dependency.
+
+The functional update form deserves a place in your habits. When new state comes from old state, pass a function that receives the previous value. The effect then reads nothing it writes, the dependency list shrinks, and a whole class of loops and stale value bugs disappears together.
+
+Finally, watch the effect run count during development. A quick console log inside the effect shows whether it runs once, on input changes, or endlessly. Remove the log before shipping, but use it freely while the shape is still in doubt.
+
+## Common mistakes
+
+### 1. Adding the result state to dependencies
+
+It feels complete to list everything the effect touches. The result state is written, not read, so it does not belong. Depend on inputs such as props and ids.
+
+### 2. Removing the dependency array to stop warnings
+
+No array means run after every render. With a state update inside, that is a guaranteed loop. Fix the dependencies instead of deleting them.
+
+### 3. Silencing the linter and moving on
+
+The warning marks the cycle. Disabling it keeps the loop and removes your map. Change the effect shape until the warning clears honestly.
+
+### 4. Storing derived values in state
+
+A filtered or sorted copy of state needs syncing forever. Compute it during render. You delete an effect, a state value, and a loop risk at once.
+
+### 5. Depending on inline objects
+
+A fresh object each render always looks changed. Depend on its primitive fields, or define constant objects outside the component.
+
+## Go deeper
+
+The useEffect reference at [the official React documentation](https://react.dev/reference/react/useEffect), checked on `2026-12-14`, documents dependencies and cleanup. The effects guide at [the official React documentation](https://react.dev/learn/synchronizing-with-effects), also checked on `2026-12-14`, explains when effects are needed and when they are not.
+
+On this site, continue with the course {{link:CRS-0034}} for the full React path. The article {{link:BLG-10263}} explains useEffect in plain words. The article {{link:BLG-10458}} covers data fetching with loading states. The article {{link:BLG-10261}} covers state with useState.
+
+## Frequently asked questions
+
+**Why does useEffect loop when it sets state?**
+
+The effect runs after render, sets state, and that state change renders again. If the effect depends on the state it sets, it runs again after the new render, and the cycle repeats without end.
+
+**Does an empty dependency array fix every loop?**
+
+No. An empty array runs the effect once, which suits a single fetch on mount. If the effect truly needs a changing value, hiding that value creates stale data bugs instead of a loop.
+
+**Why does a new array or object restart the effect?**
+
+React compares dependencies by identity, not by contents. A fresh array with the same items is a different object, so React treats the dependency as changed and runs the effect again.
+
+**What does the maximum update depth error mean?**
+
+React stopped a component that kept updating itself during render or effects. It is a safety brake on the same loop described here, and the stack points at the component to fix.
+
+**Should derived values live in state and effects?**
+
+Usually no. A value you can compute from props or state during render does not need its own state or an effect. Computing it directly removes the cycle and keeps values in sync.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

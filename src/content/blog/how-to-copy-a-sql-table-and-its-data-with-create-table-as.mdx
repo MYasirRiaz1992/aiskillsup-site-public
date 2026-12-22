@@ -1,0 +1,247 @@
+---
+id: BLG-11823
+title: "How to Copy a SQL Table and Its Data with CREATE TABLE AS"
+slug: how-to-copy-a-sql-table-and-its-data-with-create-table-as
+description: "Copy a SQL table and its data with CREATE TABLE AS SELECT, verify the row count, and learn what does not copy, such as keys and indexes."
+category: "Programming and Coding"
+subcategory: "SQL"
+topics: ["CREATE TABLE AS", "copy table SQL", "backup table", "SQLite"]
+entities: ["SQL", "SQLite", "CREATE TABLE AS", "SELECT"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "sql copy table data create table as select"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does CREATE TABLE AS SELECT do?"
+    a: "It creates a new table and fills it with the rows returned by a SELECT query. Copying a whole table is one statement that names the new table and selects every column from the original."
+  - q: "Does the copy keep the primary key?"
+    a: "No. In SQLite the copied table holds the same columns and data, but the primary key, indexes and constraints do not come across. The copy is a plain table of values."
+  - q: "How do I copy only some rows or columns?"
+    a: "Change the SELECT part. List only the columns you want and add a WHERE clause for the rows you want. The new table then holds exactly that smaller result."
+  - q: "What happens if the new table name already exists?"
+    a: "The statement fails with an error saying the table already exists, and nothing is overwritten. Choose a fresh name, or drop the old copy first if you truly mean to replace it."
+  - q: "Is a copied table a real backup?"
+    a: "It is a useful snapshot inside the same database, good before a risky update. It does not protect against losing the database file itself, so keep real backups outside the database too."
+---
+
+You copy a SQL table and its data with one statement: `CREATE TABLE customers_backup AS SELECT * FROM customers`. The new table is created and filled with every row from the original. You then verify the copy by counting rows in both tables.
+
+This is the fastest way to take a snapshot before risky work. About to update thousands of rows? Copy the table first. If the update goes wrong, the original values still sit in the backup table, ready to restore from or compare against.
+
+The course {{link:CRS-0032}} teaches SQL tables and queries from the start. The article {{link:BLG-10235}} shows how to insert, update and delete rows safely, which is when a backup copy earns its keep. The article {{link:BLG-10236}} explains primary keys and foreign keys, which matter for what a copy does not carry. The article {{link:BLG-10031}} explains what SQL is and how it works.
+
+<KeyFacts facts={[
+  { label: "Syntax", value: "CREATE TABLE new_name AS SELECT * FROM old_name" },
+  { label: "Copies", value: "Columns and row data" },
+  { label: "Does not copy", value: "Primary key, indexes, constraints" },
+  { label: "Verify with", value: "COUNT star on both tables" },
+  { label: "Name clash", value: "Error, nothing overwritten" },
+  { label: "Tested with", value: "SQLite, exact output shown" },
+]} />
+
+## What CREATE TABLE AS actually does
+
+The statement has two halves. The first half names the new table. The second half is an ordinary SELECT query whose result becomes the new table's contents. Column names come from the select list, and each returned row becomes a stored row.
+
+Because the second half is a normal query, you control the copy precisely. Select every column for a full copy. Select a few columns for a slimmer copy. Add a WHERE clause to copy only matching rows. The article {{link:BLG-10032}} covers WHERE filtering if you need a refresher.
+
+One warning belongs up front. The copy carries data, not design. In SQLite, the primary key, unique rules, indexes and default values of the original do not come across. The new table is a plain container of values. For a snapshot or a working copy, that is fine. For a permanent second table, you would recreate the design yourself.
+
+<Callout type="warning" title="A copy is not a full backup">
+A copied table lives in the same database file as the original. It protects you from a bad update or delete. It does not protect you if the file is lost or damaged. Keep proper backups outside the database for that risk.
+</Callout>
+
+## Worked example: backing up a customers table
+
+This example copies a sample customers table with six rows, then verifies the copy. Every statement was run in SQLite, and the outputs are exact.
+
+```sql
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, phone TEXT);
+INSERT INTO customers VALUES
+  (1, 'Amina', '0300-1111111'),
+  (2, 'Bilal', NULL),
+  (3, 'Chen', '0300-3333333'),
+  (4, 'Dana', NULL),
+  (5, 'Eli', '0300-5555555'),
+  (6, 'Farah', '');
+CREATE TABLE customers_backup AS SELECT * FROM customers;
+```
+
+The copy statement returns no rows, which is normal. Silence means success here, but you should still verify. Count both tables and compare.
+
+```sql
+SELECT COUNT(*) AS original_rows FROM customers;
+SELECT COUNT(*) AS backup_rows FROM customers_backup;
+```
+
+```text
+original_rows
+-------------
+6
+backup_rows
+-----------
+6
+```
+
+Both tables hold six rows. Now look at the copied data itself to confirm values survived, including the missing phone numbers.
+
+```sql
+SELECT * FROM customers_backup;
+```
+
+```text
+id  name   phone
+--  -----  ------------
+1   Amina  0300-1111111
+2   Bilal
+3   Chen   0300-3333333
+4   Dana
+5   Eli    0300-5555555
+6   Farah
+```
+
+Every row matches the original, including the two `NULL` phone values and the empty text value. A matching count plus a visual check of sample rows is a solid verification habit for small tables. For large tables, compare counts and a few aggregate totals, such as a SUM over an amount column.
+
+## What did not copy: keys and constraints
+
+Ask SQLite to show both table definitions. The difference is instructive, and it surprises many beginners.
+
+```sql
+.schema customers
+.schema customers_backup
+```
+
+```text
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, phone TEXT);
+CREATE TABLE customers_backup(
+  id INT,
+  name TEXT,
+  phone TEXT
+);
+```
+
+The original declares `id` as the primary key. The copy has a plain `id` column with no key at all. Nothing stops you from inserting a duplicate id into the backup. Indexes and foreign keys are likewise left behind.
+
+This behaviour is normal across database engines, though details vary. The lesson {{link:CRS-003202}} explains tables, rows and columns, and {{link:BLG-10236}} explains why keys matter. If your copy must behave like the original, create the new table with full definitions first, then insert the data with a separate statement.
+
+## Copying part of a table
+
+Partial copies are where this statement shines for everyday work. Suppose you want a table of paid orders only, with just the columns a report needs. Shape the SELECT and the copy follows.
+
+```sql
+CREATE TABLE paid_orders AS
+SELECT id, customer, amount
+FROM orders
+WHERE status = 'paid';
+SELECT * FROM paid_orders;
+```
+
+```text
+id  customer  amount
+--  --------  ------
+1   Amina     50.0
+3   Chen      80.0
+5   Eli       45.0
+7   Gus       60.0
+```
+
+That output comes from the sample orders data used in our counting guides. Four paid orders landed in the new table, and the status column was left out on purpose. Working tables like this keep reports simple and protect the original data from accidental edits.
+
+You can also rename columns during the copy with aliases. The alias becomes the new column name. Clear names in a working table save confusion later, especially when the copy outlives the task that created it.
+
+<DataTable
+  caption="What CREATE TABLE AS copies and what it leaves behind in SQLite"
+  columns={["Item", "Copied", "Note"]}
+  rows={[
+    ["Row data", "Yes", "Every selected row and value"],
+    ["Column names", "Yes", "From the select list or aliases"],
+    ["Primary key", "No", "The id column becomes plain"],
+    ["Indexes", "No", "Recreate them if the copy needs speed"],
+    ["Foreign keys", "No", "Relationships are not carried over"],
+    ["Default values", "No", "New inserts get no automatic values"],
+  ]}
+/>
+
+## Naming copies so future you understands them
+
+Copy names carry information. A name like `customers_backup` says what it holds but not when or why. Adding a date or a purpose helps, such as a name that mentions the update you were about to run. Dates inside names are fine as long as you keep the format consistent.
+
+Old copies pile up quickly. Each one takes storage and invites confusion about which table is current. Make a habit of dropping snapshot tables once the risky work is verified. A database full of mystery copies is a problem waiting for a tired evening.
+
+If you run the copy statement twice with the same name, SQLite stops you. I tested this directly and received an error saying the table already exists, with nothing overwritten. That protection is welcome. It means a repeated script cannot silently destroy your only snapshot.
+
+## Restoring from a copy
+
+A snapshot helps only if you can use it. The simplest restore compares values and updates the original from the copy. For a full restore, you can delete the damaged rows and insert them back from the backup table. The article {{link:BLG-10235}} covers safe update and delete patterns, and {{link:BLG-10308}} helps find duplicate rows after a restore.
+
+Test your restore path on sample data before you need it in anger. Knowing the exact statements turns a stressful moment into a routine one. The course {{link:CRS-0032}} builds this kind of careful workflow lesson by lesson, ending in a small database project in {{link:CRS-003208}}.
+
+## When a copy is the wrong tool
+
+Copies are fast and simple, but they are not always the right answer. If you need a second table that enforces the same rules as the original, build it with full definitions. Keys, constraints and indexes must be declared, then data inserted. A plain copy silently drops that protection.
+
+If you need a live view of current data, a copy goes stale the moment the original changes. A view, which is a saved query that runs on demand, fits better there. Copies freeze a moment. Views follow the present. Choosing between them is choosing which behaviour your readers need.
+
+If the table is huge, copying it doubles storage and takes time. Sometimes that cost is justified before a risky change. Sometimes a targeted backup of only the affected rows is smarter. Copy the rows your update will touch, verify the count, and keep the footprint small.
+
+Finally, if the goal is moving data to another database, use proper export and import tools. They carry definitions, handle types carefully and produce files you can store elsewhere. CREATE TABLE AS is for work inside one database. Respecting that boundary keeps each tool doing the job it does well. The article {{link:BLG-10105}} maps where these skills sit in a longer SQL learning path.
+
+One more habit protects you when copies multiply. Keep a short note, in your task list or project notes, of each snapshot you create and why. Include the date and the change it protects. When the change is verified, drop the copy and cross out the note. This tiny record prevents the slow build up of mystery tables that nobody dares to delete. Databases stay understandable when every table has a known purpose and owner. A copy without a note is a question waiting for a future teammate, and the answer gets harder with every passing week. Treat snapshot cleanup as part of the task, not as optional housekeeping for later.
+
+## Common mistakes
+
+### 1. Assuming the copy keeps the primary key
+
+The copied id column has no key protection. Duplicate ids can enter the copy without any error. Recreate keys and indexes yourself if the copy must enforce rules.
+
+### 2. Skipping verification
+
+A silent success message is not proof. Count rows in both tables and inspect sample values. Verification takes seconds and catches wrong table names and stale copies.
+
+### 3. Copying with a name that already exists
+
+The statement fails and nothing changes. That is safe, but scripts that ignore errors may continue as if a fresh copy exists. Check the error, then choose a new name or drop the old copy deliberately.
+
+### 4. Treating an in database copy as a full backup
+
+The copy shares fate with the database file. Hardware failure or file damage takes both. Use copies for protection against bad statements, and real backups for protection against loss.
+
+### 5. Leaving old copies forever
+
+Forgotten snapshot tables confuse later work and waste space. Drop them once the change they protected is verified. A short note in your task list helps you remember.
+
+## Go deeper
+
+The SQLite CREATE TABLE page at [sqlite.org](https://www.sqlite.org/lang_createtable.html), checked on `2026-12-14`, documents the AS SELECT form and its rules. The SQLite data types page at [sqlite.org](https://www.sqlite.org/datatype3.html), also checked on `2026-12-14`, explains the column types you will see in copied definitions.
+
+On this site, continue with the course {{link:CRS-0032}} for the full SQL path. The article {{link:BLG-10066}} explains relational databases, tables and keys for beginners. The article {{link:BLG-10233}} covers aggregate functions for verifying copies with totals. The article {{link:BLG-10105}} maps a learning path from first query to job ready skills.
+
+## Frequently asked questions
+
+**What does CREATE TABLE AS SELECT do?**
+
+It creates a new table and fills it with the rows returned by a SELECT query. Copying a whole table is one statement that names the new table and selects every column from the original.
+
+**Does the copy keep the primary key?**
+
+No. In SQLite the copied table holds the same columns and data, but the primary key, indexes and constraints do not come across. The copy is a plain table of values.
+
+**How do I copy only some rows or columns?**
+
+Change the SELECT part. List only the columns you want and add a WHERE clause for the rows you want. The new table then holds exactly that smaller result.
+
+**What happens if the new table name already exists?**
+
+The statement fails with an error saying the table already exists, and nothing is overwritten. Choose a fresh name, or drop the old copy first if you truly mean to replace it.
+
+**Is a copied table a real backup?**
+
+It is a useful snapshot inside the same database, good before a risky update. It does not protect against losing the database file itself, so keep real backups outside the database too.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

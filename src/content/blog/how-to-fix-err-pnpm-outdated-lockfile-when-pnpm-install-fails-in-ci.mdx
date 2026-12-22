@@ -1,0 +1,178 @@
+---
+id: BLG-12490
+title: "How to Fix \"ERR_PNPM_OUTDATED_LOCKFILE\" When pnpm Install Fails in CI"
+slug: how-to-fix-err-pnpm-outdated-lockfile-when-pnpm-install-fails-in-ci
+description: "Fix the pnpm outdated lockfile error in CI by updating the lockfile locally, committing it, and keeping the frozen install check in place."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+articleType: "Fix an error"
+topics: ["pnpm", "lockfile", "continuous integration"]
+entities: ["pnpm", "Node.js", "package.json"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "pnpm outdated lockfile frozen lockfile ci"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What causes the outdated lockfile error?"
+    a: "The manifest changed but the lockfile was not regenerated or not committed. A frozen install then refuses to guess and stops with this error."
+  - q: "Should I remove the frozen flag from CI?"
+    a: "No. The frozen check proves CI installs the exact versions you tested. Regenerate the lockfile locally and commit it instead."
+  - q: "How do I regenerate the lockfile?"
+    a: "Run a plain pnpm install in the project root. Review the diff, then run the frozen install to prove the files now agree."
+  - q: "Can I edit the lockfile by hand?"
+    a: "Avoid it. The lockfile is generated output with resolution details and checksums. Let pnpm rewrite it through a normal install."
+  - q: "Why does it pass locally but fail in CI?"
+    a: "A plain local install repairs the mismatch quietly, while CI uses a frozen install. The lockfile may also be uncommitted, so CI never receives it."
+---
+This error means your package manifest and your lockfile no longer agree, and pnpm was told not to change the lockfile. That instruction is normal in continuous integration, often shortened to CI. The fix is to update the lockfile on your own machine, review the change, and commit the updated file with your code.
+
+Do not fix this by turning off the frozen check in CI. That check protects you. It proves that the exact dependency versions you tested are the versions CI installs. Weakening it hides the real problem and lets versions drift without a review.
+
+pnpm was not installed in this workspace, so the commands below were not run here. They follow the official pnpm documentation linked at the end. The course {{link:CRS-0035}} covers the Node.js background, and {{link:BLG-10090}} covers a related install error with npm.
+
+<KeyFacts facts={[
+  { label: "Error code", value: "ERR_PNPM_OUTDATED_LOCKFILE" },
+  { label: "Usual cause", value: "Manifest and lockfile disagree" },
+  { label: "Fix", value: "Regenerate and commit the lockfile" },
+  { label: "CI flag", value: "Frozen lockfile stays on" },
+  { label: "Checked", value: "2026-12-15" }
+]} />
+
+## What the error is really telling you
+
+Every pnpm project has two files that describe dependencies. The manifest, named `package.json`, lists the packages you asked for and the version ranges you allow. The lockfile, named `pnpm-lock.yaml`, records the exact versions that were resolved, plus details that make the install repeatable.
+
+When you edit the manifest by hand, the two files can fall out of step. You might add a package, change a version range, or remove a dependency. Until pnpm runs again, the lockfile still describes the old set. On your machine a normal install quietly repairs that gap, so you may never notice it.
+
+CI behaves differently on purpose. A frozen install refuses to update the lockfile. If the manifest and the lockfile disagree, pnpm stops with this error instead of guessing. That stop is a safety feature. It tells you that a change was committed without its matching lockfile update. The article {{link:BLG-10493}} explains why installs create so many files, and {{link:BLG-10091}} helps when the node command itself is missing.
+
+<DataTable
+  caption="Manifest, lockfile and frozen install compared"
+  columns={["File or mode", "What it records", "What happens on mismatch"]}
+  rows={[
+    ["package.json", "Packages and version ranges you asked for", "Edited by hand with no install"],
+    ["pnpm-lock.yaml", "Exact resolved versions for repeatable installs", "Describes the old dependency set"],
+    ["Frozen install", "Installs only what the lockfile records", "Stops with the outdated lockfile error"],
+    ["Plain install", "Resolves again and rewrites the lockfile", "Repairs the mismatch locally"],
+  ]}
+  source="Official pnpm install documentation, checked on 2026-12-15"
+/>
+
+## Reproduce the failure on your machine
+
+Start by matching what CI does. Open a terminal in the project root, where both files live. Run the frozen install command shown below. If your lockfile is outdated, you should see the same error that CI reported, with a note about which part of the manifest does not match.
+
+```bash
+pnpm install --frozen-lockfile
+```
+
+Read the full message before you change anything. It usually names the mismatch, such as a dependency that exists in the manifest but not in the lockfile. That detail tells you whether someone edited the manifest by hand, merged a branch badly, or forgot to commit the lockfile. The article {{link:BLG-10294}} covers a different install failure, the npm conflict error, which can look similar at first glance.
+
+If the frozen install passes on your machine but fails in CI, compare the two setups. Check that CI uses the same branch and the same commit. Check that the lockfile was actually committed and pushed. A file that exists only on your disk cannot help a CI runner. The article {{link:BLG-11477}} explains why Git sometimes seems to ignore file changes.
+
+## Regenerate the lockfile the normal way
+
+Once you can reproduce the error, run a plain install without the frozen flag. That lets pnpm resolve the manifest again and rewrite the lockfile to match. Use the package manager commands for adding or removing packages when you can, because they update both files together in one step.
+
+```bash
+pnpm install
+```
+
+After the install finishes, look at what changed. Run a Git status check and read the diff for both files. The lockfile diff can be long, and that is normal. Still, scan it for surprises, such as a package you never asked for or a version jump you did not expect. A large unexplained diff often means the manifest edit was bigger than you thought.
+
+Then run the frozen install again. It should now pass, because the two files agree. That second run is your proof. You have recreated the CI condition locally and shown that the fix holds. The article {{link:BLG-10829}} helps you write a good ignore file, so generated folders stay out of the commit while the lockfile stays in.
+
+<Callout type="warning" title="Commit both files together">
+  A manifest change without its lockfile update will fail a frozen install every time. Check Git status before you commit and keep the pair together.
+</Callout>
+
+## Worked example: a dependency added by hand
+
+Imagine you add a small date library to the manifest by typing its name and a version range. You test the page locally after an older install, and everything looks fine. You commit only the manifest change and push. CI starts, runs a frozen install, and fails with the outdated lockfile error.
+
+The repair follows the same steps each time. You pull the branch, run the frozen install to confirm the failure, then run a plain install. pnpm adds the new package and its own dependencies to the lockfile. You review the diff, confirm the new entries match the library you added, and run the frozen install again to see it pass.
+
+Finally you commit the lockfile together with the manifest change, ideally in the same commit. The next CI run installs exactly what you tested. Notice what you did not do. You did not edit the lockfile by hand, and you did not change the CI command. The article {{link:BLG-12491}} covers a missing ESLint config, and {{link:BLG-12492}} covers a Prettier parser error. Both reward the same habit of reading the message first.
+
+## Why weakening CI is the wrong fix
+
+It is tempting to remove the frozen flag so the build goes green. Resist that urge. Without the check, CI resolves versions at build time. A new release of some package can slip in without anyone reviewing it. The build may pass today and break tomorrow with no code change from your team.
+
+The frozen check also makes failures honest and early. A mismatch fails in seconds at install time, with a clear message. Without it, the same mismatch can surface later as a strange test failure that takes hours to trace. Keeping the check costs you one extra commit. Removing it costs you certainty about what you shipped.
+
+There are rare cases where a team updates the lockfile inside CI on purpose, for example in a scheduled job that proposes dependency updates. That is a deliberate workflow with its own review step. It is not a repair for a broken build. The article {{link:BLG-10094}} covers permission errors during global installs, another case where the quick fix can create a bigger problem.
+
+## Prevent the error on the next change
+
+Build a small routine around dependency changes. Whenever you touch the manifest, run an install right away. Check Git status before you commit, and confirm that the lockfile is listed when the manifest changed. Treat the two files as one unit that always travels together.
+
+Merges deserve extra care. When two branches both change dependencies, the lockfile can conflict or end up describing neither branch. After resolving such a merge, run a plain install, review the result, and then run the frozen install. That sequence proves the merged files agree before CI ever sees them.
+
+A short local check helps too. Many teams run the frozen install in a script before pushing, or rely on the same command in a pre push hook. Keep it simple and fast. The goal is to catch the mismatch on your machine, where the fix takes a minute. The article {{link:BLG-10017}} shares JavaScript tips, and the course {{link:CRS-0007}} builds the language skills behind these tools.
+
+## Read the lockfile diff with a plan
+
+A lockfile diff looks intimidating because it is long and repetitive. Read it with a plan instead of line by line. First find the package you intended to change and confirm its new version. Then scan the names of other changed packages and ask whether each one follows from your change.
+
+Version changes in packages you never touched deserve a question. They can be legitimate, since one package may depend on another. They can also reveal that the manifest edit was larger than intended, or that a merge combined two dependency changes. Either way, you want to know before CI does.
+
+Check that no package was removed by accident. A removal can break a feature that still imports it, and the failure may appear far from the dependency change. Your test run after the install is the safety net here, so run the relevant tests before you commit the pair of files.
+
+Finally, keep the commit focused. A dependency change mixed with unrelated edits is hard to review and hard to revert. One commit that changes the manifest, the lockfile, and the code that needs the new package tells a clear story. Reviewers can approve it with confidence, and future readers can understand why the versions moved.
+
+## Common mistakes
+
+### 1. Turning off the frozen check in CI
+
+The build goes green, but versions can drift without review. Fix the lockfile instead and keep the protection.
+
+### 2. Editing the lockfile by hand
+
+The lockfile is generated output with checksums and resolution details. Let pnpm rewrite it with a plain install.
+
+### 3. Committing only the manifest
+
+This is the usual cause of the error. Always check whether the lockfile changed and commit it in the same change.
+
+### 4. Ignoring a huge lockfile diff
+
+A surprising diff can hide an unintended version jump. Scan it before you commit, even when you do not read every line.
+
+### 5. Fixing it on the wrong branch
+
+Regenerating on another branch does not repair the failing commit. Reproduce and fix on the branch CI is building.
+
+## Go deeper
+
+The official [pnpm install command page](https://pnpm.io/cli/install), checked on `2026-12-15`, documents the frozen lockfile behaviour. The official [pnpm continuous integration page](https://pnpm.io/continuous-integration), checked on `2026-12-15`, shows recommended CI usage. The official [pnpm add command page](https://pnpm.io/cli/add), checked on `2026-12-15`, shows how adding a package updates both files together.
+
+Continue with {{link:BLG-12491}} for a missing ESLint config and {{link:BLG-12492}} for a Prettier parser error. The article {{link:BLG-10294}} covers npm install conflicts, and {{link:BLG-10493}} explains the size of an install. Keep the frozen check on, and let it catch mismatches early.
+
+## Frequently asked questions
+
+**What causes the outdated lockfile error?**
+
+The manifest changed but the lockfile was not regenerated or not committed. A frozen install then refuses to guess and stops with this error.
+
+**Should I remove the frozen flag from CI?**
+
+No. The frozen check proves CI installs the exact versions you tested. Regenerate the lockfile locally and commit it instead.
+
+**How do I regenerate the lockfile?**
+
+Run a plain pnpm install in the project root. Review the diff, then run the frozen install to prove the files now agree.
+
+**Can I edit the lockfile by hand?**
+
+Avoid it. The lockfile is generated output with resolution details and checksums. Let pnpm rewrite it through a normal install.
+
+**Why does it pass locally but fail in CI?**
+
+A plain local install repairs the mismatch quietly, while CI uses a frozen install. The lockfile may also be uncommitted, so CI never receives it.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

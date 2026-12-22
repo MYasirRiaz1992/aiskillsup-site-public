@@ -1,0 +1,210 @@
+---
+id: BLG-11794
+title: "What Is a Health Check Endpoint and Why Do Servers Need One?"
+slug: what-is-a-health-check-endpoint-and-why-do-servers-need-one
+description: "What a health check endpoint is, how a monitor reads its reply to confirm an app is alive, and how to build a simple one that answers honestly."
+category: "Cloud, DevOps and IT"
+subcategory: "Monitoring"
+topics: ["health check endpoint", "monitoring", "servers", "uptime"]
+entities: ["Kubernetes", "health check", "endpoint", "load balancer"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "What is"
+mainPhrase: "health check endpoint servers explained"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does a health check endpoint return?"
+    a: "It returns a small reply, often a success status code and a short message. Some replies also list checks such as database reachability."
+  - q: "Who calls the health check endpoint?"
+    a: "Monitors, load balancers and container platforms call it on a schedule. Humans rarely open it, except while debugging a problem."
+  - q: "How often should a health check run?"
+    a: "Often enough to catch trouble quickly, but not so often that it loads the app. Many setups check every few seconds or every minute."
+  - q: "Should the endpoint check the database?"
+    a: "A light database check makes the answer more honest. Keep it cheap, and report failure clearly instead of hiding it."
+  - q: "Can a health check endpoint be a security risk?"
+    a: "Yes, if it reveals versions or inner details to everyone. Keep the public reply small and avoid secrets, addresses and version numbers."
+---
+
+A health check endpoint is a small address on your server, often the path /health, that answers one question: is this app alive and able to work? A monitor or load balancer calls it on a schedule. A success reply means send traffic here. A failure reply means stop, restart, or warn a human. Servers need one because machines must judge health without a person watching.
+
+Think of a nurse checking a pulse. The check is quick, regular and simple. It does not diagnose everything. It tells the team whether the patient is stable or needs attention now. A health endpoint gives your app the same quick pulse.
+
+The course {{link:CRS-0001}} explains how websites work. The article {{link:BLG-10146}} explains monitoring a website, {{link:BLG-10145}} explains what a server does, and {{link:BLG-10140}} introduces cloud computing.
+
+<KeyFacts facts={[
+  { label: "Typical path", value: "/health" },
+  { label: "Called by", value: "Monitors and load balancers" },
+  { label: "Healthy reply", value: "Success code and short message" },
+  { label: "Failed reply", value: "Stop traffic or restart" },
+  { label: "Keep it", value: "Fast, honest and small" },
+]} />
+
+## Who reads the answer and what they do
+
+A load balancer shares visitors across several app copies. Before sending a visitor to a copy, it wants proof the copy works. Health checks give that proof. A copy that fails checks stops receiving visitors until it recovers.
+
+A container platform, such as Kubernetes, can restart an app that fails checks repeatedly. That turns a stuck process into a fresh one without waiting for a human. It also delays traffic to a new copy until checks pass, so visitors never meet a half started app.
+
+An uptime monitor calls the endpoint from outside and warns you when replies stop. That outside view catches problems your own network might hide. The article {{link:BLG-10146}} explains that monitoring habit in depth.
+
+Each reader acts differently, but all read the same small answer. That shared answer is why the endpoint matters. One honest signal drives routing, restarting and warning.
+
+## What a good reply contains
+
+The status code carries the main message. A success code means healthy. A server error code means unhealthy. Machines read codes reliably, so never return success while secretly reporting failure in the text.
+
+The body can add a short message for humans. A word such as ok is enough for a basic check. Richer replies list parts, such as database and storage, each marked ok or failing. Keep the list small and free of secrets.
+
+Speed matters as much as content. The endpoint should answer in well under a second. A slow health check looks like a sick app, and busy systems may restart healthy copies by mistake.
+
+Honesty matters most. If the app cannot reach its database, the endpoint should say so. A cheerful reply from a broken app sends visitors into errors. False health is worse than admitted failure.
+
+## Worked example: a tiny health endpoint
+
+I ran a small Python server here with a health route. The server answers the home path with a short message. It answers the health path with a success code and a small JSON reply. JSON is a plain text format for labelled data, easy for programs to read.
+
+```python
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+from urllib.request import urlopen
+from json import dumps
+
+class App(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/health":
+            body = dumps({"status": "ok", "checks": {"database": "ok"}}).encode()
+            code = 200
+        else:
+            body = b"home page"
+            code = 200
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+
+server = HTTPServer(("127.0.0.1", 8090), App)
+Thread(target=server.serve_forever, daemon=True).start()
+with urlopen("http://127.0.0.1:8090/health") as reply:
+    print(reply.status, reply.read().decode())
+```
+
+```text
+200 {"status": "ok", "checks": {"database": "ok"}}
+```
+
+Read the output in two parts. The number 200 is the success code machines trust. The text after it is the small report humans and tools can log. In this practice server the database check is a fixed word. In a real app, that word would come from a light real query.
+
+The reply stays small on purpose. One status word and one check entry tell a monitor everything it needs. Bigger reports belong in logs, not in a pulse check.
+
+Try breaking the example on purpose. Change the health reply to an error code and watch how a monitor would react. Then restore success. Feeling both states teaches more than reading about them. The article {{link:BLG-10055}} builds a small Node.js server where you can add the same route.
+
+<DataTable caption="Health check readers and their actions" columns={["Reader", "Question it asks", "Action on failure"]} rows={[["Load balancer", "Can this copy take visitors", "Send visitors to healthy copies"], ["Container platform", "Should this app restart", "Restart or hold traffic back"], ["Uptime monitor", "Is the site reachable from outside", "Warn a human quickly"], ["You, debugging", "Which part is failing", "Read the small report and fix it"]]} />
+
+<Callout type="tip" title="Honest beats cheerful">A health endpoint that admits failure protects visitors. One that always smiles sends people into a broken app and hides the problem from your team.</Callout>
+
+## Shallow checks and deep checks
+
+A shallow check proves only that the process answers. That catches crashes and stuck processes. It misses a dead database, a full disk, or a broken connection to a payment service.
+
+A deep check tests the parts the app needs. It might query the database lightly and confirm storage responds. That honesty helps routing decisions. It also risks false alarms when a shared part hiccups for a second.
+
+Many teams use both. A shallow check decides restarting, because restarting rarely fixes a shared database. A deep check decides traffic and warnings, because visitors need the whole chain working. Splitting the questions prevents restart storms.
+
+Keep deep checks cheap. One tiny query is enough. A health endpoint that runs heavy reports becomes a load problem of its own, especially when several monitors call it often. The article {{link:BLG-10054}} explains backend parts, which helps you choose what to check.
+
+## Protecting the endpoint
+
+The public reply should reveal almost nothing. Avoid version numbers, inner addresses, file paths and account names. Attackers read health replies too, and detail helps them plan.
+
+Some teams restrict the endpoint to their own network or require a secret header. That suits deep checks with richer reports. A basic public check can stay open if its reply is only a success code and one word.
+
+Rate limits also help. A health endpoint is cheap, but endless calls still cost something. Limit abusive callers while always allowing your real monitors and load balancer.
+
+## From first endpoint to trusted signal
+
+Begin with the simplest honest endpoint. Return success only when the app can serve its main page. That single rule already protects visitors from a crashed or stuck process.
+
+Add one dependency check next, usually the database. Watch how often it fails during normal weeks. If brief failures cause traffic flapping, lengthen the wait before acting. Tuning follows observation, not guesswork.
+
+Log every state change with a time stamp. A history of healthy and unhealthy periods reveals patterns. Failures at the same hour daily point to backups or batch jobs. Failures under load point to capacity limits.
+
+Share the signal with your team in plain words. A dashboard line saying the app is healthy, with the last check time, builds trust. A wall of graphs without a clear verdict builds arguments instead.
+
+Test failure on purpose during a quiet hour. Stop a copy, break a test dependency, and watch routing and warnings respond. Drills turn hope into knowledge. The article {{link:BLG-10146}} explains the monitoring habits that surround this endpoint.
+
+Finally, document what each reply means. New teammates should read one short page and understand healthy, degraded and down. Clear words during an incident save precious minutes. The endpoint speaks to machines, and the document speaks to humans.
+
+## Degraded is a useful middle answer
+
+Health is not always yes or no. An app may serve pages while a secondary feature is broken. Search might fail while reading works. Payments might pause while browsing continues.
+
+A degraded answer captures that middle state. Traffic keeps flowing, because visitors still gain value. Warnings still fire, because a human should repair the broken part. Honesty improves without needless downtime.
+
+Define degraded carefully with your team. List which parts may degrade and which parts mean down. A broken database usually means down. A broken recommendation box usually means degraded.
+
+Log degraded periods and review them monthly. Repeated degradation in one part signals a weak dependency. Fixing that part raises real reliability more than any threshold tuning.
+
+## A starter checklist for your first endpoint
+
+Add the health route beside your home route. Return success only when the app can serve. Add one light database check when you are ready.
+
+Point your load balancer or monitor at the route. Set a check interval that catches trouble within a minute. Confirm failure removes traffic or sends a warning.
+
+Drill one failure during a quiet hour. Document the replies in one short page. Your endpoint is then a trusted signal, not a decoration.
+
+## Common mistakes
+
+### 1. Always returning success
+
+A fixed success reply teaches machines nothing. Tie the reply to real ability to serve. Admit failure so traffic moves away.
+
+### 2. Making the check slow and heavy
+
+Heavy checks time out and look like failures. Healthy copies then get restarted by mistake. Keep the work tiny and fast.
+
+### 3. Restarting for shared failures
+
+If the database is down, restarting every app copy helps nobody. Use shallow checks for restart decisions. Use deep checks for traffic and warnings.
+
+### 4. Leaking inner details
+
+Versions and addresses in the reply aid attackers. Publish a small answer. Keep rich reports behind your own network.
+
+### 5. Checking only from inside
+
+Inside checks miss public routing and certificate problems. Add an outside monitor as well. Visitors live outside, so test from there.
+
+## Go deeper
+
+The [Kubernetes probes documentation](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/), checked on `2026-12-14`, explains liveness and readiness checks. The [Prometheus alerting rules documentation](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/), checked on `2026-12-14`, shows how warnings build on health signals. On this site, continue with {{link:BLG-10146}}, {{link:BLG-10134}} and the course {{link:CRS-0001}}.
+
+## Frequently asked questions
+
+**What does a health check endpoint return?**
+
+It returns a small reply, often a success status code and a short message. Some replies also list checks such as database reachability.
+
+**Who calls the health check endpoint?**
+
+Monitors, load balancers and container platforms call it on a schedule. Humans rarely open it, except while debugging a problem.
+
+**How often should a health check run?**
+
+Often enough to catch trouble quickly, but not so often that it loads the app. Many setups check every few seconds or every minute.
+
+**Should the endpoint check the database?**
+
+A light database check makes the answer more honest. Keep it cheap, and report failure clearly instead of hiding it.
+
+**Can a health check endpoint be a security risk?**
+
+Yes, if it reveals versions or inner details to everyone. Keep the public reply small and avoid secrets, addresses and version numbers.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

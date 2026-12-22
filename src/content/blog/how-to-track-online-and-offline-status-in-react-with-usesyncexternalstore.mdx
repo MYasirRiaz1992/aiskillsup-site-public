@@ -1,0 +1,209 @@
+---
+id: BLG-12460
+title: "How to Track Online and Offline Status in React with useSyncExternalStore"
+slug: how-to-track-online-and-offline-status-in-react-with-usesyncexternalstore
+description: "Track online and offline status in React with useSyncExternalStore, subscribe to browser events and show a banner that also renders on the server."
+category: "Web Development"
+subcategory: "React and Next.js"
+articleType: "How to"
+topics: ["React online status", "useSyncExternalStore", "browser events"]
+entities: ["React", "useSyncExternalStore", "navigator.onLine"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "react usesyncexternalstore online offline status"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does useSyncExternalStore do in this example?"
+    a: "It lets React read a value that lives outside React state. Here that value is the browser online status, and React re renders when the browser reports a change."
+  - q: "Why does the hook need a server snapshot?"
+    a: "The server has no browser window and no online status. The server snapshot gives React a safe value to render first, and the browser value takes over after hydration."
+  - q: "Does navigator.onLine prove the internet works?"
+    a: "No. It reports whether the browser believes a network connection exists. A page can still fail to reach a server even when the value is true."
+  - q: "Why must subscribe return a cleanup function?"
+    a: "The cleanup removes the event listeners when the component unmounts. Without cleanup, old listeners stay alive and can call React after the component is gone."
+  - q: "Can you use useEffect and useState instead?"
+    a: "Yes, and many small apps do. The external store hook is the cleaner fit when the value lives in the browser and several components need the same answer."
+---
+To track online and offline status in React, subscribe to the browser `online` and `offline` events with `useSyncExternalStore` and read the current value from `navigator.onLine`. Your component then re renders when the connection state changes, so a banner can appear and disappear on its own. You also pass a server snapshot, so the same component renders safely on the server.
+
+Be honest about the limit before you build on this. The browser value tells you whether the device thinks it has a network connection. It does not prove that your server is reachable, that a request will succeed, or that the connection is fast. Treat the banner as a helpful signal for the reader, not as proof about your backend.
+
+If React itself is new to you, start with {{link:BLG-10058}} and then read {{link:BLG-10060}} for the hook ideas used here. Building small components is covered in {{link:BLG-10059}}, and the full course {{link:CRS-0034}} teaches React in order. You will also meet ideas from {{link:BLG-10261}} on state and {{link:BLG-10263}} on effects as you read.
+
+<KeyFacts facts={[
+  { label: "Hook", value: "useSyncExternalStore" },
+  { label: "Value source", value: "navigator.onLine in the browser" },
+  { label: "Change signals", value: "online and offline events on window" },
+  { label: "Server value", value: "A fixed snapshot you provide" },
+  { label: "Main limit", value: "It does not prove a server is reachable" },
+]} />
+
+## Why this value lives outside React
+
+Most values in a React app live in state that your code owns. A counter, a form field and a selected tab all change because your code changes them. Connection status is different. The browser owns it, and it can change while your app sits idle. A cable can be unplugged. A phone can lose signal in a lift. Your code does not cause those changes, but your interface should react to them.
+
+That is exactly the problem `useSyncExternalStore` was made for. It connects React to a store that lives outside React. You give React three things. First, a subscribe function that registers a listener and returns a cleanup function. Second, a snapshot function that reads the current value. Third, for server rendering, a server snapshot function that returns a safe value when there is no browser.
+
+The component idea itself is explained in {{link:BLG-10858}}, and the markup syntax is covered in {{link:BLG-10658}}. Once those feel normal, this hook is a small step. You are not learning a new interface pattern. You are only learning where the value comes from and who announces changes. The browser announces, React listens, and your component renders the result. That division of work keeps the code short and honest.
+
+## Write the subscribe function
+
+The subscribe function receives a callback from React. Your job is to call that callback whenever the outside value may have changed. For connection status, you listen for two events on the window. One fires when the browser goes online. The other fires when it goes offline. Both events mean the same thing for your code, which is that React should read the value again.
+
+```js
+function subscribe(callback) {
+  window.addEventListener("online", callback);
+  window.addEventListener("offline", callback);
+  return () => {
+    window.removeEventListener("online", callback);
+    window.removeEventListener("offline", callback);
+  };
+}
+```
+
+Notice what the callback does not receive. The event object is not the value you render. React ignores the event details and calls your snapshot function to get the fresh value. That design keeps one source of truth. The snapshot reads `navigator.onLine`, and the events only say that it is time to read again.
+
+The returned cleanup function matters as much as the listeners. React calls it when the component unmounts or when the subscribe function changes. If you skip cleanup, listeners pile up every time the component mounts. The pattern is the same one you use with effects, which {{link:BLG-10263}} explains in plain words. Refs, covered in {{link:BLG-10457}}, are not needed here because React manages the subscription for you.
+
+Keep the subscribe function outside your component, as shown above. A function defined inside the component is a new function on every render. React may then unsubscribe and subscribe again more often than needed. A stable module level function avoids that churn. It also reads well, because the browser wiring sits in one place and the component stays focused on rendering.
+
+## Write the snapshot functions
+
+The snapshot function reads the current value from the browser. For this feature it is one line. It returns the boolean that `navigator.onLine` holds right now. React calls it after every event and also during rendering, so it must be cheap and it must not change anything. Reading a boolean is perfect for that job.
+
+```js
+function getSnapshot() {
+  return navigator.onLine;
+}
+
+function getServerSnapshot() {
+  return true;
+}
+```
+
+The server snapshot returns `true`, which means the server renders the page as if the reader is online. That choice keeps the first paint clean. Most readers are online, so most readers see no banner and no flash of warning text. After hydration, React reads the real browser value. If the reader is actually offline, the banner appears at that point.
+
+Choose the server value with care. Returning `false` would show an offline warning to every reader for a moment, including readers with a perfect connection. That flash looks like a bug. Returning `true` risks the opposite flash for the smaller group who load the page while offline. A page that loads at all usually arrived over a network, so `true` is the sensible default. Fetching and loading states, covered in {{link:BLG-10458}}, need the same kind of calm first render.
+
+One more rule protects you from loops. The snapshot must return the same value when nothing has changed. A boolean does that naturally. If your snapshot built a new object on every call, React would think the value changed every time and render again and again. For connection status you never face that trap, because the value is a plain boolean. Remember the rule anyway, because it matters for other external stores.
+
+## Build the banner component
+
+Now join the three functions in a small custom hook, then use the hook in a component. The hook hides the wiring. The component only asks one question, which is whether the reader is online right now. That separation makes the banner easy to reuse in a header, a form page or a checkout screen.
+
+```jsx
+import { useSyncExternalStore } from "react";
+
+function useOnlineStatus() {
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+}
+
+export function ConnectionBanner() {
+  const isOnline = useOnlineStatus();
+  if (isOnline) {
+    return null;
+  }
+  return (
+    <p role="status">
+      You are offline. Changes you make now may not be saved yet.
+    </p>
+  );
+}
+```
+
+Returning `null` while online keeps the layout clean. The banner takes space only when it has something to say. The `role` attribute helps assistive tools announce the message when it appears. Write the message in plain words that tell the reader what to do. Say what is wrong and what it means for their work. A vague warning helps nobody.
+
+Think about where the banner sits. A bar at the top of the page is easy to spot and does not cover buttons. A floating box can hide the very control the reader needs. Place it once, near the top of your layout, instead of repeating it inside every page. Sharing one answer across components is also the theme of {{link:BLG-10860}}, and a search page like the one in {{link:BLG-11260}} is a good place to show the banner above results that may be stale.
+
+## Test the logic without a browser
+
+A full React app was not run for this article, so the store logic was tested on its own in Node. The test used a small set of listeners, a boolean value and the same subscribe shape as the article code. It flipped the value offline and online, then unsubscribed and flipped it again. Node printed this exact line:
+
+```text
+12460 seen false,true listeners 0 snapshot false
+```
+
+Read that line slowly. The listener saw `false` and then `true`, in order. After unsubscribing, the listener count was zero, so the final flip reached nobody. The snapshot still reported the latest value, which was `false`. That is the behaviour you want from the wiring. Events announce change, the snapshot holds truth, and cleanup really removes the listener.
+
+In a real browser you can test the banner by hand. Open your app, then switch the network off in the browser tools or turn on aeroplane mode. The banner should appear without a reload. Switch the network back on and the banner should vanish. If nothing happens, check that the component is mounted and that both event names are spelled correctly. A sibling pattern for parent control appears in {{link:BLG-12461}}, and a list selection pattern appears in {{link:BLG-12463}}.
+
+## Worked example: warn before a form is submitted
+
+Imagine a feedback form that readers fill in on trains and buses. The connection drops often, and a failed submit loses their words. You add the banner above the form. When the reader goes offline, the banner explains that sending may fail and that their text stays on the page. The reader waits, or copies the text somewhere safe, instead of pressing send and losing everything.
+
+When the connection returns, the banner disappears and the reader submits as normal. Notice what the banner does not do. It does not save the form, queue the request or retry anything. Those are separate features with their own design work. The banner only tells the truth about the connection at the right moment. Small honest signals like this prevent a lot of lost work.
+
+You can extend the idea with care. Disable the submit button while offline, but keep the button visible and explain why it is disabled. Never hide the form itself, because the reader may still want to type. Forms in React are covered in {{link:BLG-10859}}, and the state behind them is covered in {{link:BLG-10261}}. Keep the reader in control and keep their words safe.
+
+<DataTable
+  caption="The three functions React needs for an external value"
+  columns={["Function", "Job", "In this example"]}
+  rows={[
+    ["subscribe", "Register a listener and return cleanup", "Listen for online and offline events"],
+    ["getSnapshot", "Read the current value in the browser", "Return navigator.onLine"],
+    ["getServerSnapshot", "Give a safe value with no browser", "Return true so no banner shows first"],
+    ["Component", "Render from the value", "Show a banner only while offline"],
+  ]}
+  source="Hook shape from the official React reference, checked on 2026-12-15"
+/>
+
+<Callout type="warning" title="Online does not mean reachable">
+  The browser value can be true while your server is down or a request still fails. Use the banner as a signal for the reader, and handle request errors in your fetch code as well.
+</Callout>
+
+## Common mistakes
+
+### 1. Reading the value once with state
+
+Copying `navigator.onLine` into state on mount gives a frozen answer. The value changes later and your banner never hears about it. Subscribe to the events, or use the external store hook as shown.
+
+### 2. Forgetting the cleanup function
+
+Listeners that are never removed keep firing after unmount. Return a cleanup function that removes both listeners, exactly as the subscribe example does.
+
+### 3. Touching window during server rendering
+
+The server has no window object, so reading it during render crashes the page. Keep window access inside subscribe, and give React a server snapshot for the first render.
+
+### 4. Trusting the value as proof of a working server
+
+A true value only means the browser sees a network. Your request can still fail, so keep normal error handling from {{link:BLG-10458}} in place.
+
+### 5. Defining subscribe inside the component
+
+A new subscribe function on every render makes React tear down and rebuild the subscription. Define it once at module level so its identity stays stable.
+
+## Go deeper
+
+The official [React useSyncExternalStore reference](https://react.dev/reference/react/useSyncExternalStore), checked on `2026-12-15`, documents the three arguments and the snapshot rules. The MDN page for [Navigator.onLine](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/onLine), checked on `2026-12-15`, explains what the value does and does not promise. The MDN page for the [online event](https://developer.mozilla.org/en-US/docs/Web/API/Window/online_event), checked on `2026-12-15`, covers when the browser fires the change signal.
+
+On this site, continue with {{link:BLG-10060}} for hooks in general and {{link:BLG-10263}} for effects and cleanup. The course {{link:CRS-0034}} builds these skills in order, and {{link:BLG-12461}} shows another hook that reaches outside plain state.
+
+## Frequently asked questions
+
+**What does useSyncExternalStore do in this example?**
+
+It lets React read a value that lives outside React state. Here that value is the browser online status, and React re renders when the browser reports a change.
+
+**Why does the hook need a server snapshot?**
+
+The server has no browser window and no online status. The server snapshot gives React a safe value to render first, and the browser value takes over after hydration.
+
+**Does navigator.onLine prove the internet works?**
+
+No. It reports whether the browser believes a network connection exists. A page can still fail to reach a server even when the value is true.
+
+**Why must subscribe return a cleanup function?**
+
+The cleanup removes the event listeners when the component unmounts. Without cleanup, old listeners stay alive and can call React after the component is gone.
+
+**Can you use useEffect and useState instead?**
+
+Yes, and many small apps do. The external store hook is the cleaner fit when the value lives in the browser and several components need the same answer.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

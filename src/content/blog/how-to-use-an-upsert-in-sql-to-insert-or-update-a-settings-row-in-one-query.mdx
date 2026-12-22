@@ -1,0 +1,222 @@
+---
+id: BLG-12069
+title: "How to Use an Upsert in SQL to Insert or Update a Settings Row in One Query"
+slug: how-to-use-an-upsert-in-sql-to-insert-or-update-a-settings-row-in-one-query
+description: "Use an upsert in SQL to insert or update a settings row in one query with ON CONFLICT, then run it twice to prove one row changes."
+category: "Web Development"
+subcategory: "Databases"
+topics: ["upsert", "on conflict", "insert or update"]
+entities: ["SQL", "upsert", "PostgreSQL", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "sql upsert insert or update on conflict"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does an upsert do in SQL?"
+    a: "It inserts a row, or updates the existing row when the key already exists. One statement handles the first save and every later change."
+  - q: "What does excluded mean in the update?"
+    a: "It refers to the values from the attempted insert. Setting a column from its excluded value stores the newly proposed data on conflict."
+  - q: "Why does an upsert need a unique key?"
+    a: "The key is the conflict target that tells the database which row already exists. Without it, the database cannot decide what to update."
+  - q: "When should I use DO NOTHING?"
+    a: "Use it when an existing row should stay untouched, such as seed data or first run defaults. The insert quietly skips existing keys."
+  - q: "Does the same syntax work in PostgreSQL?"
+    a: "Yes, PostgreSQL uses the same ON CONFLICT shape with excluded values. MySQL differs, so always check your database manual."
+---
+To upsert a settings row in SQL, insert the row and add an ON CONFLICT clause that updates the existing row when the key already exists. One query then handles both the first save and every later change. Running it twice leaves one row with the newest values.
+
+Without an upsert, saving settings needs a check, then an insert or an update. That pattern races when two saves arrive together. The upsert hands the decision to the database, which settles it atomically.
+
+The course {{link:CRS-0032}} teaches SQL from tables to joins. The article {{link:BLG-10066}} explains relational databases and keys, and {{link:BLG-10235}} explains inserting and updating rows safely. The article {{link:BLG-10065}} helps you choose a database.
+
+<KeyFacts facts={[
+  { label: "The statement", value: "Insert with ON CONFLICT" },
+  { label: "The key", value: "A unique column decides" },
+  { label: "First run", value: "Row is inserted" },
+  { label: "Second run", value: "Same row is updated" },
+  { label: "Excluded values", value: "The proposed new values" },
+  { label: "Tested here", value: "SQLite examples run for real" },
+]} />
+
+## The settings row problem
+
+User settings have a simple shape. Each user has one row holding choices such as theme and page size. Saving must create the row the first time and update it afterwards.
+
+The naive code checks whether the row exists, then branches. Two saves at the same moment can both see no row and both insert. Without a unique key, duplicate settings rows appear and later reads become unpredictable.
+
+An upsert removes the branch and the race together. The database sees the conflict on the key and applies your update rule instead. The article {{link:BLG-10236}} explains primary keys, which make perfect conflict targets.
+
+## Worked example: saving settings twice
+
+Create a settings table keyed by user id. Then save settings for one user with an insert that updates on conflict. The excluded prefix refers to the values you proposed inserting.
+
+```sql
+CREATE TABLE settings (
+  user_id INTEGER PRIMARY KEY,
+  theme TEXT NOT NULL,
+  page_size INTEGER NOT NULL
+);
+
+INSERT INTO settings (user_id, theme, page_size)
+VALUES (7, 'dark', 20)
+ON CONFLICT (user_id) DO UPDATE SET
+  theme = excluded.theme,
+  page_size = excluded.page_size;
+```
+
+Run it once and the table holds one row for user 7 with the dark theme. Run the same statement with light theme and a page size of 50, and the table still holds one row, now with the new values. Both runs were executed in SQLite for this guide and behaved exactly that way.
+
+Read the clause slowly. The conflict target names the unique key. The update sets each column from the excluded values, meaning the values from the attempted insert. Nothing is checked in application code.
+
+Dialect note. PostgreSQL uses the same ON CONFLICT shape with excluded values, so this pattern transfers well. MySQL uses a different syntax for the same idea, so check your database manual before copying. The article {{link:BLG-10067}} explains MongoDB, which offers its own upsert option.
+
+## Choosing the conflict target
+
+The conflict target must match a unique constraint or primary key. Without one, the database cannot tell which row conflicts, and the statement fails. Design the key first, then write the upsert.
+
+Composite keys work too. A settings row per user and device can conflict on both columns together. Name both columns in the target and the database matches the pair.
+
+If several unique constraints exist, name the one you mean. A conflict on a different constraint still raises an error, which is correct. Silent handling of the wrong conflict hides real bugs. The article {{link:BLG-10267}} explains indexes behind unique rules.
+
+<DataTable
+  caption="What each upsert run does to the table"
+  columns={["Run", "Statement values", "Table afterwards"]}
+  rows={[["First save", "User 7, dark, 20", "One row, dark theme"], ["Second save", "User 7, light, 50", "One row, light theme"], ["New user save", "User 8, dark, 20", "Two rows total"], ["DO NOTHING run", "User 7, dark, 10", "Row unchanged"], ["RETURNING run", "Insert user 8", "Row values handed back"]]}
+  source="SQLite test run for this guide"
+/>
+
+## Updating only some columns
+
+You do not have to update every column. A save that changes only the theme can set just that column on conflict. Other stored values stay untouched, which suits partial settings forms.
+
+Be deliberate about which columns the update touches. Columns you omit keep their stored values. That is a feature for partial saves and a bug when you meant a full replace.
+
+Some designs add an updated timestamp column. Set it in both the insert values and the conflict update, so it always reflects the latest save. The article {{link:BLG-10308}} explains finding duplicates when old data needs cleanup.
+
+## DO NOTHING and RETURNING variants
+
+Sometimes the right response to a conflict is to keep the existing row. The DO NOTHING variant inserts only when the key is new. Seed data and first run defaults suit this form.
+
+```sql
+INSERT INTO settings (user_id, theme, page_size)
+VALUES (7, 'dark', 10)
+ON CONFLICT (user_id) DO NOTHING;
+```
+
+In the SQLite test, that statement left the existing light theme row unchanged. No error, no update, exactly as intended.
+
+RETURNING hands back the row after the upsert. That saves a follow up select when your code needs the stored values. The test run returned the user id and theme for a newly inserted row. Support varies by database, so confirm your dialect.
+
+<Callout type="tip" title="Design the unique key first">
+  An upsert needs a primary key or unique constraint as its conflict target. Without that key, the database cannot decide which row to update.
+</Callout>
+
+## Upserts beyond settings
+
+Counters, caches, and import jobs all fit the pattern. A daily totals row can insert or add to the existing total on conflict. An import can refresh product rows by their stock code without duplicating them.
+
+For counters, the update can add the excluded amount to the stored amount. That keeps the arithmetic inside the database, where simultaneous increments stay correct. Application side read then write loses updates under load.
+
+Keep the conflict rule simple and visible. An upsert that updates ten columns conditionally becomes hard to reason about. Split complex merges into clearer steps. The article {{link:BLG-10033}} explains joins for reading merged data back.
+
+## Testing your upsert properly
+
+Run the statement twice with different values and inspect the table. One row with the second set of values is the pass mark. Then run it with a new key and confirm a second row appears.
+
+Test the partial update case if you use one. Change one column and confirm the others keep their stored values. Test DO NOTHING against an existing row as well.
+
+Finally, test two saves at the same time if your setup allows it. The table should still hold one row per key. The course {{link:CRS-0032}} practices these habits with guided examples.
+
+## Upserts during data imports
+
+Imports are upsert territory. A supplier file lists products by stock code, and each run should refresh prices without duplicating rows. The stock code becomes the conflict target.
+
+Run the import twice in testing. The second run should update rows, not double them. Row counts before and after tell you whether the pattern holds.
+
+Decide which columns an import may overwrite. Prices and stock levels change often. Descriptions you edited by hand should survive imports, so leave them out of the update list.
+
+## Timestamps that tell the truth
+
+An updated timestamp should change on every save, including conflict updates. Set it in the insert values and again in the update clause. Forgetting the second place freezes the timestamp at creation.
+
+Created timestamps are the opposite. Set them on insert and never touch them on conflict. The pair then tells you when the row appeared and when it last changed.
+
+Use database time where you can. Application servers can disagree about the clock. One time source keeps ordering honest across writers.
+
+## Partial updates from settings forms
+
+Settings pages often save one section at a time. A theme form should not reset the page size stored earlier. Updating only the submitted columns on conflict preserves the rest.
+
+Build the update list from the fields actually submitted. That keeps partial saves safe without special cases. Validate each submitted value before it reaches the statement.
+
+Return the full row after saving so the page shows stored truth. The reader sees exactly what persisted, including values from other sections.
+
+## When an upsert is the wrong tool
+
+Audit trails need history, not overwrites. If you must know every past value, insert event rows instead of updating one row. An upsert deliberately forgets the previous state.
+
+Complex merge rules also outgrow one clause. When the update depends on comparing several stored values, read the row and decide in code inside a transaction. Clarity beats cleverness there.
+
+Match the tool to the question. One current row per key is upsert work. Full history or intricate merging deserves a different design.
+
+## A short checklist before you ship
+
+Before you ship, run through a short checklist. A unique key anchors the conflict target, the update list matches what each save may change, and timestamps behave correctly on insert and on update. Running the statement twice leaves one row with the newest values, and DO NOTHING leaves existing rows untouched where you use it. Imports refresh without duplicating, and partial saves preserve untouched columns. Confirm the syntax against your own database manual before copying it anywhere. One row per key, updated atomically, keeps settings saves simple to write, simple to test, and safe under simultaneous requests.
+
+## Common mistakes
+
+### 1. Upsert without a unique key
+
+The database has no conflict target and the statement fails. Add the key before writing the upsert.
+
+### 2. Updating columns you meant to keep
+
+Omitted columns keep stored values, listed columns change. Choose the update list deliberately for each save.
+
+### 3. Copying syntax across databases
+
+MySQL spells upserts differently from PostgreSQL and SQLite. Check your database manual before copying code.
+
+### 4. Checking existence in application code
+
+That reintroduces the race the upsert removes. Send one statement and let the database decide.
+
+### 5. Complex conditional merges in one clause
+
+Hard to reason about and hard to test. Keep the conflict rule simple or split the work.
+
+## Go deeper
+
+The SQLite page on [upsert](https://www.sqlite.org/lang_upsert.html) documents ON CONFLICT, DO UPDATE, and DO NOTHING. The PostgreSQL reference for [adding rows](https://www.postgresql.org/docs/current/sql-insert.html) covers the same clauses and RETURNING.
+
+On this site, continue with the course {{link:CRS-0032}} for SQL foundations. The article {{link:BLG-10235}} covers inserting and updating, {{link:BLG-10236}} explains keys, and {{link:BLG-10066}} explains relational tables.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What does an upsert do in SQL?**
+
+It inserts a row, or updates the existing row when the key already exists. One statement handles the first save and every later change.
+
+**What does excluded mean in the update?**
+
+It refers to the values from the attempted insert. Setting a column from its excluded value stores the newly proposed data on conflict.
+
+**Why does an upsert need a unique key?**
+
+The key is the conflict target that tells the database which row already exists. Without it, the database cannot decide what to update.
+
+**When should I use DO NOTHING?**
+
+Use it when an existing row should stay untouched, such as seed data or first run defaults. The insert quietly skips existing keys.
+
+**Does the same syntax work in PostgreSQL?**
+
+Yes, PostgreSQL uses the same ON CONFLICT shape with excluded values. MySQL differs, so always check your database manual.

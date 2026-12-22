@@ -1,0 +1,143 @@
+---
+id: BLG-12328
+title: "What is gradient accumulation in fine-tuning and why does it help small GPUs?"
+slug: what-is-gradient-accumulation-in-fine-tuning-and-why-does-it-help-small-gpus
+description: "Gradient accumulation adds gradients over several small batches before one update. See how it mimics a large batch on a small GPU."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+topics: ["gradient accumulation", "fine tuning", "batch size", "GPU memory"]
+entities: ["gradient descent", "micro batch", "effective batch size", "PyTorch"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+articleType: "Explainer"
+mainPhrase: "gradient accumulation fine-tuning small gpu explained"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is gradient accumulation in simple words?"
+    a: "It is adding up gradients from several small batches before updating the model once. The update behaves like one large batch, but memory only holds one small batch at a time."
+  - q: "How does gradient accumulation help a small GPU?"
+    a: "A large batch may not fit in GPU memory. Splitting it into small pieces that fit, and accumulating their gradients, gives the same update without the memory spike."
+  - q: "What is effective batch size?"
+    a: "It is the small batch size multiplied by the number of accumulation steps. A batch of 4 with 4 accumulation steps gives an effective batch size of 16."
+  - q: "Does gradient accumulation slow training down?"
+    a: "Each update takes several forward and backward passes, so updates happen less often. The total examples processed per second is similar, but step counts change."
+  - q: "Is gradient accumulation the same as a large batch?"
+    a: "For the gradient maths, yes, when losses are scaled correctly. Small differences remain in layers that use batch statistics and in how often weights update."
+---
+Gradient accumulation adds up gradients from several small batches before updating the model once, so training behaves like one large batch while memory only holds one small batch at a time. It helps small GPUs because a batch that cannot fit in memory can be split into pieces that do fit, without changing the maths of the update. The cost is time per update, not quality of the gradient.
+
+The course {{link:CRS-0022}} teaches large language models on this site. The article {{link:BLG-10172}} explains fine tuning and when to use it. The article {{link:BLG-10171}} compares RAG and fine tuning. The article {{link:BLG-10170}} explains RAG, the alternative that needs no training at all.
+
+<KeyFacts facts={[
+  { label: "Idea", value: "Sum gradients over small batches, update once" },
+  { label: "Effective batch", value: "Small batch size times accumulation steps" },
+  { label: "Memory held", value: "One small batch at a time" },
+  { label: "Gradient maths", value: "Matches the large batch when scaled" },
+  { label: "Cost", value: "More passes per weight update" },
+]} />
+
+## Why batch size and memory fight each other
+
+Training updates model weights using gradients computed from a batch of examples. Larger batches give steadier gradient estimates. The update direction is less noisy, so training can often use a higher learning rate and converge in fewer updates. Many fine tuning recipes assume a batch size in the dozens or hundreds.
+
+Memory is the constraint. During training, the GPU holds the model weights, the gradients, the optimizer state, and the activations for the current batch. Activations grow with batch size and sequence length. On a small GPU, a batch of 16 long examples may simply not fit. The run crashes with an out of memory error before the first update.
+
+The naive fix is a batch of 2 or 4. That fits, but the gradient estimate gets noisy. Training still works, yet the recipe that assumed a batch of 16 no longer matches. Learning rate, warmup and total steps were tuned for the larger batch. Gradient accumulation resolves the tension. You keep the effective batch of the recipe and the memory footprint of the small batch.
+
+The article {{link:BLG-10728}} compares full fine tuning with LoRA on a small budget. LoRA shrinks the trainable part of the model, which saves optimizer memory. Gradient accumulation shrinks the activation memory per pass. The two techniques combine well on small hardware. The article {{link:BLG-10528}} explains how to choose LoRA settings step by step.
+
+## How accumulation works, step by step
+
+Split the effective batch into micro batches. For an effective batch of 16 with micro batches of 4, there are 4 accumulation steps. Run the first micro batch forward, compute its loss, and backpropagate. Instead of updating weights, keep the gradients. Run the second micro batch and add its gradients to the stored ones. Repeat until all 4 micro batches are done. Then take one optimizer step with the summed gradients, and clear them for the next round.
+
+One detail decides correctness. The loss of each micro batch must be divided by the number of accumulation steps before backpropagation. Gradients then add up to the average over the full effective batch. Forget the division and the summed gradient is 4 times too large in this example. That is equivalent to multiplying the learning rate by 4, which can destabilise training. Most frameworks and trainers handle the scaling for you when you set the accumulation option, but custom training loops must do it by hand.
+
+The article {{link:BLG-10394}} explains gradient descent in plain words, the update rule accumulation feeds. The article {{link:BLG-10719}} follows gradient descent learning from its mistakes step by step. The article {{link:BLG-10734}} explains what a neural network weight is and how it changes during training. Accumulation changes when weights change, not what a weight is.
+
+## Worked example: four small batches equal one batch of sixteen
+
+This example ran for real with Python 3.12.3 and NumPy 1.26.4. It is a small linear regression, not a fine tuning run on a GPU. No production model training was run for this article. The point is the gradient arithmetic, which is identical in shape to the real technique. Sixteen examples with three features were generated with a fixed seed. The gradient of the squared error loss was computed three ways.
+
+First, one full batch of 16 gave the gradient negative 3.652, 1.1617, negative 0.7156. Second, four micro batches of 4 each produced their own gradients. The first was negative 2.0279, negative 0.2763, 1.3938. The second was negative 5.2967, 2.0997, negative 1.8707. The third was negative 1.0719, 0.861, negative 0.1736. The fourth was negative 6.2115, 1.9626, negative 2.2119. Notice how much the micro batch gradients disagree with each other. That disagreement is the noise a small batch update would follow.
+
+Third, the four micro batch gradients were averaged, which is what correct accumulation computes. The accumulated gradient was negative 3.652, 1.1617, negative 0.7156. It matched the full batch gradient exactly, with a maximum difference of about 4.4 times ten to the negative 16, which is floating point dust. Same data, same update, a quarter of the examples in memory at any moment.
+
+That memory saving is the whole reason the technique exists. In the toy, memory per pass holds 4 rows instead of 16. In LLM fine tuning, activations for long sequences dominate memory, so the saving decides whether a run fits at all. The trade is wall clock time per update. Four passes take roughly four times as long as one pass over a micro batch, so updates arrive less often. Examples processed per second stays similar. You are buying memory headroom with patience.
+
+<DataTable
+  caption="Gradient accumulation arithmetic from the worked example"
+  columns={["Quantity", "Value", "Meaning"]}
+  rows={[
+    ["Micro batch size", "4 examples", "What fits in memory per pass"],
+    ["Accumulation steps", "4", "Passes before one update"],
+    ["Effective batch size", "16 examples", "What the update behaves like"],
+    ["Full batch gradient", "-3.652, 1.1617, -0.7156", "The target update"],
+    ["Accumulated gradient", "-3.652, 1.1617, -0.7156", "Identical after averaging"],
+  ]}
+  source="Computed with NumPy 1.26.4 for this article"
+/>
+
+<Callout type="warning" title="Divide the loss by the steps">
+  In a custom training loop, scale each micro batch loss by the number of accumulation steps. Without that division, gradients sum to a value several times too large, which acts like a sudden learning rate increase.
+</Callout>
+
+## Settings that interact with accumulation
+
+Learning rate schedules count optimizer steps, not micro batch passes. With 4 accumulation steps, one epoch contains a quarter as many optimizer steps as the micro batch count suggests. Warmup steps and total steps must be planned in optimizer steps. The article {{link:BLG-12329}} explains warmup steps and why the learning rate starts low. Miscounting steps is the most common accumulation bug in practice.
+
+Logging needs the same care. Loss values from micro batches are scaled down by the accumulation division. A training log that shows a suspiciously tiny loss often reveals unscaled logging rather than great training. Multiply back for display, or log the average over the accumulation window.
+
+Some layers use batch statistics, notably batch normalisation in vision models. Those statistics see micro batches, not the effective batch, so results differ slightly from a true large batch. Transformer language models mostly use layer normalisation, which works per example, so this concern is minor for LLM fine tuning. It is still worth knowing when results differ between setups.
+
+## Accumulation compared with other memory savers
+
+Gradient accumulation is one of several tools for fitting training into small memory, and it solves a specific part of the problem. Mixed precision stores numbers in fewer bits, shrinking weights, gradients and activations together. Gradient checkpointing recomputes activations during the backward pass instead of storing them, trading extra compute for memory. LoRA freezes most weights, shrinking optimizer state. Each tool attacks a different memory consumer.
+
+Accumulation attacks activation memory tied to batch size. It does not shrink the model or the optimizer. If weights and optimizer state alone exceed your GPU memory, accumulation cannot save the run. You need a smaller model, quantisation, LoRA, or a bigger GPU. Diagnosing which memory consumer dominates prevents wasted tuning. Out of memory errors during the forward pass point at activations. Errors at optimizer creation point at state.
+
+The tools stack. A common small GPU recipe combines a quantised base model, LoRA adapters, mixed precision, gradient checkpointing and accumulation. Each layer buys headroom. The combined cost is speed, since checkpointing recomputes and accumulation multiplies passes. The result still trains, which is the point. A slow run that finishes beats a fast recipe that crashes.
+
+## Common mistakes
+
+The first mistake is forgetting the loss division in a custom loop, covered above. The symptom is training that suddenly diverges when accumulation is switched on.
+
+The second mistake is counting steps in micro batches. Schedules, checkpoints and evaluations then fire four times too often or too rarely. Decide which step your framework counts, and verify with a short run.
+
+The third mistake is raising accumulation while keeping the same learning rate and step count, then wondering why training slowed. Effective batch grew, updates per epoch fell, and the recipe changed. Adjust the schedule to match the new effective batch.
+
+The fourth mistake is accumulating when memory already fits the full batch. Accumulation adds passes and complexity. If the large batch fits, run it directly and enjoy simpler logs.
+
+## Frequently asked questions
+
+**What is gradient accumulation in simple words?**
+
+It is adding up gradients from several small batches before updating the model once. The update behaves like one large batch, but memory only holds one small batch at a time.
+
+**How does gradient accumulation help a small GPU?**
+
+A large batch may not fit in GPU memory. Splitting it into small pieces that fit, and accumulating their gradients, gives the same update without the memory spike.
+
+**What is effective batch size?**
+
+It is the small batch size multiplied by the number of accumulation steps. A batch of 4 with 4 accumulation steps gives an effective batch size of 16.
+
+**Does gradient accumulation slow training down?**
+
+Each update takes several forward and backward passes, so updates happen less often. The total examples processed per second is similar, but step counts change.
+
+**Is gradient accumulation the same as a large batch?**
+
+For the gradient maths, yes, when losses are scaled correctly. Small differences remain in layers that use batch statistics and in how often weights update.
+
+## Go deeper
+
+The Hugging Face reference for the [Trainer class](https://huggingface.co/docs/transformers/en/main_classes/trainer), checked on `2026-12-15`, documents the gradient accumulation steps option used in most fine tuning runs. The PyTorch notes on [automatic mixed precision examples](https://docs.pytorch.org/docs/stable/notes/amp_examples.html), checked on `2026-12-15`, show gradient handling in custom training loops. The Hugging Face guide to [optimizer schedules](https://huggingface.co/docs/transformers/en/main_classes/optimizer_schedules), checked on `2026-12-15`, covers the step counting that accumulation affects.
+
+On this site, continue with the course {{link:CRS-0022}} for the full LLM path. The article {{link:BLG-10172}} covers fine tuning basics next. The article {{link:BLG-12329}} explains warmup steps, the schedule partner of accumulation.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

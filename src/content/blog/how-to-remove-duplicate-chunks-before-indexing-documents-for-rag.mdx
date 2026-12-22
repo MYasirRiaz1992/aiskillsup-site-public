@@ -1,0 +1,163 @@
+---
+id: BLG-12327
+title: "How to remove duplicate chunks before indexing documents for RAG"
+slug: how-to-remove-duplicate-chunks-before-indexing-documents-for-rag
+description: "Hash every text chunk and drop exact copies before indexing for RAG. See how normalising text catches near duplicates too."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+topics: ["duplicate chunks", "RAG indexing", "text hashing", "data cleaning"]
+entities: ["SHA-256", "retrieval augmented generation", "vector database", "MinHash"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+articleType: "How to"
+mainPhrase: "remove duplicate chunks rag indexing documents"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why do duplicate chunks hurt RAG answers?"
+    a: "Copies of one paragraph can fill several top result slots. The model then reads the same text repeatedly and misses other pages that would have helped."
+  - q: "How does hashing find duplicate chunks?"
+    a: "Each chunk is turned into a short fingerprint with a hash function. Chunks with the same fingerprint hold the same text, so all but one copy can be dropped."
+  - q: "What is the difference between exact and near duplicates?"
+    a: "Exact duplicates match character for character. Near duplicates differ in spacing, case or a few words, so they need normalising or similarity checks to catch."
+  - q: "Should I keep one copy or remove every copy?"
+    a: "Keep one copy, ideally with a record of every source file it came from. Removing every copy would delete the information from your index entirely."
+  - q: "When should deduplication run in the pipeline?"
+    a: "After chunking and before embedding and indexing. Cleaning first saves embedding cost and keeps duplicates out of the vector database from the start."
+---
+To remove duplicate chunks before indexing documents for RAG, hash every chunk, keep the first copy of each hash, and drop the rest before you embed anything. Normalise the text first, by trimming space and folding case, so copies that differ only in formatting still match. This stops one repeated paragraph from crowding the search results and wasting embedding cost.
+
+The course {{link:CRS-0022}} teaches large language models on this site. The article {{link:BLG-10170}} explains RAG for beginners. The article {{link:BLG-10175}} explains vector databases, where indexed chunks live. The article {{link:BLG-10169}} explains embeddings, the step you save money on by cleaning first.
+
+<KeyFacts facts={[
+  { label: "Method", value: "Hash each chunk, keep one copy per hash" },
+  { label: "Normalise first", value: "Trim space, fold case, collapse gaps" },
+  { label: "When", value: "After chunking, before embedding" },
+  { label: "Keep", value: "One copy plus its source list" },
+  { label: "Near duplicates", value: "Need similarity checks beyond hashing" },
+]} />
+
+## Where duplicate chunks come from
+
+Duplicates rarely come from one file. They come from overlap between files. The same policy paragraph sits in the handbook, the onboarding guide and the help centre export. A product description is copied into five pages. A footer or legal notice repeats on every page of a site scrape. When those files are chunked, the shared paragraphs become identical or near identical chunks.
+
+Chunking itself adds more copies. Overlapping chunk windows are a deliberate technique, so neighbouring chunks share some sentences. That overlap is mild and usually intended. The harmful duplicates are whole chunks repeated across documents, sometimes dozens of times.
+
+The damage shows up at search time. Retrieval returns the top few chunks for a question. If four of the top five are copies of one paragraph, the model reads that paragraph four times. Other relevant pages never reach the model. The answer looks confident and narrow, because its evidence was narrow. The article {{link:BLG-10927}} explains chunks and how big they should be. The article {{link:BLG-10526}} explains how chunk size changes RAG answers. Both assume the chunks themselves are worth indexing, which is what deduplication ensures.
+
+## The hashing method step by step
+
+The method has four steps. First, chunk your documents as usual. Second, normalise each chunk for comparison. Trim leading and trailing space. Collapse repeated internal space into single spaces. Fold case to lower case. Some teams also strip punctuation or unify quote characters. Keep the original text for display and for the model. Normalisation is only for matching.
+
+Third, hash the normalised text with a standard function such as SHA-256. The hash is a short fingerprint. Identical normalised text always gives the same fingerprint. Different text gives a different fingerprint with overwhelming probability. Fourth, walk the chunks in order and keep a chunk only if its fingerprint has not been seen. Record the source files for dropped copies against the kept chunk, so citations can still name every origin.
+
+Order matters for which copy survives. Prefer the copy from the most authoritative source, such as the official policy file over a copied summary. Sorting sources by priority before deduplication makes the kept copy the best one, not merely the first one.
+
+The article {{link:BLG-11129}} shows how to store embeddings in a vector database step by step. Deduplication slots in right before that storage step. The article {{link:BLG-12326}} explains query expansion, the retrieval side companion to this indexing side cleaning.
+
+## Worked example: hashing 500 chunks from overlapping files
+
+This example ran for real with Python 3.12.3. The chunks are simulated, built to mimic overlapping files. There are 340 unique paragraphs. Another 160 chunks are repeats drawn from those paragraphs, and every fourth repeat has extra space and upper case letters, the kind of formatting noise real exports produce. The total is 500 chunks.
+
+Hashing the raw text with SHA-256 found 377 unique fingerprints. Exact matching alone removed 123 duplicates. The formatting noise copies survived, because upper case text hashes differently from lower case text. They are the same paragraph wearing different clothes.
+
+After normalising, by trimming space, folding case and collapsing gaps, the count fell to 340 unique fingerprints. All 160 repeats were caught. That matches the true number of unique paragraphs used to build the simulation. The first paragraph normalised and hashed to a fingerprint starting with d6bd868783419a81, shown here as a concrete sample of the output.
+
+The savings are easy to state. Embedding 340 chunks instead of 500 removes 32 percent of the embedding work in this simulation. The index shrinks by the same share. Search results stop repeating themselves. In a real collection the duplicate share varies, but overlapping exports and scraped sites often carry a surprising amount of repetition. Measure your own share before assuming it is small.
+
+```python
+import hashlib, re
+
+def fingerprint(text):
+    normalised = re.sub(r"\s+", " ", text.strip().lower())
+    return hashlib.sha256(normalised.encode()).hexdigest()
+
+seen = {}
+for chunk in chunks:
+    key = fingerprint(chunk)
+    if key not in seen:
+        seen[key] = chunk
+unique_chunks = list(seen.values())
+print(len(chunks), len(unique_chunks))
+```
+
+<DataTable
+  caption="Duplicate removal on 500 simulated chunks"
+  columns={["Method", "Unique chunks kept", "Duplicates removed"]}
+  rows={[
+    ["No cleaning", "500", "0"],
+    ["Exact hash of raw text", "377", "123"],
+    ["Hash after normalising", "340", "160"],
+  ]}
+  source="Simulation run with Python 3.12.3 hashlib for this article"
+/>
+
+<Callout type="tip" title="Normalise for matching, keep the original">
+  Compare chunks on normalised text so formatting noise cannot hide copies. Store and show the original text, so answers and citations keep their proper case and spacing.
+</Callout>
+
+## Near duplicates need a second pass
+
+Hashing catches exact and formatting duplicates. It misses chunks that differ by a few words. A policy paragraph updated in one file but not another is a near duplicate. Two versions of a product description with one sentence changed are near duplicates. These pairs still crowd results, because their embeddings sit very close together.
+
+Two tools handle this layer. Similarity checks compare chunk embeddings and flag pairs above a high threshold, such as cosine similarity near 1. The article {{link:BLG-10527}} explains cosine similarity and how it compares embeddings. MinHash estimates text overlap from word sets and scales to large collections. Both approaches need a threshold, and the threshold needs judgement. Set it too low and you delete genuinely different chunks that share topic words. Set it too high and near copies survive.
+
+A practical order of operations is exact deduplication first, since it is cheap and safe. Then run a near duplicate pass on what remains, review a sample of flagged pairs by hand, and tune the threshold before deleting anything at scale. Keep a log of removed chunks. When an answer later looks wrong, the log tells you whether cleaning removed the evidence.
+
+Also decide what duplicates mean for freshness. If two versions of a paragraph disagree, keeping one copy hides the conflict. The right fix may be updating the stale source file, not just deduplicating the index. Cleaning the index is good. Cleaning the source is better.
+
+## A practical pipeline order
+
+Put the steps in this order. Load documents with their source names and update dates. Split them into chunks, keeping source metadata on every chunk. Normalise chunk text for matching and compute fingerprints. Drop exact and formatting duplicates, merging source lists onto the kept copy. Run a near duplicate pass with a reviewed threshold. Embed what survives. Index the vectors with metadata intact.
+
+Metadata deserves emphasis. When five files contained the same paragraph, the kept chunk should remember all five origins. Citations can then point to the source the user is allowed to see. Access control depends on this too. If one origin is restricted and another is public, the merged record must not leak the restricted source name to users without permission. Deduplication that discards metadata creates security bugs that only appear later.
+
+Reindexing needs the same care. When a source file changes, its old chunks should leave the index and new chunks should enter, with deduplication run across the whole collection again. A chunk that was a duplicate yesterday may be the only copy today, if the file that held the kept copy was deleted. Pipelines that deduplicate incrementally without tracking origins lose content in exactly this way. Full rebuilds are simpler and safer for modest collections. Incremental updates need origin tracking to be trustworthy.
+
+Measure the effect after cleaning. Run your retrieval test questions before and after deduplication. The right pages should rank higher, and repeated evidence in answers should fall. If nothing changes, duplicates were not your bottleneck, and the cleaning still paid for itself in smaller index size. Either way, you have numbers instead of opinions.
+
+## Common mistakes
+
+The first mistake is deduplicating after embedding. You pay to embed copies, then throw the vectors away. Clean before embedding and the savings compound across storage and search.
+
+The second mistake is hashing raw text only. Formatting noise from exports, scrapers and PDF extraction defeats exact matching. Normalise first, as the worked example showed.
+
+The third mistake is deleting every copy. The goal is one copy in the index, not zero. Keep the best source version and record the other origins for citations.
+
+The fourth mistake is aggressive near duplicate removal without review. Similar is not identical. Two chunks about different refund rules can look alike to a similarity score. Sample and inspect before bulk deletion.
+
+The fifth mistake is running deduplication once and forgetting it. New files arrive with new overlaps. Put the step in the indexing pipeline so every run cleans itself.
+
+## Frequently asked questions
+
+**Why do duplicate chunks hurt RAG answers?**
+
+Copies of one paragraph can fill several top result slots. The model then reads the same text repeatedly and misses other pages that would have helped.
+
+**How does hashing find duplicate chunks?**
+
+Each chunk is turned into a short fingerprint with a hash function. Chunks with the same fingerprint hold the same text, so all but one copy can be dropped.
+
+**What is the difference between exact and near duplicates?**
+
+Exact duplicates match character for character. Near duplicates differ in spacing, case or a few words, so they need normalising or similarity checks to catch.
+
+**Should I keep one copy or remove every copy?**
+
+Keep one copy, ideally with a record of every source file it came from. Removing every copy would delete the information from your index entirely.
+
+**When should deduplication run in the pipeline?**
+
+After chunking and before embedding and indexing. Cleaning first saves embedding cost and keeps duplicates out of the vector database from the start.
+
+## Go deeper
+
+The Python documentation for [hashlib](https://docs.python.org/3/library/hashlib.html), checked on `2026-12-15`, covers SHA-256 and the other hash functions used here. The datasketch guide to [MinHash](https://ekzhu.com/datasketch/minhash.html), checked on `2026-12-15`, explains estimating text overlap for near duplicate detection at scale. The original RAG paper, [Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks](https://arxiv.org/abs/2005.11401), checked on `2026-12-15`, defines the retrieval pipeline this cleaning step protects.
+
+On this site, continue with the course {{link:CRS-0022}} for the full LLM path. The article {{link:BLG-10170}} covers RAG basics next. The article {{link:BLG-10927}} explains chunk size choices that sit beside deduplication.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

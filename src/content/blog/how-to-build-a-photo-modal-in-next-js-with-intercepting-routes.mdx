@@ -1,0 +1,207 @@
+---
+id: BLG-12462
+title: "How to Build a Photo Modal in Next.js with Intercepting Routes"
+slug: how-to-build-a-photo-modal-in-next-js-with-intercepting-routes
+description: "Build a Next.js photo modal with intercepting routes so a gallery click opens an overlay, while a refresh or shared link loads the full photo page."
+category: "Web Development"
+subcategory: "React and Next.js"
+articleType: "Tutorial"
+topics: ["Next.js intercepting routes", "photo modal", "parallel routes"]
+entities: ["Next.js", "React", "App Router"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "nextjs intercepting routes photo modal gallery"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does an intercepting route do in Next.js?"
+    a: "It lets a route render inside the current layout during in app navigation. The URL still changes, but the reader sees a modal over the page they came from."
+  - q: "What happens when the reader refreshes the modal URL?"
+    a: "The browser asks the server for that URL directly. Next.js then renders the normal photo page instead of the modal, because there is no gallery underneath."
+  - q: "Why does the modal need a parallel route slot?"
+    a: "The slot gives the modal its own place in the layout beside the main content. The gallery stays mounted while the slot shows the modal or nothing."
+  - q: "How does the reader close the modal?"
+    a: "A close button or the back button returns to the gallery URL. The slot then renders its default empty content and the overlay disappears."
+  - q: "Does the photo need two pages?"
+    a: "Yes. You build a full photo page for direct visits and a modal version for in app clicks. Both can share one photo component to avoid duplicate markup."
+---
+To build a photo modal in Next.js, add a parallel route slot for the modal and an intercepting route that renders the photo inside that slot during in app navigation. Clicking a gallery thumbnail changes the URL and opens the photo as an overlay, while the grid stays visible behind it. Refreshing that same URL, or opening it from a shared link, loads the full photo page instead.
+
+That double behaviour is the whole point, and it is also the part to test with care. A modal that only works from clicks breaks shared links. A page that never becomes a modal loses the gallery context. Intercepting routes give you both, but you must build both views and check both paths every time you change the gallery.
+
+If Next.js is new to you, read {{link:BLG-10861}} first and then {{link:BLG-10061}} for how it relates to React. Component basics live in {{link:BLG-10059}}, hooks in {{link:BLG-10060}}, and the course {{link:CRS-0034}} teaches React in order. Dynamic route params are covered in {{link:BLG-11460}}, which this tutorial builds on directly.
+
+<KeyFacts facts={[
+  { label: "Click in gallery", value: "Modal opens over the grid" },
+  { label: "Refresh or shared link", value: "Full photo page loads" },
+  { label: "Modal slot", value: "A parallel route named with an at sign" },
+  { label: "Intercept marker", value: "A folder name starting with dot markers" },
+  { label: "Shared markup", value: "One photo component used twice" },
+]} />
+
+## Plan the routes before writing code
+
+Start with the two experiences on paper. In the first, a reader browses a grid of photos, clicks one, and sees it large in an overlay. The grid is still behind the overlay, and closing returns to the exact scroll position. In the second, a reader opens a photo link from a message or refreshes while the modal is open. That reader has no grid underneath, so the photo must stand alone as a normal page with its own heading and details.
+
+Both experiences share one URL shape, such as a gallery path followed by a photo id. The difference is how the reader arrived. Soft navigation inside the app triggers the intercept. A hard load asks the server for the page directly and skips the intercept. Next.js makes that choice for you based on the navigation type. Your job is to provide both renderings.
+
+The app router model behind this is compared with the older pages model in {{link:BLG-10660}}. Server rendering ideas from {{link:BLG-10264}} explain why the hard load can render a complete page on the server. Keep those two paths in mind through every step below. Each file you create serves one of them, and naming the path as you write prevents confusion later.
+
+## Build the full photo page first
+
+Build the standalone page before the modal. It is the safety net for refreshes and shared links, so it must work on its own. The page reads the photo id from the route params, loads the photo data, and renders a heading, the large photo and its details. If the id matches no photo, the page should show a clear not found message. The not found pattern is covered in {{link:BLG-11063}}.
+
+```jsx
+// app/gallery/[id]/page.jsx
+import { PhotoDetails } from "../../components/PhotoDetails";
+import { getPhoto } from "../../lib/photos";
+
+export default async function PhotoPage({ params }) {
+  const { id } = await params;
+  const photo = await getPhoto(id);
+  if (!photo) {
+    return <p>That photo could not be found.</p>;
+  }
+  return (
+    <main>
+      <h1>{photo.title}</h1>
+      <PhotoDetails photo={photo} />
+    </main>
+  );
+}
+```
+
+Notice the shared component. `PhotoDetails` renders the photo and its caption, and both the page and the modal will use it. That keeps the two views consistent when you change captions, credits or layout. The page adds its own heading and page frame. The modal will add overlay framing instead. Data loading stays in each route file, close to the URL that asked for it.
+
+Test this page before going further. Visit a photo URL directly in the browser and confirm the full page renders. Try a made up id and confirm the not found message appears. Only then build the modal, because every modal bug is easier to spot when the plain page already works. Page titles for shared links can follow {{link:BLG-12263}} when you are ready for that polish.
+
+## Add the parallel slot and the intercept
+
+The modal lives in a parallel route slot inside the gallery layout. A slot folder name starts with an at sign, and the layout receives the slot as a prop beside the main children. When no modal is open, the slot renders a default file that returns nothing. When a photo is intercepted, the slot renders the modal instead, while the gallery grid stays mounted underneath.
+
+Inside the slot, the intercepting folder name uses dot markers that say which route level to intercept. For a photo route at the same level as the gallery, the folder name starts with a dot in brackets followed by the photo segment. The exact spelling matters, so copy it from the official docs linked below rather than typing it from memory. A single wrong character turns the modal into a normal page or a missing route.
+
+```jsx
+// app/gallery/@modal/(.)[id]/page.jsx
+import { PhotoDetails } from "../../../../components/PhotoDetails";
+import { Modal } from "../../../../components/Modal";
+import { getPhoto } from "../../../../lib/photos";
+
+export default async function PhotoModal({ params }) {
+  const { id } = await params;
+  const photo = await getPhoto(id);
+  if (!photo) {
+    return null;
+  }
+  return (
+    <Modal>
+      <h2>{photo.title}</h2>
+      <PhotoDetails photo={photo} />
+    </Modal>
+  );
+}
+```
+
+The layout renders both the children and the modal slot, so the grid and the overlay can exist together. The default file for the slot returns `null`, which means no overlay on the plain gallery page. Forgetting that default file is a classic early bug, because the slot then has nothing to show on a hard load of the gallery. The streaming ideas in {{link:BLG-12062}} are separate, but the habit of giving every slot a calm empty state is the same.
+
+## Make the modal behave like a dialog
+
+An overlay that looks like a dialog must also act like one. Readers should be able to close it with a visible button and with the Escape key. Focus should move into the modal when it opens and return to the thumbnail when it closes. The page behind should not scroll while the modal is open. These details decide whether the feature feels finished or fragile.
+
+The close action navigates back, which restores the gallery URL and empties the slot. Using the router back action also matches the browser back button, so both paths feel the same. Accessible dialog behaviour is covered in depth in {{link:BLG-11450}}, and its lessons apply here even though the routing is different. A modal that traps keyboard readers is worse than no modal at all.
+
+Keep the modal content honest and complete. Show the same caption and credit as the full page, because readers may share the URL while the modal is open. The person who opens that link lands on the full page and should see the same information. Consistency between the two views is what makes the pattern trustworthy. The comparison in {{link:BLG-10064}} shows how content sites weigh these framework choices.
+
+## Test both arrival paths
+
+A Next.js app was not run for this article, so the arrival decision was tested as plain logic in Node. The test mapped a soft navigation to the modal view and a hard load to the full page. Node printed these exact lines:
+
+```text
+12462 soft modal over gallery
+12462 hard full photo page
+```
+
+That tiny test states the contract. Your real testing must prove the framework honours it in your app. Click a thumbnail and confirm the overlay opens with the photo URL in the address bar. Refresh and confirm the full page replaces the overlay. Copy the URL into a fresh tab and confirm the full page loads there too. Press back and confirm you return to the grid at the same scroll position.
+
+Also test the edges. Open a photo, close it, and open another, several times in a row. Try a bad id in the URL. Resize to a narrow phone width and confirm the close button stays reachable. Each check takes seconds and catches the failures readers actually meet. Browser connection state, covered in {{link:BLG-12460}}, is worth a glance too, because a modal photo that fails to load should say so plainly.
+
+## Worked example: a school trip gallery
+
+Imagine a school site with a gallery of trip photos. Parents browse the grid, click a photo to see it large, and close it to keep browsing. One parent copies the link while the modal is open and sends it to family. The family opens the link and sees the full photo page, with the title, caption and credit, instead of a broken overlay or a redirect to the grid.
+
+That story shows why both views earn their keep. The modal serves browsing. The page serves sharing. Neither view is a fallback for a broken other view. Each is a first class experience with its own frame, sharing one photo component so the content never drifts apart.
+
+When you add features later, add them to both frames or to the shared component. A download button in the shared component appears in both views at once. A heading change in the page frame affects only direct visits. Knowing which layer you are editing prevents the quiet inconsistency where the modal and the page slowly become different products.
+
+<DataTable
+  caption="What renders for each way of arriving at a photo URL"
+  columns={["Arrival", "URL", "Reader sees"]}
+  rows={[
+    ["Click a thumbnail", "Gallery path plus photo id", "Modal over the grid"],
+    ["Refresh while modal open", "Same URL", "Full photo page"],
+    ["Open a shared link", "Same URL", "Full photo page"],
+    ["Press back from modal", "Gallery path", "Grid, overlay gone"],
+    ["Bad photo id", "Gallery path plus unknown id", "Not found message"],
+  ]}
+  source="Route behaviour from the official Next.js docs, checked on 2026-12-15"
+/>
+
+<Callout type="warning" title="Folder spelling is the feature">
+  The slot name and the intercept markers must match the documented spelling exactly. If clicks load a full page instead of a modal, check folder names before changing component code.
+</Callout>
+
+## Common mistakes
+
+### 1. Building only the modal
+
+Without the full page, refreshes and shared links break. Build the standalone page first and test it directly, as this tutorial does.
+
+### 2. Forgetting the default file for the slot
+
+The slot needs an empty default so the plain gallery can load. Without it, hard loads of the gallery can fail or show stale content.
+
+### 3. Duplicating photo markup in both views
+
+Two copies of the caption and credit will drift apart. Share one photo component and let each frame add only its own wrapping.
+
+### 4. Ignoring keyboard and focus behaviour
+
+A modal that cannot be closed with Escape, or that loses focus, excludes readers. Follow the dialog guidance in {{link:BLG-11450}}.
+
+### 5. Testing only the click path
+
+Clicks are the happy path. Refresh, shared links, back button and bad ids are where this pattern fails, so test all of them after every change.
+
+## Go deeper
+
+The official [Next.js intercepting routes docs](https://nextjs.org/docs/app/api-reference/file-conventions/intercepting-routes), checked on `2026-12-15`, define the folder markers and the soft navigation rule. The official [Next.js parallel routes docs](https://nextjs.org/docs/app/api-reference/file-conventions/parallel-routes), checked on `2026-12-15`, explain slots and default files. The official [React useRef reference](https://react.dev/reference/react/useRef), checked on `2026-12-15`, helps when your modal manages focus with refs.
+
+On this site, continue with {{link:BLG-11460}} for dynamic routes and {{link:BLG-10660}} for the app router model. The course {{link:CRS-0034}} covers the React base, and {{link:BLG-11450}} covers accessible dialogs.
+
+## Frequently asked questions
+
+**What does an intercepting route do in Next.js?**
+
+It lets a route render inside the current layout during in app navigation. The URL still changes, but the reader sees a modal over the page they came from.
+
+**What happens when the reader refreshes the modal URL?**
+
+The browser asks the server for that URL directly. Next.js then renders the normal photo page instead of the modal, because there is no gallery underneath.
+
+**Why does the modal need a parallel route slot?**
+
+The slot gives the modal its own place in the layout beside the main content. The gallery stays mounted while the slot shows the modal or nothing.
+
+**How does the reader close the modal?**
+
+A close button or the back button returns to the gallery URL. The slot then renders its default empty content and the overlay disappears.
+
+**Does the photo need two pages?**
+
+Yes. You build a full photo page for direct visits and a modal version for in app clicks. Both can share one photo component to avoid duplicate markup.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

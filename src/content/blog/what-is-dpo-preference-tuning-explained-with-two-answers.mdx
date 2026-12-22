@@ -1,0 +1,191 @@
+---
+id: BLG-11729
+title: "What is DPO? Preference tuning explained with two answers"
+slug: what-is-dpo-preference-tuning-explained-with-two-answers
+description: "DPO trains a model on chosen and rejected answer pairs, raising the score of the better answer. See one prompt, two answers, and the margin maths."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+topics: ["dpo", "preference tuning", "rlhf", "model alignment"]
+entities: ["DPO", "Hugging Face TRL", "RLHF", "preference data"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "What is"
+mainPhrase: "dpo preference tuning explained"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "What does DPO stand for?"
+    a: "DPO stands for Direct Preference Optimization. It trains a model directly on pairs of answers, one chosen and one rejected. The model learns to raise the relative score of chosen answers and lower the score of rejected ones."
+  - q: "How is DPO different from RLHF?"
+    a: "Classic RLHF first trains a separate reward model, then optimises the language model against it with reinforcement learning. DPO skips the separate reward model and the reinforcement learning loop. The preference pairs train the model directly."
+  - q: "What data does DPO need?"
+    a: "It needs prompts with two answers each, labelled chosen and rejected. The pairs can come from human reviewers, existing feedback, or model comparisons. Clear, consistent preferences teach better than noisy or contradictory ones."
+  - q: "What is the reference model in DPO?"
+    a: "The reference model is a frozen copy of the model before preference training. DPO measures how far the training model moves from that reference. This anchor stops the model drifting into strange text just to chase preferences."
+  - q: "Does DPO replace supervised fine tuning?"
+    a: "Usually it follows it. Supervised fine tuning first teaches the task and format with good examples. DPO then refines taste between answers that are already reasonable. Skipping the first step often gives DPO poor material to compare."
+---
+
+DPO, or Direct Preference Optimization, trains a model on pairs of answers. For one prompt, you mark one answer as chosen and another as rejected. Training raises the relative score of the chosen answer and lowers the relative score of the rejected one.
+
+It is a simpler path to preference tuning than classic RLHF. There is no separate reward model to train. There is no reinforcement learning loop to stabilise. The preference pairs themselves drive the update through a neat mathematical shortcut.
+
+This guide follows one prompt with two answers. You will see how each answer is scored, how the margin between them moves, and what the reference model protects. The margin arithmetic was run in Python with stated teaching numbers.
+
+The course {{link:CRS-0022}} teaches large language models on this site. The article {{link:BLG-10172}} explains fine tuning in general. The article {{link:BLG-10171}} compares retrieval with fine tuning. The article {{link:BLG-10166}} introduces LLMs in plain words.
+
+<KeyFacts facts={[
+  { label: "Training data", value: "Chosen and rejected answer pairs" },
+  { label: "Goal", value: "Raise chosen score, lower rejected score" },
+  { label: "Reference model", value: "Frozen copy that anchors training" },
+  { label: "Beta", value: "Controls how far the model may drift" },
+  { label: "Usually follows", value: "Supervised fine tuning" },
+]} />
+
+## From good examples to better answers
+
+Supervised fine tuning teaches with demonstrations. Here is a prompt, and here is a good answer. The model learns to imitate. That works until several answers are all reasonable and you care which style wins.
+
+Preference tuning teaches taste. Both answers may be grammatical and on topic. One is clearer, safer, or more helpful. Humans find picking the better of two far easier than writing the perfect answer from scratch. DPO turns those picks into training signal.
+
+Classic RLHF used picks in two stages. First, train a reward model to predict which answer humans would choose. Second, use reinforcement learning to make the language model earn high reward. That pipeline works, but it is heavy and finicky.
+
+DPO, introduced in the paper linked below, folds both stages into one loss function. The language model itself implicitly acts as the reward model. You optimise it directly on the pairs, with a frozen reference model keeping it honest.
+
+## One prompt, two answers
+
+Take the prompt: "Explain photosynthesis to a ten year old." The chosen answer says plants use sunlight, water, and air to make food and oxygen. It is short, warm, and accurate. The rejected answer gives a dense paragraph full of unexplained terms. It is not wrong, exactly. It is wrong for the audience.
+
+DPO does not need the chosen answer to be perfect. It needs the preference to be consistent. Across thousands of pairs, the model learns the pattern behind the picks. Clarity for the stated audience wins. Jargon dumps lose.
+
+Each answer receives a score from its log probabilities. A log probability measures how likely the model finds each token, summed across the answer. Higher, meaning closer to zero, means the model finds the answer more probable. The article {{link:BLG-10168}} explains token prediction underneath this.
+
+Crucially, DPO compares each score against the reference model score for the same answer. What matters is the movement. Chosen answers should become more likely than they were. Rejected answers should become less likely. The gap between those movements is the margin.
+
+## Worked example: watching the margin move
+
+The code below uses teaching numbers for one pair. Each answer is treated as ten tokens. Before training, the model matches the reference exactly, so the margin is zero. After a training step, the chosen log probability sum rises from minus 12.0 to minus 10.5. The rejected sum falls from minus 14.0 to minus 15.5. I ran this code before writing the output.
+
+Beta is set to 0.1, a common scale in DPO setups. Beta controls how strongly the margin counts and how far the model may drift from the reference. The sigmoid function turns the margin into a probability like score, and the loss falls as that score rises.
+
+```python
+from math import exp, log
+
+beta = 0.1
+def margin(chosen, rejected, ref_chosen=-12.0, ref_rejected=-14.0):
+    return beta * ((chosen - ref_chosen) - (rejected - ref_rejected))
+for label, chosen, rejected in [("before", -12.0, -14.0),
+                                ("after", -10.5, -15.5)]:
+    m = margin(chosen, rejected)
+    score = 1 / (1 + exp(-m))
+    print(label, "margin", round(m, 4),
+          "sigmoid", round(score, 4),
+          "loss", round(-log(score), 4))
+```
+
+The real output shows the training signal improving.
+
+```text
+before margin 0.0 sigmoid 0.5 loss 0.6931
+after margin 0.3 sigmoid 0.5744 loss 0.5544
+```
+
+Before training, the margin is 0.0 and the sigmoid is 0.5. The model shows no preference movement at all, which makes sense because it still equals the reference. The loss sits at 0.6931.
+
+After the step, the chosen answer gained 1.5 log points against the reference. The rejected answer lost 1.5. The combined movement is 3.0, and beta scales it to a margin of 0.3. The sigmoid rises to 0.5744 and the loss falls to 0.5544. Gradient descent repeats this across every pair, nudging weights each time.
+
+Per token, the chosen answer moved from an average log probability of minus 1.2 to minus 1.05. That corresponds to a token probability rising from about 0.30 to about 0.35. Small per token shifts, applied consistently, reshape what the model prefers to say. The article {{link:BLG-11725}} shows how those probabilities later drive token choice.
+
+<Callout type="note" title="These scores are teaching numbers">
+Real DPO runs compute log probabilities from an actual model over real answer pairs. The values here were chosen to expose the margin arithmetic. The formula and the direction of movement are the real lesson.
+</Callout>
+
+## What beta and the reference model protect
+
+Without an anchor, preference training could push the model toward degenerate text. Repeating a favoured phrase might raise chosen scores while destroying general ability. The reference model comparison penalises drifting too far from the starting behaviour.
+
+Beta sets the strength of that anchor. A larger beta keeps the model closer to the reference, so preferences move it gently. A smaller beta lets it move further, which can sharpen preferences or destabilise quality. It is a tuning knob, not a decoration.
+
+Data quality decides the ceiling. If reviewers pick inconsistently, DPO learns noise. If chosen answers are merely longer, the model learns verbosity. Preference data deserves the same review discipline as training examples in {{link:BLG-11728}}.
+
+DPO also assumes the pairs reflect the behaviour you want at use time. Preferences gathered for casual chat may not suit a medical or legal assistant. Collect pairs in the setting you plan to deploy.
+
+<DataTable caption="DPO beside classic RLHF" columns={["Question", "DPO", "Classic RLHF"]} rows={[["Reward model", "None, the model implies it", "Trained as a separate model"], ["Training loop", "Supervised style loss on pairs", "Reinforcement learning against reward"], ["Data", "Chosen and rejected pairs", "Preference pairs, then generated samples"], ["Complexity", "Lower, fewer moving parts", "Higher, more stages to stabilise"], ["Anchor", "Frozen reference model", "Penalty for drifting from reference"]]} />
+
+The article {{link:BLG-10178}} defines surrounding terms. The article {{link:BLG-10176}} gives a checking routine for model answers. The article {{link:BLG-10184}} supports the probability ideas behind log scores.
+
+## Building preference pairs that teach the right lesson
+
+Pairs can come from human reviewers choosing between two model answers. They can also come from existing signals, such as accepted and rejected drafts in a writing tool. Either way, the chosen answer should win for reasons you can state.
+
+Write judging guidelines before collecting pairs. Name the qualities that matter, such as accuracy, clarity, tone, and format. Give reviewers examples of close calls. Consistent judging is what turns opinions into a learnable pattern.
+
+Generate pairs from the model you will train, where possible. Preferences between its own outputs teach it to favour its better habits. Pairs from a much stronger model may ask for behaviour it cannot reach yet. That gap is what supervised fine tuning closes first.
+
+Watch for shortcut signals. If chosen answers are always longer, always formatted with headings, or always start with the same phrase, the model learns the shortcut. Balance those surface features across chosen and rejected answers.
+
+Finally, hold out fresh prompts for evaluation. Compare the tuned model against its earlier self on those prompts, with human judges who do not know which is which. Preference training should win blind comparisons, not just training metrics.
+
+## What DPO cannot fix
+
+Preference tuning shapes choices between answers. It does not add knowledge the model lacks. If both answers invent facts, DPO picks the better sounding invention. Grounding answers in retrieved sources remains a separate job.
+
+It also cannot repair broken format training. If the model cannot produce the required structure at all, supervised examples must teach that first. DPO then chooses between well formed candidates.
+
+Finally, preferences encode the values of whoever judged the pairs. Biased or careless judging becomes model behaviour at scale. Reviewer guidelines and audits are part of the method, not paperwork around it.
+
+## Common mistakes
+
+### 1. Running DPO before supervised fine tuning
+
+Preference pairs refine taste between reasonable answers. A raw base model may produce neither. Teach the task and format first, then let DPO polish the choices.
+
+### 2. Feeding noisy or contradictory preferences
+
+If reviewers disagree randomly, the margin signal cancels out. Write clear judging guidelines. Check agreement between reviewers before scaling data collection.
+
+### 3. Letting length become the hidden preference
+
+Chosen answers are often longer, so models learn to ramble. Balance pair lengths where you can. Judge helpfulness, not word count, and watch output length after training.
+
+### 4. Ignoring the reference model cost
+
+Training holds two models in memory, the learner and the frozen reference. Budget hardware for both. Frameworks document memory saving options, but the anchor is not optional.
+
+### 5. Judging success on training pairs
+
+The model can memorise which training answers won. Judge on fresh prompts with fresh comparisons. Human review of new outputs is the honest test.
+
+## Go deeper
+
+The original paper introduced the method and its derivation, [Direct Preference Optimization](https://arxiv.org/abs/2305.18290), checked on `2026-12-14`. Hugging Face TRL documents the DPO trainer for practical runs, [DPO trainer](https://huggingface.co/docs/trl/dpo_trainer), checked on `2026-12-14`.
+
+Then revisit {{link:CRS-0022}} for foundations, {{link:BLG-10172}} for fine tuning, and {{link:BLG-11728}} for how many examples the earlier stage needs. The article {{link:BLG-10171}} keeps retrieval in the wider decision.
+
+## Frequently asked questions
+
+**What does DPO stand for?**
+
+DPO stands for Direct Preference Optimization. It trains a model directly on pairs of answers, one chosen and one rejected. The model learns to raise the relative score of chosen answers and lower the score of rejected ones.
+
+**How is DPO different from RLHF?**
+
+Classic RLHF first trains a separate reward model, then optimises the language model against it with reinforcement learning. DPO skips the separate reward model and the reinforcement learning loop. The preference pairs train the model directly.
+
+**What data does DPO need?**
+
+It needs prompts with two answers each, labelled chosen and rejected. The pairs can come from human reviewers, existing feedback, or model comparisons. Clear, consistent preferences teach better than noisy or contradictory ones.
+
+**What is the reference model in DPO?**
+
+The reference model is a frozen copy of the model before preference training. DPO measures how far the training model moves from that reference. This anchor stops the model drifting into strange text just to chase preferences.
+
+**Does DPO replace supervised fine tuning?**
+
+Usually it follows it. Supervised fine tuning first teaches the task and format with good examples. DPO then refines taste between answers that are already reasonable. Skipping the first step often gives DPO poor material to compare.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

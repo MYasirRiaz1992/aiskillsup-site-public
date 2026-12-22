@@ -1,0 +1,201 @@
+---
+id: BLG-11890
+title: "How to Fix \"error:0308010C:digital envelope routines::unsupported\" in Node.js"
+slug: how-to-fix-error-0308010c-digital-envelope-routines-unsupported-in-node-js
+description: "Fix the Node.js digital envelope routines unsupported error by updating the old build tool, or use the legacy provider flag only as a short stopgap."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+topics: ["Node.js errors", "OpenSSL", "digital envelope routines", "build tools"]
+entities: ["Node.js", "OpenSSL", "MD4", "webpack"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "digital envelope routines unsupported nodejs"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What causes the digital envelope routines unsupported error?"
+    a: "An old tool asks OpenSSL for an old hash method such as MD4. Modern Node.js uses OpenSSL 3, which does not offer that method by default, so the request fails and the build stops."
+  - q: "What is the best long term fix?"
+    a: "Update the build tool or framework that asks for the old hash method. Newer releases use hash methods that OpenSSL 3 supports, so the error goes away without any special flag."
+  - q: "What does the legacy provider flag do?"
+    a: "The flag tells Node.js to load extra old OpenSSL methods for that one run. It can unblock an old project today, but it keeps old code alive and should not become the permanent plan."
+  - q: "Should I downgrade Node.js to fix this?"
+    a: "Downgrading can work for a frozen old project, but it trades one error for old security fixes you no longer get. Prefer updating the tool, and downgrade only inside a pinned project setup."
+  - q: "How do I know which package causes the error?"
+    a: "Read the stack trace under the error line. The file paths name the package that asked for the hash. That package, or the framework that bundles it, is the one to update first."
+---
+
+You fix this error by updating the old build tool that asks for an old hash method. If you need the project running today, start Node.js with the `--openssl-legacy-provider` flag as a short stopgap. Then plan the update, because the flag is not the real repair.
+
+The error looks cryptic, but the story is simple. Modern Node.js ships with OpenSSL 3. Some older tools ask OpenSSL for MD4, an old hash method. OpenSSL 3 does not offer MD4 in its default set, so the request fails. Your own code is usually innocent. A tool under your project made the request.
+
+The course {{link:CRS-0035}} teaches Node.js from the start. The article {{link:BLG-10090}} fixes a missing file error during package installs. The article {{link:BLG-10091}} fixes a missing node command. The article {{link:BLG-10092}} fixes a port that is already in use.
+
+<KeyFacts facts={[
+  { label: "Error meaning", value: "OpenSSL refused an old hash method" },
+  { label: "Usual cause", value: "An old build tool asks for MD4" },
+  { label: "Best fix", value: "Update the build tool or framework" },
+  { label: "Short stopgap", value: "Run Node with the legacy provider flag" },
+  { label: "Avoid as a plan", value: "Downgrading Node for every project" },
+  { label: "Tested with", value: "Node v24.22.1 and OpenSSL 3.5.9, error reproduced" },
+]} />
+
+## Why OpenSSL refuses the request
+
+Node.js uses OpenSSL for its crypto work. Hash methods live inside OpenSSL, and Node.js asks OpenSSL when your code or a tool wants a hash. That design means an OpenSSL change can break a tool even when your code did not change at all.
+
+OpenSSL 3 changed which methods load by default. Older methods moved into a legacy provider that does not load unless you ask for it. MD4 is one of those older methods. When a tool asks for MD4 without that provider, OpenSSL answers that the routine is unsupported. The error code in the message points at that refusal.
+
+This is why the error often appears after a Node.js upgrade. The project worked last month on an older Node.js release. You upgraded Node.js, OpenSSL changed under the project, and the old tool broke. Nothing in your source files changed. The ground moved.
+
+It also explains why reinstalling packages rarely helps. A fresh install of the same old tool still asks for MD4. You get the same refusal with cleaner folders. The version of the tool is the problem, not the state of your install.
+
+<Callout type="warning" title="The flag is a stopgap">
+The legacy provider flag loads old OpenSSL methods for one run. It is useful when a deadline is close. It is not a repair, because the old tool still depends on methods that modern OpenSSL keeps out of the default set.
+</Callout>
+
+## Worked example: reproducing the error and the stopgap
+
+I reproduced this error for real on Node.js `v24.22.1` with OpenSSL `3.5.9`. The small script below asks for an MD4 hash, the same kind of request an old build tool makes. It catches the failure and prints the code and message.
+
+```js
+const crypto = require("crypto");
+try {
+  const hash = crypto.createHash("md4").update("hello").digest("hex");
+  console.log("md4 ok", hash);
+} catch (e) {
+  console.log(e.code || "", e.message);
+}
+console.log("node", process.version, "openssl", process.versions.openssl);
+```
+
+Running it with plain Node.js gave this output.
+
+```bash
+node node_md4.js
+```
+
+```text
+ERR_OSSL_EVP_UNSUPPORTED error:0308010C:digital envelope routines::unsupported
+node v24.22.1 openssl 3.5.9
+```
+
+That first line is the error from the article title. The code `ERR_OSSL_EVP_UNSUPPORTED` is the Node.js label for the refusal. In a real project you usually see a longer stack trace under it, with file paths inside your packages folder. Those paths tell you which tool made the request.
+
+Now run the same script with the legacy provider flag.
+
+```bash
+node --openssl-legacy-provider node_md4.js
+```
+
+```text
+md4 ok 866437cb7a794bce2b727acc0362ee27
+node v24.22.1 openssl 3.5.9
+```
+
+The hash now works, because the flag loaded the legacy provider for that run. This proves the diagnosis. The method exists in OpenSSL, but it does not load by default. Your tool needs either the flag every time, or an update that stops asking for MD4.
+
+For a project script, you pass the flag through the `NODE_OPTIONS` environment variable or add it to the start command. The exact spelling depends on your shell. On Linux and macOS you can prefix the command. On Windows you set the variable first, or use a tool that sets it for you. Keep the flag scoped to this one old project. Do not set it for every project on your computer.
+
+## The real fix is updating the tool
+
+The lasting fix is to update the package that asks for MD4. Older webpack releases are the classic example, and older frameworks bundled them. Current releases use hash methods that OpenSSL 3 supports. After the update, the plain start command works with no flag.
+
+Start by reading the stack trace. Find the first path that names a package. Update that package, or update the framework that brings it in. Then run your normal build command with no flag. If the build passes, remove the flag from your scripts so nobody copies it into new projects.
+
+Sometimes the update is large. A framework jump can change config files and plugin versions. That work still beats living on the flag forever, but you may schedule it rather than rush it. In that case, write down why the flag is present and what update removes it. A short note in the project readme saves the next person a long search.
+
+The article {{link:BLG-10294}} covers install failures when package versions clash during an update. The article {{link:BLG-10293}} covers missing module errors that can appear after you change versions. The article {{link:BLG-11091}} explains why your terminal may show a different Node.js version than you expect, which matters when the error appears on one computer only.
+
+<DataTable
+  caption="Ways people respond to this error"
+  columns={["Response", "Result", "Verdict"]}
+  rows={[
+    ["Update the build tool", "Tool stops asking for MD4", "Best fix"],
+    ["Legacy provider flag", "Build runs with old methods loaded", "Short stopgap"],
+    ["Downgrade Node.js", "Old OpenSSL returns for that project", "Only when pinned"],
+    ["Reinstall same versions", "Same tool asks for MD4 again", "Does not help"],
+    ["Edit your own source code", "Tool still makes the request", "Wrong target"],
+  ]}
+/>
+
+## When downgrading Node.js makes sense
+
+Some teams pin an older Node.js release for a frozen project. The project will not get tool updates, and the goal is only to keep it building. A version manager lets that one project use the older release while your other work stays current. That is a contained choice, and it can be the honest one.
+
+The risk is security and support. Older Node.js releases stop receiving fixes after their support window ends. A public server on an unsupported release is a real exposure. A local build for an archived project is a smaller risk. Judge the case in front of you, and do not downgrade your whole computer for one old project.
+
+The article {{link:BLG-10854}} explains what Node.js is and how it runs your code. The article {{link:BLG-10094}} fixes permission errors during global installs, another tool problem with a similar feel. The article {{link:BLG-10490}} helps when an install hangs instead of failing with a clear message.
+
+## Reading the stack trace to find the culprit
+
+The first line of the error is the same for everyone. The useful part is the stack trace below it. Each line names a file and a function. Read from the top until you reach a path inside your packages folder. That package made the hash request, directly or through a helper it bundles.
+
+If the path names your framework, update the framework. If it names a plugin, update the plugin or check whether the framework now bundles a newer one. If it names a package you do not recognise, check which of your direct packages depends on it. Your package manager can show that tree.
+
+Keep the trace when you ask for help. A screenshot of only the first line tells a helper almost nothing. The full trace, your Node.js version, and the failing command are the three facts that make the problem solvable. The article {{link:BLG-11290}} covers script failures where the real cause also hides below the first line. The article {{link:BLG-11691}} covers a missing script error, which is a different problem with a similar shape.
+
+## Confirming the fix in a clean run
+
+After updating the tool, prove the repair with a clean run. Remove the flag from your command and from any script that carried it. Then run the same build that failed before. A passing build with no flag is the evidence that the update, not the stopgap, fixed the problem.
+
+Also check the version your project now records. The package file should name the newer tool release, and the lock file should match it. Commit both together. Teammates who pull the change then get the same working build, instead of rediscovering the error on their own machines.
+
+If the build still fails with the same message, another package is asking for the old method. Read the new stack trace rather than restoring the flag at once. Projects often carry two old tools, and fixing the first reveals the second. Work through them in order, updating each one the trace names.
+
+## Common mistakes
+
+### 1. Setting the flag everywhere forever
+
+A global flag hides the problem in every project. New projects inherit old methods they never needed. Scope the flag to the one old project, and remove it after the tool update.
+
+### 2. Downgrading Node.js for the whole computer
+
+One old project should not decide the Node.js version for all your work. Pin the old version to that project with a version manager, or use the flag until you update the tool.
+
+### 3. Reinstalling packages with the same versions
+
+A clean install of the same old tool still asks for MD4. Check versions before you delete folders. The fix is a newer tool, not a fresher copy of the old one.
+
+### 4. Editing application code that never asked for a hash
+
+The request usually comes from build tooling, not your pages or routes. Read the stack trace first. Change the package it names, not random source files.
+
+### 5. Copying a flag command for the wrong shell
+
+The syntax for setting `NODE_OPTIONS` differs between shells. A command copied from a Linux answer may do nothing on Windows. Confirm the flag took effect by checking whether the error changed.
+
+## Go deeper
+
+The Node.js crypto documentation at [the official Node.js documentation](https://nodejs.org/api/crypto.html), checked on `2026-12-14`, describes the hash methods Node.js offers. The Node.js command line documentation at [the official Node.js documentation](https://nodejs.org/api/cli.html), also checked on `2026-12-14`, documents the legacy provider flag.
+
+On this site, continue with the course {{link:CRS-0035}} for the full Node.js path. The article {{link:BLG-10090}} fixes a missing file install error. The article {{link:BLG-10294}} helps when an update hits version clashes. The article {{link:BLG-11091}} explains Node.js version confusion in the terminal.
+
+## Frequently asked questions
+
+**What causes the digital envelope routines unsupported error?**
+
+An old tool asks OpenSSL for an old hash method such as MD4. Modern Node.js uses OpenSSL 3, which does not offer that method by default, so the request fails and the build stops.
+
+**What is the best long term fix?**
+
+Update the build tool or framework that asks for the old hash method. Newer releases use hash methods that OpenSSL 3 supports, so the error goes away without any special flag.
+
+**What does the legacy provider flag do?**
+
+The flag tells Node.js to load extra old OpenSSL methods for that one run. It can unblock an old project today, but it keeps old code alive and should not become the permanent plan.
+
+**Should I downgrade Node.js to fix this?**
+
+Downgrading can work for a frozen old project, but it trades one error for old security fixes you no longer get. Prefer updating the tool, and downgrade only inside a pinned project setup.
+
+**How do I know which package causes the error?**
+
+Read the stack trace under the error line. The file paths name the package that asked for the hash. That package, or the framework that bundles it, is the one to update first.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

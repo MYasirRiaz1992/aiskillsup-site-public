@@ -1,0 +1,185 @@
+---
+id: BLG-11905
+title: "How to calculate each category share of total sales in SQL"
+slug: how-to-calculate-each-category-share-of-total-sales-in-sql
+description: "Calculate each category share of total sales in SQL with a window sum over grouped totals, verified on 2000 order lines in 5 categories."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+topics: ["sql share of total", "window sum", "group by percent", "category sales"]
+entities: ["SQL", "SUM", "window function", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "sql category share of total sales percent"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Why multiply by 100.0 instead of 100?"
+    a: "The decimal forces decimal division in databases that divide integers as integers. With plain integers, a share below one can truncate to zero. Writing 100.0 keeps the fraction alive through the calculation."
+  - q: "What does the empty OVER clause mean?"
+    a: "An empty OVER clause makes the window cover the whole grouped result. The sum then equals the grand total on every row. Each category total can divide by that shared grand total."
+  - q: "Should the shares add up to exactly 100?"
+    a: "Before rounding they must add to 100, because the parts make the whole. After rounding each share to one decimal, the printed values may add to 99.9 or 100.1. That small gap is rounding, not error."
+  - q: "Can I compute share without a window function?"
+    a: "Yes. A subquery can fetch the grand total and each row can divide by it. The window form keeps the query in one level and reads clearly once the pattern is familiar."
+  - q: "How do I share within each month instead of overall?"
+    a: "Add the month to the grouping and partition the window by month. Each row then divides by the total of its own month. Shares inside every month add to 100 separately."
+---
+
+To calculate each category share of total sales in SQL, group order lines by category, sum the amount per category, and divide each category sum by a window sum of all category sums. Multiply by 100.0 to get a percent. One query returns every category with its total and its share.
+
+Totals alone can mislead. A category that grows in money terms may still shrink as a share of the business, because other categories grew faster. Share answers the mix question: where does revenue actually come from, and is that balance shifting? Managers ask for this view constantly, and it is a small step beyond plain grouping.
+
+The course {{link:CRS-0032}} teaches SQL grouping and aggregation. The article {{link:BLG-10125}} compares SQL with Excel for sales reports. The article {{link:BLG-10118}} explains SQL for data analysis beginners. The article {{link:BLG-10131}} lists datasets for practising grouped queries.
+
+<KeyFacts facts={[
+  { label: "Pattern", value: "Group sum divided by window sum" },
+  { label: "Window", value: "Empty OVER for grand total" },
+  { label: "Percent trick", value: "Multiply by 100.0" },
+  { label: "Example data", value: "2000 order lines, 5 categories" },
+  { label: "Grand total", value: "50000 across all categories" },
+  { label: "Tested with", value: "SQLite in Python" },
+]} />
+
+## The two sums in the query
+
+The query contains two different sums, and keeping them apart is the whole skill. The first sum is a group aggregate. It collapses order lines into one row per category and adds the amounts inside each category. After this step the table has 5 rows, one per category, each with its own total.
+
+The second sum is a window function. It runs over the grouped rows and adds the 5 category totals into a grand total. Because the OVER clause is empty, the window covers every grouped row, so the grand total repeats on all 5 rows. Each row can then divide its own total by that shared grand total.
+
+Order of operations makes this legal. Grouping happens first, then window functions see the grouped rows. That is why the window sum wraps the group sum in the expression. Reading the nested sums from the inside out keeps the logic clear: sum per category first, sum of those sums second, divide third. The article {{link:BLG-10116}} frames this kind of staged thinking inside analysis work.
+
+## Why the decimal point matters
+
+Division is where share queries quietly break. In several databases, dividing one integer by another returns an integer. A category holding 20 percent of sales gives a fraction of 0.2, which integer division truncates to 0. Every share prints as zero and the report looks broken in a confusing way.
+
+Multiplying by 100.0 before dividing avoids the trap. The decimal value promotes the arithmetic to decimal, so fractions survive. Writing the expression as 100.0 times the category sum, divided by the grand total, keeps full precision until the final rounding. Round only for display, and round at the very end.
+
+SQLite, used in the example, follows the same integer division rule, which makes it a good place to see the trap and the fix. The habit transfers to PostgreSQL and SQL Server as well. Cheap insurance, applied every time. The article {{link:BLG-10119}} treats small numeric traps as part of cleaning discipline.
+
+## Worked example: 2,000 order lines in 5 categories
+
+Imagine a digital shop selling books, courses, tools, hosting, and support. The order lines table holds 2,000 lines. Each category has a fixed line price in this tidy example, so the totals are easy to verify by hand. The query was run in SQLite through Python, and the output is the real result.
+
+```sql
+SELECT category,
+       COUNT(*) AS lines,
+       SUM(amount) AS total,
+       ROUND(100.0 * SUM(amount)
+             / SUM(SUM(amount)) OVER (), 1) AS share_pct
+FROM order_lines
+GROUP BY category
+ORDER BY total DESC;
+```
+
+```text
+category  lines  total    share_pct
+Courses   500    20000.0  40.0
+Books     400    10000.0  20.0
+Tools     300    9000.0   18.0
+Hosting   300    6000.0   12.0
+Support   500    5000.0   10.0
+```
+
+Verify the grand total first. The category totals add to 50,000, and the line counts add to 2,000. Courses contribute 20,000 of 50,000, which is exactly 40 percent. Books give 10,000, which is 20 percent. The shares add to 100, as parts of a whole must.
+
+Read the mix story next. Courses and books together make 60 percent of revenue, so the shop is mainly a learning business. Support has as many lines as courses, 500 each, yet only 10 percent of revenue, because each support line is cheap. Counting lines alone would rank support joint first. Share of revenue tells the truer story about where money comes from. The article {{link:BLG-10123}} shows how such contrasts guide exploration.
+
+<DataTable
+  caption="Category totals and share of the 50000 grand total"
+  columns={["Category", "Order lines", "Total", "Share percent"]}
+  rows={[
+    ["Courses", "500", "20000", "40.0"],
+    ["Books", "400", "10000", "20.0"],
+    ["Tools", "300", "9000", "18.0"],
+    ["Hosting", "300", "6000", "12.0"],
+    ["Support", "500", "5000", "10.0"],
+  ]}
+  source="Run in SQLite on the example data, checked on 2026-12-14"
+/>
+
+## Share within each month
+
+The monthly version adds one idea: partition the window. Group by month and category, then partition the window sum by month. The grand total becomes the month total, repeated on that month rows. Each share now means share of its own month, and shares inside each month add to 100.
+
+This view exposes mix shifts that totals hide. If courses hold 40 percent in January and 30 percent in June while revenue grows, the business is drifting away from courses even as course money rises. Strategy conversations need that distinction. The query change is one clause, which is why the window pattern is worth learning properly.
+
+Filtering needs care in both versions. A WHERE clause that keeps only some categories changes the grand total too, because grouping and the window see only surviving rows. Sometimes that is intended, such as share among digital categories only. Sometimes it is a bug, when the filter was meant for display. Decide which total the share should describe, then place filters to match. The article {{link:BLG-10128}} covers reading dashboard numbers with this kind of care.
+
+<Callout type="tip" title="Check the shares add to 100">
+Sum the unrounded shares as a built in audit. Anything far from 100 means the total and the parts came from different row sets. Fix the filters before showing the report.
+</Callout>
+
+## Presenting shares honestly
+
+Round shares to one decimal place for reports. More decimals imply precision the data rarely has, and they make tables hard to scan. Accept that rounded shares may add to 99.9 or 100.1, and do not fudge a category to force the sum. Readers who know rounding will not blink, and auditors prefer honest digits.
+
+Pair every share with its total. A share can rise because the category grew or because everything else shrank. The total beside it separates those stories. Percent without base is a classic way to mislead without lying. The chart guidance in {{link:BLG-10122}} makes the same point for pictures.
+
+Sort by share descending for the main report, so the biggest contributors lead. Keep category order stable across months in trend reports, even when ranks change, so eyes can follow one category down the page. Both orders are one ORDER BY away. Choose per audience and stay consistent.
+
+## Verifying shares before the report ships
+
+Share queries deserve three quick checks. First, the parts must sum to the whole: category totals added together must equal a direct sum over the order lines table. Second, unrounded shares must sum to 100 within a tiny tolerance. Third, one category share computed by hand from its total and the grand total must match the query output. These checks take a minute and catch filter and division errors before managers see them.
+
+Test the integer division trap deliberately on your database. Run a tiny expression dividing a small integer by a bigger one and see whether the result keeps its fraction. Knowing your database behaviour turns a mysterious zero into a recognised trap. The 100.0 multiplier then becomes a deliberate guard rather than copied ritual.
+
+Watch for categories with refunds or negative lines. A category can hold a small net total while moving large gross amounts in both directions. Its share of net revenue may look tiny or even negative. That can be correct and still need a footnote, because readers expect shares between zero and 100. Decide whether the report describes net or gross sales and state the choice in the title. The dashboard reading care in {{link:BLG-10128}} applies to every percent on the page.
+
+Keep the verification queries with the report code. Next month data will differ, and the same checks either pass quietly or stop a bad report at the door.
+
+## Common mistakes
+
+### 1. Integer division returning zeros
+
+Dividing integers truncates fractions in several databases. Multiply by 100.0 first so the arithmetic stays decimal and shares survive.
+
+### 2. Filtering categories before computing the total
+
+A WHERE clause shrinks both the parts and the whole. Shares then describe the filtered set only. Filter after the share calculation when the grand total must stay complete.
+
+### 3. Confusing the two sums
+
+The inner sum groups order lines per category. The outer window sum adds category totals. Swapping or dropping one breaks the meaning. Read the expression inside out.
+
+### 4. Rounding before dividing
+
+Rounding category totals early distorts small shares. Keep full precision through the division and round only the final percent for display.
+
+### 5. Reporting share without the total
+
+A rising share can hide a shrinking category in a shrinking business. Always show money totals beside percents.
+
+## Go deeper
+
+The aggregate functions guide at [postgresql.org](https://www.postgresql.org/docs/current/functions-aggregate.html), checked on `2026-12-14`, documents SUM and grouping behaviour. The window functions guide at [postgresql.org](https://www.postgresql.org/docs/current/functions-window.html), checked on `2026-12-14`, explains OVER and PARTITION BY in full.
+
+On this site, continue with the course {{link:CRS-0032}} for structured SQL practice. The article {{link:BLG-10102}} maps the wider data analysis roadmap. The article {{link:BLG-10157}} explains the analyst role behind these reports. The article {{link:BLG-10105}} lays out a SQL path from first query to job skills.
+
+## Frequently asked questions
+
+**Why multiply by 100.0 instead of 100?**
+
+The decimal forces decimal division in databases that divide integers as integers. With plain integers, a share below one can truncate to zero. Writing 100.0 keeps the fraction alive through the calculation.
+
+**What does the empty OVER clause mean?**
+
+An empty OVER clause makes the window cover the whole grouped result. The sum then equals the grand total on every row. Each category total can divide by that shared grand total.
+
+**Should the shares add up to exactly 100?**
+
+Before rounding they must add to 100, because the parts make the whole. After rounding each share to one decimal, the printed values may add to 99.9 or 100.1. That small gap is rounding, not error.
+
+**Can I compute share without a window function?**
+
+Yes. A subquery can fetch the grand total and each row can divide by it. The window form keeps the query in one level and reads clearly once the pattern is familiar.
+
+**How do I share within each month instead of overall?**
+
+Add the month to the grouping and partition the window by month. Each row then divides by the total of its own month. Shares inside every month add to 100 separately.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

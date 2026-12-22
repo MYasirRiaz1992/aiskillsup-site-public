@@ -1,0 +1,259 @@
+---
+id: BLG-12123
+title: "What is byte pair encoding and how does it build a tokenizer vocabulary?"
+slug: what-is-byte-pair-encoding-and-how-does-it-build-a-tokenizer-vocabulary
+description: "Byte pair encoding builds a tokenizer vocabulary by merging the most common symbol pair again and again until the target size is reached."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+topics: ["byte pair encoding", "tokenizer", "vocabulary", "merges", "subwords"]
+entities: ["BPE", "tokenizer", "Hugging Face", "vocabulary"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Explainer"
+mainPhrase: "byte pair encoding tokenizer vocabulary example"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is byte pair encoding?"
+    a: "Byte pair encoding is a method that builds a vocabulary by repeatedly merging the most frequent pair of neighbouring symbols in a text collection."
+  - q: "Why do tokenizers use subword pieces?"
+    a: "Subword pieces balance vocabulary size and coverage. Common words become single tokens, while rare words split into familiar pieces instead of failing."
+  - q: "What does a merge rule do?"
+    a: "A merge rule joins one specific pair of symbols into a new symbol. Rules apply in the order they were learned during training."
+  - q: "How large is a real tokenizer vocabulary?"
+    a: "Real vocabularies often hold tens of thousands of pieces. Training runs the same merge loop far longer on far more text."
+  - q: "What happens to a word never seen in training?"
+    a: "It splits into smaller known pieces, down to single characters or bytes if needed. That is why modern tokenizers rarely meet a truly unknown word."
+---
+Byte pair encoding builds a tokenizer vocabulary by merging the most common pair of neighbouring symbols, again and again. It starts with single characters. Each merge creates a longer piece, and common words gradually become single tokens.
+
+The method is simple enough to run by hand on a small word list. That is exactly what this article does. You will watch twenty merges grow a vocabulary from 12 symbols to 32 pieces. Real tokenizers run the same loop on huge text collections.
+
+The course {{link:CRS-0022}} covers large language models in depth. The article {{link:BLG-10167}} explains tokens and why they matter. The article {{link:BLG-10166}} explains large language models in plain words. The article {{link:BLG-10168}} explains how those models predict the next token.
+
+<KeyFacts facts={[
+  { label: "Starting point", value: "Single characters plus an end marker" },
+  { label: "Each step", value: "Merge the most frequent symbol pair" },
+  { label: "Output", value: "A vocabulary plus ordered merge rules" },
+  { label: "Rare words", value: "Split into familiar smaller pieces" },
+  { label: "Worked example", value: "20 merges on a small word list" },
+  { label: "Vocabulary growth", value: "12 symbols up to 32 pieces" },
+]} />
+
+## Why tokenizers need subword pieces
+
+A language model reads numbers, not letters. A tokenizer converts text into token ids from a fixed vocabulary. The design of that vocabulary shapes everything the model sees.
+
+A word level vocabulary sounds natural but breaks quickly. Every new name, typo or rare word falls outside it. The vocabulary must also grow without bound to cover a real language. Neither property works at scale.
+
+A character level vocabulary never breaks, but sequences become very long. The model must assemble meaning from single letters. Training slows down and context fills with trivia. The article {{link:BLG-10329}} explains token limits and how they affect your chat.
+
+Subword pieces sit between those extremes. Frequent words earn their own token. Rare words split into chunks the model already knows. Byte pair encoding is the classic recipe for choosing those chunks from data. The article {{link:BLG-10524}} explains how to count tokens before sending a prompt.
+
+## The merge loop in plain words
+
+Start by splitting every training word into characters. Add an end marker so the tokenizer can tell where words finish. Count how often each word appears. Frequent words will influence merges more than rare ones.
+
+Now count every pair of neighbouring symbols across the word list. Weight each pair by the frequency of its word. The most frequent pair wins. Merge it everywhere it appears, and add the joined piece to the vocabulary.
+
+Repeat. Recount pairs on the new symbol sequences. Merge the new winner. Each round adds exactly one piece and one rule. Stop when the vocabulary reaches the size you chose. The ordered list of rules is the trained tokenizer.
+
+<Callout type="tip" title="Order is part of the tokenizer">
+  Merge rules must replay in training order when you encode new text. Applying them in a different order can produce different pieces from the same word.
+</Callout>
+
+## Worked example: twenty merges on a small word list
+
+Here is the full loop in plain Python. The word list is tiny and made up for teaching. Frequencies sit beside each word. Watch how pieces like new, low and est appear from raw letters.
+
+```python
+from collections import Counter
+
+words = {"low": 5, "lower": 2, "newest": 6, "widest": 3,
+         "lowland": 2, "new": 4, "wide": 3}
+corpus = {w: (list(w) + ["</w>"], c) for w, c in words.items()}
+vocab = set(s for syms, _ in corpus.values() for s in syms)
+print("start vocab", len(vocab), sorted(vocab))
+
+merges = []
+while len(merges) < 20:
+    pairs = Counter()
+    for syms, c in corpus.values():
+        for a, b in zip(syms, syms[1:]):
+            pairs[(a, b)] += c
+    best, n = pairs.most_common(1)[0]
+    merges.append((best, n))
+    new = {}
+    for w, (syms, c) in corpus.items():
+        out = []
+        i = 0
+        while i < len(syms):
+            if i < len(syms) - 1 and (syms[i], syms[i + 1]) == best:
+                out.append(syms[i] + syms[i + 1])
+                i += 2
+            else:
+                out.append(syms[i])
+                i += 1
+        new[w] = (out, c)
+    corpus = new
+    vocab.add(best[0] + best[1])
+    print(len(merges), "merge", best, "count", n, "vocab size", len(vocab))
+
+for w, (syms, c) in corpus.items():
+    print(w, syms)
+print("final vocab", len(vocab))
+```
+
+Here is the exact output from running that code.
+
+```text
+start vocab 12 ['</w>', 'a', 'd', 'e', 'i', 'l', 'n', 'o', 'r', 's', 't', 'w']
+1 merge ('n', 'e') count 10 vocab size 13
+2 merge ('ne', 'w') count 10 vocab size 14
+3 merge ('l', 'o') count 9 vocab size 15
+4 merge ('lo', 'w') count 9 vocab size 16
+5 merge ('e', 's') count 9 vocab size 17
+6 merge ('es', 't') count 9 vocab size 18
+7 merge ('est', '</w>') count 9 vocab size 19
+8 merge ('new', 'est</w>') count 6 vocab size 20
+9 merge ('w', 'i') count 6 vocab size 21
+10 merge ('wi', 'd') count 6 vocab size 22
+11 merge ('low', '</w>') count 5 vocab size 23
+12 merge ('new', '</w>') count 4 vocab size 24
+13 merge ('wid', 'est</w>') count 3 vocab size 25
+14 merge ('wid', 'e') count 3 vocab size 26
+15 merge ('wide', '</w>') count 3 vocab size 27
+16 merge ('low', 'e') count 2 vocab size 28
+17 merge ('lowe', 'r') count 2 vocab size 29
+18 merge ('lower', '</w>') count 2 vocab size 30
+19 merge ('low', 'l') count 2 vocab size 31
+20 merge ('lowl', 'a') count 2 vocab size 32
+low ['low</w>']
+lower ['lower</w>']
+newest ['newest</w>']
+widest ['widest</w>']
+lowland ['lowla', 'n', 'd', '</w>']
+new ['new</w>']
+wide ['wide</w>']
+final vocab 32
+```
+
+Notice the final lines too. Six of the seven words end as single pieces. Only lowland stays split, into lowla, n, d and the end marker. Frequency decided which words earned a full merge.
+
+Read the story in the merges. The pair n and e wins first, with a weighted count of 10. Then ne joins w to form new. The letters l and o merge, then lo joins w to form low. The ending est forms step by step and attaches to the end marker.
+
+By merge 8, the whole word newest is one piece. By merge 12, new and low are whole pieces too. The rare word lowland never finishes merging. It ends as four pieces, which is exactly the graceful fallback subwords promise.
+
+<DataTable
+  caption="How selected words end after twenty merges"
+  columns={["Word", "Frequency", "Final pieces", "Why"]}
+  rows={[
+    ["newest", "6", "One piece", "Frequent, merged early"],
+    ["low", "5", "One piece", "Frequent, merged by step 11"],
+    ["wide", "3", "One piece", "Merged by step 15"],
+    ["lower", "2", "One piece", "Finished at step 18"],
+    ["lowland", "2", "Four pieces", "Rare ending never merged"],
+  ]}
+/>
+
+## From a toy list to a real tokenizer
+
+Real training changes the scale, not the idea. The corpus holds billions of words across many languages. The vocabulary target reaches tens of thousands of pieces. Counting pairs efficiently becomes an engineering task of its own.
+
+Modern variants often start from bytes instead of characters. Bytes cover every possible text, including emoji and rare scripts. That guarantees no unknown symbol can ever appear. The merge loop then builds pieces on that safe foundation.
+
+Vocabulary size involves tradeoffs you should know. A larger vocabulary shortens sequences but grows the model embedding table. A smaller vocabulary keeps the model lean but splits words more. The article {{link:BLG-10723}} explains why token limits exist at all.
+
+The tokenizer also shapes model behaviour in subtle ways. Numbers, code and non English text may split into many pieces. That costs context and can hurt quality. When a model struggles with spelling, the tokenizer is often the reason. The article {{link:BLG-10924}} explains writing prompts that fit a small context window.
+
+## Encoding new text with learned merges
+
+Training produces rules. Encoding replays them. Take a new word and split it into characters with an end marker. Scan the merge rules in learned order. Apply each rule wherever its pair appears. The surviving pieces are the tokens.
+
+Order matters at every step. Early merges form common fragments. Later merges combine those fragments into longer pieces. Replaying out of order can block a merge that training relied on. The result would differ from what the model expects.
+
+Consider the word newest from the example. Characters merge into ne, then new. The ending builds into est with its end marker. A late rule joins new with that ending. One token remains. A rare cousin like newestly would stop earlier and split into pieces.
+
+Real tokenizers also handle spaces and punctuation through their training text. Frequent patterns such as common word starts earn pieces. That is why token counts surprise people. The article {{link:BLG-10524}} explains counting tokens before you send a prompt.
+
+Decoding reverses the process. Token ids map back to pieces. Pieces join into text, and end markers become spaces or vanish. A round trip should reproduce the original text exactly. Test that property whenever you train a tokenizer.
+
+## Vocabulary size as a design decision
+
+Vocabulary size trades sequence length against model size. A bigger vocabulary packs more text per token. Context windows then hold more content. Generation also needs fewer steps for the same answer.
+
+The cost sits in the embedding table. Every vocabulary piece needs a vector in the model. A vocabulary of one hundred thousand pieces adds a large table. Rare pieces in that table train on few examples. Their vectors stay poorly learned.
+
+A smaller vocabulary flips the trade. The table shrinks and every piece trains often. Sequences grow longer, though. Rare words split into many fragments. The model spends capacity reassembling them.
+
+Language coverage complicates the choice further. A vocabulary trained mostly on English splits other languages into fragments. Those users pay more tokens for the same meaning. The article {{link:BLG-10329}} explains token limits and how they affect chats.
+
+Practical teams measure tokens per word on representative text. They compare candidate sizes on their real corpus. The best size is the one where sequence savings still beat table growth. There is no universal number.
+
+## Checking a trained tokenizer before shipping
+
+Run three quick tests. First, round trip a sample of real text. Encoding then decoding must return the original characters. Any mismatch signals a bug in markers or byte handling.
+
+Second, measure tokens per word on representative samples. Compare prose, code and your users languages separately. Averages hide weak spots. The weakest slice often drives cost complaints.
+
+Third, inspect the longest pieces and the most frequent pieces. Long pieces should look like real words or fragments. Strange pieces reveal corpus quirks, such as repeated boilerplate. Clean the corpus and retrain if junk dominates.
+
+Keep the tokenizer files with the model files. A model without its exact tokenizer is unusable. Version them together and test loading from a clean folder.
+
+One more habit pays off early. Save the merge list and vocabulary with a version name. Tokenizers look small and harmless, yet swapping one silently changes every model input. Treat tokenizer releases with the same care as model releases. Your future debugging self will be grateful.
+
+## Common mistakes
+
+### 1. Ignoring word frequencies
+
+Pair counts must be weighted by word frequency. Unweighted counting lets rare words steer the vocabulary away from common text.
+
+### 2. Applying merges out of order
+
+Encoding must replay rules in training order. Shuffling the order changes the pieces and breaks agreement with the model.
+
+### 3. Forgetting the end marker
+
+Without a word boundary signal, pieces blur across words. The end marker keeps word endings distinct from word middles.
+
+### 4. Chasing a huge vocabulary
+
+Bigger is not always better. Each extra piece costs embedding parameters and training examples. Match size to your data and model.
+
+### 5. Training on unrepresentative text
+
+The vocabulary mirrors its training corpus. Train on code heavy text and prose splits awkwardly, and the reverse holds too.
+
+## Go deeper
+
+The Hugging Face course chapter on [byte pair encoding](https://huggingface.co/learn/nlp-course/chapter6/5) walks through training a tokenizer. The tokenizers library [models reference](https://huggingface.co/docs/tokenizers/api/models) documents the BPE model class and its options.
+
+On this site, continue with the course {{link:CRS-0022}} for the full language model path. The article {{link:BLG-10167}} covers tokens, and {{link:BLG-10166}} covers large language models. The article {{link:BLG-10524}} covers counting tokens in practice.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What is byte pair encoding?**
+
+Byte pair encoding is a method that builds a vocabulary by repeatedly merging the most frequent pair of neighbouring symbols in a text collection.
+
+**Why do tokenizers use subword pieces?**
+
+Subword pieces balance vocabulary size and coverage. Common words become single tokens, while rare words split into familiar pieces instead of failing.
+
+**What does a merge rule do?**
+
+A merge rule joins one specific pair of symbols into a new symbol. Rules apply in the order they were learned during training.
+
+**How large is a real tokenizer vocabulary?**
+
+Real vocabularies often hold tens of thousands of pieces. Training runs the same merge loop far longer on far more text.
+
+**What happens to a word never seen in training?**
+
+It splits into smaller known pieces, down to single characters or bytes if needed. That is why modern tokenizers rarely meet a truly unknown word.

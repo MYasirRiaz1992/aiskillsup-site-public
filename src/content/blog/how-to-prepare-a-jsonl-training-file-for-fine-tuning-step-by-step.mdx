@@ -1,0 +1,227 @@
+---
+id: BLG-11929
+title: "How to prepare a JSONL training file for fine tuning step by step"
+slug: how-to-prepare-a-jsonl-training-file-for-fine-tuning-step-by-step
+description: "Build a 200 line JSONL training file with one prompt and answer pair per line, then validate every line before you upload it anywhere."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+topics: ["jsonl", "fine tuning data", "training file", "data validation"]
+entities: ["JSONL", "JSON", "fine tuning", "training example"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "prepare jsonl training file fine tuning"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "What is a JSONL file?"
+    a: "A JSONL file stores one complete JSON object on each line. Lines are separated by newline characters, and there is no surrounding array. This shape suits streaming and line by line validation of large datasets."
+  - q: "How many examples should a first training file hold?"
+    a: "A few hundred clean, consistent examples often teach format and style well for a narrow task. Quality and consistency matter more than raw count at that scale. Grow the file when evaluation shows gaps that more data can fix."
+  - q: "Why validate every line before upload?"
+    a: "One broken line can reject the whole file or silently drop examples, depending on the provider. Validation finds syntax errors, missing fields and empty answers while fixing is cheap. It also confirms the exact example count you are paying to train on."
+  - q: "Should training and validation examples share one file?"
+    a: "Keep them in separate files. Validation examples must stay unseen during training so they can measure real improvement. Mixing them into training inflates scores and hides overfitting."
+  - q: "What format do the objects inside the file need?"
+    a: "The required fields depend on the provider and model, so follow the current documentation for your platform. A common chat shape lists messages with roles and content. Match field names and roles exactly, since small deviations cause rejections."
+---
+A JSONL training file holds one complete JSON object on each line, with one prompt and answer pair per line for fine tuning. You prepare it by deciding the exact object shape, writing clean examples, saving them as plain text lines, and validating every line before upload. The validation step is not optional decoration; it is what stands between you and a rejected file.
+
+Fine tuning teaches from examples, so the file is the lesson plan. Consistent format, consistent style and correct answers matter more than sheer volume. A small file of excellent examples usually beats a large file of mixed quality. The course {{link:CRS-0022}} covers large language models in depth. The article {{link:BLG-10172}} explains fine tuning and when to use it. The article {{link:BLG-10529}} covers preparing training data. The article {{link:BLG-11130}} explains what makes a good training example.
+
+This guide builds a 200 line file and validates all 200 lines in Python. The object shape used here is a common chat style shape with messages, roles and content. Providers differ in required fields, so treat the shape as a template to match against your platform documentation before uploading.
+
+<KeyFacts facts={[
+  { label: "Format", value: "One JSON object per line" },
+  { label: "Example count", value: "200 lines in this guide" },
+  { label: "Object shape", value: "Messages with role and content" },
+  { label: "Validation", value: "Every line parsed and checked" },
+  { label: "Validation result", value: "200 of 200 lines passed" },
+  { label: "Separate file", value: "Held out validation examples" },
+]} />
+
+## Step 1: decide the object shape before writing examples
+
+Read the current documentation for your provider and copy the required structure exactly. Field names, role names and nesting all matter. A file that is valid JSONL but uses the wrong field names will still be rejected or, worse, trained on empty text.
+
+A common chat shape holds a messages list. Each message has a role, such as system, user or assistant, and a content string. The user message carries the prompt and the assistant message carries the desired answer. A system message can set standing instructions, repeated in each example where the provider expects it.
+
+Decide your conventions now and write them down. Will every example include a system message? How long should answers be? What tone and structure should answers follow? Consistency across examples is what the model learns, so drifting conventions teach drifting behaviour. The article {{link:BLG-10166}} explains the models receiving this training.
+
+## Step 2: write examples that teach one clear behaviour
+
+Each example should show the exact behaviour you want at serving time. If real prompts will be short questions, train on short questions. If answers should follow a fixed structure, every training answer should follow that structure. The model imitates the pattern it sees most.
+
+Cover the real range of inputs, including awkward cases. Include examples where the correct answer is a refusal, a clarification request or an admission of missing information, if those cases occur in practice. A file containing only easy cases produces a model that guesses on hard ones.
+
+Keep answers correct and self contained. Wrong facts in training data become confident wrong facts in the model. Remove personal data and secrets from examples, since fine tuned models can reproduce training text. The article {{link:BLG-10171}} helps decide whether retrieval would serve the goal better than tuning.
+
+Deduplicate as you go. Repeated examples overweight one pattern and waste training spend. Near duplicates with tiny wording changes carry the same risk. A quick exact duplicate check during validation catches the worst of it, as shown below.
+
+## Step 3: build the 200 line file
+
+For this guide the file is generated in Python so the count is exact and the validation can run on the same data. Real projects usually assemble examples from curated sources, then write them with a JSON library rather than by hand. Never build JSON by string concatenation; a stray quote or newline inside an answer will corrupt the line.
+
+The writer below creates 200 examples with numbered questions and answers, standing in for real curated pairs. Each object is serialised with the standard json module, which escapes special characters correctly. Lines join with newline characters and no trailing comma or surrounding brackets appear, because JSONL is not a JSON array.
+
+```python
+import json
+lines = []
+for i in range(1, 201):
+    example = {"messages": [
+        {"role": "user", "content": "Question " + str(i)},
+        {"role": "assistant", "content": "Answer " + str(i)},
+    ]}
+    lines.append(json.dumps(example))
+with open("training.jsonl", "w", encoding="utf-8") as f:
+    f.write("\n".join(lines) + "\n")
+print("lines written", len(lines))
+print(lines[0])
+print(lines[199])
+```
+
+```text
+lines written 200
+{"messages": [{"role": "user", "content": "Question 1"}, {"role": "assistant", "content": "Answer 1"}]}
+{"messages": [{"role": "user", "content": "Question 200"}, {"role": "assistant", "content": "Answer 200"}]}
+```
+
+Each line is a complete object that can be parsed on its own. That property is the point of the format: tools can stream the file, validate line by line, and report the exact line number of any problem. A single giant JSON array offers none of that convenience at scale.
+
+## Worked example: validate every line before upload
+
+Validation parses each line, checks the structure, and confirms the content rules. The checks below confirm that every line is valid JSON, that messages exist, that roles appear in the expected order, that content is present and not empty, and that no exact duplicate lines slipped in. Any failure reports its line number so the fix is quick.
+
+```python
+import json
+seen = set()
+ok = 0
+problems = []
+with open("training.jsonl", encoding="utf-8") as f:
+    for number, line in enumerate(f, start=1):
+        line = line.strip()
+        if not line:
+            problems.append((number, "empty line"))
+            continue
+        if line in seen:
+            problems.append((number, "duplicate line"))
+        seen.add(line)
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError as e:
+            problems.append((number, "invalid json: " + str(e)))
+            continue
+        messages = obj.get("messages")
+        if not isinstance(messages, list) or len(messages) != 2:
+            problems.append((number, "messages must hold two items"))
+            continue
+        roles = [m.get("role") for m in messages]
+        if roles != ["user", "assistant"]:
+            problems.append((number, "roles out of order"))
+            continue
+        if not all(isinstance(m.get("content"), str) and m["content"].strip() for m in messages):
+            problems.append((number, "empty content"))
+            continue
+        ok += 1
+print("valid lines", ok)
+print("problems", problems)
+```
+
+```text
+valid lines 200
+problems []
+```
+
+All 200 lines passed, and the problems list is empty. On a real file, expect the validator to earn its keep: a truncated line from a spreadsheet export, an empty answer from a missing source field, or a duplicate block pasted twice. Fix the source data and regenerate, rather than hand editing the output file, so the fix survives the next build.
+
+Extend the checks to fit your conventions. Enforce maximum content length if your provider caps example size. Check that answers follow required structure, such as starting with a fixed heading. Scan for placeholder text and for personal data patterns. Each rule you automate is a defect that cannot reach the training run. The article {{link:BLG-10211}} covers working with JSON data in Python, and {{link:BLG-10246}} explains JSON itself.
+
+<DataTable
+  caption="Validation checks for a JSONL training file"
+  columns={["Check", "Catches", "Action on failure"]}
+  rows={[
+    ["Line parses as JSON", "Truncated or corrupted lines", "Fix source and regenerate"],
+    ["Messages structure", "Wrong field names or nesting", "Match provider documentation"],
+    ["Role order", "Answer before question", "Reorder during generation"],
+    ["Content present", "Empty prompts or answers", "Fill or drop the example"],
+    ["No duplicates", "Pasted blocks and repeats", "Deduplicate the source set"],
+    ["Line count", "Missing or extra examples", "Reconcile with the plan"],
+  ]}
+  source="Checks run in Python on the 200 line example, checked on 2026-12-14"
+/>
+
+## Step 4: split training and validation files
+
+Hold out a validation set before training begins. A common starting split keeps most examples for training and a smaller share, such as ten to twenty percent, for validation. The validation file uses the same JSONL shape and the same validation checks, but it never enters training.
+
+Validation examples measure whether tuning helped. The article {{link:BLG-11331}} explains validation sets in fine tuning, and {{link:BLG-10729}} covers judging improvement honestly. Without held out examples, you are grading the model on its homework.
+
+Keep the split stable across runs. Reusing the same validation file lets you compare dataset versions and settings fairly. When you add new examples, add them to training and keep validation untouched, or version the validation file explicitly and note the change.
+
+## Step 5: upload, train small, then inspect
+
+Upload the validated file through your provider flow and start with a small run where settings allow. Inspect sample outputs against validation prompts before scaling spend. Check format, tone, factual care and refusal behaviour, not just fluency.
+
+If outputs drift, inspect the data before tuning settings. Inconsistent answer structure, mixed tones and contradictory examples are data problems wearing a model costume. The article {{link:BLG-10528}} covers LoRA settings for those training adapters, and {{link:BLG-11131}} warns about catastrophic forgetting during tuning.
+
+Version your files and keep a short record of example counts, sources and validation results for each version. That record makes later quality changes traceable to data changes instead of guesswork, and it helps new team members rebuild the file with confidence. Keep the generation script, the source examples and each uploaded file with a date and a short change note. When behaviour changes between runs, versioned data tells you what actually changed. The course {{link:CRS-0022}} ties these habits into wider model work.
+
+<Callout type="tip" title="Generate, never hand write, the file">
+Build JSONL with a JSON library from curated source data. Hand written lines break on quotes, newlines and unicode escapes. Generation plus validation makes the file boring in the best possible way.
+</Callout>
+
+## Common mistakes
+
+### 1. Wrapping lines in a JSON array
+
+JSONL has no surrounding brackets and no commas between lines. An array file fails line based parsers. Write one object per line and nothing else.
+
+### 2. Building JSON by string joining
+
+Quotes and newlines inside answers corrupt hand built strings. Use a JSON library to serialise every object. Escaping is exactly the job libraries exist for.
+
+### 3. Training on the validation examples
+
+Held out examples must stay held out. Training on them inflates scores and hides overfitting. Keep separate files from the first split onward.
+
+### 4. Skipping validation to save ten minutes
+
+One broken line can reject an upload or drop data silently. Validation is fast and reports line numbers. Run it on every generated file, every time.
+
+### 5. Mixing formats and tones across examples
+
+The model learns the average pattern, including the inconsistencies. Set conventions for structure and tone first. Review a sample of examples by eye before training.
+
+## Go deeper
+
+The JSON Lines site at [jsonlines.org](https://jsonlines.org/), checked on `2026-12-14`, defines the one object per line format. The OpenAI guide to [fine tuning](https://platform.openai.com/docs/guides/fine-tuning), checked on `2026-12-14`, documents file preparation for that platform. The Python reference for the [json module](https://docs.python.org/3/library/json.html), checked on `2026-12-14`, covers the serialising and parsing functions used here. The 200 line file and its validation were run in Python for this guide; no model was trained.
+
+On this site, continue with the course {{link:CRS-0022}} for depth. The article {{link:BLG-10529}} covers preparing training data, {{link:BLG-11130}} covers good training examples, and {{link:BLG-10172}} explains fine tuning itself.
+
+## Frequently asked questions
+
+**What is a JSONL file?**
+
+A JSONL file stores one complete JSON object on each line. Lines are separated by newline characters, and there is no surrounding array. This shape suits streaming and line by line validation of large datasets.
+
+**How many examples should a first training file hold?**
+
+A few hundred clean, consistent examples often teach format and style well for a narrow task. Quality and consistency matter more than raw count at that scale. Grow the file when evaluation shows gaps that more data can fix.
+
+**Why validate every line before upload?**
+
+One broken line can reject the whole file or silently drop examples, depending on the provider. Validation finds syntax errors, missing fields and empty answers while fixing is cheap. It also confirms the exact example count you are paying to train on.
+
+**Should training and validation examples share one file?**
+
+Keep them in separate files. Validation examples must stay unseen during training so they can measure real improvement. Mixing them into training inflates scores and hides overfitting.
+
+**What format do the objects inside the file need?**
+
+The required fields depend on the provider and model, so follow the current documentation for your platform. A common chat shape lists messages with roles and content. Match field names and roles exactly, since small deviations cause rejections.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

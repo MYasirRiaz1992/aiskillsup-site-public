@@ -1,0 +1,209 @@
+---
+id: BLG-12472
+title: "How to Send Welcome Emails in the Background with Cloudflare Queues"
+slug: how-to-send-welcome-emails-in-the-background-with-cloudflare-queues
+description: "Queue a welcome email at signup, send it from a consumer Worker, and use retries plus a dead letter queue so a bad address never blocks new users."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+articleType: "Tutorial"
+topics: ["Cloudflare Queues", "background jobs", "welcome email", "Workers"]
+entities: ["Cloudflare", "Cloudflare Workers", "Wrangler"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "cloudflare queues welcome email background job"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why queue the email instead of sending it at signup?"
+    a: "The signup response stays fast and reliable. A slow or failing email provider cannot block account creation, because the send happens later in the background."
+  - q: "What happens when the email provider is down?"
+    a: "The consumer marks the message for retry, and the queue delivers it again later. After the retry limit, the message moves to the dead letter queue for inspection."
+  - q: "Can a user receive the welcome email twice?"
+    a: "It can happen if a retry runs after a send that actually succeeded. Guard against it by recording each sent welcome email and checking that record before sending again."
+  - q: "What should the queue message contain?"
+    a: "Keep it small. Send the user id, the email address and a message type. Load anything else, like the display name, when the consumer runs."
+  - q: "Do I need a separate Worker for the consumer?"
+    a: "No. One Worker can hold both the fetch handler that queues messages and the queue handler that processes them, as long as the bindings are configured."
+---
+Put the welcome email on a queue at signup, and let a consumer Worker send it in the background. The signup request finishes as soon as the message is queued. A slow email provider, a typo in an address or a short outage then delays the email instead of breaking account creation.
+
+Be clear about the limit of this guide. No live Cloudflare account was available while writing, so nothing here was deployed or sent for real. The configuration file was parsed locally, and the Worker code passed a local syntax check. You still need to create the queues in your own account and test with your own email provider before real users depend on it.
+
+The course {{link:CRS-0001}} explains how servers and requests fit together behind a signup form. The article {{link:BLG-10074}} introduces Cloudflare and how it works. The article {{link:BLG-10073}} covers deploying a website, and {{link:BLG-10054}} explains backend pieces like servers and databases. A queue is one more backend piece, and it follows the same rules.
+
+<KeyFacts facts={[
+  { label: "Producer", value: "Signup Worker" },
+  { label: "Consumer", value: "Queue handler in a Worker" },
+  { label: "Failure home", value: "Dead letter queue" },
+  { label: "Signup reply", value: "Fast, before the email sends" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Understand the producer and consumer split
+
+A queue separates the moment of asking from the moment of doing. The producer is the code that adds a message. In this guide, the producer is the Worker that handles the signup request. The consumer is the code that receives messages in batches and acts on them. Here, the consumer sends the welcome email through your provider.
+
+The article {{link:BLG-10846}} explains what a queue is in programming terms. The same idea applies at cloud scale. Messages wait in line, the consumer works through them at its own pace, and a burst of signups simply makes the line longer for a while. Nobody waits at the signup form while the line drains.
+
+This split also changes how failures behave. If the email provider rejects one address, only that message is affected. Other welcome emails in the same batch still send. The failed message can retry later, and after enough failures it lands in a dead letter queue where you can inspect it. One bad address never blocks the next hundred signups.
+
+## Create the queues and bind them to your Worker
+
+Create two queues in your Cloudflare account, one for the work and one for the failures. The Wrangler command line tool can create them, or you can use the dashboard. Name them clearly, because you will read these names in logs during an incident. A main queue called welcome emails and a dead letter queue with a matching name is enough.
+
+```bash
+npx wrangler queues create welcome-emails
+npx wrangler queues create welcome-emails-dlq
+```
+
+Next, bind the queue to your Worker in the Wrangler configuration file. The producer binding gives your code a name for sending messages. The consumer block tells Cloudflare which queue this Worker processes, how large each batch may be, and where failed messages go after the retry limit.
+
+```toml
+name = "welcome-email"
+main = "src/index.js"
+compatibility_date = "2026-12-15"
+
+[[queues.producers]]
+queue = "welcome-emails"
+binding = "WELCOME_QUEUE"
+
+[[queues.consumers]]
+queue = "welcome-emails"
+max_batch_size = 10
+max_retries = 3
+dead_letter_queue = "welcome-emails-dlq"
+```
+
+This exact configuration was parsed with a local TOML parser while writing, and it read back with both bindings in place. That proves the file shape is valid. It does not prove your account settings, queue names or plan limits, so confirm those in the dashboard. The article {{link:BLG-11473}} covers environment variables on Cloudflare, which is where your provider key belongs. Never hard code a secret key in the Worker source.
+
+## Queue the message at signup
+
+The signup handler does three things in order. It creates the account, it queues a small message, and it replies to the visitor. The message holds the user id, the email address and a type label. Keep the message small and boring. Anything that can change, like a display name, should be loaded fresh by the consumer.
+
+```js
+export default {
+  async fetch(request, env) {
+    const data = await request.json();
+    await env.WELCOME_QUEUE.send({
+      type: "welcome_email",
+      userId: data.userId,
+      email: data.email
+    });
+    return Response.json({ queued: true }, { status: 202 });
+  }
+};
+```
+
+The reply uses status 202, which means the request was accepted for later processing. That is the honest answer here. The account exists, and the email is on its way, but it has not sent yet. The article {{link:BLG-10055}} builds a small server that returns JSON, which is the same response style. The article {{link:BLG-10246}} explains JSON itself if the message shape is new to you.
+
+Validate the address before you queue anything. A queue cannot fix a malformed address, and retrying it only wastes attempts. Basic format checks at signup catch most typos while the visitor is still present to correct them. The queue then handles the harder failures, like a provider outage or a full mailbox, which the visitor cannot fix.
+
+<DataTable
+  caption="Parts of the welcome email queue setup"
+  columns={["Part", "Job", "Failure behaviour"]}
+  rows={[
+    ["Producer binding", "Adds a message at signup", "Signup still replies fast"],
+    ["Main queue", "Holds messages in line", "Bursts wait instead of failing"],
+    ["Consumer handler", "Sends each welcome email", "One bad address affects one message"],
+    ["Retry setting", "Redelivers failed messages", "Short outages heal on their own"],
+    ["Dead letter queue", "Stores final failures", "You inspect and fix them by hand"],
+  ]}
+  source="Author summary of Cloudflare Queues documentation, checked on 2026-12-15"
+/>
+
+## Send the email in the consumer
+
+The consumer receives a batch of messages, not one message at a time. Loop through the batch and handle each message on its own. When a send succeeds, acknowledge that message so the queue removes it. When a send fails, ask for a retry with a delay, so a struggling provider gets breathing room.
+
+```js
+async queue(batch, env) {
+  for (const message of batch.messages) {
+    try {
+      await sendWelcomeEmail(env, message.body);
+      message.ack();
+    } catch (err) {
+      message.retry({ delaySeconds: 60 });
+    }
+  }
+}
+```
+
+The sendWelcomeEmail function is where your provider call lives. It might call an email API with a key from your environment variables, or use an email binding from Cloudflare itself. The article {{link:BLG-11257}} shows sending email from a Node.js app, and the provider call looks similar here. Keep the function focused. It takes an address, sends one message, and throws an error when the provider refuses.
+
+The Worker code in this guide passed a local Node syntax check while writing. That check proves the code parses. It does not prove the provider call, because no account or key was available here. Test that call with your own provider in a staging environment, using your own inbox first. Only then point real signups at it.
+
+<Callout type="tip" title="Make the send safe to repeat">
+  A retry can run after a send that actually worked. Record each sent welcome email against the user id, and check that record before sending again.
+</Callout>
+
+## Worked example: a failing address and a provider outage
+
+Picture three signups in one minute. The first address is fine. The second has a domain that does not exist. The third arrives while the email provider is briefly down. Without a queue, the second and third signups might error or hang. With a queue, all three accounts are created and all three replies return at once.
+
+The consumer then works through the batch. The first email sends and is acknowledged. The second fails because the domain cannot receive mail, so it retries and fails again. After the retry limit, it moves to the dead letter queue, where you can see the bad address and decide what to do. The third email fails during the outage, retries a minute later, and sends once the provider recovers.
+
+Notice what the queue bought you in each case. The good address was never delayed by the bad one. The outage healed itself without anyone pressing a button. The hopeless address ended in a place you can inspect instead of vanishing. The article {{link:BLG-10874}} explains Cloudflare Pages hosting, and {{link:BLG-10474}} covers custom domains there. The article {{link:BLG-12473}} shows caching public HTML at the edge, which pairs well with a fast signup page.
+
+## Watch the dead letter queue and keep messages honest
+
+A dead letter queue only helps if somebody looks at it. Check it on a schedule, and alert on it if your setup allows. A growing pile usually means a provider problem, a bad template or a wave of fake signups. Each cause needs a different fix, and the stored messages tell you which one you have.
+
+Keep personal data in messages to a minimum. An email address and a user id are enough for this job. Do not queue passwords, tokens or payment details, ever. Messages can sit in a queue, appear in logs and land in the dead letter queue. Treat every message as something a colleague might read during an incident.
+
+Finally, test the whole path before launch. Sign up with your own address and watch the email arrive. Sign up with a broken address and watch it reach the dead letter queue. Pause the provider key in staging and watch retries behave. Those three tests cover the happy path, the bad address and the outage, which are the three stories this system must tell well.
+
+## Common mistakes
+
+### 1. Sending the email inside the signup request
+
+That couples account creation to provider speed. Queue the message and reply at once instead.
+
+### 2. Putting secrets or passwords in the message
+
+Queue messages get logged and stored. Carry an id and an address, and nothing sensitive.
+
+### 3. Acknowledging messages before the send succeeds
+
+An early acknowledgement deletes the message. Acknowledge only after the provider accepts the email.
+
+### 4. Ignoring the dead letter queue
+
+Final failures pile up silently there. Check it on a schedule and fix the cause you find.
+
+### 5. Skipping the duplicate send guard
+
+Retries can repeat a successful send. Record sent welcomes and check before sending again.
+
+## Go deeper
+
+The official [Cloudflare Queues documentation](https://developers.cloudflare.com/queues/), checked on `2026-12-15`, explains producers, consumers and delivery behaviour. The official [Cloudflare guide to dead letter queues](https://developers.cloudflare.com/queues/configuration/dead-letter-queues/), checked on `2026-12-15`, covers retry limits and failure handling. The official [Cloudflare Queues JavaScript API page](https://developers.cloudflare.com/queues/configuration/javascript-apis/), checked on `2026-12-15`, documents the send, acknowledge and retry methods used here.
+
+Continue with {{link:BLG-10846}} for the queue idea itself and {{link:BLG-11257}} for the provider call. Then read {{link:BLG-12473}} to cache your public pages at the edge. Build the queue path in staging first, break it on purpose, and only then trust it with real signups.
+
+## Frequently asked questions
+
+**Why queue the email instead of sending it at signup?**
+
+The signup response stays fast and reliable. A slow or failing email provider cannot block account creation, because the send happens later in the background.
+
+**What happens when the email provider is down?**
+
+The consumer marks the message for retry, and the queue delivers it again later. After the retry limit, the message moves to the dead letter queue for inspection.
+
+**Can a user receive the welcome email twice?**
+
+It can happen if a retry runs after a send that actually succeeded. Guard against it by recording each sent welcome email and checking that record before sending again.
+
+**What should the queue message contain?**
+
+Keep it small. Send the user id, the email address and a message type. Load anything else, like the display name, when the consumer runs.
+
+**Do I need a separate Worker for the consumer?**
+
+No. One Worker can hold both the fetch handler that queues messages and the queue handler that processes them, as long as the bindings are configured.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

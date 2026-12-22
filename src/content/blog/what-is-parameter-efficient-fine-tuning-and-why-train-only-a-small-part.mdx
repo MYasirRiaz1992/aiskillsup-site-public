@@ -1,0 +1,214 @@
+---
+id: BLG-12128
+title: "What is parameter efficient fine tuning and why train only a small part?"
+slug: what-is-parameter-efficient-fine-tuning-and-why-train-only-a-small-part
+description: "Parameter efficient fine tuning trains a tiny fraction of a model, often under one percent, while the base weights stay frozen and reusable."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+topics: ["peft", "lora", "fine tuning", "adapters", "frozen weights"]
+entities: ["PEFT", "LoRA", "Hugging Face", "adapter"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Explainer"
+mainPhrase: "parameter efficient fine tuning peft explained"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is parameter efficient fine tuning?"
+    a: "It is a family of methods that adapt a large model by training only a small set of added parameters. The original weights stay frozen."
+  - q: "How small is the trained part?"
+    a: "Often well under one percent of the model. In the worked example, a 7 billion parameter shape trains about 0.06 percent at rank 8."
+  - q: "What is LoRA in simple words?"
+    a: "LoRA adds two small matrices beside selected weight matrices. Their product nudges the frozen weights during training and inference."
+  - q: "Why keep the base model frozen?"
+    a: "Frozen weights need no optimiser state and cannot drift. One base model can also serve many small adapters for different tasks."
+  - q: "When is full fine tuning still better?"
+    a: "When you must change deep knowledge or behaviour everywhere, and you have the hardware and data to support it. Small adapters have limited capacity."
+---
+Parameter efficient fine tuning adapts a large model by training only a small added part, often under one percent of the weights. The base model stays frozen. A compact adapter learns the new task, and the saved file stays tiny beside the original model.
+
+The short name is PEFT. LoRA is its best known method. Instead of rewriting billions of weights, you train small matrices that nudge the frozen weights. The nudge is enough for most task adaptation.
+
+The course {{link:CRS-0022}} covers large language models in depth. The article {{link:BLG-10172}} explains fine tuning and when to use it. The article {{link:BLG-10171}} compares RAG with fine tuning. The article {{link:BLG-10166}} explains large language models in plain words.
+
+<KeyFacts facts={[
+  { label: "Core idea", value: "Train a small part, freeze the rest" },
+  { label: "Best known method", value: "LoRA adapter matrices" },
+  { label: "Typical share", value: "Well under one percent of weights" },
+  { label: "Saved file", value: "Megabytes instead of gigabytes" },
+  { label: "Worked example", value: "7B shape trains 0.06 percent at rank 8" },
+  { label: "Bonus", value: "Many adapters share one base model" },
+]} />
+
+## The cost problem with full fine tuning
+
+Full fine tuning updates every weight in the model. For a large model that means billions of trainable numbers. Training memory must hold the weights, the gradients, and the optimiser state for each one. The optimiser alone can dwarf the model itself.
+
+The saved result is also heavy. Each fine tuned copy is a full model file. Ten tasks means ten full copies to store, move and serve. Experimenting gets slow and expensive. The article {{link:BLG-10728}} compares full fine tuning with LoRA on a small budget.
+
+There is a quality risk too. Updating everything on a narrow data set can damage general skills. The model forgets things outside your task. Freezing the base limits that drift by design.
+
+PEFT answers all three problems at once. Train few parameters, so optimiser memory shrinks. Save a small adapter, so copies stay cheap. Freeze the base, so general skills stay put. The article {{link:BLG-10528}} explains choosing LoRA settings step by step.
+
+## How LoRA nudges frozen weights
+
+LoRA stands for Low Rank Adaptation. Pick a weight matrix inside the model. Freeze it. Beside it, add two thin matrices. One squeezes the input down to a small rank, such as 8. The other expands back to full width.
+
+During a forward pass, the frozen matrix does its usual work. The two thin matrices add a small correction. Training adjusts only the thin pair. Their product is a low rank update, meaning it can only express a limited set of changes. That limit is a feature. It keeps the update focused.
+
+Rank controls capacity. Rank 8 suits many tasks. Rank 16 or 32 gives more room for harder adaptation. Higher rank also means more trainable parameters and a bigger adapter file. The article {{link:BLG-10529}} explains preparing training data for fine tuning.
+
+Other PEFT methods exist. Some add small adapter layers between blocks. Some tune only prompt like vectors at the input. The shared theme is identical. Freeze the base, train a small part, save a small file.
+
+<Callout type="tip" title="Frozen does not mean unused">
+  The base weights still compute every forward pass. They simply receive no updates. Gradients flow through them to reach the small trainable matrices.
+</Callout>
+
+## Worked example: counting what actually trains
+
+Let us count parameters for three labelled model shapes. These are arithmetic examples, not specific products. Each shape states its total size, layer count and width. LoRA targets two matrices per layer, a common choice. Ranks 8 and 16 show the effect of the rank setting.
+
+```python
+def lora_params(layers, matrices, d, r):
+    return layers * matrices * 2 * d * r
+
+for name, total, layers, d in [("1B class", 1_000_000_000, 16, 2048),
+                               ("7B class", 7_000_000_000, 32, 4096),
+                               ("13B class", 13_000_000_000, 40, 5120)]:
+    for r in (8, 16):
+        p = lora_params(layers, 2, d, r)
+        print(name, "rank", r, "trainable", p,
+              "percent", round(100 * p / total, 3),
+              "adapter MB fp16", round(p * 2 / 1e6, 1),
+              "full copy GB fp16", round(total * 2 / 1e9, 1),
+              "adam states GB full fp32 x2", round(total * 8 / 1e9, 1))
+```
+
+Here is the exact output from running that code.
+
+```text
+1B class rank 8 trainable 1048576 percent 0.105 adapter MB fp16 2.1 full copy GB fp16 2.0 adam states GB full fp32 x2 8.0
+1B class rank 16 trainable 2097152 percent 0.21 adapter MB fp16 4.2 full copy GB fp16 2.0 adam states GB full fp32 x2 8.0
+7B class rank 8 trainable 4194304 percent 0.06 adapter MB fp16 8.4 full copy GB fp16 14.0 adam states GB full fp32 x2 56.0
+7B class rank 16 trainable 8388608 percent 0.12 adapter MB fp16 16.8 full copy GB fp16 14.0 adam states GB full fp32 x2 56.0
+13B class rank 8 trainable 6553600 percent 0.05 adapter MB fp16 13.1 full copy GB fp16 26.0 adam states GB full fp32 x2 104.0
+13B class rank 16 trainable 13107200 percent 0.101 adapter MB fp16 26.2 full copy GB fp16 26.0 adam states GB full fp32 x2 104.0
+```
+
+Read the numbers row by row. Doubling the rank doubles the trainable count and the adapter size. The full copy size and adam state columns stay fixed, because they depend on the base model alone.
+
+Now focus on the middle rows. The 7B shape at rank 8 trains 4,194,304 parameters. That is 0.06 percent of the model. The adapter file is about 8.4 megabytes. A full copy of the model is 14 gigabytes. The contrast is roughly a thousandfold.
+
+Optimiser memory tells the training story. Full training of the 7B shape needs about 56 gigabytes just for two fp32 adam states. With PEFT, optimiser state covers only the adapter parameters. That difference decides what hardware can run the job at all. The article {{link:BLG-11928}} explains QLoRA, which shrinks the frozen base further.
+
+<DataTable
+  caption="Full training against LoRA style training for a 7B shape"
+  columns={["Measure", "Full fine tuning", "LoRA rank 8"]}
+  rows={[
+    ["Trainable parameters", "7,000,000,000", "4,194,304"],
+    ["Share of model", "100 percent", "0.06 percent"],
+    ["Saved file size", "About 14 GB", "About 8.4 MB"],
+    ["Adam state memory", "About 56 GB", "Tiny, adapter only"],
+    ["Copies per task", "One full model each", "One small adapter each"],
+  ]}
+/>
+
+## Choosing between PEFT and full training
+
+Start with PEFT for most task adaptation. Style, format, tone and narrow domain behaviour usually fit inside a small adapter. Training runs faster, experiments cost less, and rollback means deleting a small file. The article {{link:BLG-10729}} explains checking whether fine tuning actually improved your model.
+
+Consider full training when the change is deep and broad. Teaching a model a new language from weak foundations may exceed adapter capacity. So may heavy behaviour change across every topic. Those jobs need data and hardware to match.
+
+Adapters also compose nicely with serving. One base model loads once. Different adapters swap in per request or per customer. Storage and memory stay sane as task count grows. That operational win often matters more than training speed.
+
+Be honest about limits. A small adapter cannot fix missing knowledge at scale. For fresh facts, retrieval usually beats training. That is the RAG comparison again, and it deserves a fresh look per project.
+
+## What an adapter file actually contains
+
+An adapter file holds the small trained matrices and a config. The config records rank, scaling, target modules and the base model name. That metadata is not decoration. Loading with wrong settings silently changes behaviour.
+
+File sizes stay friendly. The worked example showed single digit megabytes for a large shape. Adapters travel by email, sit in git repositories, and version like code. Reviewing an adapter change becomes feasible for a whole team.
+
+Serving stacks exploit that smallness. One base model stays loaded in memory. Adapters swap per customer, language or task. A request routes to the right adapter at runtime. The article {{link:BLG-10728}} compares these economics with full training.
+
+Merging remains available when simplicity wins. Folding the adapter into the base gives one standalone model. You trade swap flexibility for deployment ease. Many teams keep both forms and choose per environment.
+
+Guard adapter files like model files, though. A small file can still steer behaviour strongly. Sign releases, record training data versions, and keep rollback copies. Small does not mean harmless.
+
+## A practical adoption path for a small team
+
+Start with one narrow task and a clean data set. A few hundred quality examples often beat thousands of noisy ones. Hold out a test set before training begins. The article {{link:BLG-10529}} explains preparing that training data.
+
+Train two ranks and compare. Rank 8 and rank 16 cover most starting points. Judge on held out quality, not training loss. Pick the smaller rank when scores tie. Smaller adapters generalise and serve more cheaply.
+
+Compare against prompting alone. A strong prompt sometimes matches adapter quality. Adapters win when behaviour must be consistent, private or cheap per call. Honest comparison saves weeks of needless training.
+
+Then compare against retrieval for knowledge tasks. Facts change faster than adapters retrain. The article {{link:BLG-10171}} compares RAG with fine tuning for exactly this decision. Many production systems combine both, retrieval for facts and an adapter for behaviour.
+
+Ship with monitoring. Track output quality on live samples. Watch for drift as inputs change. Retrain the adapter on fresh examples when quality slips. The small file size makes that cycle cheap enough to run often.
+
+## Risks that small adapters do not remove
+
+Adapters inherit base model weaknesses. Bias, gaps and failure modes pass through. A small adapter rarely fixes deep problems. Evaluate the adapted model on safety and quality suites, not only task tests.
+
+Data leakage remains your responsibility. Training on test examples inflates scores. Training on private data bakes it into the adapter. Small files leak just as surely as large ones. Govern adapter data like any training data.
+
+Version sprawl is the quiet risk. Dozens of adapters with unclear names accumulate fast. Name them by task, base and date. Archive the training recipe with each one. Future audits will thank you.
+
+One more habit pays off at release time. Publish a short adapter card with each file. State the base model, training data summary, intended task and known limits. Small files spread fast inside a team. The card keeps context attached to the artefact.
+
+## Common mistakes
+
+### 1. Training the adapter on poor data
+
+Small capacity does not excuse messy examples. Adapter quality still follows data quality. Clean and balance your examples first.
+
+### 2. Setting rank by habit
+
+Rank 8 is a starting point, not a law. Harder tasks may need more capacity. Measure quality at two ranks before committing.
+
+### 3. Targeting too few matrices
+
+LoRA on one matrix type may underfit. Targeting attention and feed forward matrices usually adapts more thoroughly.
+
+### 4. Forgetting the base model identity
+
+An adapter only fits the exact base it trained on. Record the base name and version beside every adapter file.
+
+### 5. Expecting new knowledge from style training
+
+Adapters teach behaviour and format well. Fresh facts belong in retrieval or continued training with real data volume.
+
+## Go deeper
+
+The Hugging Face [PEFT documentation](https://huggingface.co/docs/peft/index) covers the method family and its tooling. The [LoRA conceptual guide](https://huggingface.co/docs/peft/conceptual_guides/lora) explains ranks, target modules and scaling.
+
+On this site, continue with the course {{link:CRS-0022}} for the full language model path. The article {{link:BLG-10172}} covers fine tuning, and {{link:BLG-10728}} compares full training with LoRA. The article {{link:BLG-10528}} covers LoRA settings.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What is parameter efficient fine tuning?**
+
+It is a family of methods that adapt a large model by training only a small set of added parameters. The original weights stay frozen.
+
+**How small is the trained part?**
+
+Often well under one percent of the model. In the worked example, a 7 billion parameter shape trains about 0.06 percent at rank 8.
+
+**What is LoRA in simple words?**
+
+LoRA adds two small matrices beside selected weight matrices. Their product nudges the frozen weights during training and inference.
+
+**Why keep the base model frozen?**
+
+Frozen weights need no optimiser state and cannot drift. One base model can also serve many small adapters for different tasks.
+
+**When is full fine tuning still better?**
+
+When you must change deep knowledge or behaviour everywhere, and you have the hardware and data to support it. Small adapters have limited capacity.

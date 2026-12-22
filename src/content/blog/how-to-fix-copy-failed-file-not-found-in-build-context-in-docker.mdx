@@ -1,0 +1,183 @@
+---
+id: BLG-11892
+title: "How to Fix \"COPY failed: file not found in build context\" in Docker"
+slug: how-to-fix-copy-failed-file-not-found-in-build-context-in-docker
+description: "Fix the Docker COPY failed file not found error by checking the build context path, the COPY source path and your dockerignore rules before you rebuild."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+topics: ["Docker errors", "Dockerfile", "build context", "dockerignore"]
+entities: ["Docker", "Dockerfile", "COPY instruction", "build context"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "docker copy failed file not found build context"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What does file not found in build context mean?"
+    a: "The builder looked for the COPY source inside the build context you sent and did not find it there. The file may exist on your disk but sit outside the context folder or be excluded by ignore rules."
+  - q: "What is the build context in Docker?"
+    a: "The build context is the set of files you send to the builder, usually one project folder. The Dockerfile can only copy files from inside that set, never from elsewhere on your disk."
+  - q: "Why does COPY fail when the file clearly exists?"
+    a: "Common reasons are building from the wrong folder, a wrong relative path in the COPY line, a case mismatch in the file name, or a dockerignore rule that excludes the file from the context."
+  - q: "Can COPY reach a file in a parent folder?"
+    a: "No. Paths that step above the context root are not allowed, because that file was never sent to the builder. Move the build to a wider context folder or copy the file inside the project first."
+  - q: "How do I check my dockerignore rules quickly?"
+    a: "Open the ignore file beside your Dockerfile and look for a pattern that matches your file or its folder. Temporarily comment the suspect line, rebuild, and see whether the error changes."
+---
+
+You fix this error by making sure the file your Dockerfile copies actually sits inside the build context. Check three things in order. Confirm the folder you build from, confirm the source path in the `COPY` line, and confirm no ignore rule excludes the file.
+
+The message confuses beginners because the file often exists. You can see it in your editor. The builder still reports it missing. The gap is between your disk and the context. The builder only sees the files you sent, and something kept your file out of that set.
+
+The course {{link:CRS-0016}} covers editor setup for project work. The article {{link:BLG-10092}} fixes a port that is already in use. The article {{link:BLG-10090}} fixes a missing file error during package installs. The article {{link:BLG-10094}} fixes permission errors during global installs.
+
+<KeyFacts facts={[
+  { label: "Error meaning", value: "COPY source missing from the context" },
+  { label: "First check", value: "Folder you run the build from" },
+  { label: "Second check", value: "Source path in the COPY line" },
+  { label: "Third check", value: "Ignore rules that exclude the file" },
+  { label: "Hard rule", value: "COPY cannot reach above the context" },
+  { label: "Tested with", value: "Docker not installed here, docs followed" },
+]} />
+
+## What the build context really is
+
+When you build an image, Docker packs a folder and sends it to the builder. That packed set is the build context. The Dockerfile travels with it, and every `COPY` source must exist inside it. The builder has no access to the rest of your disk.
+
+This design keeps builds repeatable. The same context produces the same image on any machine. It also means a path that works in your shell can fail in the Dockerfile. Your shell sees the whole disk. The builder sees one folder tree.
+
+The last argument of the build command names the context. A dot means the current folder. If you run the build from the wrong folder, the dot sends the wrong tree. Your Dockerfile may still be found through a flag, while your source files stay behind. That mismatch produces exactly this error.
+
+<Callout type="note" title="Honest limit for this article">
+Docker is not installed in the environment where this article was written. No build output was captured here. The steps follow the official Docker documentation, linked in the Go deeper section, and you should confirm them on your own machine.
+</Callout>
+
+## Worked example: three checks on one small project
+
+Picture a project folder with an app file, a requirements file, and a Dockerfile. The Dockerfile copies the requirements file first, then the app file. The build fails on the first copy line. Work through the checks in order, changing one thing at a time.
+
+First, confirm where you stand. Print your current folder and list its files before building. The listing should show the Dockerfile and the files it copies, or the folders that hold them. If the listing shows a parent folder full of projects, your context is too wide or simply wrong. Move into the project folder and build from there.
+
+```bash
+pwd
+ls
+docker build -t myapp .
+```
+
+Second, compare the `COPY` source with the real path, character by character. A common slip is copying from a folder name that changed during a rename. Another is a case mismatch, where the file is named with a capital letter and the Dockerfile uses a small letter. Linux file systems treat those as different names, so the builder reports the file missing.
+
+```dockerfile
+COPY requirements.txt .
+COPY app.py .
+```
+
+Third, open the `.dockerignore` file beside the Dockerfile. Ignore rules keep files out of the context on purpose, often to keep builds fast and secrets out of images. A broad pattern can catch more than intended. A rule that excludes all text files would remove your requirements file. A rule that excludes a folder removes everything under it.
+
+```text
+node_modules
+.git
+*.log
+```
+
+Patterns like these are normal and healthy. The problem starts when a pattern matches a file the Dockerfile needs. Narrow the pattern, or add an exception line for the needed file, then rebuild. The article {{link:BLG-10787}} walks through writing a Dockerfile for a simple website, including copy lines in context. The article {{link:BLG-10372}} covers running your first container once the build succeeds.
+
+## When the file lives outside the project folder
+
+Sometimes the file truly sits elsewhere. A shared config file in a parent folder is the classic case. A `COPY` path that steps up with two dots will not work. The builder never received that parent folder, so it cannot copy from it, and Docker rejects paths that escape the context.
+
+You have two honest options. Widen the context to the parent folder and adjust every copy path to match, while using ignore rules to keep the context lean. Or copy the shared file into the project folder as part of your process, so the project is self contained. The first option suits a repository with several services. The second suits a single app that should build anywhere.
+
+Widening the context has a cost. Everything not ignored gets sent to the builder, which can slow builds and leak files into layers if a copy line is careless. Keep ignore rules tight when you widen. The article {{link:BLG-10585}} explains Compose setups, where each service often builds from its own folder. The article {{link:BLG-10136}} explains what Docker is and how images and containers relate.
+
+<DataTable
+  caption="COPY failure causes and checks"
+  columns={["Cause", "Sign", "Check"]}
+  rows={[
+    ["Wrong build folder", "Dockerfile found, sources missing", "Print folder, list files, rebuild"],
+    ["Wrong source path", "One copy line fails", "Compare path with real file name"],
+    ["Case mismatch", "Works on one system, fails on Linux", "Match capital and small letters"],
+    ["Ignore rule excludes file", "File exists but builder lacks it", "Read the ignore file patterns"],
+    ["File above context root", "Path steps up with two dots", "Widen context or move the file"],
+  ]}
+/>
+
+## Reading the error line closely
+
+The error names the source it could not find. Read that name before changing anything. It is the exact string from your `COPY` line, after any variables are filled in. If the name surprises you, your Dockerfile and your memory disagree, and the Dockerfile wins.
+
+Also note which copy line failed. Builds stop at the first failure. Fixing that line may reveal a second missing file on a later line. That is progress, not a new problem. Work down the file until every copy line passes.
+
+The article {{link:BLG-11492}} fixes a builder connection error, which happens before any copy line runs. The article {{link:BLG-10786}} covers starting and stopping containers after a successful build. The article {{link:BLG-11585}} shows how to read container logs when the image builds but the app misbehaves. The article {{link:BLG-10137}} compares Docker with virtual machines for readers still building a mental model.
+
+## Keeping the context clean and complete
+
+A good context is small and complete. Small means ignore rules exclude dependency folders, version control data, logs, and local secrets. Complete means every file a copy line names survives those rules. Review the ignore file whenever you add a copy line. The two files change together.
+
+Order copy lines so stable files copy first. Dependency lists change less often than app code. Copying them first lets the builder reuse cached layers when only code changed. That habit does not fix this error, but it makes every rebuild after the fix faster, which makes debugging calmer.
+
+Finally, build from a clean checkout now and then. A file that exists only on your machine, never committed, will pass your build and fail for everyone else. The context check you just learned is the same check a teammate or a build server runs. Making it pass from a fresh clone proves the project carries everything it needs.
+
+## A quick context listing before you build
+
+You can inspect what the builder will receive before a long build starts. List the project folder and compare it with your copy lines, file by file. Every source named in the Dockerfile should appear in that listing or in a subfolder it shows. A missing name at this stage predicts the error exactly.
+
+Pay attention to generated files. Some projects create a file during a local step and then copy it into the image. If that step did not run, the file is absent and the copy fails. The same file may also be ignored by version control, so a fresh clone lacks it while your machine has it. Build scripts should create such files in a documented step, or the Dockerfile should create them inside the image.
+
+Secrets deserve a separate warning. A file that holds keys should not enter the context at all. Ignore rules should exclude it, and the copy lines should never name it. If a build seems to need a secret file, stop and use the secret handling your platform provides instead. Fixing a copy error by shipping secrets trades a small problem for a large one.
+
+## Common mistakes
+
+### 1. Building from the parent folder by habit
+
+The dot sends whatever folder you stand in. Standing one level too high sends the wrong tree. Print your folder and list files before you build.
+
+### 2. Copying from above the context root
+
+Paths that step up leave the context, and the builder cannot follow. Widen the context with care, or bring the file inside the project.
+
+### 3. Forgetting the ignore file exists
+
+A broad ignore pattern can remove a needed file silently. When a file exists but the builder lacks it, read the ignore rules before editing the Dockerfile.
+
+### 4. Ignoring letter case in file names
+
+A capital letter difference is a different file on Linux. Match the copy source to the real name exactly, including the extension.
+
+### 5. Changing three things at once
+
+If you move folders, edit paths, and rewrite ignore rules together, you will not know what fixed it. Change one thing, rebuild, and read the new error.
+
+## Go deeper
+
+The Dockerfile reference at [the official Docker documentation](https://docs.docker.com/reference/dockerfile/), checked on `2026-12-14`, defines the copy instruction and its path rules. The build context guide at [the official Docker documentation](https://docs.docker.com/build/concepts/context/), also checked on `2026-12-14`, explains what gets sent to the builder and how ignore rules apply.
+
+On this site, continue with the article {{link:BLG-10787}} for writing a Dockerfile step by step. The article {{link:BLG-10372}} runs your first container. The article {{link:BLG-10136}} explains Docker in plain words. The course {{link:CRS-0016}} supports the editor side of project work.
+
+## Frequently asked questions
+
+**What does file not found in build context mean?**
+
+The builder looked for the COPY source inside the build context you sent and did not find it there. The file may exist on your disk but sit outside the context folder or be excluded by ignore rules.
+
+**What is the build context in Docker?**
+
+The build context is the set of files you send to the builder, usually one project folder. The Dockerfile can only copy files from inside that set, never from elsewhere on your disk.
+
+**Why does COPY fail when the file clearly exists?**
+
+Common reasons are building from the wrong folder, a wrong relative path in the COPY line, a case mismatch in the file name, or a dockerignore rule that excludes the file from the context.
+
+**Can COPY reach a file in a parent folder?**
+
+No. Paths that step above the context root are not allowed, because that file was never sent to the builder. Move the build to a wider context folder or copy the file inside the project first.
+
+**How do I check my dockerignore rules quickly?**
+
+Open the ignore file beside your Dockerfile and look for a pattern that matches your file or its folder. Temporarily comment the suspect line, rebuild, and see whether the error changes.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

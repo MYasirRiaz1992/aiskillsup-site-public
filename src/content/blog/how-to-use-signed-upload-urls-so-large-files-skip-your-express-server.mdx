@@ -1,0 +1,262 @@
+---
+id: BLG-12059
+title: "How to Use Signed Upload URLs So Large Files Skip Your Express Server"
+slug: how-to-use-signed-upload-urls-so-large-files-skip-your-express-server
+description: "Use signed upload URLs so the browser sends large files straight to object storage while your Express API only saves the final link."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["signed upload urls", "object storage", "express", "file uploads"]
+entities: ["Express", "Amazon S3", "presigned URLs", "object storage"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "signed upload urls object storage express"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is a signed upload URL?"
+    a: "It is a temporary URL that grants permission to upload one file to object storage. The signature proves your server approved that exact upload."
+  - q: "Why skip the Express server for large files?"
+    a: "Uploads through your server consume its bandwidth, memory and time. Direct uploads let storage handle the heavy transfer while your API stays responsive."
+  - q: "How long should a signed URL stay valid?"
+    a: "A few minutes is enough for the browser to start the upload. Short expiry limits the damage if the URL leaks."
+  - q: "Can anyone reuse a leaked signed URL?"
+    a: "Only until it expires, and only for the exact file name and content type it was signed for. That narrow scope limits abuse."
+  - q: "How does the server know the upload finished?"
+    a: "The browser calls a completion endpoint after uploading. The server verifies the object exists before saving its link to the database."
+---
+You use signed upload URLs by having Express return a short lived signed URL for one file name and content type, then letting the browser upload straight to object storage. Your API never touches the file bytes. It only saves the final link after the upload completes.
+
+Uploading large files through a small server hurts. Bandwidth fills, memory spikes, and request timeouts kill slow connections. Object storage is built for exactly this transfer. Signed URLs hand the job to the right tool without exposing your storage credentials.
+
+The course {{link:CRS-0035}} teaches Node.js from first programs to servers. The article {{link:BLG-10055}} builds a simple Node.js server that returns JSON. The article {{link:BLG-10056}} builds a REST API with Express that saves data. The article {{link:BLG-10054}} explains backend development.
+
+<KeyFacts facts={[
+  { label: "Step one", value: "Browser asks API for an upload URL" },
+  { label: "Step two", value: "API returns a signed URL, minutes valid" },
+  { label: "Step three", value: "Browser uploads direct to storage" },
+  { label: "Step four", value: "API verifies and saves the link" },
+  { label: "Server load", value: "No file bytes pass through Express" },
+  { label: "Tested here", value: "Request validation run in Node" },
+]} />
+
+## The flow in four steps
+
+First, the browser tells your API what it wants to upload. It sends the file name, content type and size as JSON. No file bytes travel yet, so this request is tiny.
+
+Second, your API validates that request and signs a URL. The signature covers one storage key, one content type and a short expiry. The response carries the upload URL and the final file link.
+
+Third, the browser sends the file directly to storage with a PUT request. Progress bars read the browser upload events. Your server is free to handle other users during the whole transfer.
+
+Fourth, the browser tells your API the upload finished. The server checks the object exists and records its link against the user or record. Only then does the file become part of your app data.
+
+## Validating the request before signing
+
+Signing is granting permission, so validate first. Allow only the content types your product accepts. Cap the declared size. Generate the storage key yourself instead of trusting the client file name.
+
+```js
+const crypto = require("node:crypto");
+
+function validateUploadRequest(body) {
+  const allowed = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "application/pdf": ".pdf",
+  };
+  const ext = allowed[body.contentType];
+  if (!ext) return { ok: false, error: "content type not allowed" };
+  if (!Number.isInteger(body.sizeBytes) || body.sizeBytes <= 0 ||
+      body.sizeBytes > 10 * 1024 * 1024) {
+    return { ok: false, error: "file too large" };
+  }
+  const key = "uploads/" + crypto.randomUUID() + ext;
+  return { ok: true, key, expiresInSeconds: 300 };
+}
+```
+
+This validator ran for real in Node while preparing this guide. A small PNG request passed. An HTML content type was refused. A file near one hundred megabytes was refused as too large. The checks behave before any signing happens.
+
+Server generated keys prevent collisions and path tricks. A client supplied name could overwrite another user file or wander into odd folders. A random key with a checked extension keeps every upload in its own slot.
+
+Declared size is a promise, not proof. Storage policies can enforce size limits on the upload itself where the provider supports it. At minimum, verify the stored object size during the completion step and delete oversized objects.
+
+## Worked example: the signing endpoint
+
+The endpoint authenticates the user, validates the request, and asks the storage SDK for a presigned URL. The example uses the Amazon S3 SDK shape. Other providers follow the same pattern with their own clients.
+
+```js
+app.post("/api/uploads/sign", requireAuth, async (req, res) => {
+  const check = validateUploadRequest(req.body);
+  if (!check.ok) {
+    return res.status(400).json({ error: check.error });
+  }
+  const command = new PutObjectCommand({
+    Bucket: "app-uploads",
+    Key: check.key,
+    ContentType: req.body.contentType,
+  });
+  const uploadUrl = await getSignedUrl(s3, command, {
+    expiresIn: check.expiresInSeconds,
+  });
+  res.json({ uploadUrl, key: check.key });
+});
+```
+
+The signature binds the bucket, key and content type. A client cannot swap in a different file type or target another folder. Changing any signed part invalidates the signature, and storage rejects the upload.
+
+Expiry stays short at five minutes. That covers a reader choosing a file and starting the upload. It does not cover leaving the tab open over lunch, which is fine. The browser can simply ask for a fresh URL.
+
+One honest limit belongs here. No object storage account was available in this workspace, so no real signed URL was generated or uploaded to. The validation logic ran in Node, and the signing shape follows the Amazon S3 documentation. Test against your own bucket before shipping.
+
+## The browser side of the upload
+
+Browser code makes two small API calls and one big storage call. It requests the signed URL, uploads the file with the matching content type header, then confirms completion.
+
+```js
+async function uploadFile(file) {
+  const signResponse = await fetch("/api/uploads/sign", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contentType: file.type,
+      sizeBytes: file.size,
+    }),
+  });
+  const { uploadUrl, key } = await signResponse.json();
+
+  await fetch(uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": file.type },
+    body: file,
+  });
+
+  await fetch("/api/uploads/complete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key }),
+  });
+}
+```
+
+The content type header on the PUT must match the signed type exactly. A mismatch fails the signature check at storage. That strictness is a feature, since it stops type swapping after approval.
+
+Progress reporting needs the older XMLHttpRequest API or a library wrapper, because fetch upload progress support is still uneven. For large files, a progress bar is worth the extra code. Readers abandon uploads that look frozen.
+
+Handle failure at each step separately. A failed signing call means validation or auth trouble. A failed PUT means network or expiry trouble, so request a fresh URL and retry. A failed completion call can retry safely, since the file already sits in storage.
+
+<DataTable
+  caption="Upload routes compared for large files"
+  columns={["Question", "Through Express", "Signed direct upload"]}
+  rows={[
+    ["Who carries the bytes?", "Your server", "Object storage"],
+    ["Server memory during upload", "Buffers or streams per file", "Untouched"],
+    ["Slow connection impact", "Ties up a server request", "Only the browser waits"],
+    ["Credentials exposed?", "No", "No, signature is narrow and brief"],
+    ["Extra moving parts", "Multipart parsing", "Signing and completion calls"],
+  ]}
+  source="Amazon S3 presigned URL documentation"
+/>
+
+## Completing and trusting the upload
+
+Never save the file link on the client word alone. The completion endpoint checks that the object exists in storage, with the expected size and type. Only then does the database record point at it.
+
+Tie the key to the user who requested it. Store a pending upload row at signing time with the owner and key. Completion then verifies that the caller owns that pending row. One user cannot claim another user upload by guessing a key.
+
+Clean up abandoned uploads. Readers start uploads and close tabs. A scheduled job deletes pending rows and objects older than a day. Without cleanup, storage fills with orphans nobody references.
+
+Serve finished files through your normal access rules. Private files need signed download URLs or a proxy check. Public images can sit behind a CDN. The upload design does not decide visibility, so choose deliberately per file type. The lesson {{link:CRS-003508}} builds a small Node API that could host these endpoints.
+
+## Security checks that matter
+
+Authentication comes before signing. Anonymous signing endpoints become free storage for the internet. Rate limit the signing route per user as well, so one account cannot flood the bucket with requests.
+
+Content type allowlists stop the obvious abuse. A deeper check inspects the file after upload, since declared types can lie. Image pipelines often re-encode uploads, which strips embedded nastiness. At minimum, serve user files from a separate domain so scripts cannot run in your app origin.
+
+Keep bucket credentials on the server only. The whole design exists so browsers never see them. A signed URL is a narrow, expiring permission slip. Treat leaked URLs as minor, and leaked credentials as a full incident. The article {{link:BLG-10057}} connects Node.js to a database for the pending upload records.
+
+<Callout type="tip" title="Verify before you save the link">
+  The completion call is a claim, not proof. Check the object exists in storage with the right size and owner before writing its link to your database.
+</Callout>
+
+## A worked upload from a slow connection
+
+A reader on hotel wifi uploads a forty megabyte video. Through your server, that transfer would hold a request open for minutes. Timeouts, proxy limits and memory pressure all threaten it. Other users share the same small server meanwhile.
+
+With a signed URL, the browser sends the video straight to storage. The progress bar moves slowly but honestly. Your API answers other requests at full speed. When the transfer ends, one small completion call records the file.
+
+If the wifi drops mid upload, the retry also bypasses your server. The browser requests a fresh signed URL and starts again. For very large files, multipart uploads resume from parts instead of restarting. Storage providers support that pattern when file sizes demand it.
+
+The article {{link:BLG-10057}} connects Node.js to a database for the pending upload records. The lesson {{link:CRS-003606}} explains middleware in plain words, where authentication guards the signing route.
+
+## Costs and limits to plan for
+
+Direct uploads move cost rather than deleting it. Storage charges for space and requests. Downloads may charge for bandwidth. Those costs are usually lower than scaling your own servers for file transfer, but they belong in the budget.
+
+Set bucket lifecycle rules for abandoned objects. Pending uploads that never complete should expire automatically. Old versions and deleted files may linger under versioning settings. Review those rules quarterly so storage bills hold no surprises.
+
+Quota per user keeps one account from filling the bucket. Track total stored bytes per owner in your database. Refuse new signing requests past the quota with a clear message. Fair limits protect the service for everyone else.
+
+## Choosing between direct and server uploads
+
+Small files can still travel through your server happily. Avatars and tiny documents rarely justify the extra flow. Direct uploads earn their complexity as files grow, connections slow, or upload volume rises.
+
+Many products use both paths. The API decides by declared size, sending small files through the server and large files direct to storage. Readers see one upload button either way. The lesson {{link:CRS-003504}} covers Node modules for organising the signing code. The article {{link:BLG-10065}} helps you choose the database that tracks pending uploads.
+
+Whichever path a file takes, the validation rules should match. Same content types, same size caps, same ownership checks. Two paths with different rules invite abuse through the weaker one.
+
+## Common mistakes
+
+### 1. Signing without authentication
+
+Anonymous callers get free storage. Require a signed in user and rate limit the signing endpoint.
+
+### 2. Trusting the client file name
+
+Crafted names overwrite files or escape folders. Generate a random storage key on the server with a checked extension.
+
+### 3. Long expiry on signed URLs
+
+A leaked URL stays useful for hours. Keep expiry to a few minutes and let the browser request a fresh one.
+
+### 4. Mismatching the upload content type
+
+Storage rejects uploads whose type differs from the signed type. Send the exact header the signature expects.
+
+### 5. Saving links without verification
+
+Clients can claim uploads that never happened. Confirm the object in storage before recording its link.
+
+## Go deeper
+
+The Amazon S3 guide to [presigned URL uploads](https://docs.aws.amazon.com/AmazonS3/latest/userguide/PresignedUrlUploadObject.html) walks through the signing flow. The Google Cloud page on [signed URLs](https://docs.cloud.google.com/storage/docs/access-control/signed-urls) explains the same idea for Cloud Storage.
+
+On this site, continue with the course {{link:CRS-0035}} for the full Node.js path. The article {{link:BLG-10056}} builds the Express API these endpoints join. The article {{link:BLG-10054}} explains the backend role in file handling.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What is a signed upload URL?**
+
+It is a temporary URL that grants permission to upload one file to object storage. The signature proves your server approved that exact upload.
+
+**Why skip the Express server for large files?**
+
+Uploads through your server consume its bandwidth, memory and time. Direct uploads let storage handle the heavy transfer while your API stays responsive.
+
+**How long should a signed URL stay valid?**
+
+A few minutes is enough for the browser to start the upload. Short expiry limits the damage if the URL leaks.
+
+**Can anyone reuse a leaked signed URL?**
+
+Only until it expires, and only for the exact file name and content type it was signed for. That narrow scope limits abuse.
+
+**How does the server know the upload finished?**
+
+The browser calls a completion endpoint after uploading. The server verifies the object exists before saving its link to the database.

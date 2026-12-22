@@ -1,0 +1,215 @@
+---
+id: BLG-12271
+title: "How to Stop Layout Thrashing by Batching DOM Reads and Writes in JavaScript"
+slug: how-to-stop-layout-thrashing-by-batching-dom-reads-and-writes-in-javascript
+description: "Stop layout thrashing by batching DOM reads and writes in JavaScript so the browser calculates layout once, not after every card."
+category: "Web Development"
+subcategory: "Performance"
+topics: ["layout thrashing", "DOM reads and writes", "forced reflow", "JavaScript performance"]
+entities: ["DOM", "JavaScript"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "layout thrashing batch dom reads writes"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is layout thrashing in plain words?"
+    a: "It is a loop that reads layout, writes a change, then reads layout again. Each read forces the browser to calculate layout again, so the loop gets slow."
+  - q: "Which reads force layout calculation?"
+    a: "Reads of size and position values can force it after a write. Common examples are offset height, client width and bounding rectangle values."
+  - q: "What is the batching fix?"
+    a: "Read every value you need first and store the numbers. Then write every change in a second pass. No read follows a write, so layout runs once."
+  - q: "Does batching change the final result?"
+    a: "No. The same values are read and the same changes are written. Only the order changes, and the page ends in the same state."
+  - q: "Where does requestAnimationFrame fit?"
+    a: "It schedules visual writes just before the next paint. Batching fixes the read and write order, and the animation frame callback gives writes a clean moment."
+---
+To stop layout thrashing, batch your DOM reads and writes in JavaScript. Read every size and position first, store the numbers, then write every change in a second pass. The browser then calculates layout once instead of after every single element.
+
+Layout is the browser working out where each box sits and how big it is. A write, such as changing a height or a class, makes that answer stale. The next read of a size forces the browser to calculate layout again, right now, in the middle of your loop.
+
+The course {{link:CRS-0008}} teaches the DOM and events on this site. The article {{link:BLG-10069}} explains why your website is slow. The article {{link:BLG-10068}} lists checks that make a website load faster. The article {{link:BLG-10070}} covers image work for speed.
+
+<KeyFacts facts={[
+  { label: "Problem", value: "Reads and writes interleaved" },
+  { label: "Cost", value: "Forced layout again and again" },
+  { label: "Fix", value: "Read all, then write all" },
+  { label: "Result", value: "Same page, far less work" },
+  { label: "Helper", value: "requestAnimationFrame for writes" },
+]} />
+
+## An honest limit before the steps
+
+This guide follows MDN and the official Chrome DevTools documentation, checked on `2026-12-14`. The writing environment has no browser, so no real layout timing appears here. The worked example runs the batching logic in Node with a fake layout counter. It is labelled as a simulation wherever it appears.
+
+The simulation still teaches the true shape of the problem. Layout is document wide, so one write makes every later read expensive until layout runs again. Counting forced layouts shows why order matters more than effort.
+
+The lesson {{link:CRS-000801}} explains what the DOM is. The lesson {{link:CRS-000803}} covers changing text, HTML and styles. The lesson {{link:CRS-000808}} builds a complete interactive page. These lessons give the base skills for this fix.
+
+## How forced layout happens
+
+The browser prefers to delay layout work. When you write a style change, it marks layout as dirty and waits. If nothing asks for sizes, layout runs once before the next paint. That delay is a gift to your code.
+
+A size read breaks the delay. Asking for a height demands a true answer, so the browser calculates layout immediately. This is called forced synchronous layout. One forced layout is cheap. Hundreds inside a loop are not.
+
+The trap is how innocent the loop looks. Read a card height, set a new height, move to the next card. Each read after the first follows a write, so each read forces layout. Five cards mean four forced layouts. Five hundred cards mean a visible freeze.
+
+<DataTable
+  caption="Reads and writes that interact with layout"
+  columns={["Kind", "Examples in plain words", "Layout effect"]}
+  rows={[
+    ["Size read", "Offset height or client width", "Forces layout after a write"],
+    ["Position read", "Bounding rectangle of an element", "Forces layout after a write"],
+    ["Style write", "Setting height, width or class", "Marks layout dirty"],
+    ["Text write", "Changing text content", "Can mark layout dirty"],
+    ["Plain variable work", "Maths on stored numbers", "No layout effect at all"],
+  ]}
+  source="MDN reflow and requestAnimationFrame documentation checked for this guide"
+/>
+
+## Spotting thrashing in your code
+
+Search your code for loops that touch elements. Inside each loop, mark every line as a read or a write. A read after a write inside the same loop is the smell. The pattern often hides inside a helper function, so follow the calls.
+
+Watch for reads that look harmless. Scroll position, offset values and computed styles can all demand layout. The MDN glossary entry on reflow explains the concept in plain words. When in doubt, treat a size or position read as expensive after a write.
+
+DevTools can confirm the problem on a real page. The Performance tab shows layout blocks, and repeated layout inside one task is the signature. The article {{link:BLG-12245}} teaches that recording workflow step by step.
+
+## The batching pattern
+
+Split the loop into two passes. The first pass only reads. Store each value in a plain array. The second pass only writes, using the stored values. No read follows a write, so the browser calculates layout at most once.
+
+Keep the passes close together in the code. A short comment can name the read pass and the write pass. Future readers then see the order is deliberate. Without the comment, someone may merge the passes back into one loop.
+
+When writes must wait for the next frame, schedule them. The `requestAnimationFrame` callback runs just before paint, which suits visual changes. Read first, then schedule the write pass inside the callback. Order stays clean and timing stays smooth.
+
+<Callout type="tip" title="Read pass, then write pass">
+  Store every measurement in plain numbers first. Then apply every change. The order is the whole fix.
+</Callout>
+
+## Worked example: resizing a list of cards
+
+Picture a list of cards that must each grow by ten pixels. The naive loop reads one card, writes it, then reads the next. The batched version reads all five heights, then writes all five. Both end with the same heights.
+
+The code below is the simulation run for this guide in Node. A counter stands in for the browser layout engine. Any write makes layout dirty, and the next read forces one calculation. That rule mirrors how real layout behaves.
+
+```js
+function makeCards(n) {
+  return Array.from({ length: n }, (_, i) => ({ height: 100 + i }));
+}
+let layouts = 0, dirty = false;
+function readHeight(card) {
+  if (dirty) { layouts++; dirty = false; }
+  return card.height;
+}
+function writeHeight(card, h) { card.height = h; dirty = true; }
+
+// Bad: read and write interleaved
+let cards = makeCards(5); layouts = 0; dirty = false;
+for (const c of cards) { const h = readHeight(c); writeHeight(c, h + 10); }
+console.log("interleaved forced layouts:", layouts);
+
+// Good: read all first, then write all
+cards = makeCards(5); layouts = 0; dirty = false;
+const heights = cards.map(readHeight);
+cards.forEach((c, i) => writeHeight(c, heights[i] + 10));
+console.log("batched forced layouts:", layouts);
+console.log("final heights:", cards.map((c) => c.height).join(", "));
+```
+
+```text
+interleaved forced layouts: 4
+batched forced layouts: 0
+final heights: 110, 111, 112, 113, 114
+```
+
+The output is exact, captured from Node. Four forced layouts vanish with batching, and the final heights match. In a real browser the same order change removes the repeated layout work. The saving grows with every extra card in the list.
+
+In browser code, the read pass uses real element properties. The write pass sets real styles. The structure stays identical to the simulation. Only the source of the numbers changes.
+
+## When batching is not enough
+
+Sometimes a write changes what the next read should see. Equal height columns are the classic case. You read natural heights, find the tallest, then write that height to all. Batching still works, because the decision uses stored numbers only.
+
+Harder cases need a design change. If each step truly depends on fresh layout, reduce the element count per frame. Process a slice of the list per animation frame. The page stays responsive while the work spreads out.
+
+CSS can remove some loops entirely. Grid and flex layouts equalise sizes without script. A class change can restyle many elements with one write. Prefer the platform when it already solves the problem.
+
+The lesson {{link:CRS-000807}} covers event delegation and timers. The article {{link:BLG-11671}} cuts third party scripts that slow a page. Both help when the main thread is crowded.
+
+## Measuring the fix on a real page
+
+Record the interaction in the Performance tab before the fix. Look for repeated layout blocks inside the slow task. Then apply batching and record the same interaction. The layout blocks should collapse into far fewer, smaller pieces.
+
+Test with a long list, not a short one. Thrashing hides at five cards and hurts at five hundred. Your test data should match the largest list a visitor can create. Honest data keeps the fix honest.
+
+Also test on a modest phone or with CPU throttling. Layout cost scales with processor speed. A fix that feels fine on a laptop may still matter on the phones your visitors carry.
+
+## A simple review habit for loops
+
+Make loop review a habit in code review. When a change adds a loop over elements, ask two questions. Does the loop read sizes or positions? Does it write styles, classes or text? Two yes answers mean the order needs checking.
+
+Mark reads and writes in a comment while you work. A short note above the loop can state the read pass and the write pass. Reviewers then see the pattern at a glance. Future editors learn that merging the passes would reintroduce the cost.
+
+Libraries can help, but they are not required. Some teams adopt a small helper that queues reads and writes separately. The helper enforces order for every caller. That pays off when many components measure and resize elements.
+
+Testing can guard the pattern as well. A performance test with a long list catches order regressions. Even a rough timing budget in continuous integration helps. The goal is a warning before visitors feel the freeze.
+
+Remember that one forced layout is not a crime. Code that measures once and writes once is fine. Thrashing is about repetition inside a loop. Aim your effort where counts are high and lists are long.
+
+## Common mistakes
+
+### 1. Reading inside the write loop
+
+One stray read in the second pass brings forced layout back. Keep the write pass free of size and position reads.
+
+### 2. Batching reads but writing through a helper that reads
+
+Helpers can hide reads. Check every function the write pass calls.
+
+### 3. Fixing order but keeping a huge list in one frame
+
+Batching removes repeated layout, yet one giant pass can still block. Split very long lists across animation frames.
+
+### 4. Using script where CSS already solves it
+
+Grid and flex handle many sizing jobs. Reach for script only when layout logic truly needs numbers.
+
+### 5. Claiming a speedup without recording
+
+Feelings mislead. Record before and after on the same interaction and compare.
+
+## Frequently asked questions
+
+**What is layout thrashing in plain words?**
+
+It is a loop that reads layout, writes a change, then reads layout again. Each read forces the browser to calculate layout again, so the loop gets slow.
+
+**Which reads force layout calculation?**
+
+Reads of size and position values can force it after a write. Common examples are offset height, client width and bounding rectangle values.
+
+**What is the batching fix?**
+
+Read every value you need first and store the numbers. Then write every change in a second pass. No read follows a write, so layout runs once.
+
+**Does batching change the final result?**
+
+No. The same values are read and the same changes are written. Only the order changes, and the page ends in the same state.
+
+**Where does requestAnimationFrame fit?**
+
+It schedules visual writes just before the next paint. Batching fixes the read and write order, and the animation frame callback gives writes a clean moment.
+
+## Go deeper
+
+The MDN entry for [requestAnimationFrame](https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame), checked on `2026-12-14`, documents scheduling work before paint. The MDN glossary entry on [reflow](https://developer.mozilla.org/en-US/docs/Glossary/Reflow), checked on `2026-12-14`, explains layout recalculation in plain words.
+
+On this site, continue with {{link:CRS-0008}} for DOM skills and {{link:BLG-10069}} for slow site causes. The lesson {{link:CRS-000805}} covers events and clicks.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

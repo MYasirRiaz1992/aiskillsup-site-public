@@ -1,0 +1,186 @@
+---
+id: BLG-11926
+title: "What is an HNSW index and why does vector search use one?"
+slug: what-is-an-hnsw-index-and-why-does-vector-search-use-one
+description: "Learn how an HNSW index searches 100000 document vectors through layered neighbour links instead of comparing the query with every vector."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+topics: ["hnsw", "vector search", "approximate nearest neighbours", "embeddings"]
+entities: ["HNSW", "vector database", "embedding", "nearest neighbour search"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Explainer"
+mainPhrase: "hnsw index vector search explained"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does HNSW stand for?"
+    a: "HNSW stands for hierarchical navigable small world. Hierarchical points to the layered graph structure. Navigable small world points to the idea that short hops between linked neighbours can cross a large collection quickly."
+  - q: "Is HNSW search exact or approximate?"
+    a: "HNSW search is approximate. It visits a small part of the graph and returns the best neighbours it found there. With sensible settings the results are usually very close to exact search, but a rare true neighbour can be missed."
+  - q: "Why not compare the query with every vector?"
+    a: "Exact comparison grows in direct proportion to collection size. With 100000 vectors, every query pays 100000 distance calculations. At larger scales and high query rates that cost becomes the bottleneck, so an index trades a little exactness for much less work."
+  - q: "What do the layers in HNSW do?"
+    a: "Upper layers hold fewer vectors with longer links, so search can cross the collection in a few hops. Lower layers hold more vectors with shorter links for fine detail. Search starts at the top and refines as it descends to the full bottom layer."
+  - q: "Which settings control HNSW quality and speed?"
+    a: "Common settings control how many links each vector keeps and how wide the search beam is at query time. Wider search usually improves recall and costs more time. The right values depend on data size, dimension and latency goals, so they need testing on real queries."
+---
+An HNSW index is a layered graph that lets vector search find near neighbours without comparing the query with every stored vector. Each vector links to a set of close neighbours. Search hops along those links, moving closer to the query at each step, and returns the best matches it finds.
+
+Vector search starts with embeddings. Each document becomes a list of numbers that captures meaning, and a question becomes a vector in the same space. Documents whose vectors sit close to the question vector are likely to be relevant. The naive method measures the distance from the question to every document, which is exact and increasingly expensive as collections grow.
+
+HNSW stands for hierarchical navigable small world. The name describes the structure: layers of graphs where short hops can cross large distances, much like travel that mixes flights between hubs with local roads. The course {{link:CRS-0024}} covers working with AI APIs, where retrieval often sits. The article {{link:BLG-10169}} explains embeddings. The article {{link:BLG-10170}} explains retrieval augmented generation. The article {{link:BLG-10175}} explains vector databases.
+
+<KeyFacts facts={[
+  { label: "Full name", value: "Hierarchical navigable small world" },
+  { label: "Structure", value: "Layered graph of neighbour links" },
+  { label: "Search style", value: "Greedy hops toward the query" },
+  { label: "Exact or approximate", value: "Approximate, with tunable recall" },
+  { label: "Worked example", value: "100000 document vectors" },
+  { label: "Illustrative visit count", value: "200 vectors, which is 0.2 percent" },
+]} />
+
+## The problem exact search runs into
+
+Exact search has a simple cost story. With 100000 document vectors, one query needs 100000 distance calculations. Each calculation touches every dimension of the vectors, so high dimensions multiply the work further. One query may still feel fast, but thousands of queries per minute turn that arithmetic into serious hardware cost.
+
+Latency matters as much as total cost. A chat answer that waits on slow retrieval feels broken, even when the final text is good. Teams therefore accept approximate results when the approximation is measured and small. Recall describes that quality: of the true nearest neighbours, how many did the index actually return?
+
+This trade sits at the heart of retrieval design. Perfect recall with slow search fails users. Fast search with poor recall feeds the model weak passages and harms answers. HNSW became popular because it offers a strong balance, with settings that let teams move along the trade curve. The article {{link:BLG-10527}} explains cosine similarity, one common distance choice for embeddings.
+
+## How the layered graph is organised
+
+Every vector lives in the bottom layer, linked to a set of its near neighbours there. Some vectors also appear in higher layers, chosen at random with decreasing probability as layers rise. Higher layers therefore hold fewer vectors, and their links span longer distances across the collection.
+
+Think of the bottom layer as local streets, where every house connects to nearby houses. Upper layers act like highways between towns, with few stops and long jumps. A search that starts on the highway reaches the right region quickly, then drops to local streets for the final approach.
+
+Building the graph inserts vectors one by one. Each new vector searches the current graph to find good neighbours, then links to a chosen set of them, and those neighbours link back. Link counts are capped by a setting often called M, which keeps the graph sparse enough to search quickly while staying well connected.
+
+Memory is the price of the graph. Links must be stored beside the vectors, so an HNSW index uses more memory than the raw vectors alone. Exact figures depend on dimension, link settings and implementation, so measure them on your own data rather than trusting a rule from elsewhere. The article {{link:BLG-11129}} covers storing embeddings in a vector database.
+
+## Worked example: searching 100000 document vectors
+
+Exact search over 100000 vectors performs 100000 distance calculations for one query. Now consider an illustrative HNSW search that visits 200 vectors across its hops. That visit count is an illustration for arithmetic, not a benchmark promise, since real counts depend on data, settings and implementation.
+
+Two hundred visits out of 100000 is 0.2 percent of the collection. The ratio of work is 100000 divided by 200, which is 500, so the illustrative search does about five hundred times fewer distance calculations. Even if a real search visited several times more vectors, the gap against exact scanning would remain large at this scale.
+
+```python
+collection = 100000
+visited = 200
+print("exact distance calculations", collection)
+print("illustrative hnsw visits", visited)
+print("share of collection visited percent", visited / collection * 100)
+print("ratio of calculations", collection // visited)
+for visits in [100, 200, 500, 1000]:
+    print(visits, "visits is", round(visits / collection * 100, 2), "percent")
+```
+
+```text
+exact distance calculations 100000
+illustrative hnsw visits 200
+share of collection visited percent 0.2
+ratio of calculations 500
+100 visits is 0.1 percent
+200 visits is 0.2 percent
+500 visits is 0.5 percent
+1000 visits is 1.0 percent
+```
+
+Walk through the search itself. The query enters at the top layer, where few vectors and long links let it jump toward the right region in a handful of hops. At each layer it moves to whichever linked neighbour sits closest to the query, repeating until no neighbour improves the position. Then it drops one layer and refines again, ending at the bottom layer where all vectors live.
+
+A search width setting, often called efSearch, controls how many candidates the search keeps alive while exploring. A wider beam explores more paths, which usually raises recall and costs more time. Teams tune this setting against measured recall on sample queries, not against hope. The article {{link:BLG-11128}} helps with choosing an embedding model, which shapes the space the graph must navigate.
+
+<DataTable
+  caption="Exact scanning against illustrative HNSW visit counts"
+  columns={["Method", "Vectors compared", "Share of 100000", "Result quality"]}
+  rows={[
+    ["Exact scan", "100000", "100 percent", "Perfect recall by definition"],
+    ["HNSW illustration", "200", "0.2 percent", "Approximate, recall to measure"],
+    ["HNSW wider search", "1000", "1.0 percent", "Approximate, usually higher recall"],
+  ]}
+  source="Visit counts are illustrative arithmetic computed in Python, checked on 2026-12-14"
+/>
+
+## Why greedy hops work on neighbour graphs
+
+The graph encodes local geography. If a vector is close to the query, its linked neighbours tend to include vectors that are closer still, because the links were chosen among near neighbours at build time. Greedy movement therefore makes steady progress, like walking downhill toward a valley floor.
+
+Layers solve the long distance problem. Bottom layer links are short, so crossing the whole collection there would take many hops. Upper layers provide the long jumps that bring the search near the target region first. Random selection of which vectors rise to upper layers keeps the structure balanced without careful planning.
+
+Failure modes exist and are worth naming. A search can settle in a local pocket that is good but not the true best region, especially with narrow search width. Deleted or updated vectors also need care, since stale links can mislead hops. Mature implementations handle these concerns, but recall testing on your own queries remains essential.
+
+## Tuning, testing and honest limits
+
+Tune with measurements. Build a sample of real queries, compute exact neighbours for them offline, then compare index results at several settings. Record recall beside latency for each setting. Choose the cheapest setting that clears your recall bar, and recheck after large data changes.
+
+Dimension and distance choice interact with the index. Normalised vectors with cosine similarity behave differently from raw vectors with Euclidean distance. The article {{link:BLG-10393}} explains vectors for beginners, and {{link:BLG-10936}} shows vector arithmetic, both useful before tuning anything.
+
+No index fixes weak embeddings. If relevant documents do not sit near the question in vector space, faster search only finds the wrong neighbours sooner. Evaluate retrieval quality end to end, from embedding choice to final answer. The article {{link:BLG-11136}} explains scalars and vectors, a small foundation that prevents larger confusion.
+
+<Callout type="warning" title="Illustrative counts are not benchmarks">
+The visit counts in this guide show the shape of the saving, not a promise for your data. Real recall and latency depend on dimension, settings, hardware and query patterns. Measure on your collection before quoting any figure.
+</Callout>
+
+## Where HNSW fits among index choices
+
+Small collections may not need an index at all. Exact scanning over a few thousand vectors is simple, perfectly accurate and often fast enough. Adding graph machinery there buys little and costs memory and complexity. Reach for HNSW when collection size or query rate makes scanning hurt.
+
+Other approximate methods exist, including clustering based approaches that search only promising groups. Each method trades memory, build time, recall and update cost differently. HNSW is a common default in vector databases because updates are workable and recall at a given speed is strong, but your workload decides.
+
+Hybrid retrieval often pairs vector search with keyword search. The article {{link:BLG-10166}} explains the language models that consume the retrieved passages at the end of such a pipeline. Vectors catch meaning, keywords catch exact names and codes. The article {{link:BLG-10170}} places retrieval inside generation, and the course {{link:CRS-0024}} shows the API side of building such systems.
+
+## Common mistakes
+
+### 1. Treating approximate results as exact
+
+HNSW can miss a true neighbour, especially with narrow search settings. Measure recall against exact results on sample queries. Quote the measured recall, not an assumed perfect score.
+
+### 2. Tuning by guesswork
+
+Settings interact with data size, dimension and query shape. Guessed values waste memory or lose recall. Sweep a few settings and record recall beside latency each time.
+
+### 3. Ignoring memory cost
+
+Graph links add memory beyond the raw vectors. Large collections with generous link settings grow fast. Measure index size on real data before planning hardware.
+
+### 4. Blaming the index for weak embeddings
+
+An index finds neighbours in the space it is given. Poor embeddings place relevant documents far away. Improve the embedding model or the text preparation when recall of relevant material is low.
+
+### 5. Skipping exact search for small collections
+
+Thousands of vectors scan quickly and exactly. An index adds complexity without benefit at that scale. Start exact, measure, and index when the numbers demand it.
+
+## Go deeper
+
+The HNSW paper abstract at [arXiv](https://arxiv.org/abs/1603.09320), checked on `2026-12-14`, describes the layered graph method from its authors. The Faiss wiki page on [Faiss indexes](https://github.com/facebookresearch/faiss/wiki/Faiss-indexes), checked on `2026-12-14`, places HNSW among practical index choices. The pgvector project page at [GitHub](https://github.com/pgvector/pgvector), checked on `2026-12-14`, shows HNSW inside a database extension. No index was built or benchmarked for this guide; visit counts are labelled illustrations.
+
+On this site, continue with the course {{link:CRS-0024}} for applied work. The article {{link:BLG-10169}} explains embeddings, {{link:BLG-10175}} explains vector databases, and {{link:BLG-10527}} explains cosine similarity.
+
+## Frequently asked questions
+
+**What does HNSW stand for?**
+
+HNSW stands for hierarchical navigable small world. Hierarchical points to the layered graph structure. Navigable small world points to the idea that short hops between linked neighbours can cross a large collection quickly.
+
+**Is HNSW search exact or approximate?**
+
+HNSW search is approximate. It visits a small part of the graph and returns the best neighbours it found there. With sensible settings the results are usually very close to exact search, but a rare true neighbour can be missed.
+
+**Why not compare the query with every vector?**
+
+Exact comparison grows in direct proportion to collection size. With 100000 vectors, every query pays 100000 distance calculations. At larger scales and high query rates that cost becomes the bottleneck, so an index trades a little exactness for much less work.
+
+**What do the layers in HNSW do?**
+
+Upper layers hold fewer vectors with longer links, so search can cross the collection in a few hops. Lower layers hold more vectors with shorter links for fine detail. Search starts at the top and refines as it descends to the full bottom layer.
+
+**Which settings control HNSW quality and speed?**
+
+Common settings control how many links each vector keeps and how wide the search beam is at query time. Wider search usually improves recall and costs more time. The right values depend on data size, dimension and latency goals, so they need testing on real queries.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

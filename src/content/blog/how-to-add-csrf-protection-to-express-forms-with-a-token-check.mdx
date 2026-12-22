@@ -1,0 +1,268 @@
+---
+id: BLG-12255
+title: "How to Add CSRF Protection to Express Forms with a Token Check"
+slug: how-to-add-csrf-protection-to-express-forms-with-a-token-check
+description: "Add CSRF protection to Express forms with a token check. Put a random token in a hidden field and a cookie, then reject posts without a match."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["CSRF protection", "Express forms", "token check", "form security"]
+entities: ["Express", "Node.js"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "csrf protection express forms token"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is a CSRF attack in plain words?"
+    a: "A harmful page tricks your browser into sending a form to a site where you are logged in. The site sees your cookies and thinks you sent the request."
+  - q: "Why does the token stop the attack?"
+    a: "The attacker page cannot read the random token on your form. Without a matching token in the post, the server rejects the forged request."
+  - q: "Where should the token live?"
+    a: "Put one copy in a hidden form field and one copy in a cookie. On submit, compare the two copies and accept only an exact match."
+  - q: "Do API calls with JSON need CSRF tokens?"
+    a: "Token checks matter most for form posts that ride on cookies. APIs that require a custom header or a bearer token face a different risk picture."
+  - q: "What status code should a failed check return?"
+    a: "Return 403 Forbidden with a short message. The request was understood but refused, which is exactly what a failed token check means."
+---
+CSRF protection stops a harmful page from forging form posts in your name. You put a random token in a hidden form field and in a cookie. On submit, the server compares both copies and rejects any post without a matching token.
+
+The attack is simple. You stay logged in to your bank in one tab. Another tab holds a harmful page with a hidden form aimed at the bank. Your browser sends your cookies with that forged post, and the bank thinks you asked for the transfer.
+
+The course {{link:CRS-0036}} teaches Express on this site. The article {{link:BLG-10056}} builds a REST API with Express that saves data. The article {{link:BLG-10054}} explains backend development for beginners. The article {{link:BLG-10055}} builds a simple Node.js server that returns JSON.
+
+<KeyFacts facts={[
+  { label: "Token source", value: "Random bytes from Node crypto" },
+  { label: "Token copies", value: "Hidden field and cookie" },
+  { label: "Check on submit", value: "Exact match or reject" },
+  { label: "Failed check", value: "403 Forbidden" },
+  { label: "Compare method", value: "Timing safe equality" },
+]} />
+
+## Why cookies make the attack work
+
+Browsers attach cookies to requests automatically. That convenience keeps you logged in across pages. It also means a form on any site can trigger a request that carries your login cookies to another site.
+
+The harmful page cannot read the response, because browsers block cross site reading. But reading is not the goal. The goal is the action itself: a transfer, a password change, a deleted account. The request only needs to arrive.
+
+A token breaks the chain. Your real form carries a random value that only your server and your browser know. The harmful page cannot read that value, so its forged form cannot include it. Missing or wrong token, rejected request.
+
+The article {{link:BLG-10257}} explains what a session is and how login works on a website. The article {{link:BLG-10855}} builds a login page with sessions in Express. Sessions and cookies are the ground this attack stands on.
+
+## Generate a token per form
+
+Node built in crypto module makes strong random values. Thirty two random bytes written as hex give a sixty four character token. Guessing that value is not realistic, which is the whole point.
+
+```js
+const crypto = require("node:crypto");
+
+function makeToken() {
+  return crypto.randomBytes(32).toString("hex");
+}
+```
+
+Set the token in a cookie when you render the form. Mark the cookie HTTP only so page scripts cannot read it. Add the same site attribute as a second layer, which tells browsers to hold the cookie back on many cross site posts.
+
+Then place the same token in a hidden field inside the form. The reader never sees it. The browser sends it back with the rest of the form data on submit.
+
+## Compare both copies on submit
+
+The check reads the field value from the posted body and the cookie value from the request headers. Both must exist and match exactly. Anything else earns a 403 response.
+
+Compare with a timing safe function rather than plain equality. Plain equality stops at the first different character, which leaks timing clues. The timing safe compare checks every byte, so attackers learn nothing from response speed.
+
+```js
+function tokensMatch(a, b) {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+```
+
+Length checks come first, because the timing safe compare needs equal lengths. A missing field or cookie fails immediately. Only a full exact match passes.
+
+<DataTable
+  caption="Token check outcomes"
+  columns={["Posted field", "Cookie", "Result"]}
+  rows={[
+    ["Matching token", "Same token", "Accepted, action runs"],
+    ["No field at all", "Token present", "Rejected with 403"],
+    ["Wrong token", "Real token", "Rejected with 403"],
+    ["Matching token", "No cookie", "Rejected with 403"],
+  ]}
+  source="Behaviour tested with a local Node server for this article"
+/>
+
+## The Express shaped version
+
+In Express, middleware is the natural home for the check. One middleware issues tokens for form pages. Another verifies tokens on posts. Routes then stay focused on their real work.
+
+```js
+const express = require("express");
+const crypto = require("node:crypto");
+const app = express();
+app.use(express.urlencoded({ extended: false }));
+
+function issueToken(req, res, next) {
+  const token = crypto.randomBytes(32).toString("hex");
+  res.cookie("csrf", token, { httpOnly: true, sameSite: "lax" });
+  req.csrfToken = token;
+  next();
+}
+
+function checkToken(req, res, next) {
+  const field = req.body && req.body._csrf;
+  const cookie = (req.headers.cookie || "")
+    .split("; ")
+    .find((part) => part.startsWith("csrf="));
+  const cookieValue = cookie ? cookie.slice(5) : null;
+  if (!tokensMatch(field, cookieValue)) {
+    return res.status(403).send("Forbidden: bad CSRF token");
+  }
+  next();
+}
+```
+
+Honest limit first. Express is not installed in the writing setup for this guide, so the Express code above follows the official Express documentation and was not run as Express. The token logic itself was run for real with the built in Node HTTP server, and the exact output appears in the worked example.
+
+The article {{link:BLG-10256}} explains what middleware in Express is and how it works. The article {{link:BLG-10654}} writes a first Express middleware function step by step. The article {{link:BLG-10455}} reads query strings and form data in Express.
+
+<Callout type="tip" title="Rotate tokens after login">
+  Issue a fresh token when a reader logs in or out. A token from before login should not guard actions taken after login.
+</Callout>
+
+## Worked example: the token check, tested in Node
+
+This example runs the same logic on the built in Node HTTP server. A GET request returns a form with a hidden token and sets the cookie. Three posts follow: one honest, one forged without a token, and one with a wrong token.
+
+```js
+const http = require("node:http");
+const crypto = require("node:crypto");
+
+function tokensMatch(a, b) {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a), bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+const server = http.createServer((req, res) => {
+  if (req.method === "GET" && req.url === "/form") {
+    const token = crypto.randomBytes(32).toString("hex");
+    res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": `csrf=${token}; HttpOnly; SameSite=Lax; Path=/` });
+    res.end(`<form method="post" action="/transfer"><input type="hidden" name="_csrf" value="${token}"><button>Send</button></form>`);
+    return;
+  }
+  if (req.method === "POST" && req.url === "/transfer") {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const field = new URLSearchParams(body).get("_csrf");
+      const cookie = (req.headers.cookie || "").split("; ").find((p) => p.startsWith("csrf="))?.slice(5);
+      if (!tokensMatch(field, cookie)) { res.writeHead(403); res.end("Forbidden: bad CSRF token"); return; }
+      res.writeHead(200); res.end("Transfer accepted");
+    });
+    return;
+  }
+  res.writeHead(404); res.end("Not found");
+});
+```
+
+Here is the exact output captured from Node in the writing setup. The token itself is never printed, only its length.
+
+```text
+GET /form status: 200 | token length: 64
+POST with matching token: 200 Transfer accepted
+POST with no token (forged): 403 Forbidden: bad CSRF token
+POST with wrong token: 403 Forbidden: bad CSRF token
+```
+
+Read the three posts in order. The honest post carries the matching token and succeeds. The forged post carries cookies but no token, and the server refuses it. A guessed token of the right length fails too, because the value must match exactly.
+
+That is the protection working end to end. The Express version swaps the raw server for middleware, but the generate, store and compare steps stay identical.
+
+## Same site cookies as a second layer
+
+Modern browsers support a same site cookie attribute. Setting it to lax holds the cookie back on most cross site posts. That alone blocks many forged forms before your token check even runs.
+
+Treat it as a second layer, not a replacement. Browser support and edge cases vary, and some flows need looser settings. The token check remains the reliable guard that you control on the server.
+
+The article {{link:BLG-10848}} explains API status codes such as 200, 400, 404 and 500. The 403 response in this guide belongs to that family. Clear status codes make failed checks easy to spot in logs.
+
+## Protecting every state changing form
+
+One protected form does not protect the site. Every post that changes data needs the check: profile edits, password changes, deletions, purchases. Attackers probe the weakest form, not the strongest one.
+
+Middleware makes coverage easy. Apply the token check to all post routes by default, then exempt the rare routes that truly cannot carry tokens. Default protection with named exceptions beats remembering each form by hand.
+
+Login forms deserve the check too. A forged login can sign a reader into an account the attacker controls, a trick called login CSRF. The token pattern works the same before authentication as after it.
+
+File upload forms need care with ordering. The token field must be readable before you process the upload. Place the token early in the form and parse fields in order, or check a header token for upload endpoints.
+
+## Tokens in single page apps
+
+Apps that call APIs with fetch can send the token in a request header instead of a form field. The server sets the token cookie, the app reads a copy from a meta tag or an endpoint, and each state changing call carries the header. The compare step stays identical.
+
+Custom headers add their own protection. Simple cross site forms cannot set custom headers, so requiring one already blocks the classic forged form. The token check then guards the remaining paths, such as same site pages with injected content.
+
+Whatever the transport, keep the rules steady. Random token, two copies, exact timing safe compare, clear rejection. The shape changes between forms and apps; the principle does not.
+
+Rotate tokens on sensitive changes. After a password change or a privilege upgrade, issue a fresh token and retire the old one. Any token captured before the change stops working at the moment it matters most.
+
+## Common mistakes
+
+### 1. Checking only that a token exists
+
+A forged form can include any made up value. The posted token must match the cookie copy exactly.
+
+### 2. Predictable tokens
+
+Tokens built from timestamps or user ids can be guessed. Use random bytes from the crypto module every time.
+
+### 3. Plain equality comparison
+
+Early exit comparison leaks timing clues. Use the timing safe compare after a length check.
+
+### 4. Protecting GET routes and skipping posts
+
+State changing posts are the target. Put the check on every form post that changes data.
+
+### 5. Forgetting the cookie flags
+
+HTTP only keeps scripts away from the cookie, and same site adds a second layer. Set both when you issue the token.
+
+## Go deeper
+
+The MDN glossary page for [CSRF](https://developer.mozilla.org/en-US/docs/Glossary/CSRF), checked on `2026-12-14`, defines the attack in plain words. The [Express API reference](https://expressjs.com/en/api/), checked on `2026-12-14`, documents cookies and middleware. The Node.js page for the [crypto module](https://nodejs.org/api/crypto.html), checked on `2026-12-14`, covers random bytes and timing safe comparison.
+
+On this site, continue with the course {{link:CRS-0036}} for Express foundations. The article {{link:BLG-10256}} explains middleware, where the check belongs. The article {{link:BLG-10855}} builds the login flow these tokens protect.
+
+## Frequently asked questions
+
+**What is a CSRF attack in plain words?**
+
+A harmful page tricks your browser into sending a form to a site where you are logged in. The site sees your cookies and thinks you sent the request.
+
+**Why does the token stop the attack?**
+
+The attacker page cannot read the random token on your form. Without a matching token in the post, the server rejects the forged request.
+
+**Where should the token live?**
+
+Put one copy in a hidden form field and one copy in a cookie. On submit, compare the two copies and accept only an exact match.
+
+**Do API calls with JSON need CSRF tokens?**
+
+Token checks matter most for form posts that ride on cookies. APIs that require a custom header or a bearer token face a different risk picture.
+
+**What status code should a failed check return?**
+
+Return 403 Forbidden with a short message. The request was understood but refused, which is exactly what a failed token check means.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

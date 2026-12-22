@@ -1,0 +1,193 @@
+---
+id: BLG-12285
+title: "How to Fix \"Hydration failed because the server rendered HTML did not match the client\" in React"
+slug: how-to-fix-hydration-failed-because-the-server-rendered-html-did-not-match-the-client-in-react
+description: "Fix the React hydration mismatch by finding values that render differently on the server and in the browser, then moving them behind a mounted check."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+topics: ["react hydration error", "server rendered html", "hydration mismatch", "react server rendering"]
+entities: ["React", "JavaScript"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "react hydration failed server rendered html client"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What is hydration in React?"
+    a: "Hydration is React attaching event handlers to HTML that the server already sent. The first client render must match that HTML for hydration to succeed."
+  - q: "What causes most hydration mismatches?"
+    a: "Values that differ between server and browser cause most cases. Dates, random numbers, browser storage and window size are the usual suspects."
+  - q: "How does a mounted check fix the mismatch?"
+    a: "The first render matches the server because the mounted flag is false. After mounting, an effect flips the flag and the browser only value appears."
+  - q: "When is suppressHydrationWarning acceptable?"
+    a: "It suits tiny text differences you fully understand, such as a formatted date. It hides the warning for one element and fixes nothing by itself."
+  - q: "Can invalid HTML cause hydration errors?"
+    a: "Yes. Browsers repair invalid nesting before React sees it, so the client tree differs from the server tree and hydration fails."
+---
+
+You fix this error by finding the value that renders differently on the server and in the browser, then moving it behind a mounted check. React compares its first client render with the server HTML. Any difference in text or structure breaks hydration.
+
+Hydration is the step where React takes over HTML that the server already sent and attaches interactivity to it. For that takeover to work, the first render in the browser must produce the same output as the server render. When the two disagree, React reports that hydration failed and falls back to rendering on the client, which is slower and can flash. The course {{link:CRS-0034}} teaches React in order. The article {{link:BLG-10058}} explains what React is. The article {{link:BLG-10060}} explains React hooks. The article {{link:BLG-10085}} fixes a common JavaScript type error.
+
+<KeyFacts facts={[
+  { label: "Error", value: "Hydration failed in React" },
+  { label: "Cause", value: "Server and client output differ" },
+  { label: "Usual suspects", value: "Dates, random values, storage" },
+  { label: "Fix", value: "Mounted check with an effect" },
+  { label: "Checked", value: "2026-12-14" },
+]} />
+
+## Why the two renders disagree
+
+The server and the browser are different environments. The server often runs in UTC with no window, no storage and no reader settings. The browser runs in the reader time zone, with a window size, saved preferences and extensions that may alter the page.
+
+Any value that depends on the environment can differ. A date formatted for display is the classic case. The same moment falls on different calendar days in different zones. Random identifiers differ because each side rolls its own dice. A value read from browser storage exists only on the client. Even the current time differs by the seconds between the two renders.
+
+React cannot know which side is right. It only knows the outputs differ, so it warns and recovers. Your job is to make the first client render match the server, then update to browser values after mounting.
+
+## A logic test you can run in Node
+
+React and a browser cannot run in our test environment, so we claim no captured browser console output here. What we can run is the mismatch logic itself in Node. The same moment is formatted in the server zone and in a reader zone, and the two strings are compared.
+
+```js
+const moment = new Date("2026-12-14T20:30:00Z");
+const serverText = moment.toLocaleDateString("en-GB", { timeZone: "UTC" });
+const clientText = moment.toLocaleDateString("en-GB", { timeZone: "Asia/Karachi" });
+console.log("server rendered:", serverText);
+console.log("client rendered:", clientText);
+console.log("match:", serverText === clientText);
+const stable = moment.toISOString().slice(0, 10);
+console.log("stable date:", stable);
+```
+
+We ran this logic test with Node v24. It printed:
+
+```text
+server rendered: 14/12/2026
+client rendered: 15/12/2026
+match: false
+stable date: 2026-12-14
+```
+
+The server text says the fourteenth and the client text says the fifteenth. If a component rendered that text during hydration, React would compare the two and report the mismatch. The stable form from the ISO string agrees on both sides, because it does not depend on the local zone.
+
+## The fix: render browser values after mounting
+
+The standard repair keeps the first render identical on both sides. A state flag starts false, so the server and the first client render show the same placeholder or stable value. An effect runs after mounting, flips the flag, and the browser value appears in a normal update.
+
+```jsx
+import { useEffect, useState } from "react";
+
+export function LocalDate({ moment }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+  if (!mounted) {
+    return <span>{moment.toISOString().slice(0, 10)}</span>;
+  }
+  return <span>{moment.toLocaleDateString()}</span>;
+}
+```
+
+This component code follows the official React documentation. We did not run it here, because React rendering needs a browser or a server setup that our environment does not provide. The pattern itself is the documented approach for values that only the browser knows.
+
+The official docs cover both halves of the fix. Read the [React hydrateRoot reference](https://react.dev/reference/react-dom/client/hydrateRoot) for how hydration compares output. Read the [React useEffect reference](https://react.dev/reference/react/useEffect) for running code after mounting.
+
+<DataTable
+  caption="Mismatch sources and the right repair"
+  columns={["Source", "Why it differs", "Repair"]}
+  rows={[
+    ["Formatted date", "Time zones differ", "Stable format or mounted check"],
+    ["Random identifier", "Each side rolls again", "Generate once and pass down"],
+    ["Browser storage", "Server has no storage", "Read it in an effect"],
+    ["Window size", "Server has no window", "Measure after mounting"],
+    ["Invalid HTML nesting", "Browser repairs the tree", "Fix the markup structure"],
+  ]}
+  source="React documentation checked on 2026-12-14"
+/>
+
+## Finding the guilty component
+
+The error message in development usually names the differing text or element. Start there. Search your components for the value shown, then ask what environment input feeds it. Dates, times, random calls, storage reads and window checks are the short list.
+
+Narrow the search by rendering smaller pieces. Comment out sections of the page until the warning stops. The last section removed holds the culprit. This bisection feels slow and works every time.
+
+Also check your markup structure. A paragraph element cannot contain a division element, and a table needs its proper inner structure. Browsers repair such nesting before React compares, so the trees differ even though your code looks consistent. Valid HTML is part of hydration hygiene.
+
+<Callout type="tip" title="Make the first render boring">
+  The first client render should depend only on props and server data. Anything from the browser belongs in an effect after mounting.
+</Callout>
+
+## Worked example: the date that changed days
+
+Imagine a news page that shows the publish date under each headline. The server formats the date in UTC. A reader in Karachi opens the page in the early morning, and the browser formats the same moment as the next calendar day. Hydration fails, exactly as our Node logic test showed with the fourteenth and the fifteenth.
+
+You apply the mounted check from the fix above. The first render shows the stable ISO date, which matches the server. After mounting, the component swaps in the reader local format. The warning disappears, and the reader still sees a familiar date format.
+
+For a tiny text difference like this, React also offers a warning suppression attribute on one element. It tells React the difference is expected. Use it sparingly and only when you understand the cause, because it hides the signal without changing the render. The mounted check is the honest repair when the value truly belongs to the browser.
+
+Test the repair the way readers meet it. Load the page with the browser zone set ahead of the server zone and behind it. Both loads should hydrate with no warning in the console. The article {{link:BLG-10458}} shows fetching data in React step by step. The article {{link:BLG-10086}} fixes a JavaScript syntax error. The article {{link:BLG-10087}} fixes a not a function error.
+
+## Auditing a page for mismatch risks
+
+You can audit an existing page before readers report warnings. Search the components for date formatting, current time calls, random calls and storage reads. Each hit is a question. Does this value feed the first render, and can the server produce the identical result. Where the answer is no, apply the mounted check or a stable format.
+
+Pay attention to values that look harmless. A greeting based on the hour differs across zones. A relative time label, such as minutes ago, differs by the seconds between renders. A theme read from storage differs because the server guessed a default. All three are common, and all three yield to the same repair.
+
+Also audit identifiers. Keys and element ids generated during render must match between sides. Framework tools exist to generate stable ids for exactly this reason. When you need an id for accessibility wiring, use the framework tool rather than a random call.
+
+Finish the audit in the browser with zones changed. Developer tools can emulate other time zones and locales. A page that hydrates quietly in several zones and with storage cleared and filled is a page you can ship with confidence.
+
+## Common mistakes
+
+The first mistake is formatting dates with local settings during the first render. Zones differ, so the text differs, so hydration fails.
+
+The second mistake is generating random keys or identifiers during render. The server and client each generate their own, and the outputs never match.
+
+The third mistake is reading browser storage or window size in the component body. The server has neither, so the first renders diverge.
+
+The fourth mistake is suppressing the warning everywhere. That hides real bugs along with the one difference you understood.
+
+The fifth mistake is invalid HTML nesting, such as block elements inside a paragraph. The browser repairs the tree and React compares against a different shape.
+
+## A short checklist before you move on
+
+When this error appears, run a calm checklist. First, read the differing text in the development message. Second, find the component that renders it. Third, name the environment input behind the value, such as zone, storage or randomness.
+
+Fourth, move that value behind a mounted check, or replace it with a stable form both sides share. Fifth, check the surrounding markup for invalid nesting. Sixth, reload in more than one time zone and confirm the console is quiet.
+
+Finally, keep the rule for new components. First render from props and server data only. Browser values arrive through effects. Pages built that way hydrate cleanly the first time.
+
+## Frequently asked questions
+
+**What is hydration in React?**
+
+Hydration is React attaching event handlers to HTML that the server already sent. The first client render must match that HTML for hydration to succeed.
+
+**What causes most hydration mismatches?**
+
+Values that differ between server and browser cause most cases. Dates, random numbers, browser storage and window size are the usual suspects.
+
+**How does a mounted check fix the mismatch?**
+
+The first render matches the server because the mounted flag is false. After mounting, an effect flips the flag and the browser only value appears.
+
+**When is suppressHydrationWarning acceptable?**
+
+It suits tiny text differences you fully understand, such as a formatted date. It hides the warning for one element and fixes nothing by itself.
+
+**Can invalid HTML cause hydration errors?**
+
+Yes. Browsers repair invalid nesting before React sees it, so the client tree differs from the server tree and hydration fails.
+
+## Go deeper
+
+You now know why hydration compares the two renders and how environment values break the match. Keep the first render stable and let browser values arrive after mounting.
+
+Keep learning with the course {{link:CRS-0034}} for the full React path. Read {{link:BLG-10058}} for React basics. Read {{link:BLG-10060}} for hooks. Read {{link:BLG-10458}} for fetching data in React. Read {{link:BLG-10085}} for a common type error. Read {{link:BLG-10086}} for syntax errors.

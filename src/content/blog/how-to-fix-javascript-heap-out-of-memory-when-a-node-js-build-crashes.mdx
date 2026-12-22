@@ -1,0 +1,206 @@
+---
+id: BLG-12094
+title: "How to Fix \"JavaScript heap out of memory\" When a Node.js Build Crashes"
+slug: how-to-fix-javascript-heap-out-of-memory-when-a-node-js-build-crashes
+description: "Fix the Node.js JavaScript heap out of memory crash by raising the build memory limit, then trimming the largest inputs so smaller machines cope."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+topics: ["node.js", "heap out of memory", "build crash", "memory limit"]
+entities: ["Node.js", "V8", "max-old-space-size", "NODE_OPTIONS"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "javascript heap out of memory nodejs build crash"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does JavaScript heap out of memory mean in Node.js?"
+    a: "The process filled its allowed memory heap and V8 stopped it. Raising the limit helps builds, but very large inputs may also need trimming."
+  - q: "How do I raise the Node.js memory limit for a build?"
+    a: "Set NODE_OPTIONS with max-old-space-size in megabytes before the build command. For example, 4096 allows roughly four gigabytes of heap."
+  - q: "Why does the build pass locally but crash in CI?"
+    a: "CI machines often have less memory or a lower default limit. The same build can fit on your laptop and overflow on a smaller runner."
+  - q: "Is raising the limit always the right fix?"
+    a: "No. A growing leak or an unbounded data load will fill any limit eventually. Raise the limit for builds, and fix leaks in long running apps."
+  - q: "How can I tell what is using the memory?"
+    a: "Build in stages and watch where memory spikes. Large files, images and generated pages are common culprits in site builds."
+---
+The Node.js heap out of memory crash means your build filled its allowed memory and the runtime stopped it. Raise the memory limit for the build step to get unblocked. Then trim the largest inputs so the build also fits on smaller machines.
+
+This crash often arrives without warning. The build worked yesterday and fails today. A few hundred new pages or one large data file pushed it over the edge. The error message looks alarming, but the fix has clear steps.
+
+The course {{link:CRS-0035}} teaches Node.js and server side JavaScript. The article {{link:BLG-10090}} covers a tool problem in this family. The article {{link:BLG-10092}} explains another build time failure. The article {{link:BLG-10091}} covers a connection failure with similar checks.
+
+<KeyFacts facts={[
+  { label: "Error meaning", value: "The heap reached its allowed limit" },
+  { label: "Quick fix", value: "Raise max-old-space-size for the build" },
+  { label: "Setting form", value: "NODE_OPTIONS before the build command" },
+  { label: "Lasting fix", value: "Trim the largest build inputs" },
+  { label: "CI trap", value: "Smaller runners overflow sooner" },
+  { label: "Tested here", value: "Crash reproduced with a small limit" },
+]} />
+
+## What the heap limit actually is
+
+Node.js runs JavaScript on the V8 engine. V8 keeps objects in a memory area called the heap. The heap has a maximum size, partly based on machine memory. When live objects fill that space, V8 gives up.
+
+Garbage collection normally frees unused objects. A build crash means too much data stayed alive at once. Site generators hold pages, images and indexes in memory together. Growth in content slowly raises the peak.
+
+The crash was reproduced here with a deliberately tiny limit. A loop kept adding large arrays to a list that never released them. Node stopped with the exact fatal message from the title. That test proves the mechanism, even at small scale.
+
+```bash
+node --max-old-space-size=32 heap-test.js
+```
+
+The output ended with the fatal heap message and a native stack trace. Your build output will show your own file names instead. The shared line is the heap limit sentence. That line tells you memory, not syntax, ended the run.
+
+## Step one: raise the limit for the build
+
+The max-old-space-size flag sets the heap ceiling in megabytes. Pass it through NODE_OPTIONS so build tools inherit it. Many build commands spawn child processes, and the environment variable reaches them all.
+
+```bash
+NODE_OPTIONS=--max-old-space-size=4096 npm run build
+```
+
+That example allows roughly four gigabytes of heap. Choose a value your machine can actually supply. Asking for more than the machine holds invites a different crash. The operating system may kill the process instead.
+
+In CI, set the same variable in the pipeline configuration. Check the runner memory size first. A limit above the runner memory helps nobody. Match the flag to the machine, then test the full build.
+
+Raising the limit is a legitimate build fix. Builds are short lived and memory hungry by nature. The caution applies to long running servers. There, a rising heap usually signals a leak worth fixing.
+
+## Step two: find the largest inputs
+
+After the build passes, ask why it needed so much memory. List the biggest inputs to the build. Generated pages, image processing and search indexes are frequent culprits. One huge data file can dominate everything else.
+
+Build in stages when the tool allows it. Run the content step, then the image step, then the final bundle. Watch which stage spikes. That narrows the search from the whole project to one stage.
+
+Check for accidental duplication. A data file imported into every page multiplies its cost. Large objects copied into many components add up fast. Sharing one reference beats copying the same data thousands of times.
+
+The article {{link:BLG-12099}} shows a build failing for a spelling reason instead. Builds fail for many small reasons. Memory is only one of them, so read the actual error first.
+
+<Callout type="tip" title="Match the limit to the machine">
+  A heap limit above the available machine memory does not help. The operating system will kill the process instead. Size the flag for the smallest machine that runs the build.
+</Callout>
+
+## Worked example: a growing content site
+
+Imagine a documentation site with a few thousand pages. Each page joins a search index held in memory. The build passes on a strong laptop. It crashes in CI, where the runner has less memory.
+
+You raise the limit in the CI configuration to fit the runner. The build passes, so the team is unblocked. Then you look for the lasting fix. The search index step is the memory peak.
+
+You split the index generation into its own step. You also stop embedding the full index into every page. Peak memory drops, and the build fits the default limit again. The raised flag stays as headroom, not as a crutch.
+
+Notice the two part pattern. First restore the build, then reduce the need. Skipping part two guarantees a repeat crash. Content keeps growing, and limits do not grow by themselves.
+
+The article {{link:BLG-12092}} follows the same pattern for test browsers. Install the missing piece, then pin the step in CI. Short term fix plus lasting fix is the whole job.
+
+## Leaks versus honest heavy builds
+
+A leak means memory grows without bound over time. In a server, the heap climbs for hours and never settles. Raising the limit only delays that crash. The fix is finding what keeps references alive.
+
+A heavy build is different. Memory peaks during known work, then the process exits. The peak grows with project size, not with time. Raising the limit and trimming inputs suits this case.
+
+Tell them apart with one question. Does memory grow with input size or with running time? Input size points to capacity. Running time points to a leak. Answer honestly before choosing a fix.
+
+Common leak sources include growing caches and forgotten listeners. Each request adds something that never leaves. Heap snapshots from the Node diagnostics guide can locate the growth. That guide is linked at the end of this article.
+
+## Smaller machines and shared runners
+
+CI runners vary a lot in memory. A build tuned on a large laptop may overflow a small runner. Test the build with a limit matching the runner. That local test predicts CI behaviour before you push.
+
+You can simulate a small machine with a low flag value. Run the build with a modest limit and watch for the crash. Then trim inputs until it passes at that limit. The article {{link:BLG-12091}} uses the same simulate and verify habit for databases.
+
+Parallel steps also compete for memory. Running checks and builds at once multiplies peak use. Sequencing heavy steps can save a build without code changes. On small runners, one heavy job at a time is wisdom.
+
+Swap space is not a real answer. It keeps the process alive but painfully slow. Builds that swap often time out instead. Real memory or smaller inputs are the honest options.
+
+<DataTable
+  caption="Heap crash situations and suitable responses"
+  columns={["Situation", "Likely cause", "Response"]}
+  rows={[
+    ["Build crashes, laptop passes", "CI runner has less memory", "Raise limit to fit runner, trim inputs"],
+    ["Crash after content growth", "Peak memory crossed the ceiling", "Raise limit, then split heavy steps"],
+    ["Server heap climbs for hours", "Memory leak in request handling", "Find retained references, fix the leak"],
+    ["Crash during image processing", "Many large images held at once", "Process in batches, limit parallelism"],
+    ["Killed without heap message", "Machine memory exhausted", "Lower the flag to match the machine"],
+  ]}
+  source="Node.js command line and diagnostics documentation"
+/>
+
+## Keeping builds inside the limit
+
+Watch build memory as content grows. A monthly check catches slow growth early. Note the peak and the limit side by side. Surprises shrink when trends are visible.
+
+Keep heavy data out of per page work. Compute shared data once and reuse it. Avoid copying large objects into every template. Small structural choices decide peak memory.
+
+Document the build command with its memory flag. Put it in the project readme and the CI file. New teammates then run the same command that works. The article {{link:BLG-10093}} shows documentation preventing a similar setup failure.
+
+Revisit the flag when machines change. Bigger runners allow a bigger ceiling. Smaller runners demand trimming. The right value is a property of the machine, not a magic number.
+
+## Reading the crash output without panic
+
+The crash output looks intimidating, but only a few lines matter. Find the fatal heap sentence first. It confirms memory ended the run. Then find the last build step named before the crash. That step is where memory peaked.
+
+Ignore the native stack trace addresses. They help runtime developers, not build owners. Your useful facts are the step, the input size and the limit in force. Write those three facts into the issue or pull request.
+
+Compare the failing run with the last passing run. Content count, image count and dependency changes all matter. A sudden jump points at a specific addition. Slow growth points at capacity planning instead.
+
+That comparison decides your response. A single huge addition may need splitting or compression. Slow growth needs the limit raised and inputs trimmed. The article {{link:BLG-12092}} shows the same read the first error habit for test tooling.
+
+## Common mistakes
+
+### 1. Raising the limit above machine memory
+
+The operating system then kills the process. Size the flag for the actual machine.
+
+### 2. Treating a server leak as a capacity problem
+
+A climbing heap in a server signals a leak. A bigger limit only delays the crash.
+
+### 3. Setting the flag where child processes miss it
+
+Build tools spawn children. Use NODE_OPTIONS so every child inherits the limit.
+
+### 4. Stopping after the quick fix
+
+Content keeps growing into the new ceiling. Trim the largest inputs as part two.
+
+### 5. Running heavy steps in parallel on small runners
+
+Parallel peaks add together. Sequence heavy steps when memory is tight.
+
+One final habit ties this whole topic together. Reproduce the failure in the smallest form you can, change one thing, and confirm the result. That loop turns a confusing tool message into a known cause with a known fix. It also leaves evidence you can share with teammates, instead of a story about random changes that happened to work once. Small tests, honest limits and ordered checks will serve you in every tool you meet next.
+
+## Go deeper
+
+The Node.js [command line options](https://nodejs.org/api/cli.html) page documents the heap size flag. The Node.js [memory diagnostics](https://nodejs.org/learn/diagnostics/memory) guide explains heap snapshots and leak hunting.
+
+On this site, continue with the course {{link:CRS-0035}} for Node.js foundations. The article {{link:BLG-10090}} and {{link:BLG-12099}} cover neighbouring build failures. The article {{link:BLG-10092}} keeps the same fix and prevent pattern.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What does JavaScript heap out of memory mean in Node.js?**
+
+The process filled its allowed memory heap and V8 stopped it. Raising the limit helps builds, but very large inputs may also need trimming.
+
+**How do I raise the Node.js memory limit for a build?**
+
+Set NODE_OPTIONS with max-old-space-size in megabytes before the build command. For example, 4096 allows roughly four gigabytes of heap.
+
+**Why does the build pass locally but crash in CI?**
+
+CI machines often have less memory or a lower default limit. The same build can fit on your laptop and overflow on a smaller runner.
+
+**Is raising the limit always the right fix?**
+
+No. A growing leak or an unbounded data load will fill any limit eventually. Raise the limit for builds, and fix leaks in long running apps.
+
+**How can I tell what is using the memory?**
+
+Build in stages and watch where memory spikes. Large files, images and generated pages are common culprits in site builds.

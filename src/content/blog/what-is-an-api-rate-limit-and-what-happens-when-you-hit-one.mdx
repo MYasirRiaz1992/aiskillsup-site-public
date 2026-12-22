@@ -1,0 +1,175 @@
+---
+id: BLG-12448
+title: "What Is an API Rate Limit and What Happens When You Hit One"
+slug: what-is-an-api-rate-limit-and-what-happens-when-you-hit-one
+description: "An API rate limit caps how many requests you may send in a time window. Hitting it returns status 429, and the reply may say how long to wait."
+category: "Programming and Coding"
+subcategory: "APIs"
+articleType: "Explainer"
+topics: ["api rate limit", "status 429", "retry after"]
+entities: ["HTTP", "status 429", "Retry-After"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "api rate limit what happens when hit"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What status code means I hit a rate limit?"
+    a: "Status 429 means too many requests. It tells you the server received your call but refuses it for now."
+  - q: "How long should I wait before retrying?"
+    a: "Follow the wait time in the response when one is given. Otherwise wait, then retry slowly with growing gaps between attempts."
+  - q: "Why do APIs limit requests at all?"
+    a: "Limits protect the service from overload and abuse, and they share capacity fairly among all users of the API."
+  - q: "Does retrying at once help?"
+    a: "No. Immediate retries add load and usually earn the same refusal. Waiting is what clears the limit."
+  - q: "Where do I find the limit for an API I use?"
+    a: "In the official documentation for that API. Limits differ by service and plan, so read the current page before building."
+---
+An API rate limit is a cap on how many requests you may send within a time window. Stay under the cap and the API answers normally. Cross it and the server refuses further requests for a while, usually with status code 429, which means too many requests. The refusal is temporary. Wait for the window to clear, slow your pace, and normal service resumes.
+
+This guide sends repeated requests to a practice endpoint until the limit message appears, reads the wait time in the response, and slows the loop down. The test ran for real in Node against a local server while writing, with a tiny practice limit chosen for the demonstration. Real services set their own limits in their documentation, and this guide invents none of them. The status code and header behaviour described here follow the official HTTP references.
+
+The course {{link:CRS-0037}} supports the API background for this topic. The article {{link:BLG-10046}} explains what an API is and how it works. The article {{link:BLG-10247}} explains REST APIs, and {{link:BLG-10047}} shows how to call an API with JavaScript fetch. Rate limits make sense once normal requests feel routine.
+
+<KeyFacts facts={[
+  { label: "Rate limit caps", value: "Requests per time window" },
+  { label: "Refusal status", value: "429" },
+  { label: "Wait guidance", value: "Retry-After header" },
+  { label: "Practice limit", value: "3 requests in the test" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why limits exist
+
+Every API runs on shared machines. One careless script in a tight loop can send thousands of requests a minute, crowding out everyone else and driving up costs for the provider. Rate limits draw a line. Each user, key or address gets a fair share of capacity, and no single caller can consume the whole service by accident or by design.
+
+Limits also blunt abuse. Password guessing, scraping and spam all depend on volume. A cap makes those attacks slow and visible. For honest developers, the limit is a design input, like a file size cap or a timeout. You read it in the documentation, plan your request pace around it, and build waiting behaviour into your code from the start rather than bolting it on after the first refusal.
+
+The exact numbers belong to each service. One API may allow a burst of requests then demand a pause. Another may spread a budget across an hour or a day. Plans and keys can carry different allowances. Never copy a limit from a blog post or a memory of another service. Read the current official page for the API you call. The article {{link:BLG-10246}} explains JSON, which is the usual format of both answers and refusal messages.
+
+## Hit the limit on a practice endpoint
+
+The local test server allowed three requests to its limited path, then refused the rest. That tiny cap exists only so the demonstration finishes quickly. A loop sent five requests one after another and printed each status, the wait header and the parsed body.
+
+```js
+for (let i = 1; i <= 5; i++) {
+  const res = await fetch(base + "/limited");
+  console.log("request", i, "status", res.status,
+    "retry-after", res.headers.get("retry-after"),
+    await res.json());
+}
+```
+
+The real output told a clean story. Requests one, two and three returned status 200 with a body confirming success and the request count. Request four returned status 429, a wait header value of 2, and a body with an error message plus a field naming the wait in seconds. Request five received the same refusal. The server did not crash and did not go silent. It answered clearly that the pace was too fast and how long to wait.
+
+Notice that fetch did not throw. A 429 reply is still a reply, so your code receives it as a normal response and must check the status itself. Programs that assume every response holds data will try to read fields from the refusal body and fail in confusing ways. Checking status before trusting the body prevents that whole class of bug. The article {{link:BLG-10214}} explains promises, and {{link:BLG-10215}} explains async and await, which carry the loop above.
+
+<Callout type="tip" title="A 429 is an answer, not a crash">
+  The server replied on purpose. Read the status, read the wait guidance, pause, and only then retry.
+</Callout>
+
+## Read the wait time in the response
+
+Well behaved services tell you how long to wait. The standard header for this is named Retry-After. Its value is either a number of seconds or a date and time after which you may try again. In the test, the value was 2, meaning wait two seconds. The body repeated the same guidance in a field, which some services do and others do not. The header is the standard place, so read it first.
+
+When no wait guidance arrives, choose your own pause and grow it after each refusal. Wait a short time, retry once, and if refused again, wait longer. This pattern is called backoff, and adding a little random variation, called jitter, stops many clients from retrying in the same instant. Cap the number of attempts so a broken service does not trap your program in an endless loop. Giving up gracefully with a clear message beats hammering a struggling server.
+
+Respecting the wait is both polite and practical. Retrying early usually earns another refusal and may extend your penalty on some services. Waiting as told gets you back to successful requests sooner in real terms. The article {{link:BLG-10049}} explains a debugging method, and {{link:BLG-10204}} covers error handling in Python. A 429 handled calmly is error handling doing its job.
+
+<DataTable
+  caption="Practice endpoint responses in the test"
+  columns={["Request", "Status", "Meaning"]}
+  rows={[
+    ["1 to 3", "200", "Within the practice limit"],
+    ["4", "429", "Limit hit, wait 2 seconds"],
+    ["5", "429", "Still refused, wait again"],
+  ]}
+  source="Local Node test server run and MDN status 429 page, checked on 2026-12-15"
+/>
+
+## Worked example: slow the loop down
+
+The fix for the test loop is pacing. Instead of firing requests as fast as the network allows, the loop checks each status. On success it continues. On a 429 it reads the wait header, pauses for that many seconds, and retries the same request once. A small sleep helper built on a promise provides the pause.
+
+```js
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const res = await fetch(base + "/limited");
+if (res.status === 429) {
+  const waitSeconds = Number(res.headers.get("retry-after")) || 5;
+  console.log("limited, waiting", waitSeconds, "seconds");
+  await sleep(waitSeconds * 1000);
+}
+```
+
+Better still is avoiding the refusal in the first place. Space requests out when you know the documented pace. Cache answers that rarely change instead of fetching them again. Batch work where the API offers a bulk endpoint. Ask only for the fields you need when the API supports that choice. Each habit lowers your request count, which keeps you comfortably under the cap and makes your program faster for users too.
+
+Design for the limit during planning, not after launch. Estimate how many requests one user action causes, multiply by expected users, and compare with the documented allowance. If the maths does not fit, change the design early while it is cheap. The article {{link:BLG-10015}} covers JavaScript arrays and {{link:BLG-10219}} covers map, filter and reduce. Processing data you already hold, instead of refetching it, is where those skills save requests.
+
+## Stay a good citizen of shared services
+
+Treat every API as shared infrastructure, because it is. Identify your application honestly where the service asks for that. Keep secret keys out of browser code and public repositories. Honour the documented terms for caching and data use. When a service offers a sandbox or practice mode, learn there instead of against production limits.
+
+If you hit limits during normal, honest use, that is a signal to talk to the provider or review your design, not to dodge the cap with extra keys or addresses. Working around limits breaks trust and often breaks the terms you agreed to. Providers raise allowances for legitimate needs through their normal channels. The calm path protects your access and your reputation at the same time.
+
+## Practise pacing with a local server
+
+Recreate the practice endpoint from this guide on your own machine. Allow a handful of requests, then refuse with status 429 and a wait header. Write a client that fires requests too fast, watch the refusals arrive, then add the status check and the pause. Seeing your own client recover after waiting makes the behaviour concrete in a way reading never quite achieves, and no real service is harmed by the experiment.
+
+After that, read the rate limit page of one real API you plan to use. Write down the allowance, the window and the headers it returns, in your own words, in your project notes. Sketch how many requests one user action in your design would cause. That small planning exercise, done before code, prevents the most common rate limit surprise of all, which is discovering the cap only after real users arrive and the design is hard to change.
+
+## Common mistakes
+
+### 1. Retrying immediately in a tight loop
+
+Instant retries add load and earn fresh refusals. Wait for the stated time before trying again.
+
+### 2. Ignoring the wait header
+
+The response often names the exact pause. Read the Retry-After header before choosing your own delay.
+
+### 3. Treating 429 as a crash
+
+Fetch resolves normally for a 429 reply. Check the status and handle the refusal as a branch.
+
+### 4. Copying limit numbers from other services
+
+Every API sets its own allowance. Read the current official documentation for the service you call.
+
+### 5. Refetching data you already hold
+
+Cache stable answers and process local data. Fewer requests means fewer refusals and faster pages.
+
+## Go deeper
+
+The official [MDN page for status 429](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429), checked on `2026-12-15`, defines the too many requests response. The official [MDN page for the Retry-After header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After), checked on `2026-12-15`, explains the wait guidance format. The [RFC 6585 document](https://www.rfc-editor.org/rfc/rfc6585.html), checked on `2026-12-15`, is the standard that introduced the status code.
+
+Continue with {{link:BLG-10010}} for a JavaScript overview and {{link:BLG-10216}} for timers in JavaScript, which power the sleep helper. The article {{link:BLG-10014}} covers functions, {{link:BLG-10213}} covers string methods, and {{link:BLG-10016}} covers objects. Pacing requests is a small habit that separates sturdy API code from fragile code.
+
+## Frequently asked questions
+
+**What status code means I hit a rate limit?**
+
+Status 429 means too many requests. It tells you the server received your call but refuses it for now.
+
+**How long should I wait before retrying?**
+
+Follow the wait time in the response when one is given. Otherwise wait, then retry slowly with growing gaps between attempts.
+
+**Why do APIs limit requests at all?**
+
+Limits protect the service from overload and abuse, and they share capacity fairly among all users of the API.
+
+**Does retrying at once help?**
+
+No. Immediate retries add load and usually earn the same refusal. Waiting is what clears the limit.
+
+**Where do I find the limit for an API I use?**
+
+In the official documentation for that API. Limits differ by service and plan, so read the current page before building.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

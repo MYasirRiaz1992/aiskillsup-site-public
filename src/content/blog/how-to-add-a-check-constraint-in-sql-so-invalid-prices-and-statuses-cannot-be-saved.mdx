@@ -1,0 +1,201 @@
+---
+id: BLG-12269
+title: "How to Add a CHECK Constraint in SQL So Invalid Prices and Statuses Cannot Be Saved"
+slug: how-to-add-a-check-constraint-in-sql-so-invalid-prices-and-statuses-cannot-be-saved
+description: "Add a CHECK constraint in SQL so negative prices and unknown order statuses are rejected by the database, even when app validation is skipped."
+category: "Web Development"
+subcategory: "Databases"
+topics: ["SQL CHECK constraint", "invalid prices", "order statuses", "data validation"]
+entities: ["SQL", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "sql check constraint invalid prices statuses"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does a CHECK constraint do in SQL?"
+    a: "It tests every inserted or updated row against a rule you write. Rows that fail the rule are rejected by the database with an error."
+  - q: "Why not validate only in application code?"
+    a: "Application checks can be skipped by scripts, imports and other services. A database check guards every path that writes to the table."
+  - q: "Can a CHECK constraint cover two columns together?"
+    a: "Yes, a table level check can compare columns, such as an end date that must fall after a start date. Column level checks guard single values."
+  - q: "What happens to existing bad rows when you add a check?"
+    a: "Databases that support adding checks verify existing rows and refuse the change while bad rows remain. Clean the data first, then add the rule."
+  - q: "Does SQLite support adding a check to an existing table?"
+    a: "SQLite cannot add a check with ALTER TABLE. You rebuild the table with the constraint, copy the rows, then rename it, as with other constraints."
+---
+Add a CHECK constraint in SQL when a column must obey a simple rule, such as a price that cannot be negative or a status from a known list. The database then rejects invalid rows at save time. The rule holds even when application validation is skipped, bypassed or forgotten.
+
+This guide guards a small products table. The course {{link:CRS-0032}} teaches SQL on this site. The article {{link:BLG-10067}} explains MongoDB and how it works. The article {{link:BLG-10066}} explains relational databases, tables, keys and SQL. The article {{link:BLG-10065}} helps you choose a database for a web app.
+
+<KeyFacts facts={[
+  { label: "Guard place", value: "Database, on every write" },
+  { label: "Price rule", value: "Zero or more, never negative" },
+  { label: "Status rule", value: "Only known status words" },
+  { label: "Bad row result", value: "Rejected with a clear error" },
+  { label: "App validation", value: "Still useful, no longer alone" },
+]} />
+
+## Why database level checks earn their place
+
+Application validation is necessary and insufficient. Forms check input, APIs check payloads, and then a bulk import script writes straight to the table. A second service appears with its own weaker checks. A tired developer runs a manual update at midnight. Each path can save a negative price that every report then trusts.
+
+A check constraint closes every path at once. It lives with the table, not with one application. Imports, scripts, services and manual updates all face the same rule. Bad data stops at the door with a loud error, instead of entering quietly and corrupting totals for months.
+
+Think of the layers honestly. Application checks give friendly messages near the field. Database checks give guarantees. You want both, each doing the job it is good at. Friendly without guarantee is fragile. Guarantee without friendly is harsh. Together they are professional.
+
+Every SQL example in this guide was run in SQLite for real, and the output shown is exact. The sample shop is invented. The lesson {{link:CRS-003202}} covers tables, rows and columns. The lesson {{link:CRS-003205}} covers adding, updating and deleting data.
+
+## Writing the two rules
+
+A column level check sits beside the column definition. The price rule says the value must be zero or more. The status rule says the value must be one of three known words. Both rules read almost like English, which is a virtue. The next developer should understand the guard at a glance.
+
+```sql
+CREATE TABLE products (
+  id INTEGER PRIMARY KEY,
+  name TEXT,
+  price REAL CHECK (price >= 0),
+  status TEXT CHECK (status IN ('draft', 'live', 'archived'))
+);
+INSERT INTO products VALUES (1, 'Blue Mug', 12, 'live');
+SELECT * FROM products;
+```
+
+The exact output captured from SQLite for the good insert was:
+
+```text
+id  name      price  status
+--  --------  -----  ------
+1   Blue Mug  12.0   live
+```
+
+Notice the price displays with a decimal point because the column stores real numbers. The important fact is simpler. A valid row saved without complaint. A guard that rejects everything would be useless, so the good path matters as much as the bad paths tested next.
+
+Choose status words with care before you freeze them into a constraint. Short, lowercase, stable words age well. Renaming a status later means updating data and the constraint together. That is doable, but a thoughtful first list saves the dance. The lesson {{link:CRS-003203}} covers your first SQL query. The lesson {{link:CRS-003204}} covers filtering rows.
+
+<DataTable
+  caption="Example check rules for a products table"
+  columns={["Column", "Rule in words", "Rejected example"]}
+  rows={[
+    ["price", "Zero or more", "Negative five"],
+    ["status", "Draft, live or archived", "Banana"],
+    ["stock", "Zero or more", "Negative one"],
+    ["discount percent", "Zero to one hundred", "One hundred fifty"],
+  ]}
+  source="SQLite official documentation checked for this guide"
+/>
+
+## Worked example: bad inserts rejected for real
+
+Here are the two failure tests from the tested run. The first insert tried a negative price. The second tried an unknown status word. Both were rejected, and the error named the exact rule that failed.
+
+```sql
+INSERT INTO products VALUES (2, 'Bad Mug', -5, 'live');
+INSERT INTO products VALUES (3, 'Odd Mug', 9, 'banana');
+```
+
+The exact errors captured from SQLite were:
+
+```text
+Error: stepping, CHECK constraint failed: price >= 0 (19)
+Error: stepping, CHECK constraint failed: status IN ('draft','live','archived') (19)
+```
+
+Read those errors as the product working. Each message names the broken rule in plain form. A developer running an import learns which rule failed without guessing. An application can catch the error and show a friendly message, while the guarantee stays in the database.
+
+Compare that with the unguarded world. Without the constraint, both rows save silently. The negative price later breaks revenue totals. The banana status breaks every filter that lists live products. Both bugs surface far from their cause. The constraint moves the failure to the moment of the mistake, where the cause is obvious.
+
+Updates face the same guard. Changing a live product price to a negative value fails the same way. That symmetry matters, because bad data often arrives through edits, not only through inserts. One rule covers both doors. The lesson {{link:CRS-003207}} covers grouping and counting, the reports these guards protect.
+
+<Callout type="tip" title="Name the rule in the error">
+  Write check rules that read clearly, because the rule text appears in error messages. A readable rule turns a rejection into instructions.
+</Callout>
+
+## Adding checks to a table that already exists
+
+New tables are the easy case. Existing tables need a plan, and the plan depends on your database. PostgreSQL can add a check constraint to an existing table directly, and it verifies existing rows as it does so. If bad rows exist, the command refuses until you clean them. That refusal is protection, so clean first and constrain second.
+
+SQLite takes the rebuild route, as it does for other constraint changes. Create a new table with the checks, copy the rows, drop the old table and rename the new one. Copying bad rows into the guarded table fails, which again forces the cleanup conversation before the rule lands.
+
+Either way, the order of work is the same. Find rows that break the planned rule with a select query. Decide what each bad row means with a human who knows the data. Fix or remove them deliberately. Then add the constraint and run the rejection tests. The lesson {{link:CRS-003206}} covers joining tables. The lesson {{link:CRS-003208}} builds a small database project.
+
+## Rules that span two columns
+
+Some rules compare columns. An end date must fall after a start date. A discount price must sit below the normal price. A shipped order must carry a shipped date. These belong in a table level check, written after the column list, where both columns are in scope.
+
+Keep each rule small and single purpose. One check per idea gives clear errors and easy changes. A giant combined rule produces vague failures and frightens editors. Small rules compose into strong protection while staying readable.
+
+Know the limits too. A check cannot look at other tables. Rules that span tables belong to foreign keys, triggers or application logic with transactions. Naming the right tool for each rule keeps the design honest. Checks guard values within a row. Foreign keys guard links between rows.
+
+## Choosing rules that will age well
+
+Pick rules that state facts about the domain, not guesses about the future. Prices cannot be negative is a fact. Prices must stay under a thousand is a guess that a premium product line will break. Status words from a known list are facts while the workflow stands. Review the list when the workflow changes, and update data and constraint in one planned change.
+
+Start with the rules that protect money and meaning. Price, stock, quantity and status guards pay for themselves quickly. Decorative rules about text length can wait until a real problem appears. Every constraint is a promise future writes must keep, so promise only what the business truly requires.
+
+Document each rule beside the schema with its reason. A note explaining why discount percent stops at one hundred saves a future developer from loosening it during a sale. Constraints plus reasons form a contract the whole team can read, test and trust.
+
+## What to do when a rejection surprises you
+
+A surprise rejection usually means one of two things. Either the new data is truly wrong and the guard just saved you, or the business changed and the rule is stale. Investigate before you touch the constraint. Read the failing row, ask where it came from, and check whether similar rows already exist. Data first, rule second, every time.
+
+If the rule is stale, change it as a planned migration. Update the constraint, adjust existing rows that the new rule affects, and rerun the rejection tests for the new boundaries. Never drop a guard in a hurry to make an import pass. The import will finish, and the unguarded table will remain.
+
+Keep a short log of surprise rejections. Patterns in that log reveal broken imports, confused services and changing business rules early. The guard then does double duty, protecting data and reporting on the health of everything that writes to the table.
+
+## Common mistakes
+
+### 1. Validating only in the application
+
+Scripts and imports bypass app checks. Add the database check so every write path faces the same rule.
+
+### 2. Freezing a careless status list
+
+Renaming statuses later means data and constraint surgery. Choose short, stable words before you commit.
+
+### 3. Adding the constraint over dirty data
+
+Existing bad rows block the change. Find them, decide their meaning, clean them, then constrain.
+
+### 4. One giant combined rule
+
+Vague errors and scary edits follow. Write one small check per idea so failures name their cause.
+
+### 5. Never testing the rejection
+
+An untested guard is a hope. Insert a bad row on purpose and confirm the database refuses it.
+
+## Frequently asked questions
+
+**What does a CHECK constraint do in SQL?**
+
+It tests every inserted or updated row against a rule you write. Rows that fail the rule are rejected by the database with an error.
+
+**Why not validate only in application code?**
+
+Application checks can be skipped by scripts, imports and other services. A database check guards every path that writes to the table.
+
+**Can a CHECK constraint cover two columns together?**
+
+Yes, a table level check can compare columns, such as an end date that must fall after a start date. Column level checks guard single values.
+
+**What happens to existing bad rows when you add a check?**
+
+Databases that support adding checks verify existing rows and refuse the change while bad rows remain. Clean the data first, then add the rule.
+
+**Does SQLite support adding a check to an existing table?**
+
+SQLite cannot add a check with ALTER TABLE. You rebuild the table with the constraint, copy the rows, then rename it, as with other constraints.
+
+## Go deeper
+
+The official SQLite page for [CREATE TABLE](https://www.sqlite.org/lang_createtable.html), checked on `2026-12-14`, documents check constraints in full. The SQLite page for [ALTER TABLE](https://www.sqlite.org/lang_altertable.html), checked on `2026-12-14`, explains what table changes SQLite supports directly.
+
+On this site, continue with the course {{link:CRS-0032}} for the full SQL path. The article {{link:BLG-10066}} revisits tables and keys. The lesson {{link:CRS-003205}} practises adding and updating data.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

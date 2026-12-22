@@ -1,0 +1,256 @@
+---
+id: BLG-11862
+title: "How to Add Infinite Scroll in React with Intersection Observer"
+slug: how-to-add-infinite-scroll-in-react-with-intersection-observer
+description: "Add infinite scroll in React with Intersection Observer: watch a sentinel element, load the next page, append without duplicates, and stop at the end."
+category: "Web Development"
+subcategory: "React and Next.js"
+topics: ["React infinite scroll", "Intersection Observer", "pagination", "sentinel element"]
+entities: ["React", "Intersection Observer", "useRef", "useEffect"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "infinite scroll react intersection observer"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What is a sentinel element in infinite scroll?"
+    a: "It is a small marker element placed after the list. When the marker scrolls into view, your code loads the next page of items."
+  - q: "How do I stop loading when there are no more items?"
+    a: "Track a hasMore flag. When a page comes back empty or shorter than the page size, set the flag to false and stop observing or ignore new triggers."
+  - q: "Why do duplicate items appear in my infinite list?"
+    a: "The observer can fire twice, or pages can overlap when new items are added at the top. Guard against double loads and skip items whose id is already shown."
+  - q: "Should I use scroll events instead of Intersection Observer?"
+    a: "Intersection Observer is the better default. The browser reports visibility efficiently, so you avoid running code on every scroll event."
+  - q: "Is infinite scroll good for every page?"
+    a: "No. It suits feeds and browsing. For search results, documentation or anything readers need to revisit, numbered pages are usually kinder."
+---
+
+Infinite scroll in React loads the next page when the reader nears the end of the list. You place a small sentinel element after the items and watch it with Intersection Observer. When the sentinel becomes visible, you fetch the next page and append it.
+
+The observer does the watching for you. Older code listened to scroll events and measured positions by hand on every scroll. Intersection Observer reports visibility changes efficiently, so your code runs only when the sentinel crosses into view.
+
+The course {{link:CRS-0034}} teaches React from the start. The article {{link:BLG-10059}} shows how to render a list of items. The article {{link:BLG-10060}} explains hooks with tested examples. The article {{link:BLG-10061}} compares Next.js and React.
+
+<KeyFacts facts={[
+  { label: "Trigger", value: "Sentinel element becomes visible" },
+  { label: "Watcher", value: "Intersection Observer" },
+  { label: "Append rule", value: "Skip ids already shown" },
+  { label: "Stop rule", value: "Empty or short page ends loading" },
+  { label: "Tested here", value: "Append logic in Node" },
+]} />
+
+## The moving parts
+
+You need four pieces of state. The items array holds everything loaded so far. The page number tracks what to ask for next. A loading flag prevents double requests. A hasMore flag records whether another page exists.
+
+You also need a reference to the sentinel element. A ref gives the effect direct access to that element so the observer can watch it. The effect creates the observer, starts watching, and disconnects on cleanup.
+
+Fetching pages uses the same fetch skills as any API call. The article {{link:BLG-10047}} shows calling an API with fetch. The article {{link:BLG-10413}} covers async and await with error handling. Promises are explained in {{link:BLG-10214}}.
+
+React rendering and browser scrolling cannot run in this writing environment, so no captured browser output is claimed here. The append and stop logic was tested in Node instead. The observer code follows the MDN documentation, checked today.
+
+## Worked example: a post feed that loads more
+
+Here is a feed component. It loads page one on mount, then loads more whenever the sentinel appears. Loading and hasMore guards stop duplicate and endless requests.
+
+```jsx
+import { useCallback, useEffect, useRef, useState } from "react";
+
+const PAGE_SIZE = 20;
+
+export default function PostFeed() {
+  const [posts, setPosts] = useState([]);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
+  const sentinelRef = useRef(null);
+
+  const loadPage = useCallback(async (pageNumber) => {
+    setLoading(true);
+    try {
+      const response = await fetch("/api/posts?page=" + pageNumber);
+      const data = await response.json();
+      setPosts((current) => {
+        const seen = new Set(current.map((post) => post.id));
+        const fresh = data.items.filter((post) => !seen.has(post.id));
+        return [...current, ...fresh];
+      });
+      if (data.items.length < PAGE_SIZE) {
+        setHasMore(false);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPage(1);
+  }, [loadPage]);
+
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node || !hasMore) {
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting && !loading) {
+        const next = page + 1;
+        setPage(next);
+        loadPage(next);
+      }
+    }, { rootMargin: "200px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [page, loading, hasMore, loadPage]);
+
+  return (
+    <div>
+      <ul>
+        {posts.map((post) => (
+          <li key={post.id}>{post.title}</li>
+        ))}
+      </ul>
+      {loading ? <p>Loading more...</p> : null}
+      {!hasMore ? <p>You have reached the end.</p> : null}
+      <div ref={sentinelRef} />
+    </div>
+  );
+}
+```
+
+The root margin deserves a note. It expands the watched area, so the sentinel counts as visible a little before it truly appears. Loading then starts early, and new items are ready before the reader hits the bottom. That small head start removes most waiting.
+
+The append step filters out ids that are already shown. Pages can overlap when new posts arrive at the top of a feed between requests. Filtering by id keeps the list clean even when the server returns an item twice.
+
+We tested that append logic in Node with overlapping pages and an empty final page.
+
+```text
+posts: 1,2,3
+hasMore after empty page: false
+```
+
+The duplicate id appeared once, and the empty page correctly ended loading. That output came from a real Node run. It proves the list logic, not the browser scrolling behaviour.
+
+<DataTable
+  caption="State pieces in an infinite scroll feed"
+  columns={["Piece", "Job", "Set when"]}
+  rows={[
+    ["Items array", "Holds every loaded post", "Each successful page"],
+    ["Page number", "Tracks the next request", "Sentinel becomes visible"],
+    ["Loading flag", "Blocks double requests", "Request starts and ends"],
+    ["HasMore flag", "Stops loading at the end", "Short or empty page arrives"],
+    ["Sentinel ref", "Marks the end of the list", "Component renders"],
+  ]}
+  source="Component design described in this guide, checked on 2026-12-14"
+/>
+
+## Handling the end of the feed
+
+Every feed ends, and the interface should say so. A short final page is the usual signal, because the server had fewer items than a full page. An empty page is the other clear signal. Either way, set hasMore to false and stop observing.
+
+Show a short end message. Readers who reach the bottom deserve to know there is nothing more, rather than wondering whether loading broke. Keep the message plain and final.
+
+Errors need a path back as well. If a page request fails, clear the loading flag and offer a retry button. Without a retry, one network hiccup ends the feed forever, because the sentinel may never leave and enter again view.
+
+<Callout type="warning" title="Guard against double loads">
+  The observer can fire again while a request is running. Check the loading flag before starting another page, or you will request the same page twice.
+</Callout>
+
+## Keeping the list fast as it grows
+
+A long feed means a long document. Hundreds of rows are fine, but thousands of rich cards can slow scrolling and memory. Keep each row light, and avoid heavy work inside row rendering.
+
+Keys matter more as the list grows. Stable ids as keys let React reuse existing rows when new items append. Array indexes as keys can cause wrong reuse when items change. List rendering basics appear in {{link:BLG-10059}}, and state basics appear in {{link:BLG-10261}}.
+
+Images inside rows deserve care too. Give them fixed dimensions so the page does not jump as they load. Jumping content moves the sentinel and can trigger loads at odd moments. Page speed checks are covered in {{link:BLG-10068}} and {{link:BLG-10069}}.
+
+## When numbered pages beat infinite scroll
+
+Infinite scroll suits casual browsing, such as a feed of posts or photos. It frustrates readers who need a footer, a specific position, or a way back to an item they saw earlier. The back button often returns them to the top, far from where they were.
+
+Search results and documentation usually deserve numbered pages or a load more button. A button gives the reader control and a clear stopping point. You can even combine both patterns: load more on click, with the observer as an optional extra.
+
+Accessibility needs thought either way. New content should be announced politely to assistive tools, and keyboard readers need a way to reach the end. A visible load more button helps both groups and doubles as a fallback when observation fails.
+
+Effects and cleanup are explained in {{link:BLG-10263}}. Event handling basics appear in {{link:BLG-10217}}. Both support the observer pattern used here.
+
+## Testing the feed end to end
+
+Scroll slowly through the whole feed and watch each page arrive before you reach the bottom. Then scroll fast to the end in one motion. The loading guard should prevent duplicate pages, and the list should contain each post once.
+
+Check the final page carefully. The end message should appear, loading should stop, and no further requests should fire while you sit at the bottom. Extra empty requests mean the hasMore flag never turned false.
+
+Test failure as well. Block the API in your browser tools and scroll to the sentinel. Readers should see a retry option, and using it after unblocking should resume the feed from the same page, not from the start.
+
+Resize the window and test on a narrow phone width. Short screens show fewer rows, so the sentinel may appear almost at once after a page loads. That should trigger the next page smoothly, not a burst of duplicate requests.
+
+Keyboard testing matters too. Tab through the list and confirm focus stays visible as new items append. If focus jumps or vanishes when pages load, keyboard readers lose their place in the feed.
+
+## Choosing page size and trigger distance
+
+Page size balances request count against first load weight. Twenty items suit many feeds. Very small pages cause constant requests while scrolling. Very large pages delay the first view and waste data when readers leave early.
+
+Trigger distance matters just as much. Loading when the sentinel is a few hundred pixels away hides request time behind scrolling. Loading only at the exact bottom exposes every delay. Tune the root margin with real network speeds in mind, including slow mobile connections.
+
+Watch what happens on very tall screens. If one page does not fill the viewport, the sentinel stays visible and the next page loads at once. That is correct behaviour, but the guard and hasMore logic must handle several quick loads in a row.
+
+Analytics deserve a thought too. Infinite feeds make page view counting fuzzy, because one page holds many items. Track items viewed or pages loaded as events if your team measures engagement. Decide that before launch, not after reports look strange.
+
+One more habit protects readers on slow connections. Keep already loaded items stable while new pages arrive. Never reorder or replace earlier items during an append, because readers may be partway through them. Appending only, with stable keys, preserves scroll position and reading flow. If fresh items arrive at the top of a live feed, offer a button to show them instead of injecting them above the reader without warning.
+
+## Common mistakes
+
+### 1. Forgetting to disconnect the observer
+
+An observer that keeps watching after cleanup can fire into an unmounted component. Always disconnect in the effect cleanup function.
+
+### 2. Loading without a guard
+
+Without a loading check, fast scrolling fires several page requests at once. Pages arrive out of order and duplicates appear. Guard every load.
+
+### 3. Never stopping at the end
+
+If hasMore never turns false, the sentinel keeps requesting empty pages forever. Treat a short or empty page as the end signal.
+
+### 4. Using array indexes as keys
+
+Index keys break when items are inserted or removed. Use the stable id from your data as the key for every row.
+
+### 5. Hiding the footer forever
+
+Endless content pushes the footer out of reach. If readers need footer links, choose a load more button or numbered pages instead.
+
+## Go deeper
+
+The MDN guide to [the Intersection Observer API](https://developer.mozilla.org/en-US/docs/Web/API/Intersection_Observer_API), checked on `2026-12-14`, explains thresholds and root margins. The React documentation for [useRef](https://react.dev/reference/react/useRef), checked on `2026-12-14`, covers holding a reference to a DOM element.
+
+On this site, continue with the course {{link:CRS-0034}} for full React basics. The article {{link:BLG-10059}} covers rendering lists, {{link:BLG-10060}} deepens hooks, and {{link:BLG-10047}} covers calling an API with fetch.
+
+## Frequently asked questions
+
+**What is a sentinel element in infinite scroll?**
+
+It is a small marker element placed after the list. When the marker scrolls into view, your code loads the next page of items.
+
+**How do I stop loading when there are no more items?**
+
+Track a hasMore flag. When a page comes back empty or shorter than the page size, set the flag to false and stop observing or ignore new triggers.
+
+**Why do duplicate items appear in my infinite list?**
+
+The observer can fire twice, or pages can overlap when new items are added at the top. Guard against double loads and skip items whose id is already shown.
+
+**Should I use scroll events instead of Intersection Observer?**
+
+Intersection Observer is the better default. The browser reports visibility efficiently, so you avoid running code on every scroll event.
+
+**Is infinite scroll good for every page?**
+
+No. It suits feeds and browsing. For search results, documentation or anything readers need to revisit, numbered pages are usually kinder.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

@@ -1,0 +1,203 @@
+---
+id: BLG-12289
+title: "How to Fix \"SecurityError: Blocked a frame with origin from accessing a cross-origin frame\" in JavaScript"
+slug: how-to-fix-securityerror-blocked-a-frame-with-origin-from-accessing-a-cross-origin-frame-in-javascript
+description: "Fix the cross origin frame SecurityError by stopping direct frame access and exchanging checked postMessage messages with the embedded page instead."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+topics: ["cross origin frame error", "postmessage javascript", "same origin policy", "securityerror iframe"]
+entities: ["JavaScript", "postMessage"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "blocked frame origin accessing cross origin frame javascript"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What is an origin in the browser?"
+    a: "An origin is the scheme, host and port of a page taken together. Pages with different origins are treated as strangers by the browser."
+  - q: "Why does the browser block frame access?"
+    a: "Without the block, any site could embed your bank and read the page. The same origin policy keeps embedded pages private from the embedding page."
+  - q: "What can I still do with a cross origin frame?"
+    a: "You can embed it, size it, and exchange messages with postMessage. You cannot read its document, its variables or its scroll position directly."
+  - q: "Why must I check the origin of messages?"
+    a: "Any window can send your page a message. Checking the origin proves the message came from the frame you trust before you act on it."
+  - q: "Does this error mean my site is under attack?"
+    a: "Usually not. It most often means your own code tried to read an embedded page from another origin, and the browser stopped it as designed."
+---
+
+You fix this error by stopping direct access to the embedded frame and exchanging messages with `postMessage` instead, checking the origin of every message. The browser blocks reading a frame from another origin on purpose. Messaging is the approved door between the two pages.
+
+An origin is the scheme, host and port of a page taken together. Your page and an embedded payment page have different origins, so the same origin policy treats them as strangers. Your code may embed the frame, but it may not read the document inside it. The course {{link:CRS-0008}} teaches JavaScript DOM and events. The article {{link:BLG-10088}} fixes a CORS error with fetch. The article {{link:BLG-10085}} fixes a common type error. The article {{link:BLG-10089}} fixes a failed fetch error.
+
+<KeyFacts facts={[
+  { label: "Error", value: "SecurityError on frame access" },
+  { label: "Cause", value: "Different origins, direct read" },
+  { label: "Fix", value: "postMessage with origin check" },
+  { label: "Never do", value: "Trust messages unchecked" },
+  { label: "Checked", value: "2026-12-14" },
+]} />
+
+## Why the block exists
+
+Imagine the opposite rule. Any site could embed your bank, your mail or your health portal in a hidden frame and read everything on the page. Passwords, balances and private messages would leak to strangers. The same origin policy prevents that by isolating pages from different origins.
+
+The block covers reading the frame document, its variables and most of its properties. A small set of actions stays allowed, because embedding must remain useful. You can set the frame size, navigate it to a new address, and send it messages. The embedded page decides what to share by sending messages back.
+
+This error therefore signals a design mismatch, not a browser bug. Your code asked for direct access. The platform offers messaging instead. Moving to messaging is the fix, and it is also the safer architecture.
+
+## What triggers the error
+
+The classic trigger reads the frame document to measure its height, so the frame can fit its content. With a same origin frame that works. With a payment provider frame it throws the SecurityError at once.
+
+```js
+const frame = document.querySelector("#payment-frame");
+// This line throws when the frame page has another origin:
+const height = frame.contentWindow.document.body.scrollHeight;
+console.log(height);
+```
+
+A browser cannot run in our test environment, so we claim no captured browser console output here. The behaviour above follows the official MDN documentation of the same origin policy. The repair below replaces the direct read with a message exchange, and the checking logic is tested in Node.
+
+## The fix: messages with a checked origin
+
+The embedded page measures itself and posts its height to the parent. The parent listens, verifies the sender origin, and resizes the frame. Neither side reads the other document.
+
+```js
+const frame = document.querySelector("#payment-frame");
+
+window.addEventListener("message", (event) => {
+  if (event.origin !== "https://payments.example.test") {
+    return;
+  }
+  if (event.data && event.data.type === "frame-height") {
+    frame.style.height = event.data.height + "px";
+  }
+});
+```
+
+The embedded page sends the message with a matching target origin, never a wildcard when the data matters. Both sides name each other exactly. That precision is what makes the channel trustworthy.
+
+The official docs explain the mechanism. Read the [MDN postMessage reference](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage) for sending and receiving. Read the [MDN same origin policy guide](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy) for the rules behind the block.
+
+<DataTable
+  caption="Frame actions across origins"
+  columns={["Action", "Same origin", "Cross origin"]}
+  rows={[
+    ["Read the frame document", "Allowed", "Blocked, SecurityError"],
+    ["Read frame variables", "Allowed", "Blocked"],
+    ["Set the frame height", "Allowed", "Allowed"],
+    ["Navigate the frame", "Allowed", "Allowed"],
+    ["Exchange postMessage data", "Allowed", "Allowed with origin checks"],
+  ]}
+  source="MDN documentation checked on 2026-12-14"
+/>
+
+## Testing the origin check in Node
+
+The security heart of the fix is the origin check, and that logic runs anywhere. We tested it in Node with a handler that mirrors the browser code, feeding it a trusted message, a hostile message and an unknown message type.
+
+```js
+function handleMessage(event) {
+  if (event.origin !== "https://payments.example.test") {
+    return "ignored message from " + event.origin;
+  }
+  if (event.data && event.data.type === "frame-height") {
+    return "resize frame to " + event.data.height + "px";
+  }
+  return "ignored unknown message";
+}
+console.log(handleMessage({ origin: "https://payments.example.test", data: { type: "frame-height", height: 420 } }));
+console.log(handleMessage({ origin: "https://evil.example.test", data: { type: "frame-height", height: 9999 } }));
+console.log(handleMessage({ origin: "https://payments.example.test", data: { type: "other" } }));
+```
+
+We ran this logic test with Node v24. It printed:
+
+```text
+resize frame to 420px
+ignored message from https://evil.example.test
+ignored unknown message
+```
+
+The trusted height message resized the frame. The hostile origin was ignored even though its data looked well formed. An unknown type from the trusted origin was ignored too. Origin first, shape second, action last. That order is the whole defence.
+
+<Callout type="warning" title="Never skip the origin check">
+  Any window can message your page. Acting on unchecked messages lets a stranger page resize, redirect or trick your interface.
+</Callout>
+
+## Worked example: a payment frame that fits
+
+Imagine a checkout page embedding a payment provider frame. The first version reads the frame document height to size it, and the console shows the SecurityError. The frame keeps a fixed height, so the pay button hides below a scrollbar on small screens.
+
+You switch to messaging. The provider page posts its height whenever its content changes, which most providers already support. Your listener checks the origin against the provider address, checks the message type, then sets the frame height. The frame now fits its content on every screen size.
+
+You also validate the height value itself, accepting only a sane number in a plausible range. Origin checks prove who sent the message. Value checks limit what even a trusted sender can make your page do. Both layers are cheap, and together they make the channel safe.
+
+Test the hostile case as well as the happy case. Send a fake message from another origin in your test page and confirm nothing changes. The Node logic test above shows the expected pattern. The article {{link:BLG-10088}} covers the related CORS rules for fetch. The article {{link:BLG-10217}} explains event listeners, including the message listener. The article {{link:BLG-10452}} explains the DOM that frames live in.
+
+## Designing a message contract
+
+Treat the message channel like a small public interface. List the message types you accept, such as height updates and completion signals. For each type, define the fields and the value ranges you will honour. Anything outside that contract gets ignored, however friendly it looks.
+
+Version the contract when it changes. A type name with a version marker lets old embedded pages keep working while new ones adopt richer messages. Providers of payment and identity frames publish their message formats for exactly this reason. Read that documentation before inventing your own shapes.
+
+Keep sensitive data out of messages where possible. A completion signal can carry a reference identifier rather than card details or personal records. The parent page then confirms the result with its own server. Messages coordinate the interface. Servers confirm the facts.
+
+Log rejected messages during development. A note about an unexpected origin or type speeds up debugging when a provider changes domains. In production, count rejections quietly instead of printing them, so hostile probing does not flood your logs.
+
+This contract mindset turns a security boundary into an asset. The embedded page stays private, your page stays in control, and the narrow channel between them is easy to test, document and defend.
+
+Sandbox attributes add another layer worth knowing. A sandboxed frame runs with reduced powers until you grant specific permissions back. That is useful when embedding content you do not fully trust, such as reader supplied widgets. It does not change the origin rules in this article. A cross origin frame stays unreadable with or without a sandbox, and messages remain the channel. Choose sandbox permissions deliberately, grant the minimum the embed needs, and test the result, because an over tight sandbox breaks features in ways that look like provider bugs.
+
+## Common mistakes
+
+The first mistake is reading the frame document anyway and catching the error. The height never arrives, and the design stays broken.
+
+The second mistake is listening for messages without checking the origin. Any page can then drive your interface.
+
+The third mistake is sending messages with a wildcard target origin when the data is sensitive. Name the exact receiving origin instead.
+
+The fourth mistake is trusting message values blindly. A height of a million pixels or a redirect address from a message needs validation first.
+
+The fifth mistake is expecting a server header to unlock frame reading. Headers can permit embedding or fetch access. They never permit reading another origin document.
+
+## A short checklist before you move on
+
+When this error appears, run a calm checklist. First, find the line that reads the frame document or its variables. Second, decide what information you actually need, such as height or a completion signal. Third, agree a message format with the embedded page or its provider docs.
+
+Fourth, add the listener with an exact origin check and a message type check. Fifth, validate every value before acting on it. Sixth, test a hostile message and confirm it is ignored.
+
+Finally, delete the direct access code. Messaging is not a workaround for this error. It is the intended design, and pages built on it stay both functional and safe.
+
+## Frequently asked questions
+
+**What is an origin in the browser?**
+
+An origin is the scheme, host and port of a page taken together. Pages with different origins are treated as strangers by the browser.
+
+**Why does the browser block frame access?**
+
+Without the block, any site could embed your bank and read the page. The same origin policy keeps embedded pages private from the embedding page.
+
+**What can I still do with a cross origin frame?**
+
+You can embed it, size it, and exchange messages with postMessage. You cannot read its document, its variables or its scroll position directly.
+
+**Why must I check the origin of messages?**
+
+Any window can send your page a message. Checking the origin proves the message came from the frame you trust before you act on it.
+
+**Does this error mean my site is under attack?**
+
+Usually not. It most often means your own code tried to read an embedded page from another origin, and the browser stopped it as designed.
+
+## Go deeper
+
+You now know why the browser guards cross origin frames and how checked messages replace direct access. Origin first, shape second, action last.
+
+Keep learning with the course {{link:CRS-0008}} for DOM and events. Read {{link:BLG-10088}} for CORS errors. Read {{link:BLG-10217}} for event listeners. Read {{link:BLG-10452}} for DOM basics. Read {{link:BLG-10085}} for a common type error. Read {{link:BLG-10089}} for failed fetch errors.

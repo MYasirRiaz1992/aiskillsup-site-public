@@ -1,0 +1,210 @@
+---
+id: BLG-11786
+title: "How to Cache Dependencies in GitHub Actions to Speed Up Builds"
+slug: how-to-cache-dependencies-in-github-actions-to-speed-up-builds
+description: "Cache dependencies in GitHub Actions with the cache action, a lock file key and restore keys so installs reuse downloads between workflow runs."
+category: "Cloud, DevOps and IT"
+subcategory: "CI/CD"
+topics: ["GitHub Actions cache", "cache dependencies", "CI builds", "workflow speed"]
+entities: ["GitHub Actions", "actions/cache", "npm", "YAML"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "cache dependencies GitHub Actions builds"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does the cache action store between runs?"
+    a: "It stores the files or folders named in the path input. On later runs it restores them before your install step. Your package manager then reuses downloads instead of fetching everything again."
+  - q: "What makes a good cache key?"
+    a: "A good key includes the runner operating system and a hash of your lock file. The key changes exactly when dependencies change. A new key creates a fresh cache automatically."
+  - q: "What happens on a cache miss?"
+    a: "The workflow runs normally and downloads what it needs. If the job finishes successfully, a new cache is saved under your key. The next run can then restore it."
+  - q: "Can I update the contents of an existing cache?"
+    a: "No. The official documentation states cache contents cannot be changed. Instead you create a new cache with a new key. Lock file hashes make this happen automatically."
+  - q: "Should I cache the node modules folder directly?"
+    a: "Caching the package manager download folder is usually safer. The install step still builds the modules folder from trusted downloads. Direct module caching can carry stale or platform specific files."
+---
+
+You cache dependencies in GitHub Actions by adding a cache step before your install step. The step names a folder to store and a key that identifies it. Later runs restore that folder, so your package manager reuses downloads instead of fetching them again. Builds get faster because the slowest repeated work disappears.
+
+An honest note about the example. The workflow below was written for this guide and its YAML syntax was validated locally with a Python YAML parser. It was not run on GitHub here, so this guide claims no measured run times. The keys and behaviour come from the official GitHub documentation, verified on the check date.
+
+The course {{link:CRS-0015}} teaches GitHub from the ground up. The article {{link:BLG-10138}} introduces automated builds for beginners. The article {{link:BLG-10139}} covers workflow files and their structure. The article {{link:BLG-10147}} explains keeping build outputs after a run.
+
+<KeyFacts facts={[
+  { label: "Action", value: "actions/cache@v4 per official docs" },
+  { label: "Required inputs", value: "path and key" },
+  { label: "Optional input", value: "restore-keys for partial matches" },
+  { label: "Exact key match", value: "Cache hit, files restored" },
+  { label: "No match", value: "Cache miss, new cache saved" },
+]} />
+
+## Why dependency installs dominate build time
+
+A fresh runner starts empty every run. Your workflow checks out the code, then installs every dependency from the network. For many projects that install step is the longest single step. It repeats identical downloads on every push.
+
+Caching breaks the repetition. The first run downloads and saves the package manager cache folder. Later runs restore that folder before installing. The install step then works mostly from local files, which is far quicker than the network.
+
+The saving grows with project size. A small project saves a little. A project with hundreds of packages saves a lot, on every single run. That is why caching is usually the first speed fix teams apply.
+
+## Worked example: caching npm downloads
+
+Here is a complete small workflow. It checks out the code, restores the npm download cache, installs dependencies, and builds. The cache step sits before the install step, which is the order that matters.
+
+```yaml
+name: Build with cache
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Cache npm downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+      - name: Install dependencies
+        run: npm ci
+      - name: Build the site
+        run: npm run build
+```
+
+Read the cache step line by line. The `uses` line selects the cache action. The official dependency caching reference shows `actions/cache@v4` in its examples, and the checkout line follows the same reference. Version numbers in this guide come from that page.
+
+The `path` input names the folder to store, here the npm download cache in the home folder. The documentation states path is required, and it accepts files, folders, and several paths on separate lines. Choose the download cache rather than the installed modules folder, for reasons explained below.
+
+The `key` input identifies the cache. This key joins the runner operating system with a hash of the lock file. The hash function reads the lock file contents, so any dependency change produces a new key. The documentation gives the same pattern in its npm example.
+
+The `restore-keys` input lists fallback prefixes. If no exact key matches, the action tries these prefixes in order and restores the most recent partial match. A slightly old cache still saves most downloads, because most packages did not change.
+
+## Hits, misses and saving
+
+The documentation defines two outcomes. An exact key match is a cache hit, and the stored files are restored to the path. No exact match is a cache miss. On a miss, the action still checks restore keys for a partial match.
+
+After a miss, saving is automatic. If the job completes successfully, a new cache is created under your key with the current contents of the path. You write no save step yourself. The first run after a dependency change pays full price and refills the cache for everyone else.
+
+Cache contents cannot be changed after saving. The documentation states this plainly. The lock file hash handles it for you: new dependencies mean a new key, and a new key means a fresh cache. Old caches age out under GitHub retention rules.
+
+<DataTable
+  caption="Cache outcomes and what the workflow does"
+  columns={["Outcome", "Meaning", "Install step"]}
+  rows={[
+    ["Exact hit", "Key matches a saved cache", "Reuses restored downloads"],
+    ["Partial match", "Restore key prefix matches", "Reuses most downloads"],
+    ["Miss", "Nothing matches", "Downloads everything, then saves"],
+    ["Failed job", "Job ends with an error", "No new cache is saved"],
+  ]}
+  source="Behaviour from official GitHub documentation, checked on 2026-12-14"
+/>
+
+## Choosing what to cache
+
+Cache the download store of your package manager. For npm that is the home cache folder used above. The install step then rebuilds the modules folder from verified downloads. The result is fast and still trustworthy.
+
+Caching the installed modules folder directly is tempting but risky. Restored modules can carry files built for a different platform. They can also hide a broken install step that never really runs. Speed bought with stale modules costs debugging time later.
+
+The documentation also notes a shortcut. Setup actions for common languages can manage dependency caching for you with minimal configuration. If your stack has such an action, compare it with the manual cache step. The manual form teaches the ideas either way.
+
+The article {{link:BLG-10139}} explains workflow structure for readers new to YAML. The article {{link:BLG-10138}} sets caching inside the wider build picture.
+
+<Callout type="tip" title="Measure before and after">
+  Record the install step duration from the run log before you add caching. Then compare the same step on the second run after caching, when the cache exists. Comparing a first run against a cached run shows the true saving.
+</Callout>
+
+## Keys, branches and access rules
+
+Cache access follows branch rules. A run can restore caches from its own branch and from the default branch. Pull request runs can also restore from the base branch. Sibling branches cannot read each other caches. These rules stop one branch poisoning another.
+
+That isolation has a practical effect. The first run on a new branch may miss even when the default branch has a cache, if the key differs. Restore keys soften this by matching prefixes. Expect the default branch cache to do most of the work.
+
+Keep secrets out of cached folders. The documentation warns that anyone with read access can reach cache contents through a pull request. Tokens and credentials must never sit in a cached path. Cache downloads, not secrets.
+
+## Comparing run times honestly
+
+To compare before and after, use the step durations in the run logs. Note the install step time on a run without caching. Add the cache step, run once to fill the cache, then read the install step time on the next run. The difference is your saving.
+
+Compare like with like. Use the same branch and the same lock file. A run that also changed dependencies mixes two effects. Honest measurement takes three runs and prevents false conclusions.
+
+This guide deliberately quotes no run times, because the example workflow was not executed on GitHub here. Your project numbers will differ anyway. The method above gives you numbers you can trust.
+
+## Caching for other package managers
+
+The npm example generalises. Every package manager keeps a download store somewhere in the home folder. Find that folder, cache it, and key the cache on the matching lock file. The shape of the step never changes.
+
+Python projects cache the pip download folder and key on the requirements file. Ruby projects cache the gem folder and key on the lock file. Java projects cache the local repository folder for their build tool. In each case the lock file hash is the trigger for a fresh cache.
+
+The documentation notes that setup actions can manage this for several languages. Those actions choose the right folder and key for you. They are worth trying once you understand the manual form, because you can then judge what they do.
+
+Whichever route you choose, keep the principles. Cache downloads, not built outputs. Key on the lock file. Restore before installing. Measure the install step before and after. The article {{link:BLG-10138}} places these steps inside the wider build.
+
+One more caution applies everywhere. A cache shared across branches follows the access rules described earlier. Design keys with the operating system included, so different runners never restore each other files by accident.
+
+## When caching does not help
+
+Caching helps when installs repeat identical downloads. It helps little when dependencies change on every run. A project that updates packages daily pays the miss cost often. Restore keys still rescue partial value in that case.
+
+Very small projects may gain almost nothing. If install takes a few seconds, cache restore can take as long. Measure first. The step durations in the run log tell you whether caching deserves its place.
+
+Huge caches can also hurt. Restoring gigabytes takes time and storage. Cache the download store, not every artefact your tools produce. A lean cache restores quickly and stays within retention rules.
+
+Judge caching by the install step duration across several runs. One run proves little. A week of runs shows the real saving and whether the key design is working. Keep the cache only while the numbers defend it.
+
+## Common mistakes
+
+### 1. Caching after the install step
+
+A cache restored after installing helps nobody. The cache step must run before the install step. Order inside the steps list is the whole fix.
+
+### 2. Using a fixed key that never changes
+
+A constant key restores the first cache forever. Dependency changes never refresh it. Include a lock file hash so the key tracks your dependencies.
+
+### 3. Caching secrets or tokens
+
+Cache contents are reachable by people with read access. Never place credentials in a cached folder. Cache package downloads only.
+
+### 4. Expecting the first run to be faster
+
+The first run fills the cache and gains nothing. Judge caching from the second run onwards. Many teams remove caching after one run and lose the benefit.
+
+### 5. Caching the modules folder blindly
+
+Restored modules can be stale or built for another platform. Cache the download store and let install rebuild modules. The small extra time buys correctness.
+
+## Go deeper
+
+The dependency caching reference at [docs.github.com](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), checked on `2026-12-14`, documents keys, restore keys, hits and access rules. The cache action repository at [github.com](https://github.com/actions/cache), checked on `2026-12-14`, carries the action source and further examples.
+
+On this site, continue with the course {{link:CRS-0015}} for GitHub foundations. The article {{link:BLG-10147}} covers saving build outputs, and {{link:BLG-10139}} covers workflow structure.
+
+## Frequently asked questions
+
+**What does the cache action store between runs?**
+
+It stores the files or folders named in the path input. On later runs it restores them before your install step. Your package manager then reuses downloads instead of fetching everything again.
+
+**What makes a good cache key?**
+
+A good key includes the runner operating system and a hash of your lock file. The key changes exactly when dependencies change. A new key creates a fresh cache automatically.
+
+**What happens on a cache miss?**
+
+The workflow runs normally and downloads what it needs. If the job finishes successfully, a new cache is saved under your key. The next run can then restore it.
+
+**Can I update the contents of an existing cache?**
+
+No. The official documentation states cache contents cannot be changed. Instead you create a new cache with a new key. Lock file hashes make this happen automatically.
+
+**Should I cache the node modules folder directly?**
+
+Caching the package manager download folder is usually safer. The install step still builds the modules folder from trusted downloads. Direct module caching can carry stale or platform specific files.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

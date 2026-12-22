@@ -1,0 +1,237 @@
+---
+id: BLG-12103
+title: "How to build a monthly cohort retention table in SQL"
+slug: how-to-build-a-monthly-cohort-retention-table-in-sql
+description: "Build a monthly cohort retention table in SQL that groups users by signup month and shows how many stay active 1, 2 and 3 months later."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+topics: ["sql cohort retention", "monthly cohorts", "retention table", "signup month"]
+entities: ["SQL", "SQLite", "cohort analysis"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "sql monthly cohort retention table example"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is a cohort in this table?"
+    a: "A cohort is a group of users who share a signup month. Each row of the table follows one cohort through later months."
+  - q: "What does month 1 retention mean?"
+    a: "It counts cohort members who were active one month after signup. Dividing by the cohort size turns that count into a percentage."
+  - q: "Why count distinct users in the query?"
+    a: "One user can have many activity rows in a month. Counting distinct users stops busy users from inflating the retention numbers."
+  - q: "Can I build this in any SQL database?"
+    a: "Yes, the pattern works widely. Month arithmetic differs between databases, so adjust the date handling to your system."
+  - q: "Why do later cohorts look worse in my table?"
+    a: "Later cohorts may simply have had less time to return. Compare cohorts at the same age, not across different ages."
+---
+A monthly cohort retention table groups users by signup month, then counts how many of each group return in later months. In SQL you join users to their activity, work out how many months after signup each activity happened, and count distinct users per cohort and month offset.
+
+This tutorial uses synthetic data with 1,200 users. Four signup months hold 300 users each, from January to April 2026. We ran every query in SQLite in this workspace. The course {{link:CRS-0032}} teaches the SQL path behind this work. Beginners can start with {{link:BLG-10118}} for the core ideas. The comparison {{link:BLG-10125}} helps you choose between SQL and spreadsheets. Practice data ideas live in {{link:BLG-10131}}.
+
+<KeyFacts facts={[
+  { label: "Users", value: "1,200 synthetic users" },
+  { label: "Cohorts", value: "4 signup months of 300" },
+  { label: "Offsets shown", value: "Month 0, 1, 2 and 3" },
+  { label: "January month 3", value: "105 users, 35 percent" },
+  { label: "April month 3", value: "60 users, 20 percent" },
+  { label: "Tested with", value: "SQLite 3.45 in this workspace" },
+]} />
+
+## What the table answers
+
+A single retention number hides more than it reveals. It mixes brand new users with old loyal users. A cohort table separates them by signup month. Each row then tells one story: how this group faded or held over time.
+
+Reading across a row shows ageing. Reading down a column compares groups at the same age. That column view is the powerful one. If newer cohorts retain worse at month 1, something changed for new users. If all cohorts drop at the same calendar month, something changed for everyone. The dashboard guide {{link:BLG-10128}} shows how to present such tables without confusion.
+
+## Shape the two source tables
+
+You need two tables. The users table holds one row per user with a signup month. The activity table holds one row per user per active month. Real systems store full dates, and you would trim them to months in the query. Our synthetic data stores month text directly, in year and month form.
+
+```sql
+CREATE TABLE users (
+  user_id INTEGER,
+  signup_month TEXT
+);
+CREATE TABLE activity (
+  user_id INTEGER,
+  active_month TEXT
+);
+```
+
+The activity table holds 2,610 rows in our data. A user active in four months contributes four rows. That repetition is expected, and the query must handle it. Counting rows instead of users is the classic cohort mistake. The funnel tutorial {{link:BLG-12104}} meets the same issue with visitor steps.
+
+## Turn months into numbers
+
+Month text does not subtract cleanly. January 2026 minus December 2025 should equal one month, not a text puzzle. The fix is a month index: year times twelve plus month number. Consecutive months then differ by exactly one, across year boundaries too.
+
+```sql
+SELECT
+  user_id,
+  CAST(substr(signup_month, 1, 4) AS INTEGER) * 12
+    + CAST(substr(signup_month, 6, 2) AS INTEGER) AS signup_idx
+FROM users;
+```
+
+Other databases offer date difference functions that do this directly. The index trick works anywhere and makes the logic visible. Once both signup and activity have indexes, the offset is a simple subtraction. Offset zero means the signup month itself. Offset one means the next month, and so on.
+
+## Build the retention table
+
+Now join the tables and count distinct users per offset. A conditional count picks out each offset into its own column. The left join keeps every user in the cohort size, even users who never returned.
+
+```sql
+WITH cohorts AS (
+  SELECT user_id, signup_month,
+    CAST(substr(signup_month, 1, 4) AS INTEGER) * 12
+      + CAST(substr(signup_month, 6, 2) AS INTEGER) AS signup_idx
+  FROM users
+),
+act AS (
+  SELECT user_id,
+    CAST(substr(active_month, 1, 4) AS INTEGER) * 12
+      + CAST(substr(active_month, 6, 2) AS INTEGER) AS active_idx
+  FROM activity
+)
+SELECT c.signup_month,
+  COUNT(DISTINCT c.user_id) AS cohort_size,
+  COUNT(DISTINCT CASE WHEN a.active_idx = c.signup_idx
+    THEN c.user_id END) AS month_0,
+  COUNT(DISTINCT CASE WHEN a.active_idx = c.signup_idx + 1
+    THEN c.user_id END) AS month_1,
+  COUNT(DISTINCT CASE WHEN a.active_idx = c.signup_idx + 2
+    THEN c.user_id END) AS month_2,
+  COUNT(DISTINCT CASE WHEN a.active_idx = c.signup_idx + 3
+    THEN c.user_id END) AS month_3
+FROM cohorts c
+LEFT JOIN act a ON a.user_id = c.user_id
+GROUP BY c.signup_month
+ORDER BY c.signup_month;
+```
+
+Running this query in SQLite gave four clean rows. January kept 180 users at month 1 and 105 at month 3. April kept 135 at month 1 and only 60 at month 3. Every cohort starts at 300, because everyone was active in their signup month in this sample.
+
+<Callout type="tip" title="Count users, never activity rows">
+  A keen user may generate fifty activity rows in a month. Distinct user counts keep retention about people, not about clicks.
+</Callout>
+
+## Worked example: reading the January cohort
+
+Follow the January row across. The cohort starts with 300 users. One month later, 180 returned, which is 60 percent. At month 2, 135 returned, which is 45 percent. At month 3, 105 returned, which is 35 percent.
+
+Now read the month 3 column downward. January holds 35 percent, February 30 percent, March 25 percent and April 20 percent. Each newer cohort retains worse at the same age. In a real product that pattern demands investigation. Perhaps onboarding changed, or a marketing channel brought weaker signups. The table cannot say why. It tells you where to dig. The testing guide {{link:BLG-10127}} covers how to test a suspected cause properly.
+
+<DataTable
+  caption="Monthly cohort retention, users active by month offset"
+  columns={["Signup month", "Cohort size", "Month 0", "Month 1", "Month 2", "Month 3"]}
+  rows={[
+    ["2026-01", 300, 300, 180, 135, 105],
+    ["2026-02", 300, 300, 165, 120, 90],
+    ["2026-03", 300, 300, 150, 105, 75],
+    ["2026-04", 300, 300, 135, 90, 60],
+  ]}
+  source="Synthetic users and activity queried in SQLite in this workspace"
+/>
+
+## Add percentages to the table
+
+Counts compare fairly here because cohorts share one size. Real cohorts differ, so percentages belong beside the counts. Divide each offset count by the cohort size and multiply by 100. In SQLite, multiply by 100.0 first so the division keeps decimals.
+
+January month 1 becomes 60.0 percent. April month 3 becomes 20.0 percent. Present both forms when you share the table. Percentages show the pattern, and counts show how much evidence stands behind it. A cohort of 12 users can swing 8 points on one person. The statistics guide {{link:BLG-10129}} explains that wobble in plain words.
+
+## Watch for incomplete months
+
+The newest cohort always looks unfinished, because time has not passed yet. An April cohort cannot show month 3 until July ends. Queries that ignore this fill future cells with zeros. Those zeros look like total churn and frighten managers for no reason.
+
+Handle this by only reporting offsets that have fully elapsed. Some teams leave those cells blank instead of zero. Blank means not yet known, and zero means nobody returned. Confusing the two is a reporting error with real consequences. The sensor tutorial {{link:BLG-12101}} flags incomplete days with the same honesty.
+
+## Defining active, honestly
+
+Retention depends entirely on what active means. A login, a purchase and a page view give three different tables. Pick the action that signals real value in your product. Write the definition beside the table, every time you share it.
+
+Also decide whether month 0 must equal the cohort size. In our data it does, because signup counted as activity. If signup alone should not count, month 0 will fall below the cohort size. Neither choice is wrong. An undocumented choice is wrong. The exploration guide {{link:BLG-10123}} shows how definitions shape early analysis.
+
+## Checking the query before you trust it
+
+Run three checks. First, cohort sizes should sum to your user count. Ours sum to 1,200. Second, no offset count should exceed its cohort size. Third, spot check one cohort with a simple separate query.
+
+That spot check matters because joins can duplicate rows silently. If the users table held two rows for one user, counts would inflate. Distinct counting hides some duplication, which is helpful and dangerous at once. Clean source tables beat clever queries. The cleaning guide {{link:BLG-10119}} covers the habits that keep tables clean. The quartile guide {{link:BLG-12105}} builds on the same careful counting.
+
+## Extending the table to more months
+
+Three offsets suit a first table. Mature products track twelve months or more. Adding columns by hand gets tedious and error prone. A long format query scales better: group by cohort and offset, with one row per pair. Pivot that result for display when readers need the wide shape.
+
+Long format also suits charting tools. Each row becomes one point on a retention curve. Curves per cohort reveal shape differences that tables hide. A cohort that drops fast then flattens differs from one that fades steadily. Both can share the same month 3 value. The violin plot guide {{link:BLG-12109}} makes the same point about shape for distributions.
+
+Choose format by audience. Managers read wide tables with percentages. Analysts and chart tools prefer long rows. Produce long data from SQL once, then shape it for each audience. One source of truth prevents two tables drifting apart.
+
+## Revenue retention as a second lens
+
+User retention counts people. Revenue retention counts money from the same cohort. A cohort can lose users while keeping revenue, if remaining users spend more. The reverse also happens when heavy users leave first. Reporting both lenses prevents one sided stories.
+
+The query pattern barely changes. Join payments to cohorts, offset by month, and sum amounts instead of counting users. Divide by the cohort revenue in month 0 for percentages. Keep the user table beside it, because money without people misleads too. The quartile guide {{link:BLG-12105}} shows how spend concentrates across customers.
+
+## Segmenting cohorts without drowning
+
+Split cohorts by acquisition channel once the basic table works. One channel may retain far better than another. That insight redirects marketing spend with evidence. Keep cohort sizes visible for every segment. Small segments produce dramatic percentages from tiny counts.
+
+Limit segments to the few your team can act on. Ten channels times twelve cohorts makes 120 rows of noise hunting. The multiple comparisons guide {{link:BLG-12107}} explains the false pattern risk. Choose segments in advance, then read them calmly.
+
+## Presenting the table to managers
+
+Lead with the column comparison, not the whole grid. State which cohort retains best at the same age. Then show the full table as evidence. Percentages first, counts beside them, definitions below. That order respects busy readers without hiding the workings.
+
+## Common mistakes
+
+### 1. Counting activity rows instead of users
+
+Busy users then dominate the table. Count distinct user identifiers in every offset column.
+
+### 2. Comparing cohorts at different ages
+
+A young cohort has had less time to return. Compare down a column, where ages match.
+
+### 3. Filling future cells with zero
+
+Zero means nobody came back. Blank means the month has not happened yet. Keep them separate.
+
+### 4. Hiding the definition of active
+
+Readers assume their own meaning. State the action that counts as active beside the table.
+
+### 5. Reporting percentages without cohort sizes
+
+Small cohorts swing wildly. Show the size so readers can judge the evidence.
+
+## Go deeper
+
+The PostgreSQL documentation on [queries with common table expressions](https://www.postgresql.org/docs/current/queries-with.html) explains the WITH structure used here. The SQLite documentation on [date and time functions](https://www.sqlite.org/lang_datefunc.html) covers month handling in the database we tested.
+
+On this site, continue with the course {{link:CRS-0032}} for the full SQL path. The crosstab tutorial {{link:BLG-12100}} counts survey groups in Pandas. The error guide {{link:BLG-12106}} explains false alarms in test results.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What is a cohort in this table?**
+
+A cohort is a group of users who share a signup month. Each row of the table follows one cohort through later months.
+
+**What does month 1 retention mean?**
+
+It counts cohort members who were active one month after signup. Dividing by the cohort size turns that count into a percentage.
+
+**Why count distinct users in the query?**
+
+One user can have many activity rows in a month. Counting distinct users stops busy users from inflating the retention numbers.
+
+**Can I build this in any SQL database?**
+
+Yes, the pattern works widely. Month arithmetic differs between databases, so adjust the date handling to your system.
+
+**Why do later cohorts look worse in my table?**
+
+Later cohorts may simply have had less time to return. Compare cohorts at the same age, not across different ages.

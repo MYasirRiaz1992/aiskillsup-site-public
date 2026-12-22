@@ -1,0 +1,175 @@
+---
+id: BLG-12473
+title: "How to Cache HTML at the Edge with Cloudflare Cache Rules Without Caching Logged In Pages"
+slug: how-to-cache-html-at-the-edge-with-cloudflare-cache-rules-without-caching-logged-in-pages
+description: "Cache public article HTML at the Cloudflare edge, bypass the cache when a session cookie appears, and prove account pages stay private with header checks."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+articleType: "How to"
+topics: ["Cloudflare Cache Rules", "edge caching", "HTML cache", "session cookie"]
+entities: ["Cloudflare", "HTTP cache headers", "cookies"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "cloudflare cache rules html bypass logged in cookie"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does Cloudflare not cache HTML by default?"
+    a: "HTML pages often differ per visitor, so the default behaviour is cautious. A cache rule lets you opt in for public pages that are safe to share."
+  - q: "How does the rule know a visitor is logged in?"
+    a: "The rule checks the request cookie header for your session cookie name. When that cookie is present, the rule bypasses the cache and the origin answers directly."
+  - q: "What header proves a page came from the edge cache?"
+    a: "Look for the cf-cache-status response header. A value of HIT means the edge served the page, while BYPASS or DYNAMIC means it did not."
+  - q: "What happens when I update a cached article?"
+    a: "The old copy can stay at the edge until its lifetime ends. Purge the address after publishing, or keep the edge lifetime short enough for your update pace."
+  - q: "Is the cookie check enough on its own?"
+    a: "No. Also keep account paths out of the rule and send private cache headers from your origin for personal pages. Layers protect you when one check is wrong."
+---
+Create a cache rule that matches your public article paths and marks them eligible for cache. Add a condition that the request cookie header must not contain your session cookie. Public readers then get fast HTML from the edge, while logged in visitors always reach your origin and see their own pages.
+
+Respect the danger in this topic from the first minute. Caching the wrong HTML page can show one visitor the account page of another. That is a privacy failure, not a speed trick gone slightly wrong. This guide therefore builds the bypass first, keeps the cached paths narrow, and tests both states before calling the job done.
+
+The course {{link:CRS-0001}} explains how requests travel between browsers, edges and origins. The article {{link:BLG-10074}} introduces Cloudflare and how it works. The article {{link:BLG-10068}} lists wider speed checks, and {{link:BLG-10073}} covers deploying a website in the first place. Edge caching is a later step, after the site itself is correct.
+
+<KeyFacts facts={[
+  { label: "Cached content", value: "Public article HTML" },
+  { label: "Bypass signal", value: "Session cookie present" },
+  { label: "Proof header", value: "cf-cache-status" },
+  { label: "Private pages", value: "Never cached" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Understand why HTML needs an explicit rule
+
+Cloudflare caches static files like images, styles and scripts by default. HTML is different, because the same address can return different content for different people. A dashboard, a basket page and a personalised home page all share that risk. So the default behaviour leaves HTML uncached, and the origin answers every request.
+
+A cache rule lets you opt in where sharing is safe. A public article looks identical for every anonymous reader. Serving it from a nearby edge location cuts the trip to your origin and speeds up the first byte. The article {{link:BLG-10069}} helps you check whether slow HTML is really your bottleneck. Measure first, because caching the wrong layer wastes effort and adds risk.
+
+The rule has two halves, and both matter equally. The first half says which requests may be cached. The second half says which requests must never be cached. Beginners often write the first half and forget the second. This guide writes the second half into the same expression, so the safety condition travels with the rule.
+
+## Match public paths and exclude the session cookie
+
+Start with the narrowest path pattern that covers your public articles. If articles live under one path prefix, match that prefix and nothing else. Do not match the whole site and then try to exclude your way back to safety. A narrow include pattern fails safe, because new private sections stay uncached until you choose otherwise.
+
+Then add the cookie condition. The expression below matches article paths only when the cookie header does not contain a session cookie. Replace the cookie name with the real name your app sets at login. The article {{link:BLG-11657}} explains cookie flags, and {{link:BLG-12265}} shows a session cookie check in an Astro app. Know your cookie name exactly, including its case.
+
+```text
+(http.request.uri.path matches "^/articles/.*")
+and not (http.cookie contains "session=")
+```
+
+Read the expression aloud before you save it. It says the path must sit under the articles prefix, and the cookie header must not contain the session marker. Both parts must be true before anything is cached. A logged in reader fails the second part, so the request passes through to the origin. An anonymous reader passes both parts and may receive the edge copy.
+
+No live Cloudflare account was available while writing this guide, so no rule was created or tested against a real zone. The expression shape follows the official rules language fields, and you must test it in your own account. Use the rule preview or simulator if your dashboard offers one. Then test with real requests, as the worked example shows.
+
+<DataTable
+  caption="Request states and the expected cache behaviour"
+  columns={["Visitor state", "Path", "Expected result"]}
+  rows={[
+    ["Anonymous reader", "Article page", "Edge cache may serve it"],
+    ["Logged in reader", "Article page", "Bypass, origin answers"],
+    ["Anonymous reader", "Account page", "Never cached, path excluded"],
+    ["Logged in reader", "Account page", "Never cached, both guards apply"],
+    ["Any reader", "Checkout page", "Never cached, path excluded"],
+  ]}
+  source="Author test matrix for this guide, checked on 2026-12-15"
+/>
+
+## Set the cache lifetime and respect origin headers
+
+Eligibility alone is not the whole rule. You also choose how long the edge keeps the page. A short lifetime, measured in minutes or a few hours, suits articles that change during the day. A longer lifetime suits stable reference pages. Match the lifetime to your publishing pace, not to your hopes.
+
+Your origin headers still matter. Public articles can send a public cache header with a sensible lifetime. Personal pages should send private or no store headers, so every layer of caching knows to keep hands off. The article {{link:BLG-11659}} compares cache headers and explains which one controls browser caching. Edge rules and origin headers should tell the same story.
+
+Be careful with rule settings that override the origin. An edge lifetime override can keep a page cached even when the origin asked for less. That power is useful for static public content and dangerous anywhere else. Apply overrides only inside your narrow public path rule. The article {{link:BLG-11871}} explains service worker caches, which are yet another layer to keep consistent with these choices.
+
+<Callout type="warning" title="Test the logged in state, not just the fast state">
+  A cache rule is only correct when private pages stay private. Always test with a real session cookie before you celebrate the speed gain.
+</Callout>
+
+## Worked example: article pages on a small magazine site
+
+Picture a magazine site with public articles and a reader account area. Articles live under the articles path. Accounts live under a separate account path, and login sets a session cookie. The origin is a small server that struggles when an article is shared widely. The goal is edge caching for articles, with zero caching for anything personal.
+
+The rule matches the articles path and requires the session cookie to be absent. Eligible requests get an edge lifetime of one hour. Account and checkout paths match no cache rule at all, so they stay uncached by default. The origin also sends private headers on account pages, as a second guard.
+
+Now test both states with header checks. Request an article address twice without cookies, and read the cache status header each time. The first response usually fills the cache, and the second should report a hit. Then request the same address with a session cookie, and confirm the status shows a bypass instead of a hit. Finally, request an account page in both states and confirm it is never served from cache.
+
+```bash
+curl -sI https://magazine.test/articles/first-story/ | grep -i cf-cache-status
+curl -sI -H "Cookie: session=sample" https://magazine.test/articles/first-story/ | grep -i cf-cache-status
+```
+
+Those commands are samples for your own domain, not results captured here. Run them against your real site and read the actual header values. The article {{link:BLG-11873}} covers security headers on Cloudflare Pages, which belong in the same review. The article {{link:BLG-12472}} queues welcome emails in the background, another job that keeps the origin free for real requests.
+
+## Purge on publish and watch for stale pages
+
+Edge caching trades freshness for speed, so plan the update path. When you publish a correction, purge that article address from the cache. Many publishing tools can call the Cloudflare purge API as part of the deploy. If yours cannot, keep the edge lifetime short and accept a small delay after edits.
+
+Watch for pages that change without an edit. A public article that embeds a live comment count or a personalised greeting is not fully public any more. The cached copy freezes those parts for every reader. Move live parts to a separate request that loads after the page, or take the page out of the rule. The article {{link:BLG-10467}} explains the speed measures that tell you whether the trade is worth it.
+
+Review the rule whenever the site structure changes. A new members section under the articles path would silently inherit caching. A renamed session cookie would silently break the bypass. Put the rule expression in your project notes, with the cookie name and the test commands beside it. Future you will thank present you during the first incident.
+
+## Decide which pages belong in the rule at all
+
+Not every public page earns a place in the cache. Pages that change every minute, such as a live scores page, gain little and risk showing stale numbers. Pages with heavy personalisation in the HTML itself are poor candidates, even when the address looks public. Pages that set cookies on every response also deserve suspicion, because a cached response can replay those cookie headers to other readers.
+
+Good candidates share three traits. The content is identical for every anonymous reader. It changes on a publishing schedule you control, so purging is practical. And it receives enough traffic that saving origin trips matters. Article pages, guides, documentation and product descriptions usually pass all three tests. Search results, baskets and account pages fail at least one.
+
+Review the candidate list with whoever owns the content, not only with whoever owns the server. Editors know which pages carry live elements, embargoed updates or regional variants. A five minute conversation before the rule goes live prevents the classic incident where a corrected price or a withdrawn story keeps serving from the edge. Write the agreed path list beside the rule expression, and revisit it whenever a new section launches.
+
+## Common mistakes
+
+### 1. Caching the whole site in one rule
+
+A site wide rule catches account and checkout pages too. Match a narrow public path prefix instead.
+
+### 2. Guessing the session cookie name
+
+A wrong name means the bypass never fires. Read the real cookie name from your browser tools.
+
+### 3. Testing only as an anonymous visitor
+
+The fast state is easy to prove. The private state is the one that protects your readers.
+
+### 4. Overriding origin headers everywhere
+
+Lifetime overrides belong inside the narrow public rule. Personal pages must keep their private headers.
+
+### 5. Forgetting the purge step after edits
+
+Corrections wait behind the cached copy. Purge the address on publish or shorten the lifetime.
+
+## Go deeper
+
+The official [Cloudflare Cache Rules documentation](https://developers.cloudflare.com/cache/how-to/cache-rules/), checked on `2026-12-15`, explains eligibility and cache settings. The official [Cloudflare cache rule settings page](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/), checked on `2026-12-15`, lists the actions a rule can apply. The official [Cloudflare cache control concepts page](https://developers.cloudflare.com/cache/concepts/cache-control/), checked on `2026-12-15`, explains how origin headers interact with the edge cache.
+
+Continue with {{link:BLG-11657}} for cookie flags and {{link:BLG-11659}} for cache headers. Then read {{link:BLG-12472}} to move email work off the request path. Write the bypass first, test both visitor states, and only then widen the rule.
+
+## Frequently asked questions
+
+**Why does Cloudflare not cache HTML by default?**
+
+HTML pages often differ per visitor, so the default behaviour is cautious. A cache rule lets you opt in for public pages that are safe to share.
+
+**How does the rule know a visitor is logged in?**
+
+The rule checks the request cookie header for your session cookie name. When that cookie is present, the rule bypasses the cache and the origin answers directly.
+
+**What header proves a page came from the edge cache?**
+
+Look for the cf-cache-status response header. A value of HIT means the edge served the page, while BYPASS or DYNAMIC means it did not.
+
+**What happens when I update a cached article?**
+
+The old copy can stay at the edge until its lifetime ends. Purge the address after publishing, or keep the edge lifetime short enough for your update pace.
+
+**Is the cookie check enough on its own?**
+
+No. Also keep account paths out of the rule and send private cache headers from your origin for personal pages. Layers protect you when one check is wrong.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

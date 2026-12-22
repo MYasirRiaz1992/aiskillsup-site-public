@@ -1,0 +1,217 @@
+---
+id: BLG-12267
+title: "How to Build a Category Tree in SQL with a Recursive CTE"
+slug: how-to-build-a-category-tree-in-sql-with-a-recursive-cte
+description: "Build a category tree in SQL with a recursive CTE: walk from top level sections down through nested subcategories with depth and full path."
+category: "Web Development"
+subcategory: "Databases"
+topics: ["SQL recursive CTE", "category tree", "nested categories", "WITH RECURSIVE"]
+entities: ["SQL", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "sql recursive cte category tree"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is a recursive CTE in SQL?"
+    a: "It is a query that refers to its own result to walk linked rows step by step. A starting part finds root rows and a repeating part finds their children."
+  - q: "How are categories stored for a tree query?"
+    a: "Each category row stores its own id and the id of its parent. Top level categories store an empty parent value, and children point at their parent."
+  - q: "What does the depth column tell you?"
+    a: "Depth counts how far a category sits from the top. Top level rows have depth zero, their children depth one, and so on down the tree."
+  - q: "Can a recursive query loop forever?"
+    a: "Yes, if the data contains a cycle where categories point at each other in a ring. Guard the data with checks and add a depth limit while testing."
+  - q: "Does this syntax work in PostgreSQL and MySQL?"
+    a: "Yes, both support recursive queries with similar syntax. Small details such as text joining differ, so check your database manual for exact forms."
+---
+Build a category tree in SQL with a recursive CTE that starts at the top level sections and walks down through nested subcategories. Each step finds the children of the rows found so far. The result lists every category with its depth and its full path from the top.
+
+This tutorial walks a small shop catalogue. The course {{link:CRS-0032}} teaches SQL on this site. The article {{link:BLG-10066}} explains relational databases, tables, keys and SQL. The article {{link:BLG-10065}} helps you choose a database for a web app. The article {{link:BLG-10067}} explains MongoDB and how it works.
+
+<KeyFacts facts={[
+  { label: "Storage shape", value: "Each row points at its parent" },
+  { label: "Query parts", value: "Root part plus repeating part" },
+  { label: "Depth meaning", value: "Distance from the top level" },
+  { label: "Path meaning", value: "Names joined from top to row" },
+  { label: "Main risk", value: "Cycles in the data loop forever" },
+]} />
+
+## How a tree fits in a flat table
+
+A categories table is flat, but categories themselves form a tree. Electronics contains Phones, and Phones contains Android Phones. The table stores this shape with one extra column. Each row carries its own id and the id of its parent. Top level rows carry an empty parent value, because nothing sits above them.
+
+That design is simple to write and easy to change. Moving a subcategory means updating one parent value. Adding a level means inserting rows, not changing the table. The hard part is reading the whole tree back in order, with depth and path, in one query. A fixed number of joins cannot do it, because you do not know how deep the tree grows.
+
+Every SQL example in this guide was run in SQLite for real, and the output shown is exact. The sample shop is invented. The lesson {{link:CRS-003202}} covers tables, rows and columns. The lesson {{link:CRS-003206}} covers joining tables, which the repeating part uses.
+
+## The sample categories
+
+Six categories are enough to prove the idea. Two sit at the top level. Three sit one level down. One sits two levels down, under Phones, which sits under Electronics. That deepest row is the one a single join would miss.
+
+```sql
+CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT, parent_id INTEGER);
+INSERT INTO categories VALUES
+  (1, 'Electronics', NULL),
+  (2, 'Phones', 1),
+  (3, 'Laptops', 1),
+  (4, 'Android Phones', 2),
+  (5, 'Clothing', NULL),
+  (6, 'Shoes', 5);
+```
+
+Read the parent values as arrows. Phones points at Electronics. Android Phones points at Phones. Clothing and Electronics point at nothing, so they are roots. The query starts at the roots and follows the arrows in reverse, from parent to children, until no new children appear.
+
+## The two parts of a recursive query
+
+A recursive CTE has a starting part and a repeating part, joined by UNION ALL. The starting part selects the roots with depth zero and a path holding just the root name. The repeating part joins the table back to the rows found so far, selecting children with depth plus one and a longer path. The database repeats that part until it finds no new rows.
+
+```sql
+WITH RECURSIVE tree(id, name, depth, path) AS (
+  SELECT id, name, 0, name
+  FROM categories
+  WHERE parent_id IS NULL
+  UNION ALL
+  SELECT c.id, c.name, t.depth + 1, t.path || ' > ' || c.name
+  FROM categories c
+  JOIN tree t ON c.parent_id = t.id
+)
+SELECT id, depth, path FROM tree ORDER BY path;
+```
+
+Three details carry the whole query. The word RECURSIVE tells the database the query refers to itself. The join condition matches each category to its parent row in the growing result. The path grows by joining the parent path, an arrow and the child name, using the text joining operator of SQLite.
+
+Ordering by path groups each branch together, because a child path starts with the full parent path. That gives a readable tree order without extra sorting columns. Indentation in the display can come from the depth value, as the worked example shows.
+
+<DataTable
+  caption="Parts of the recursive category query"
+  columns={["Part", "Selects", "Depth value"]}
+  rows={[
+    ["Starting part", "Roots with empty parent", "Zero"],
+    ["Repeating part", "Children of rows found so far", "Parent depth plus one"],
+    ["Final select", "Every row in the tree", "As computed, ordered by path"],
+  ]}
+  source="SQLite official documentation checked for this guide"
+/>
+
+## Worked example: the full tree with depth and path
+
+Here is the complete tested run. The display query indents each name by its depth, so the tree shape is visible in plain text. Ordering by path keeps each branch together from top to leaf.
+
+```sql
+WITH RECURSIVE tree(id, name, depth, path) AS (
+  SELECT id, name, 0, name FROM categories WHERE parent_id IS NULL
+  UNION ALL
+  SELECT c.id, c.name, t.depth + 1, t.path || ' > ' || c.name
+  FROM categories c JOIN tree t ON c.parent_id = t.id
+)
+SELECT id, printf('%*s%s', depth * 2, '', name) AS tree, depth, path
+FROM tree ORDER BY path;
+```
+
+The exact output captured from SQLite was:
+
+```text
+id  tree                depth  path
+--  ------------------  -----  ------------------------------------
+5   Clothing            0      Clothing
+6     Shoes             1      Clothing > Shoes
+1   Electronics         0      Electronics
+3     Laptops             1      Electronics > Laptops
+2     Phones             1      Electronics > Phones
+4       Android Phones  2      Electronics > Phones > Android Phones
+```
+
+Read the output branch by branch. Clothing comes first because ordering is by path text, and C sorts before E. Shoes sits indented under Clothing at depth one. Electronics follows with Laptops and Phones beneath it. Android Phones sits deepest at depth two, with the full three part path spelled out.
+
+That path column is gold for real interfaces. Breadcrumb trails, admin dropdowns and search filters all need exactly this text. Computing it in the query keeps every screen consistent, instead of rebuilding paths in application code on each page.
+
+Try two changes on your own copy. Add a fourth level under Android Phones and watch depth reach three with no query change. Then move Shoes under Electronics by updating one parent value and watch the whole branch follow. Those two experiments prove why the parent pointer design is so flexible. The lesson {{link:CRS-003205}} covers adding, updating and deleting data. The lesson {{link:CRS-003204}} covers filtering rows.
+
+<Callout type="warning" title="Cycles make recursive queries loop">
+  If categories point at each other in a ring, the repeating part never runs out of rows. Guard parent changes and test with a depth limit.
+</Callout>
+
+## Starting from one branch instead of the roots
+
+Often you need one subtree, not the whole forest. A category page may list everything under Electronics and nothing else. Change only the starting part. Select the chosen category by id as the single root, and the repeating part walks its descendants exactly as before.
+
+The same trick answers the reverse question with a small twist. To find the ancestors of Android Phones for a breadcrumb, start at that row and join upward through parent values. Depth then counts steps upward, and the path builds in reverse. Both directions use the same two part shape, which is why learning the pattern pays off twice.
+
+Counting products per category, including subcategories, builds on the same walk. Run the tree query, join products to every category in a branch, and group the counts. The lesson {{link:CRS-003207}} covers grouping and counting. The lesson {{link:CRS-003208}} builds a small database project.
+
+## Dialect notes for other databases
+
+PostgreSQL and MySQL both support recursive queries with the same overall shape. The differences sit in small details. Text joining uses a concat function in MySQL and the same operator as SQLite in PostgreSQL. Display indentation helpers differ too. Check the official manual for your database before copying syntax across.
+
+Performance deserves one honest sentence. For catalogue sized trees, this query is fast and simple. For huge trees queried constantly, some designs store the path in the row itself and update it on moves. Start with the recursive query, measure with your real data, and only then consider heavier designs.
+
+## Turning the tree into interface pieces
+
+The query result maps cleanly onto common interface pieces. Indented names become a dropdown for choosing a category in an admin form. Paths become breadcrumb trails on category pages. Depth drives indentation in a sidebar menu, with top level sections bold and children nested beneath them. One query feeds all three, so they can never disagree about the structure.
+
+Filtering products by a whole branch uses the same walk. Start the query at the chosen category, collect every descendant id, and select products whose category is in that set. Shoppers browsing Electronics then see phone and laptop products together, which matches how people think about sections. Without the walk, branch filtering needs fragile text matching on paths.
+
+Cache the tree when it changes rarely. Category structures usually change weekly at most, while pages render constantly. A short lived cache keyed on the last category edit keeps pages fast without risking stale menus. Measure first, cache second, and keep the query as the source of truth either way.
+
+## Guarding the parent pointers themselves
+
+The tree query trusts the parent values, so protect them. A foreign key from the parent column back to the category id stops pointers at categories that do not exist. That self reference is legal and common. It prevents the quiet orphan that would vanish from the tree output and confuse editors.
+
+Cycle prevention needs one more guard. When an editor moves a category, check that the new parent is not the category itself or one of its descendants. The tree query from this guide can answer that check by walking the branch being moved. Reject moves that would create a ring, and the recursive query stays safe forever.
+
+## Common mistakes
+
+### 1. Forgetting the word RECURSIVE
+
+Without it, the database rejects the self reference. The keyword announces that the query refers to its own result.
+
+### 2. Joining in the wrong direction
+
+Children point at parents, so the join matches a category parent value to a found row id. Reversing it walks upward by accident.
+
+### 3. Ignoring possible cycles
+
+A ring in the data loops the query forever. Validate parent changes and test new data with a depth limit.
+
+### 4. Ordering by name alone
+
+Name order scatters branches across the list. Order by path so each branch stays together under its parent.
+
+### 5. Building paths in application code
+
+Screens then disagree about breadcrumbs. Compute depth and path in the query so every screen shares one truth.
+
+## Frequently asked questions
+
+**What is a recursive CTE in SQL?**
+
+It is a query that refers to its own result to walk linked rows step by step. A starting part finds root rows and a repeating part finds their children.
+
+**How are categories stored for a tree query?**
+
+Each category row stores its own id and the id of its parent. Top level categories store an empty parent value, and children point at their parent.
+
+**What does the depth column tell you?**
+
+Depth counts how far a category sits from the top. Top level rows have depth zero, their children depth one, and so on down the tree.
+
+**Can a recursive query loop forever?**
+
+Yes, if the data contains a cycle where categories point at each other in a ring. Guard the data with checks and add a depth limit while testing.
+
+**Does this syntax work in PostgreSQL and MySQL?**
+
+Yes, both support recursive queries with similar syntax. Small details such as text joining differ, so check your database manual for exact forms.
+
+## Go deeper
+
+The official SQLite page for [WITH clauses](https://www.sqlite.org/lang_with.html), checked on `2026-12-14`, documents recursive queries in full. The SQLite page for [foreign key support](https://www.sqlite.org/foreignkeys.html), checked on `2026-12-14`, explains guarding parent references.
+
+On this site, continue with the course {{link:CRS-0032}} for the full SQL path. The article {{link:BLG-10066}} revisits tables and keys. The lesson {{link:CRS-003206}} practises joining tables.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

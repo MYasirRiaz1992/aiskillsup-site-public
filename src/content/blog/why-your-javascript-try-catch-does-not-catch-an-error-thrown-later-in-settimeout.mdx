@@ -1,0 +1,219 @@
+---
+id: BLG-12297
+title: "Why Your JavaScript try/catch Does Not Catch an Error Thrown Later in setTimeout"
+slug: why-your-javascript-try-catch-does-not-catch-an-error-thrown-later-in-settimeout
+description: "Your try catch does not catch an error thrown later in setTimeout because the try block already finished. Move the handler inside the callback."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+topics: ["JavaScript try catch", "setTimeout errors", "async error handling", "event loop"]
+entities: ["JavaScript", "Node.js", "setTimeout"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Explainer"
+mainPhrase: "javascript try catch settimeout error later"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "Why does try catch miss an error thrown in setTimeout?"
+    a: "Because the try block finishes as soon as the timer is set. The callback runs later, after the try and catch have left the call stack."
+  - q: "Where should the try catch go for timer code?"
+    a: "Inside the timer callback, around the code that may throw. That way the handler is active at the moment the error happens."
+  - q: "Does the same problem affect promises and async functions?"
+    a: "Promises carry errors to a catch handler instead. An async function that throws returns a rejected promise, so await it inside try catch or add a catch."
+  - q: "What happens to an uncaught error in a timer callback?"
+    a: "In Node it crashes the process with a stack trace. In the browser it is reported as an uncaught error and the handler never runs."
+  - q: "Can I wrap setTimeout itself to catch later errors?"
+    a: "No wrapper around the scheduling call can catch a later throw. The handler must live in the callback, or the callback must report errors itself."
+---
+Your JavaScript try catch does not catch an error thrown later in setTimeout because the try block already finished before the timer callback ran. Scheduling a timer is instant work. The callback runs after the delay, on a fresh call stack, with no try block around it. Move the handler inside the callback, where it is active when the error happens.
+
+This guide runs the escaping error for real in Node. The course {{link:CRS-0010}} teaches asynchronous JavaScript on this site. The article {{link:BLG-10085}} fixes reading a property of undefined. The article {{link:BLG-10087}} fixes the undefined is not a function error. The article {{link:BLG-10086}} fixes an unexpected token syntax error.
+
+<KeyFacts facts={[
+  { label: "The surprise", value: "The error escapes the catch block" },
+  { label: "Why", value: "The try block ended before the callback ran" },
+  { label: "Fix", value: "Put try catch inside the timer callback" },
+  { label: "Promise version", value: "Await inside try catch, or add a catch handler" },
+  { label: "Tested here", value: "Real Node runs with exact output" },
+]} />
+
+## Two different moments in time
+
+The confusion comes from reading the code as one moment. It is really two moments. In the first moment, your code calls setTimeout. That call registers the callback with the runtime and returns at once. The try block then finishes normally, because nothing threw. The catch block is skipped, and the whole try statement is done.
+
+In the second moment, after the delay, the runtime calls your callback. This happens through the event loop, which is the system that queues callbacks and runs them when the current work finishes. The callback starts with a fresh call stack. The old try block is not on that stack. It finished long ago, in computer terms. So when the callback throws, there is no catch waiting, and the error is uncaught.
+
+A useful picture is a note left on a fridge. Writing the note is the setTimeout call. Reading the note later is the callback. Standing guard while you write the note does nothing for the person who reads it later. The guard, meaning the try catch, must be present at reading time.
+
+The lesson {{link:CRS-001002}} explains the event loop. The article {{link:BLG-10216}} explains setTimeout and setInterval for beginners. The article {{link:BLG-10418}} explains try catch and error handling in JavaScript.
+
+## Worked example: the error that escapes, then the fix
+
+Here is the broken pattern. A delayed save is wrapped in try catch, and the author expects the catch to report failures.
+
+```js
+try {
+  setTimeout(() => {
+    throw new Error("save failed");
+  }, 10);
+  console.log("timer set, try block finished without error");
+} catch (err) {
+  console.log("caught:", err.message);
+}
+```
+
+This code was run in Node for this guide. The exact output was:
+
+```text
+timer set, try block finished without error
+```
+
+Then the process crashed with an uncaught error and exit code 1. The stack trace named the error and the timer callback line:
+
+```text
+Error: save failed
+    at Timeout._onTimeout (trycatch.js:4:11)
+```
+
+The file path in the real trace was longer. It is shortened here, and the wording is otherwise exact. Notice the order of events. The success message printed first, even though the save later failed. The catch block never printed. The program reported success and then died. That order is the signature of this bug in real code, where a user sees a saved message and the data never arrives.
+
+Now the fix. The handler moves inside the callback, around the work that can throw:
+
+```js
+setTimeout(() => {
+  try {
+    throw new Error("save failed");
+  } catch (err) {
+    console.log("caught inside callback:", err.message);
+  }
+}, 10);
+console.log("timer set");
+```
+
+The exact output from Node was:
+
+```text
+timer set
+caught inside callback: save failed
+```
+
+The exit code was 0. The error was caught, reported, and the process ended cleanly. Same throw, same delay, different handler placement. Placement in time is the whole difference.
+
+<Callout type="warning" title="Catch at the moment of the throw">
+  A try catch only guards code that runs while the try block is active. Delayed code needs its handler inside the callback that runs later.
+</Callout>
+
+## The same rule for event handlers and callbacks
+
+Timers are only one member of a family. Click handlers, network callbacks, file read callbacks, and message handlers all run later, on a fresh stack. Wrapping the registration call in try catch guards only the registration. An error inside the handler escapes in exactly the same way.
+
+So the habit generalises. Wherever you hand a function to something that calls it later, error handling belongs inside that function. Read your code with one question in mind. When this line throws, which try block is active at that moment? If the answer is none, add one there.
+
+The table below maps common shapes to where the handler belongs.
+
+<DataTable
+  caption="Where error handling belongs by code shape"
+  columns={["Code shape", "Handler outside works", "Handler placement that works"]}
+  rows={[
+    ["Plain synchronous call", "Yes", "Around the call"],
+    ["setTimeout callback", "No", "Inside the callback"],
+    ["Click or event handler", "No", "Inside the handler"],
+    ["Promise chain", "No, use catch", "A catch handler on the chain"],
+    ["Async function with await", "Yes, with await", "Around the await expression"],
+  ]}
+  source="MDN try catch and setTimeout documentation, checked for this guide"
+/>
+
+## Promises and async await change the picture
+
+Promises were designed partly to fix this class of problem. A promise carries failure as a value. When code inside a promise executor or a then callback throws, the promise becomes rejected, and the rejection travels to the nearest catch handler. The error cannot escape into the void the way a timer throw does, as long as a catch handler exists somewhere on the chain.
+
+Async functions build on that. An async function that throws returns a rejected promise instead of throwing at the caller. So this pattern works, because await pauses inside the try block until the promise settles:
+
+```js
+try {
+  await saveLater();
+} catch (err) {
+  console.log("caught:", err.message);
+}
+```
+
+The catch runs when the rejection arrives, even though time passed. Await keeps the try block logically active across the wait. Compare that with setTimeout, where nothing keeps the try block alive.
+
+The trap returns if you forget the await. Calling an async function without awaiting it inside try catch guards only the call, not the later failure. The rejection then has no handler, and Node reports an unhandled rejection. When you see that warning, look for a missing await or a missing catch.
+
+The lesson {{link:CRS-001004}} covers async and await in depth. The article {{link:BLG-10214}} explains promises with tested examples. The article {{link:BLG-10215}} explains async and await for beginners.
+
+## Reporting delayed errors to the user
+
+Catching the error is step one. Telling the user the truth is step two. The broken pattern in the worked example printed a success message before the work happened. Real interfaces do the same when they show a saved toast at scheduling time. Show success after the delayed work completes, and show the failure message from the catch inside the callback.
+
+Structure delayed work so completion and failure both have a clear path. A small helper that returns a promise for the delayed save makes this tidy. The caller can await it inside try catch, and the timer detail stays hidden. That shape also tests well, because the test can await the same promise.
+
+For background work with no user waiting, log the error with enough context to act on. A bare message with no record id or operation name wastes the catch you worked to place. Include what was being saved and for whom, without logging secrets.
+
+## A mental test you can run on any code
+
+Here is a test that works on code you have never seen. Pick a line that can throw. Then ask which try block is active at the moment that line runs, not where the line sits in the file. Lines inside callbacks run when the callback runs. Lines after an await run when the promise settles. Lines in event handlers run when the event fires. The file layout shows where code is written. The call stack shows where code runs, and only the stack decides what a catch can catch.
+
+Apply the test to a small example in your head. A function schedules a timer, then throws on the next line. The throw is synchronous, so a surrounding catch catches it, and the timer may still fire later. Reverse the order, with the throw inside the timer, and the catch is useless. Same lines, same file, opposite results. Time of execution is the difference, every time.
+
+This way of reading code pays off beyond timers. It explains why errors in promise callbacks need catch handlers, why await restores try catch behaviour, and why a handler registered inside a try block is not protected by it. Once the timing picture clicks, a whole family of confusing error reports becomes predictable. You stop asking why the catch did not work and start placing handlers where the throw will actually happen.
+
+When you fix code like this, also check the messages the user sees. Delayed failures often leave the interface in a success state that was set too early. Move the success update into the completion path, and give the failure path a visible message. Correct catching plus honest reporting is the complete fix. Either half alone still leaves users misled, just in different ways.
+
+## Common mistakes
+
+### 1. Wrapping the setTimeout call and trusting the catch
+
+The catch guards scheduling only. The callback throws later with no handler active. Move the handler inside the callback.
+
+### 2. Showing success before the delayed work runs
+
+The user sees saved, then the save fails silently or crashes. Report success from inside the callback after the work completes.
+
+### 3. Forgetting to await an async call inside try catch
+
+Without await, the try block ends before the failure arrives. Await the call, or attach a catch handler to the promise.
+
+### 4. Catching inside the callback but swallowing the error
+
+An empty catch hides failures completely. Log the error or show a message so the failure stays visible.
+
+### 5. Assuming event handlers are guarded by registration code
+
+Handlers run later on a fresh stack, like timer callbacks. Put the handler inside each event handler that can throw.
+
+## Frequently asked questions
+
+**Why does try catch miss an error thrown in setTimeout?**
+
+Because the try block finishes as soon as the timer is set. The callback runs later, after the try and catch have left the call stack.
+
+**Where should the try catch go for timer code?**
+
+Inside the timer callback, around the code that may throw. That way the handler is active at the moment the error happens.
+
+**Does the same problem affect promises and async functions?**
+
+Promises carry errors to a catch handler instead. An async function that throws returns a rejected promise, so await it inside try catch or add a catch.
+
+**What happens to an uncaught error in a timer callback?**
+
+In Node it crashes the process with a stack trace. In the browser it is reported as an uncaught error and the handler never runs.
+
+**Can I wrap setTimeout itself to catch later errors?**
+
+No wrapper around the scheduling call can catch a later throw. The handler must live in the callback, or the callback must report errors itself.
+
+## Go deeper
+
+The MDN reference for [try catch](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/try...catch), checked on `2026-12-14`, documents how the statement guards running code. The MDN page for [setTimeout](https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout), checked on `2026-12-14`, documents delayed callbacks.
+
+On this site, continue with the course {{link:CRS-0010}} for asynchronous JavaScript. The article {{link:BLG-10216}} explains timers in plain words. The article {{link:BLG-10418}} covers try catch basics.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

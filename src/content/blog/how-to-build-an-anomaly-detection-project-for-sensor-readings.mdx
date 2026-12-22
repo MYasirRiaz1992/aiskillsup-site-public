@@ -1,0 +1,221 @@
+---
+id: BLG-11917
+title: "How to build an anomaly detection project for sensor readings"
+slug: how-to-build-an-anomaly-detection-project-for-sensor-readings
+description: "Build an anomaly detection project for sensor readings: remove the daily cycle, score points with a robust method, and check flags against known faults."
+category: "Data and Analytics"
+subcategory: "ML Projects"
+topics: ["anomaly detection", "sensor readings", "machine learning project", "outlier detection"]
+entities: ["anomaly detection", "sensor data", "median absolute deviation", "NumPy"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "anomaly detection project sensor readings python"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What counts as an anomaly in sensor data?"
+    a: "A reading that breaks the normal pattern for its context, such as a jump far beyond usual variation at that hour. Context decides, not size alone."
+  - q: "Why remove the daily cycle first?"
+    a: "Normal temperature rises and falls each day, which widens the overall spread. Scoring against the hour of day pattern makes faults stand out clearly."
+  - q: "What is a robust score?"
+    a: "It measures distance from the median in units of the median absolute deviation. Medians resist the very faults you are hunting, unlike means."
+  - q: "How do I judge detection quality?"
+    a: "Compare flags with known faults. Count faults found, faults missed and false alarms, then tune the threshold to the cost of each error."
+  - q: "Is a threshold of 3.5 always right?"
+    a: "No. It is a common starting point for robust scores. The right threshold depends on noise, fault size and how costly false alarms are."
+---
+
+Build an anomaly detection project for sensor readings by learning the normal pattern first, then flagging points that break it. For hourly temperature data, remove the daily cycle before scoring. In the example here, that one step lifts detection from 6 of 10 planted faults to all 10.
+
+Sensors fail in telling ways. Readings spike, drop, stick or drift. A good detector separates those faults from normal daily rhythm, so engineers get a short list worth inspecting instead of a flood of false alarms.
+
+The course {{link:CRS-0414}} teaches Python for AI. The article {{link:BLG-10130}} shows how to build a first machine learning project. The article {{link:BLG-10119}} explains data cleaning and why it takes time. The article {{link:BLG-10116}} introduces data analysis.
+
+<KeyFacts facts={[
+  { label: "Teaching sample", value: "500 synthetic hourly readings" },
+  { label: "Planted faults", value: "10 known fault points" },
+  { label: "Raw scoring found", value: "6 of 10 faults, no false alarms" },
+  { label: "After daily cycle removal", value: "10 of 10 faults, 1 false alarm" },
+  { label: "Method", value: "Robust score from median and MAD" },
+]} />
+
+## An honest note about the data in this article
+
+The readings below are synthetic teaching data generated in Python with a fixed seed. A daily sine cycle, small random noise and 10 planted faults make up the series. Real sensors add drift, missing hours and calibration quirks that this sample does not claim to reproduce.
+
+Planted faults give the project a scoreboard. You know exactly which points should flag, so precision and recall are measurable. On real data, labels come from maintenance logs and engineer judgement, and they arrive late and incomplete.
+
+Exploratory analysis habits appear in {{link:BLG-10123}}. Statistics for analysis appear in {{link:BLG-10129}}. Variance as a spread measure appears in {{link:BLG-10506}}, and pandas basics appear in {{link:BLG-10300}}.
+
+## Worked example: flagging faults in 500 hourly readings
+
+Generate the series and try the naive approach first. Score every reading against the overall median using the median absolute deviation, often shortened to MAD. Flag points whose robust score passes 3.5 in either direction.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(11)
+hours = 500
+t = np.arange(hours)
+temp = 22 + 2 * np.sin(2 * np.pi * t / 24) + rng.normal(0, 0.5, hours)
+faults = np.array([57, 58, 143, 210, 311, 312, 313, 402, 455, 470])
+temp[faults] += [6, 7, -6, 8, 6, 7, 6, -7, 8, 6]
+
+def robust_flags(values, threshold=3.5):
+    med = np.median(values)
+    mad = np.median(np.abs(values - med))
+    score = 0.6745 * (values - med) / mad
+    return np.abs(score) > threshold, med, mad
+
+flags, med, mad = robust_flags(temp)
+print("median", round(med, 2), "MAD", round(mad, 3))
+print("flagged", list(np.where(flags)[0]))
+print("faults found", int(flags[faults].sum()), "of", len(faults))
+```
+
+The raw approach flags 6 points, all of them true faults, and misses 4. The daily cycle inflates the MAD to 1.316 degrees, so a fault of 6 degrees looks less extreme than it is. Normal afternoon warmth and a genuine spike blur together.
+
+Now remove the daily cycle. For each hour of the day, subtract the median reading at that hour. The leftover, called the residual, should hover near zero in normal operation. Score the residuals instead of the raw temperatures.
+
+```python
+resid = temp.copy()
+for hour in range(24):
+    mask = t % 24 == hour
+    resid[mask] = temp[mask] - np.median(temp[mask])
+
+flags, med, mad = robust_flags(resid)
+print("residual MAD", round(mad, 3))
+print("flagged", list(np.where(flags)[0]))
+print("faults found", int(flags[faults].sum()), "of", len(faults))
+```
+
+The residual MAD drops to 0.313 degrees. All 10 faults now flag, with 1 false alarm at hour 326. Precision is 10 correct flags out of 11 raised. Recall is 10 of 10 faults found.
+
+<DataTable
+  caption="Detection results before and after removing the daily cycle"
+  columns={["Approach", "MAD in degrees", "Points flagged", "Faults found", "False alarms"]}
+  rows={[
+    ["Raw temperature scoring", "1.316", "6", "6 of 10", "0"],
+    ["Residual scoring after cycle removal", "0.313", "11", "10 of 10", "1"],
+  ]}
+  source="Synthetic sensor sample generated and scored in Python on 2026-12-14"
+/>
+
+Raising the threshold to 5 on residuals keeps all 10 faults and drops the false alarm in this sample. That tuning is legitimate here because faults are planted and known. On real data, tune against labelled incidents and accept that the perfect threshold on past data may miss the next fault shape.
+
+## Building the project around the detector
+
+Plot before you score. A line chart of readings with flagged points marked shows whether flags match visible breaks. Engineers trust a detector they can see working on the raw trace.
+
+Handle missing hours explicitly. Gaps break hour of day medians if handled carelessly, and a stuck sensor repeating one value needs its own rule. Zero variance stretches are faults that distance scores miss entirely.
+
+Watch for drift. A sensor slowly reading high will not trip a spike detector, yet it corrupts every decision downstream. Compare daily medians over weeks to catch drift, and schedule recalibration checks.
+
+Decide the alert policy with the people who respond. Ten precise alerts a month beat a hundred noisy ones. Record what each alert cost and whether it found a real fault, then retune thresholds on that evidence.
+
+Missing value handling in pandas appears in {{link:BLG-10500}}. Python for data analysis appears in {{link:BLG-10117}}. Overfitting cautions appear in {{link:BLG-10321}}, and common pandas mistakes appear in {{link:BLG-10903}}.
+
+<Callout type="tip" title="Score the residual, not the raw reading">
+  Normal rhythm widens spread and hides faults. Removing the expected pattern first makes the same threshold far more sensitive.
+</Callout>
+
+## Extending beyond one sensor
+
+Several sensors measuring the same space can vote. If one sensor spikes while neighbours stay calm, the sensor itself is suspect. If all spike together, the room really changed. That distinction saves needless site visits.
+
+Seasonal patterns stack on daily ones. Heating seasons, weekends and holidays all shift the expected pattern. Add those layers to the expected value model as data allows, and keep each layer explainable.
+
+Machine learning detectors, such as isolation forests, suit many features at once. Start with the transparent residual method. Move to heavier models when features multiply and labelled faults exist to validate against.
+
+## Designing the alert workflow
+
+Detection is half the project. The other half is what happens when a flag fires. Each alert should carry the sensor identity, the time, the reading, the expected range and a small chart of recent hours. An engineer receiving that package can judge the fault in minutes.
+
+Group neighbouring flags into one incident. The planted faults at hours 311, 312 and 313 form one event, not three alerts. Incident grouping keeps the alert count honest and matches how repairs actually happen.
+
+Set severity by size and duration. A single point slightly past threshold can wait for review. A large deviation lasting hours deserves immediate attention. Severity rules stop every flag from shouting at the same volume.
+
+Log the outcome of every incident. Confirmed fault, sensor issue, real environmental event or false alarm. Those labels become the training and tuning data that improve thresholds over time.
+
+Review missed faults with the same energy. When a real fault slips past, examine its shape and ask which rule would have caught it. Detectors improve fastest from their failures, provided failures are recorded honestly.
+
+## Testing the detector before trusting it
+
+Plant faults in historical data, as this article does with synthetic data. Spikes, drops, stuck values and slow drift each test a different weakness. Measure detection rate and false alarms per week for each fault type.
+
+Replay old incidents through the detector. If labelled maintenance records exist, check whether the detector would have flagged those periods early enough to help. Early warning value matters more than perfect classification after the fact.
+
+Test edge conditions deliberately. Missing hours, duplicated timestamps, clock changes and sensor replacement all occur in production. The detector should degrade gracefully and say so, rather than flagging nonsense with confidence.
+
+Keep a simple baseline running beside any advanced model. The residual method here is transparent and cheap. A fancier detector must beat it on labelled incidents to justify its complexity and maintenance cost.
+
+Document thresholds and their reasons. Future engineers need to know whether 3.5 came from evidence or habit. A short decision log turns tuning from folklore into engineering.
+
+## What a strong write up contains
+
+Open with the cost of missed faults and false alarms in your setting. That cost balance justifies every threshold choice that follows. A detector tuned without it is a mathematical exercise, not an engineering tool.
+
+Show the raw series, the expected pattern and the residuals. Readers should see why raw scoring failed and residual scoring worked, using the same hours in each view. The contrast teaches the core idea faster than any formula.
+
+Report faults found, faults missed and false alarms as counts, with precision and recall beside them. State how labels were obtained, whether planted faults or maintenance records. Label honesty separates credible projects from demos.
+
+Close with operating plans. Alert format, incident grouping, severity rules and review cadence belong in the write up. Detection without a response workflow changes nothing in the building being monitored.
+
+One more check protects the project. Compare the detector against a plain fixed threshold, such as flagging any reading beyond a set temperature. If the residual method does not beat that simple rule on labelled faults, its extra machinery is not earning its keep. In this sample the fixed threshold would miss drops and cycle hidden spikes, which is exactly the gap the residual method closes. Reporting the comparison proves the design choice with evidence.
+
+## Common mistakes
+
+### 1. Scoring raw values with a strong daily cycle
+
+The cycle inflates spread and hides faults, as the 6 of 10 result shows. Remove expected pattern first.
+
+### 2. Using mean and standard deviation for scoring
+
+Faults drag the mean and inflate the standard deviation, masking themselves. Median based scores resist the faults being hunted.
+
+### 3. Tuning thresholds without known faults
+
+A threshold with no labelled check is a guess. Plant faults in testing, or label past incidents, before trusting alert counts.
+
+### 4. Ignoring stuck and missing readings
+
+Repeated identical values and silent gaps are faults too. Add explicit rules beside the distance score.
+
+### 5. Flooding responders with false alarms
+
+Alert fatigue kills good detectors. Track precision in operation and retune when false alarms crowd out real faults.
+
+## Go deeper
+
+The scikit learn guide to [outlier detection](https://scikit-learn.org/stable/modules/outlier_detection.html), checked on `2026-12-14`, compares model based detectors for larger feature sets. The NumPy reference for [the median function](https://numpy.org/doc/stable/reference/generated/numpy.median.html), checked on `2026-12-14`, documents the statistic at the heart of the robust score.
+
+On this site, continue with the course {{link:CRS-0414}} for Python for AI. The article {{link:BLG-10130}} builds a first machine learning project, and {{link:BLG-10119}} covers data cleaning.
+
+## Frequently asked questions
+
+**What counts as an anomaly in sensor data?**
+
+A reading that breaks the normal pattern for its context, such as a jump far beyond usual variation at that hour. Context decides, not size alone.
+
+**Why remove the daily cycle first?**
+
+Normal temperature rises and falls each day, which widens the overall spread. Scoring against the hour of day pattern makes faults stand out clearly.
+
+**What is a robust score?**
+
+It measures distance from the median in units of the median absolute deviation. Medians resist the very faults you are hunting, unlike means.
+
+**How do I judge detection quality?**
+
+Compare flags with known faults. Count faults found, faults missed and false alarms, then tune the threshold to the cost of each error.
+
+**Is a threshold of 3.5 always right?**
+
+No. It is a common starting point for robust scores. The right threshold depends on noise, fault size and how costly false alarms are.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

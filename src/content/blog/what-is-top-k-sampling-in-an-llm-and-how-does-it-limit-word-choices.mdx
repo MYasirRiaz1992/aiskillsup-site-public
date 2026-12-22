@@ -1,0 +1,159 @@
+---
+id: BLG-12321
+title: "What is top k sampling in an LLM and how does it limit word choices?"
+slug: what-is-top-k-sampling-in-an-llm-and-how-does-it-limit-word-choices
+description: "Top k sampling keeps only the k most likely next words and samples from those. See how the shortlist changes what an LLM can pick."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+topics: ["top k sampling", "LLM generation", "sampling settings", "next token prediction"]
+entities: ["large language model", "temperature", "top p sampling", "Hugging Face"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+articleType: "Explainer"
+mainPhrase: "top k sampling llm word choices"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does the k in top k sampling mean?"
+    a: "The k is the size of the shortlist. With k equal to 3, only the 3 most likely next words can be picked, and every other word is removed for that step."
+  - q: "Does top k sampling always pick the most likely word?"
+    a: "No. It samples at random from the shortlist, weighted by probability. The most likely word wins most often, but the other shortlist words sometimes win."
+  - q: "What happens if k equals 1?"
+    a: "Only the single most likely word remains, so the model always picks it. This is greedy decoding, and the same prompt gives the same answer every time."
+  - q: "How is top k different from top p sampling?"
+    a: "Top k keeps a fixed count of words. Top p keeps the smallest set of words whose probabilities add up to a chosen total, so the shortlist size changes each step."
+  - q: "Can top k sampling make answers worse?"
+    a: "Yes. A very small k can make text repetitive, and a very large k lets unlikely words in. The best value depends on the task and the model."
+---
+Top k sampling limits an LLM to a shortlist of the k most likely next words, then picks one word at random from that shortlist, weighted by probability. Every word outside the shortlist has no chance at that step, no matter how the random draw falls. A small k makes answers focused and repeatable. A large k lets rarer words in and makes answers more varied.
+
+The course {{link:CRS-0022}} teaches large language models on this site. The article {{link:BLG-10166}} explains what a large language model is. The article {{link:BLG-10167}} explains tokens, the pieces models actually predict. The article {{link:BLG-10168}} explains how LLMs work as prediction machines.
+
+<KeyFacts facts={[
+  { label: "Shortlist", value: "The k most likely next words only" },
+  { label: "Picking rule", value: "Random draw weighted by probability" },
+  { label: "k equals 1", value: "Greedy decoding, always the top word" },
+  { label: "Removed words", value: "Zero chance at that step" },
+  { label: "Works with", value: "Temperature and top p settings" },
+]} />
+
+## Where top k sits in generation
+
+An LLM writes one token at a time. At each step it scores every token in its vocabulary. The scores become probabilities that add up to one. The model then needs a rule for turning those probabilities into a single chosen token. That rule is the decoding strategy, and top k sampling is one of the oldest and simplest.
+
+Without any limit, sampling from the full vocabulary has a problem. Thousands of tokens each hold a tiny probability. Added together, the long tail of unlikely tokens holds real mass. Now and then the random draw lands in that tail and picks a strange word. One strange word can pull the rest of the sentence off track, because the model then continues from that word.
+
+Top k sampling cuts the tail off. Only the k highest probability tokens survive. Their probabilities are rescaled so they add up to one again. The draw then happens inside the shortlist. The model can still surprise you, but only with words it already rated as plausible.
+
+The article {{link:BLG-10925}} explains tokenization, which decides what the candidate pieces even are. The article {{link:BLG-10324}} explains the transformer, the architecture that produces the scores. The article {{link:BLG-10325}} explains attention, the mechanism that lets the model weigh earlier words when scoring the next one.
+
+## Worked example: eight candidate words, shortlist of three
+
+This example ran for real with Python 3.12.3 and NumPy 1.26.4. The probabilities are invented for teaching, in the shape a real model might produce after the prompt "The pet I want is a". The eight candidates are cat, dog, bird, fish, car, tree, book and idea, with probabilities 0.34, 0.22, 0.15, 0.11, 0.08, 0.05, 0.03 and 0.02. Setting k to 3 keeps cat, dog and bird. The removed five words held 0.29 of the total probability between them.
+
+After rescaling, the shortlist probabilities become cat 0.4789, dog 0.3099 and bird 0.2113. Notice that cat did not change rank, but its chance rose from 0.34 to about 0.48. The removed mass is shared out in proportion. That rescaling step is easy to forget, yet it is why a shortlist makes the top word win more often than its raw probability suggests.
+
+The script then drew 10,000 samples from the shortlist with a fixed random seed. The exact counts were cat 4,800, dog 3,054 and bird 2,146. Those counts sit close to the rescaled probabilities, as they should over many draws. Fish, the fourth word, never appeared once, even though its raw probability was 0.11. That is the limit in action. Fourth place with k equal to 3 means no chance at all.
+
+```python
+import numpy as np
+from collections import Counter
+
+words = ["cat", "dog", "bird", "fish", "car", "tree", "book", "idea"]
+p = np.array([0.34, 0.22, 0.15, 0.11, 0.08, 0.05, 0.03, 0.02])
+top = p[:3] / p[:3].sum()
+print(dict(zip(words[:3], top.round(4))))
+rng = np.random.default_rng(7)
+draws = rng.choice(words[:3], size=10000, p=top)
+print(Counter(draws))
+```
+
+The exact output was:
+
+```text
+{'cat': 0.4789, 'dog': 0.3099, 'bird': 0.2113}
+Counter({'cat': 4800, 'dog': 3054, 'bird': 2146})
+```
+
+One more number shows the focusing effect. The uncertainty of the full eight word distribution is 2.543 bits. The uncertainty of the three word shortlist is 1.506 bits. Top k sampling removes about a bit of randomness at this step. Applied at every step of a long answer, that reduction compounds, which is why small k values produce such steady text.
+
+<DataTable
+  caption="Eight candidates before and after a top 3 shortlist"
+  columns={["Word", "Raw probability", "Chance with k of 3"]}
+  rows={[
+    ["cat", "0.34", "0.4789"],
+    ["dog", "0.22", "0.3099"],
+    ["bird", "0.15", "0.2113"],
+    ["fish", "0.11", "0"],
+    ["car, tree, book, idea", "0.18 together", "0"],
+  ]}
+  source="Computed with NumPy 1.26.4 for this article"
+/>
+
+<Callout type="tip" title="Fourth place means no chance">
+  Top k is a hard cut, not a gentle nudge. A word ranked just below the shortlist cannot be picked at that step, even if its probability is close to the last word inside the list.
+</Callout>
+
+## Choosing a value for k
+
+There is no universal best k. The right value depends on the model, the vocabulary size and the job. For factual answers, code and extraction tasks, a small k or even greedy decoding keeps output stable. For stories, brainstorming and dialogue, a larger k gives the model room to vary its phrasing.
+
+Think about what k means when the model is confident. If one word holds 0.95 of the probability, a shortlist of 40 still picks that word almost every time. The extra places only matter when probability is spread out. That is the weakness top p sampling was designed to fix, since its shortlist grows and shrinks with the shape of the distribution. The article {{link:BLG-11525}} explains top p sampling and how it changes answers.
+
+Temperature interacts with top k as well. Temperature reshapes the probabilities before or after the shortlist is taken, depending on the library. A high temperature flattens the distribution, so shortlist words win more evenly. A low temperature sharpens it, so the top word dominates even inside a large shortlist. The article {{link:BLG-10327}} explains temperature and how it changes answers. When you tune generation, change one setting at a time, or you will not know which change caused the new behaviour.
+
+Many chat products hide these settings from you. API users usually see them directly. If an API answer feels repetitive, raising k or temperature is a reasonable test. If answers wander into nonsense, lowering them is the test. The article {{link:BLG-10524}} shows how to count tokens before you send a prompt, which helps when you compare settings fairly across runs.
+
+## Top k in practice across tools
+
+In local generation libraries, top k is usually an explicit option. You set an integer, and the library keeps that many candidates at each step. A value of zero often disables the limit entirely, which surprises people who expect zero to mean greedy. Always check what zero means in your tool before assuming.
+
+Hosted APIs vary more. Some expose top k directly. Others expose only temperature and top p, with any shortlist handled internally. When top k is missing, top p is the nearest substitute, since it also trims the tail of unlikely tokens. The difference is that top p adapts the shortlist size to the confidence of the model at each step.
+
+Beam search is the other strategy people confuse with top k sampling. Beam search keeps several partial answers alive and extends the most promising ones. It searches for a high probability sequence rather than sampling one. That suits translation and summarisation, where one best answer is the goal. Sampling suits open ended writing, where variety is the goal. Choosing between them is choosing what kind of output you want, not tuning a quality knob.
+
+A practical testing routine helps. Fix a set of ten prompts that resemble your real use. For each candidate k value, generate five answers per prompt. Score them for correctness, variety and repetition. Pick the smallest k that still gives the variety you need. Smaller shortlists are easier to reason about, and they fail in more predictable ways. Record the setting beside your prompts, because a future model upgrade can change what the same k produces. Keep the test prompts themselves unchanged across model versions, so the comparison stays honest. When results shift after an upgrade, you will know the model changed, not your measuring stick. That small discipline saves hours of confused tuning later.
+
+## Common mistakes
+
+The first mistake is treating k as a creativity dial with a known scale. A k of 40 on one model is not the same as a k of 40 on another. Vocabulary size and training both change what the shortlist contains.
+
+The second mistake is expecting variety from a large k while temperature stays near zero. The probabilities stay sharp, so the top word keeps winning. The settings work as a team.
+
+The third mistake is blaming top k for repetition that comes from elsewhere. Repetition can also come from the prompt, from a small model, or from greedy decoding. The article {{link:BLG-12322}} explains repetition penalty, the setting aimed directly at loops. The article {{link:BLG-12323}} explains streaming, which changes how answers arrive but not which words are picked.
+
+The fourth mistake is testing with one sample. Sampling is random, so one answer proves little. Run the same prompt several times at each setting and compare the spread of results. That habit separates real effects from luck.
+
+## Frequently asked questions
+
+**What does the k in top k sampling mean?**
+
+The k is the size of the shortlist. With k equal to 3, only the 3 most likely next words can be picked, and every other word is removed for that step.
+
+**Does top k sampling always pick the most likely word?**
+
+No. It samples at random from the shortlist, weighted by probability. The most likely word wins most often, but the other shortlist words sometimes win.
+
+**What happens if k equals 1?**
+
+Only the single most likely word remains, so the model always picks it. This is greedy decoding, and the same prompt gives the same answer every time.
+
+**How is top k different from top p sampling?**
+
+Top k keeps a fixed count of words. Top p keeps the smallest set of words whose probabilities add up to a chosen total, so the shortlist size changes each step.
+
+**Can top k sampling make answers worse?**
+
+Yes. A very small k can make text repetitive, and a very large k lets unlikely words in. The best value depends on the task and the model.
+
+## Go deeper
+
+The Hugging Face guide to [generation strategies](https://huggingface.co/docs/transformers/en/generation_strategies), checked on `2026-12-15`, explains greedy decoding, sampling and beam search side by side. The paper [Hierarchical Neural Story Generation](https://arxiv.org/abs/1805.04833), checked on `2026-12-15`, is an early and widely cited use of top k sampling for story text. The Hugging Face reference for [generation configuration](https://huggingface.co/docs/transformers/en/generation_config), checked on `2026-12-15`, lists the exact top k option and its neighbours.
+
+On this site, continue with the course {{link:CRS-0022}} for the full LLM path. The article {{link:BLG-11525}} covers top p sampling next. The article {{link:BLG-10167}} grounds the token ideas behind every sampling setting.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

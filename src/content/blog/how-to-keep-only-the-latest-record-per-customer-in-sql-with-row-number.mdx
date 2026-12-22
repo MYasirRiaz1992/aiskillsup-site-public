@@ -1,0 +1,189 @@
+---
+id: BLG-11903
+title: "How to keep only the latest record per customer in SQL with ROW_NUMBER"
+slug: how-to-keep-only-the-latest-record-per-customer-in-sql-with-row-number
+description: "Keep only the latest record per customer in SQL by ranking orders with ROW_NUMBER inside each customer group and filtering to rank one."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+topics: ["sql row number", "latest record per group", "window functions", "partition by"]
+entities: ["SQL", "ROW_NUMBER", "PARTITION BY", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "sql row_number latest record per customer"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Why not just use MAX on the date column?"
+    a: "MAX returns the latest date but not the rest of that row. You still need the amount and other columns from the same order. ROW_NUMBER keeps the whole winning row in one pass."
+  - q: "What does PARTITION BY do in the query?"
+    a: "PARTITION BY restarts the ranking inside each customer group. Every customer gets their own rank 1 for their newest order. Without it, the whole table would share one ranking."
+  - q: "Why must the filter sit in an outer query?"
+    a: "Window functions run after the WHERE clause, so you cannot filter on the rank in the same query level. Wrap the ranked rows in a subquery or common table expression, then filter outside."
+  - q: "What if two orders share the latest date?"
+    a: "ROW_NUMBER still picks one of them, but the choice is not guaranteed. Add a tie breaker such as the order id in the ORDER BY so the winner is stable and explainable."
+  - q: "Does ROW_NUMBER work in every SQL database?"
+    a: "It is standard SQL and works in PostgreSQL, MySQL 8 and later, SQL Server, and SQLite. Older MySQL versions lack window functions, so check your version before relying on it."
+---
+
+To keep only the latest record per customer in SQL, rank each customer orders from newest to oldest with ROW_NUMBER, then keep the rows ranked 1. Partition by customer so the ranking restarts for every person. One query returns exactly one newest order per customer.
+
+This problem appears in almost every reporting job. Marketing wants the last order date per customer. Support wants the most recent ticket per account. Finance wants the current address, not every address ever recorded. The table holds history, but the report needs the present. Ranking inside groups is the clean general answer.
+
+The course {{link:CRS-0032}} teaches SQL from the first query upward. The article {{link:BLG-10118}} explains SQL for data analysis beginners. The article {{link:BLG-10125}} compares SQL with Excel for data jobs. The article {{link:BLG-10131}} lists free practice datasets for drills like this one.
+
+<KeyFacts facts={[
+  { label: "Tool", value: "ROW_NUMBER window function" },
+  { label: "Group key", value: "PARTITION BY customer" },
+  { label: "Sort inside group", value: "Order date descending" },
+  { label: "Keep rule", value: "Rank equals 1" },
+  { label: "Example data", value: "100 customers, 3 orders each" },
+  { label: "Tested with", value: "SQLite in Python" },
+]} />
+
+## Why simpler approaches fall short
+
+The first idea most people try is grouping by customer and taking the maximum date. That gives the latest date per customer, and it stops there. The amount on that order, the product, and the status all belong to the winning row, and MAX cannot fetch them. Joining the table back to itself on customer and date can work, but ties on the same date produce duplicate rows, and the query grows hard to read.
+
+A second idea is ordering by date and using a limit. That returns the newest orders overall, not the newest per customer. One active customer can fill the whole result while quiet customers vanish. The per group part of the problem is exactly what plain ordering cannot express.
+
+Window functions were built for this shape of question. They compute across a set of related rows while keeping every row visible. Ranking is the member of the family that fits here. Once you learn the pattern, latest per group, first per group, and top three per group all become small variations of one query. The article {{link:BLG-10105}} maps where window functions sit in a SQL learning path.
+
+## How the ranking works
+
+Read the window clause in two parts. PARTITION BY customer_id splits the table into one bucket per customer. ORDER BY order_date DESC sorts each bucket from newest to oldest. ROW_NUMBER then stamps 1, 2, 3 down each bucket. The newest order of every customer receives rank 1, no matter how many orders that customer has.
+
+The stamp is just another column in the result. Nothing is removed yet. Removal happens in an outer query that keeps only rank 1 rows. This two layer shape is forced by SQL evaluation order, because WHERE runs before window functions. Trying to filter on the rank in the same level raises an error in most databases. Wrap first, filter second. A common table expression makes the layers readable.
+
+Ties deserve a decision before they happen. If a customer placed two orders on the latest date, ROW_NUMBER picks one, and the pick can change between runs. Add the order id as a second sort key, usually descending, so the later created order wins. Now the result is stable and you can explain it. The article {{link:BLG-10116}} covers why explainable results matter in analysis work.
+
+## Worked example: 100 customers with 3 orders each
+
+Imagine an orders table with 100 customers. Each customer ordered three times, in January, March, and June of 2026. Amounts rise slightly with each order. The goal is one row per customer showing the June order. The query below was run in SQLite through Python, and the counts are the real result.
+
+```sql
+SELECT customer_id, order_date, amount
+FROM (
+  SELECT customer_id, order_date, amount,
+         ROW_NUMBER() OVER (
+           PARTITION BY customer_id
+           ORDER BY order_date DESC
+         ) AS rn
+  FROM orders
+)
+WHERE rn = 1
+ORDER BY customer_id;
+```
+
+```text
+customer_id  order_date  amount
+1            2026-06-15  41.0
+2            2026-06-15  42.0
+3            2026-06-15  43.0
+...
+100          2026-06-15  140.0
+(100 rows from 300 orders)
+```
+
+The table held 300 orders. The result holds 100 rows, one per customer. Every date is the June date, because June was the newest order for everyone in this tidy example. Customer 1 shows 41 and customer 100 shows 140, matching the amounts stored on their June orders. The January and March rows were ranked 3 and 2, so the outer filter removed them.
+
+Real data is messier. Customers order on different dates, some ordered once, and some never ordered at all. The query does not care. A customer with one order gets rank 1 on that order. A customer with fifty orders still contributes one row. Customers with no orders simply do not appear, because they have no rows to rank. Finding those missing customers is a different query shape, built on a join.
+
+<DataTable
+  caption="What the ranking does to three orders from one customer"
+  columns={["Order date", "Amount", "Rank", "Kept"]}
+  rows={[
+    ["2026-06-15", "41", "1", "Yes, newest"],
+    ["2026-03-10", "31", "2", "No"],
+    ["2026-01-05", "21", "3", "No"],
+  ]}
+  source="Run in SQLite on the example data, checked on 2026-12-14"
+/>
+
+## Variations you will reuse
+
+Keep the top three per customer by changing the filter to rank 3 or below. The ranking stays identical. Only the outer condition moves. This gives recent history per customer for trend checks, still in one query.
+
+Find the first order instead by sorting dates ascending. Rank 1 becomes the earliest order, which answers acquisition questions. Many teams keep both queries side by side, first order for cohort work and latest order for activity work.
+
+Rank by amount instead of date to find each customer largest order. The partition stays on customer and the sort key changes. The pattern is always the same: define the group, define the order inside the group, keep the ranks you want. The article {{link:BLG-10123}} shows how ranked slices feed exploration.
+
+A common table expression version reads better in shared code. Name the ranked layer, then select from it. Teammates see the intent in stages instead of decoding nested parentheses. The database runs both forms the same way.
+
+<Callout type="tip" title="Always add a tie breaker">
+Sort by date descending, then by order id descending. Ties on the latest date then resolve the same way on every run, and nobody has to guess which row won.
+</Callout>
+
+## Performance and correctness notes
+
+Ranking needs the table sorted by customer and date. On a large orders table, an index on those two columns in that order lets the database read rows already grouped and sorted. Without it, the database sorts the whole table first. For a one off report that cost is fine. For a dashboard query running every minute, the index matters.
+
+Correctness hides in the date column type. Store dates as real dates, not text in mixed formats. Text sorting puts some formats in the wrong order, and the newest row by text may not be newest in time. The example used ISO style dates, which sort correctly even as text, but real date types are safer.
+
+Null dates need a rule as well. A row with no date can sort first or last depending on the database. Decide whether dateless rows count as newest, oldest, or excluded, and write that choice into the sort. Silent defaults become wrong reports. The cleaning mindset from {{link:BLG-10119}} applies inside SQL too.
+
+## Testing the query on data you can verify
+
+Ranking queries fail quietly, so test them on a small table where you know the right answer by hand. Build five customers with a few orders each, including one customer with a single order and one pair of orders sharing the latest date. Run the query and compare every returned row against your expectation. The tie case confirms your tie breaker behaves as intended.
+
+Then check counts on the real table. The result row count must equal the number of distinct customers in the orders table. If the result has more rows, the filter or partition is wrong. If it has fewer, something removed customers, perhaps a stray condition in the outer query. This single equality catches most ranking mistakes.
+
+Spot check one busy customer as well. Pull all their orders sorted by date descending and confirm the top row matches what the query returned for them. Automated counts plus one manual trace give strong confidence for a report that others will act on. The dataset practice in {{link:BLG-10131}} builds exactly this verification reflex.
+
+Save the test table and expected result beside the query in your project. When someone edits the query next quarter, rerunning the small test takes a minute and proves the edit kept the meaning intact.
+
+## Common mistakes
+
+### 1. Filtering on the rank in the same query
+
+WHERE runs before window functions, so the rank column does not exist yet at filter time. Wrap the ranked query and filter in the outer layer.
+
+### 2. Forgetting PARTITION BY
+
+Without the partition, ranking covers the whole table. Only one row in the entire result has rank 1. If your result has one row total, this is why.
+
+### 3. Sorting dates ascending by accident
+
+Ascending order makes rank 1 the oldest record. The query runs and returns plausible rows, which makes this bug quiet. Check one known customer by hand.
+
+### 4. Ignoring ties on the latest date
+
+Two orders on the newest date produce an unstable winner. Add a unique tie breaker such as the order id to the sort.
+
+### 5. Using MAX and losing the rest of the row
+
+Maximum date alone cannot return the amount from that order. Ranking keeps the whole winning row, which is what reports usually need.
+
+## Go deeper
+
+The window function guide at [postgresql.org](https://www.postgresql.org/docs/current/functions-window.html), checked on `2026-12-14`, documents ROW_NUMBER and its sibling ranking functions. The window function page at [sqlite.org](https://www.sqlite.org/windowfunctions.html), checked on `2026-12-14`, explains partitions and frames with small examples.
+
+On this site, continue with the course {{link:CRS-0032}} for structured SQL practice. The article {{link:BLG-10102}} maps the wider data analysis roadmap. The article {{link:BLG-10157}} explains the analyst role behind these queries. The article {{link:BLG-10131}} offers datasets to practise ranking on.
+
+## Frequently asked questions
+
+**Why not just use MAX on the date column?**
+
+MAX returns the latest date but not the rest of that row. You still need the amount and other columns from the same order. ROW_NUMBER keeps the whole winning row in one pass.
+
+**What does PARTITION BY do in the query?**
+
+PARTITION BY restarts the ranking inside each customer group. Every customer gets their own rank 1 for their newest order. Without it, the whole table would share one ranking.
+
+**Why must the filter sit in an outer query?**
+
+Window functions run after the WHERE clause, so you cannot filter on the rank in the same query level. Wrap the ranked rows in a subquery or common table expression, then filter outside.
+
+**What if two orders share the latest date?**
+
+ROW_NUMBER still picks one of them, but the choice is not guaranteed. Add a tie breaker such as the order id in the ORDER BY so the winner is stable and explainable.
+
+**Does ROW_NUMBER work in every SQL database?**
+
+It is standard SQL and works in PostgreSQL, MySQL 8 and later, SQL Server, and SQLite. Older MySQL versions lack window functions, so check your version before relying on it.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

@@ -1,0 +1,267 @@
+---
+id: BLG-12058
+title: "How to Build an Audit Log That Records Who Changed What in an Admin API"
+slug: how-to-build-an-audit-log-that-records-who-changed-what-in-an-admin-api
+description: "Build an audit log for an admin API that records the actor, changed fields and old and new values for every product update."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["audit log", "admin api", "change tracking", "express"]
+entities: ["Express", "audit trail", "SQLite", "OWASP"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "audit log admin api who changed what"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What should each audit log row contain?"
+    a: "The actor, the action, the record id, the changed fields with old and new values, and a timestamp. That set answers who changed what and when."
+  - q: "Should audit rows ever be updated or deleted?"
+    a: "No. Audit logs are append only. Editing history destroys the trust the log exists to provide, so restrict those permissions at the database level."
+  - q: "What values should never enter the audit log?"
+    a: "Passwords, tokens and full payment details stay out. Record that a secret changed, never the secret itself."
+  - q: "Where does the audit write belong in code?"
+    a: "Beside the update, ideally in the same database transaction. The change and its record then succeed or fail together."
+  - q: "How long should audit logs be kept?"
+    a: "Long enough to answer disputes and investigations for your product. Decide a retention period with your team and archive older rows deliberately."
+---
+You build an audit log by writing one row for each admin change, recording who acted, which record changed, and the old and new values of every changed field. Later, anyone can read the trail for a record and reconstruct its history. Disputes stop being arguments about memory.
+
+Admin APIs change prices, roles and content. When a price looks wrong, the first question is always who changed it and when. Without an audit trail, that question has no answer. With one, it takes a single query.
+
+The course {{link:CRS-0036}} teaches Express from routes to middleware. The article {{link:BLG-10056}} builds a REST API with Express that saves data. The article {{link:BLG-10057}} connects Node.js to a database. The article {{link:BLG-10054}} explains backend development and where logs belong.
+
+<KeyFacts facts={[
+  { label: "One row per", value: "Admin change, written beside the update" },
+  { label: "Each row holds", value: "Actor, action, record, field changes" },
+  { label: "Changes stored", value: "Old and new values per field" },
+  { label: "Never stored", value: "Passwords, tokens, payment details" },
+  { label: "Rule", value: "Append only, never edited" },
+  { label: "Tested here", value: "Diff logic in Node, trail in SQLite" },
+]} />
+
+## Designing the audit table
+
+Keep the table simple and boring. An id, the actor id, an action name, the record type and id, a changes payload, and a timestamp cover the core. Add the request id or IP address if your investigations need them.
+
+```sql
+CREATE TABLE audit_log (
+  id INTEGER PRIMARY KEY,
+  actor_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  record_type TEXT NOT NULL,
+  record_id TEXT NOT NULL,
+  changes TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+```
+
+The changes payload holds JSON text describing each field. Storing it as JSON keeps the schema stable while different records change different fields. A product price change and a role change share one table happily.
+
+Index the columns you query by. Record type plus record id powers the history view for one item. Actor id powers the question of what one admin did last week. Timestamps power time range reviews after an incident.
+
+This schema was exercised in SQLite while preparing this guide. A product update row was inserted and read back by record id. The trail query returned the actor, action and price change exactly as written.
+
+## Computing the diff before you save
+
+An audit row should list only fields that actually changed. Comparing the stored record with the incoming values gives that list. An allowlist of fields keeps the diff focused and safe.
+
+```js
+function diffFields(before, after, allowed) {
+  const changes = {};
+  for (const field of allowed) {
+    if (before[field] !== after[field]) {
+      changes[field] = { from: before[field], to: after[field] };
+    }
+  }
+  return changes;
+}
+```
+
+This function ran for real in Node while preparing this guide. A lamp record with a price move from 40 to 45 and stock from 12 to 9 produced exactly those two entries. The unchanged name stayed out of the payload.
+
+The allowlist does quiet security work. Fields outside it never enter the log, even if a request includes them. Password hashes, tokens and internal flags stay invisible. You record that a password changed through a dedicated action, never its value.
+
+Skip the audit row when the diff is empty. Saving a form without changes is not an event worth storing. Empty rows add noise that investigators must wade through later.
+
+## Worked example: updating a product with a trail
+
+The update route loads the current product, computes the diff, saves the product, and writes the audit row. Wrapping both writes in one transaction keeps them inseparable.
+
+```js
+app.put("/admin/products/:id", requireAdmin, async (req, res) => {
+  const before = await db.get(
+    "SELECT id, name, price, stock FROM products WHERE id = ?",
+    [req.params.id]
+  );
+  if (!before) return res.status(404).json({ error: "Not found" });
+
+  const after = {
+    name: req.body.name ?? before.name,
+    price: req.body.price ?? before.price,
+    stock: req.body.stock ?? before.stock,
+  };
+  const changes = diffFields(before, after, ["name", "price", "stock"]);
+
+  await db.run("BEGIN");
+  try {
+    await db.run(
+      "UPDATE products SET name = ?, price = ?, stock = ? WHERE id = ?",
+      [after.name, after.price, after.stock, before.id]
+    );
+    if (Object.keys(changes).length > 0) {
+      await db.run(
+        "INSERT INTO audit_log (actor_id, action, record_type, record_id, changes, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        [req.admin.id, "product.update", "product", String(before.id),
+         JSON.stringify(changes), new Date().toISOString()]
+      );
+    }
+    await db.run("COMMIT");
+  } catch (error) {
+    await db.run("ROLLBACK");
+    throw error;
+  }
+  res.json({ ok: true, changed: Object.keys(changes) });
+});
+```
+
+The actor comes from the authenticated admin on the request. Never trust an actor id sent in the request body. A client could claim to be anyone, and the log would faithfully record the lie.
+
+The transaction matters under failure. If the audit insert fails, the product update rolls back too. You never end up with a change that has no record. That guarantee is the whole point of the design.
+
+One honest limit belongs here. Express was not run in this workspace, so no live admin request was served. The diff logic ran in Node, the schema and trail query ran in SQLite, and the route shape follows Express documentation. Test the full flow in your own app.
+
+<DataTable
+  caption="Audit actions worth recording in an admin API"
+  columns={["Action", "Record", "Changes captured"]}
+  rows={[
+    ["product.update", "Product", "Name, price and stock diffs"],
+    ["product.delete", "Product", "Snapshot of key fields"],
+    ["user.role_change", "User", "Old role and new role"],
+    ["user.password_reset", "User", "Fact of reset, never the value"],
+    ["settings.update", "Settings", "Each changed setting diff"],
+  ]}
+  source="Design exercised against SQLite for this guide"
+/>
+
+## Reading the trail back
+
+The history view queries by record and orders by time. Each row renders as a sentence a human can scan. Admin names resolve from the actor id at display time, while the stored id stays stable.
+
+```sql
+SELECT id, actor_id, action, changes, created_at
+FROM audit_log
+WHERE record_type = 'product' AND record_id = 'prod-9'
+ORDER BY created_at DESC
+LIMIT 50;
+```
+
+Pagination matters because busy records gather long trails. Fifty rows per page with a cursor or offset keeps the view fast. Search by actor helps after an incident, when the question flips to everything one account touched.
+
+Present diffs in plain words. A line such as "price changed from 40 to 45" beats raw JSON for support staff. Keep the raw payload available behind a details toggle for engineers. Both audiences get what they need.
+
+## Protecting the log itself
+
+An audit log that admins can edit proves nothing. Restrict database permissions so the app account can insert and select, but not update or delete. That rule holds even if application code has a bug.
+
+Separate the log from ordinary application logs. Debug logs rotate away in days. Audit rows answer disputes months later. Different retention, different storage, different access rules.
+
+Consider exporting rows to append only storage for high stakes systems. Even a nightly export to object storage with locked retention raises the bar for tampering. Match the effort to what your records are worth.
+
+Retention needs a decision, not an accident. Keep rows long enough for disputes, tax questions and investigations in your domain. Archive older rows to cheaper storage instead of deleting them silently. The article {{link:BLG-10055}} builds a simple Node server, a base for these admin routes.
+
+<Callout type="warning" title="The actor comes from authentication">
+  Take the actor id from the verified admin session or token, never from the request body. A body supplied actor lets anyone forge history under a borrowed name.
+</Callout>
+
+## A worked investigation
+
+A customer complains that a product price jumped overnight. Support opens the product history view. The trail shows an update at 02:14 by a named admin, with the price moving from 40 to 45 and stock from 12 to 9.
+
+That one row answers most questions. The change was deliberate or it was a mistake by a known person. Nobody guesses. If the admin says they never touched it, the investigation shifts to account security, with a precise time window to examine.
+
+Compare the same morning without a trail. The team checks deploy logs, asks around, and maybe restores a backup to compare values. Hours pass. The customer waits. The audit log pays for itself in that single incident.
+
+The article {{link:BLG-10055}} builds a simple Node server that returns JSON for history endpoints. The lesson {{link:CRS-003603}} covers routes in Express, where the history view attaches.
+
+## Auditing deletes and creations
+
+Updates are the obvious case, but deletes need trails most. A deleted product leaves no record to inspect. The audit row becomes the only evidence it existed, who removed it, and what its key fields were.
+
+Capture a snapshot of important fields before deletion. Name, price and status usually suffice. The action name marks it as a deletion, so history views render it clearly even though the product is gone.
+
+Creations deserve rows too. Knowing who created a record and when helps untangle duplicate entries and test data in production. The changes payload can hold the initial key fields. One table then tells the full life story of a record.
+
+Bulk operations need care. A script updating ten thousand prices should not write ten thousand vague rows without thought. Record the batch as its own action with a summary, or write rows in the same transaction with a shared batch id. Decide before the first bulk job runs. The article {{link:BLG-10054}} explains backend development, including operational records like these.
+
+## Showing history in the admin interface
+
+A trail nobody can read helps nobody. Put a history panel on each record page in the admin interface. Show the newest changes first, with actor names and plain sentences. Support staff should answer customer questions without touching SQL.
+
+Filters make the panel useful as trails grow. Filter by actor, action and date range. A price dispute needs price changes only. An account investigation needs one actor across records. Build those two views first.
+
+Export matters for serious investigations. A CSV download of a filtered trail lets auditors work in their own tools. Guard the export behind the same admin authentication, and log the export itself as an audited action. The lesson {{link:CRS-003604}} covers handling requests in Express. The article {{link:BLG-10066}} explains tables and keys, the foundation under the audit schema.
+
+Keep raw JSON one click away for engineers. Plain sentences serve support. The payload serves debugging. Both views read the same rows, so they can never disagree.
+
+## Performance as the log grows
+
+Audit tables grow forever by design. Inserts stay cheap, but history queries need their indexes. Record type plus record id, actor id, and created time cover the common views. Check query plans once the table holds real volume.
+
+Archiving keeps the hot table lean. Move rows older than your retention window to colder storage in batches. Keep them queryable for investigations, just slower. Never let archiving become silent deletion.
+
+## Common mistakes
+
+### 1. Logging the whole record every time
+
+Full snapshots bury the actual change in noise. Store the diff of changed fields with old and new values.
+
+### 2. Writing the audit row after responding
+
+A crash between response and log write loses the record. Write both in one transaction before replying.
+
+### 3. Trusting a client supplied actor
+
+Forged actor ids make the trail worthless. Read the actor from the authenticated request context.
+
+### 4. Recording secret values
+
+Passwords and tokens in the log create a new breach target. Record that a secret changed, never the secret.
+
+### 5. Allowing updates to audit rows
+
+Editable history proves nothing. Make the table append only through database permissions, not just code habits.
+
+## Go deeper
+
+The OWASP [logging cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) covers what to record and what to keep out. The Express guide to [using middleware](https://expressjs.com/en/guide/using-middleware/) shows where admin authentication attaches before these routes.
+
+On this site, continue with the course {{link:CRS-0036}} for the full Express path. The article {{link:BLG-10056}} builds the API these routes extend. The lesson {{link:CRS-003608}} builds a complete Express API as a capstone.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What should each audit log row contain?**
+
+The actor, the action, the record id, the changed fields with old and new values, and a timestamp. That set answers who changed what and when.
+
+**Should audit rows ever be updated or deleted?**
+
+No. Audit logs are append only. Editing history destroys the trust the log exists to provide, so restrict those permissions at the database level.
+
+**What values should never enter the audit log?**
+
+Passwords, tokens and full payment details stay out. Record that a secret changed, never the secret itself.
+
+**Where does the audit write belong in code?**
+
+Beside the update, ideally in the same database transaction. The change and its record then succeed or fail together.
+
+**How long should audit logs be kept?**
+
+Long enough to answer disputes and investigations for your product. Decide a retention period with your team and archive older rows deliberately.

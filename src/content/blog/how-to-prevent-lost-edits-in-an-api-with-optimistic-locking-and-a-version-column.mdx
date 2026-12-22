@@ -1,0 +1,207 @@
+---
+id: BLG-12456
+title: "How to Prevent Lost Edits in an API with Optimistic Locking and a Version Column"
+slug: how-to-prevent-lost-edits-in-an-api-with-optimistic-locking-and-a-version-column
+description: "Stop two editors overwriting each other by checking a version column on every update and returning a clear conflict response."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["optimistic locking", "version column", "update conflict"]
+entities: ["optimistic locking", "SQL", "HTTP 409"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "optimistic locking version column api update conflict"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is optimistic locking in plain words?"
+    a: "It assumes conflicts are rare, so it takes no lock while editing. At save time it checks whether the row changed since you read it, and refuses the save if it did."
+  - q: "Which status code should a conflict return?"
+    a: "A 409 conflict response fits well. It tells the client that the request clashes with the current state of the resource, so the user can reload and retry."
+  - q: "Where does the version value travel?"
+    a: "The client sends back the version it received when it read the record. The server compares it with the stored version inside the update statement."
+  - q: "What should the user see after a conflict?"
+    a: "Show a clear message that someone else saved first. Offer to load the newest version and let the user reapply their change with full knowledge."
+  - q: "When is optimistic locking the wrong tool?"
+    a: "It fits poorly when conflicts are constant, such as many writers on one hot row. Those cases may need queues, row locks, or a redesign of the data."
+---
+Optimistic locking prevents lost edits by checking a version number at save time. Each record carries a version column. A save succeeds only when the version you send still matches the stored version, and the version then increases by one.
+
+You will follow two editors working on the same article. The first save succeeds and moves the version forward. The second save carries the old version, so the API returns a conflict instead of silently overwriting the first change.
+
+Honest limit: the update logic was run against SQLite in the writing environment as a labelled stand in. The exact row counts are quoted below. Your production database will differ in syntax details, but the version check idea is the same. Confirm the final SQL in your own database.
+
+The course {{link:CRS-0036}} covers Express in full. The article {{link:BLG-10057}} connects Node to a database step by step. The article {{link:BLG-10056}} builds a REST API with Express that saves data. The article {{link:BLG-10247}} explains what a REST API is.
+
+<KeyFacts facts={[
+  { label: "Guard column", value: "version as an integer" },
+  { label: "Save rule", value: "Update only when versions match" },
+  { label: "Conflict reply", value: "409 with a clear message" },
+  { label: "On success", value: "Version increases by one" },
+  { label: "Guidance date", value: "2026-12-15" },
+]} />
+
+## How edits get lost without a guard
+
+Picture two editors opening the same article. Both see the title Draft title. The first editor improves it and saves. The second editor, still looking at the old screen, saves a different title a minute later.
+
+Without a guard, the second save simply overwrites the first. The first editor never learns their work vanished. The database holds no trace of the clash. This silent loss is the bug to prevent.
+
+The root cause is a stale read. The second editor based their change on old data. The save request carries no proof of what they saw. The server cannot tell a fresh edit from a stale one.
+
+A version column gives the server that proof. Reading the record returns its version. Saving sends that version back. The server compares it with the current stored version before writing.
+
+The article {{link:BLG-10066}} explains relational tables and keys. The article {{link:BLG-10031}} explains what SQL is and how it works. Both ground the column and update ideas used here.
+
+## Worked example: two editors, one article
+
+Add a version column to the articles table. New rows start at version one, or at any fixed starting value you choose. Every successful update adds one to the version. The value only needs to change, never to mean anything else.
+
+```sql
+CREATE TABLE articles (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
+);
+```
+
+The update statement carries the whole guard. It sets the new title and bumps the version. Its filter demands the matching id and the matching old version. If another save already moved the version, no row matches.
+
+```sql
+UPDATE articles
+SET title = ?, version = version + 1
+WHERE id = ? AND version = ?;
+```
+
+This exact logic was run in SQLite with an article at version 3. The first editor update reported `first editor rows 1`, meaning one row changed. The second editor update, still carrying version 3, reported `second editor rows 0`. Reading the row back gave `('First save', 4)`. Those are exact outputs from the stand in test.
+
+Zero changed rows is your conflict signal. It can also mean the record was deleted, so check existence if that distinction matters. Either way, the stale save did not overwrite fresh data. That is the protection working.
+
+Now wrap the update in an API route. The client sends the new title and the version it read. The route runs the guarded update. One changed row means success, and zero means conflict.
+
+```js
+app.put("/articles/:id", async (req, res) => {
+  const { title, version } = req.body;
+  const result = await db.run(
+    "UPDATE articles SET title = ?, version = version + 1 WHERE id = ? AND version = ?",
+    [title, req.params.id, version]
+  );
+  if (result.changes === 0) {
+    return res.status(409).json({ error: "This article changed since you opened it. Reload and try again." });
+  }
+  return res.json({ ok: true, version: version + 1 });
+});
+```
+
+The client must handle the conflict reply with care. Show the message near the save button. Offer a reload of the newest version. Never retry the same stale save in a silent loop.
+
+<Callout type="warning" title="Check and write in one statement">
+  Reading the version first and updating second leaves a gap. Another save can slip into that gap. Put the version test inside the update filter, so the check and the write happen as one step.
+</Callout>
+
+## Sending the version through the API
+
+Reading an article should return its version beside the title. The edit screen stores that version with the form state. Saving sends it back unchanged. The client never invents or increments the value itself.
+
+Some APIs carry the version in a header instead of the body. Entity tag headers serve this purpose in HTTP. The idea is identical, only the transport differs. Pick one style and document it clearly. The sibling article {{link:BLG-12455}} documents endpoints in an OpenAPI file, where this contract belongs.
+
+Validation still matters before the update runs. Reject a missing title and a missing version with a clear input error. A conflict reply should mean a real clash, not sloppy input. Separate the two cases in your code and your messages.
+
+Permissions also come first. A user without edit rights should receive a permission error, not a conflict. Order your checks so each failure means one clear thing. The article {{link:BLG-10655}} handles Express errors without crashing the server.
+
+Return the new version on success. The client can then save again without reloading. That small courtesy keeps fast editing smooth. The article {{link:BLG-10047}} shows fetch calls that would carry these values.
+
+<DataTable
+  caption="Save attempts in the two editor example"
+  columns={["Attempt", "Version sent", "Result"]}
+  rows={[
+    ["First editor saves", "3", "One row updated, version becomes 4"],
+    ["Second editor saves", "3", "Zero rows updated, conflict reply"],
+    ["Second editor reloads", "Reads version 4", "Sees the first editor title"],
+    ["Second editor saves again", "4", "One row updated, version becomes 5"],
+  ]}
+/>
+
+## Where this pattern fits and where it strains
+
+Optimistic locking shines when conflicts are rare but costly. Article editing, product details and profile updates fit well. Most saves pass the check, and the rare clash gets a clear message instead of silent loss.
+
+It strains when many writers hit one row constantly. A shared counter updated by every request would conflict again and again. Such data wants atomic increments, queues, or a different shape. Choose the tool that matches the traffic.
+
+The pattern also needs honest clients. A client that always sends the newest version without showing the user defeats the guard. The version must reflect what the user actually saw. That is a product rule, not only a code rule.
+
+Audit needs may ask for more. Some teams record who saved each version and when. A history table can store prior values beside the version number. Start with the guard, and add history when real questions demand it.
+
+The sibling article {{link:BLG-12459}} writes seed scripts that can run twice safely. It uses the same respect for existing rows. The article {{link:BLG-10267}} explains database indexes, which help the update find its row fast.
+
+## Testing the conflict path on purpose
+
+Do not wait for two real editors to collide. Open the same article in two browser windows. Save a change in the first window. Then save a different change in the second window, which still holds the old version.
+
+The second save should return the conflict reply. The stored title should still be the first window version. The message should explain what happened in plain words. All three checks matter, not only the status code.
+
+Reload the second window and confirm it now shows the first title and the new version. Save again from that fresh state. This save should succeed and move the version once more. The full loop proves recovery, not only refusal.
+
+Add an automated test for the same story. Seed a row at a known version, update it once, then replay the stale update. Assert one changed row, then zero changed rows. That pair of assertions guards the pattern forever.
+
+Also test the quiet paths. A save with the current version succeeds. A save with no version fails as invalid input. A save for a missing record reports not found. Distinct replies keep clients honest.
+
+## Common mistakes
+
+### 1. Checking the version in a separate read
+
+A read then write sequence leaves a race gap. Another save can land between the two steps. Put the version test in the update filter itself. One statement, one decision.
+
+### 2. Forgetting to increase the version
+
+If the version never changes, every stale save passes. Increment it inside the same update. Test that two saves with one version cannot both succeed.
+
+### 3. Returning success on zero changed rows
+
+Zero rows means the guard refused the write. Reporting success lies to the client and hides the clash. Map zero rows to a conflict reply, every time.
+
+### 4. Retrying stale saves automatically
+
+A silent retry overwrites the other editor after all. The user must see the clash and decide. Reload, show the newest data, and let them reapply changes.
+
+### 5. Using timestamps as the only guard
+
+Clock values can repeat or move in odd ways across servers. An integer version is simpler and exact. Use timestamps for display, and versions for safety.
+
+## Go deeper
+
+Read the official MDN page for the conflict status code. It explains when a request clashes with current state. [MDN 409 conflict reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/409) checked on `2026-12-15`.
+
+Check the PostgreSQL update documentation for filter and returning syntax. Returning the new version in one step is covered there. [PostgreSQL update documentation](https://www.postgresql.org/docs/current/sql-update.html) checked on `2026-12-15`.
+
+Review the MDN page for conditional request headers. It shows the header based form of the same idea. [MDN If Match header reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/If-Match) checked on `2026-12-15`.
+
+For related reading, the article {{link:BLG-10032}} filters rows with a where clause. The article {{link:BLG-10387}} compares MySQL and SQLite for beginners. The course {{link:CRS-0032}} covers SQL in depth.
+
+## Frequently asked questions
+
+**What is optimistic locking in plain words?**
+
+It assumes conflicts are rare, so it takes no lock while editing. At save time it checks whether the row changed since you read it, and refuses the save if it did.
+
+**Which status code should a conflict return?**
+
+A 409 conflict response fits well. It tells the client that the request clashes with the current state of the resource, so the user can reload and retry.
+
+**Where does the version value travel?**
+
+The client sends back the version it received when it read the record. The server compares it with the stored version inside the update statement.
+
+**What should the user see after a conflict?**
+
+Show a clear message that someone else saved first. Offer to load the newest version and let the user reapply their change with full knowledge.
+
+**When is optimistic locking the wrong tool?**
+
+It fits poorly when conflicts are constant, such as many writers on one hot row. Those cases may need queues, row locks, or a redesign of the data.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

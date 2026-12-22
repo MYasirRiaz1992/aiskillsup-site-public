@@ -1,0 +1,201 @@
+---
+id: BLG-11889
+title: "How to Fix \"ReferenceError: localStorage is not defined\" During Server Rendering"
+slug: how-to-fix-referenceerror-localstorage-is-not-defined-during-server-rendering
+description: "Fix the ReferenceError about localStorage not being defined during server rendering by guarding the storage read behind a browser check first."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+topics: ["localStorage", "server rendering", "ReferenceError", "browser check"]
+entities: ["JavaScript", "localStorage", "server side rendering"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "localstorage is not defined server rendering"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "Why is localStorage not defined on the server?"
+    a: "localStorage is a browser feature tied to a visitor and their device. Server rendering runs in Node.js or a similar runtime with no browser, no window and no storage. The name simply does not exist there, so referencing it throws."
+  - q: "What is the safest check before reading localStorage?"
+    a: "Test whether window is undefined using the typeof operator, which never throws for missing names. On the server the test is true, so you return a default. In the browser the test is false, so you read storage normally."
+  - q: "Why use typeof instead of comparing directly?"
+    a: "Referencing a missing name directly throws the very error you are avoiding. The typeof operator is the one safe way to ask whether a name exists. That is why every guard pattern uses it."
+  - q: "Where should storage reads live in a server rendered app?"
+    a: "They belong in code that runs only in the browser, such as effects, event handlers or lazily loaded browser only modules. Rendering code that also runs on the server should use a default value and update after mounting."
+  - q: "Does the same problem affect window and document?"
+    a: "Yes. Window, document and other browser globals are equally absent on the server. The same typeof guard protects them all. Any browser only name needs the check before use in shared code."
+---
+
+The error `ReferenceError: localStorage is not defined` during server rendering means your code read browser storage while running on the server, where no browser exists. Server rendering runs in a runtime like Node.js, which has no `window` and no `localStorage`. Fix it by guarding the storage read behind a browser check, returning a default value on the server and reading storage only in the browser.
+
+This error confuses people because the same code works in the browser. It may even work during development clicks, then crash when a page is rendered on the server for its first load. The code is not wrong about storage. It is running in a place where storage does not exist.
+
+The course {{link:CRS-0007}} teaches JavaScript from the start. The article {{link:BLG-10089}} explains failed fetch errors. The article {{link:BLG-10088}} covers CORS errors with fetch. The article {{link:BLG-10085}} fixes reading properties of undefined.
+
+<KeyFacts facts={[
+  { label: "Error name", value: "ReferenceError" },
+  { label: "Message", value: "localStorage is not defined" },
+  { label: "Cause", value: "Browser storage read on the server" },
+  { label: "Fix", value: "Guard with a typeof window check" },
+  { label: "Server result", value: "Return a sensible default" },
+  { label: "Tested with", value: "Node.js 24" },
+]} />
+
+## What the error message is telling you
+
+A `ReferenceError` means your code used a name that does not exist in the current environment. Not a name holding `undefined`, but a name that was never declared at all. On the server, `localStorage` is exactly that: a browser global that the server runtime never provides.
+
+Understanding server rendering explains the timing. Your page code runs twice in spirit: once on the server to produce the first HTML, and again in the browser to become interactive. Code at the top level of a component or module can run in both places. A storage read placed there runs on the server first, and crashes before the browser ever sees the page.
+
+An honesty note about testing. Browser rendering cannot be tested in the environment used for this guide, so the browser side follows the official documentation. The server side, however, reproduces exactly in Node.js, because Node.js is the same kind of runtime that renders pages on servers. The article {{link:BLG-10222}} explains localStorage in the browser.
+
+## Worked example: trigger the error, then fix it
+
+Read a saved theme directly, the way browser only code would.
+
+```js
+console.log(localStorage.getItem("theme"));
+```
+
+Node.js 24 throws immediately, exactly as a server render would. Here is the real error, trimmed of its stack trace lines.
+
+```text
+ReferenceError: localStorage is not defined
+```
+
+No storage, no window, no mercy. Now ask about the environment safely first. The `typeof` operator reports a missing name as the text `undefined` without throwing, which makes it the right tool for the check.
+
+```js
+console.log(typeof localStorage);
+console.log(typeof window);
+```
+
+```text
+undefined
+undefined
+```
+
+Both browser names are absent here, and `typeof` reported that calmly. Build the guard on that check: return a default on the server, read storage in the browser.
+
+```js
+function loadTheme() {
+  if (typeof window === "undefined") return "dark";
+  return localStorage.getItem("theme") ?? "dark";
+}
+console.log(loadTheme());
+```
+
+```text
+dark
+```
+
+On the server, the function returns the default theme and rendering proceeds. In the browser, the check fails, storage is read, and a missing saved value still falls back to the default. One function, both environments, no crash.
+
+<Callout type="tip" title="typeof is the safe question">
+Referencing a missing name throws, but typeof on a missing name calmly returns the text undefined. Every environment guard uses typeof for that reason. Never compare the bare name directly.
+</Callout>
+
+## Where storage reads belong
+
+The guard fixes the crash, but placement matters for behaviour. Rendering code should produce the same first output on server and browser. If the server renders the default theme and the browser immediately renders a saved different theme, the page can flicker or mismatch during hydration, the step where browser code takes over the server HTML.
+
+The standard pattern is to render the default first, then read storage in browser only code that runs after mounting, such as an effect or an event handler, and update the display. The first paint matches, and the saved preference applies a moment later. Frameworks provide their own names for these browser only hooks, but the principle is shared.
+
+Event handlers never run on the server, so storage reads inside click handlers are safe without a guard. Module top level code is the dangerous spot, because it runs wherever the module loads. Moving a read from module scope into a handler or effect often removes the error and the flicker together. The article {{link:BLG-11015}} compares session storage and local storage choices.
+
+## The same guard for window and document
+
+Storage is rarely alone. Code that touches `window` for size, `document` for elements, or `navigator` for device details crashes the same way on the server. One environment check can guard them all.
+
+A tidy approach is a single small helper that answers whether code is running in a browser, used wherever browser globals appear. That keeps the `typeof` pattern in one place and makes shared code read clearly. Name it plainly, so future readers understand why the branch exists.
+
+Resist the opposite fix: defining fake browser globals on the server to silence errors. A stub `localStorage` that returns nothing can hide real logic mistakes and produce wrong rendered output. Returning an explicit default at the read site is clearer and safer. The course {{link:CRS-0007}} builds environment awareness into its later lessons.
+
+<DataTable
+  caption="Where browser globals are safe"
+  columns={["Code location", "Runs on server", "Storage read safe"]}
+  rows={[
+    ["Module top level", "Yes", "No, guard required"],
+    ["Component render", "Yes", "No, use a default first"],
+    ["Effect after mounting", "No", "Yes"],
+    ["Click event handler", "No", "Yes"],
+    ["Guarded helper function", "Yes", "Yes, with typeof check"],
+  ]}
+  source="Server behaviour tested in Node.js 24 for this guide, checked on 2026-12-14"
+/>
+
+## A reliable routine for this error
+
+First, find the storage read named in the traceback. Second, ask when that code runs: during rendering, at module load, or only after interaction. Third, either guard it with the `typeof window` check and a default, or move it into browser only code.
+
+Check for siblings while you are there. A theme read often travels with other preference reads, and `window` usage often sits nearby. Guarding the whole group at once beats fixing one crash per deploy.
+
+Finally, test the server path deliberately. Rendering the page fresh, with no browser involved, is the test that matters. If your framework offers a production build or a server render command, run it before shipping. Development clicks alone will not catch this class of error.
+
+## Planning for two environments from the start
+
+Server rendering asks one codebase to live in two environments. The server has speed, data access and no browser. The browser has storage, window sizes, user interaction and no direct database. Code that respects that split from the start rarely meets this error, because browser only work is placed where only the browser runs.
+
+A practical way to plan is to sort each feature by when it is needed. Content needed for the first paint must render on the server, using data the server can reach. Preferences stored in the browser can only join after mounting, so design the first paint to look right with defaults and improve when preferences arrive. That ordering is a design decision, not a workaround.
+
+Shared helper modules deserve special care. A utility imported by both server and browser code must not touch browser globals at load time. Wrap such access in functions that are called only in the browser, or guard them as this guide shows. The import itself should be safe everywhere.
+
+Finally, keep the guard pattern boring and consistent. One helper, one naming style, used everywhere. Clever variations invite the one place that forgets. Boring consistency is what lets a whole team write dual environment code without rediscovering this crash each release.
+
+Preferences are the friendliest case for this pattern, because a default always exists. Theme, language and layout choices can render sensibly before storage is read, then refine. Data with no sensible default, such as a saved draft, belongs entirely in browser only code, loaded after mounting with a loading state in the meantime. Sorting features into those two groups early keeps both the crash and the flicker away.
+
+## Common mistakes
+
+### 1. Checking the bare name instead of using typeof
+
+Writing a direct comparison against a missing name throws the same ReferenceError. The typeof operator is the only safe question. Every guard must use it.
+
+### 2. Reading storage during rendering without a default
+
+Even guarded, a render time read can mismatch the server output. Render a default first, then apply the saved value after mounting. Match first, personalise second.
+
+### 3. Guarding one read and missing its neighbours
+
+Preference reads cluster together. Search the file for storage, window and document usage. Fix the group in one pass.
+
+### 4. Stubbing browser globals on the server
+
+Fake storage silences the crash and hides logic errors. Explicit defaults at the read site are clearer. Let the server path be honest.
+
+### 5. Testing only in the browser
+
+Browser clicks never exercise the server render. Build or render the page the way production does. That is where this error lives.
+
+## Go deeper
+
+The localStorage reference at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage), checked on `2026-12-14`, documents the browser storage interface. The web storage overview at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API), checked on `2026-12-14`, explains where storage exists and how it behaves.
+
+On this site, continue with the course {{link:CRS-0007}} for structured JavaScript learning. The article {{link:BLG-10222}} explains localStorage, {{link:BLG-11015}} compares storage options, and {{link:BLG-10089}} covers fetch failures.
+
+## Frequently asked questions
+
+**Why is localStorage not defined on the server?**
+
+localStorage is a browser feature tied to a visitor and their device. Server rendering runs in Node.js or a similar runtime with no browser, no window and no storage. The name simply does not exist there, so referencing it throws.
+
+**What is the safest check before reading localStorage?**
+
+Test whether window is undefined using the typeof operator, which never throws for missing names. On the server the test is true, so you return a default. In the browser the test is false, so you read storage normally.
+
+**Why use typeof instead of comparing directly?**
+
+Referencing a missing name directly throws the very error you are avoiding. The typeof operator is the one safe way to ask whether a name exists. That is why every guard pattern uses it.
+
+**Where should storage reads live in a server rendered app?**
+
+They belong in code that runs only in the browser, such as effects, event handlers or lazily loaded browser only modules. Rendering code that also runs on the server should use a default value and update after mounting.
+
+**Does the same problem affect window and document?**
+
+Yes. Window, document and other browser globals are equally absent on the server. The same typeof guard protects them all. Any browser only name needs the check before use in shared code.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.
