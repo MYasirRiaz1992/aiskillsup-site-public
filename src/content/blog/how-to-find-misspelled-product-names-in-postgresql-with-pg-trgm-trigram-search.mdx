@@ -1,0 +1,215 @@
+---
+id: BLG-13668
+title: "How to Find Misspelled Product Names in PostgreSQL with pg_trgm Trigram Search"
+slug: how-to-find-misspelled-product-names-in-postgresql-with-pg-trgm-trigram-search
+description: "Find misspelled product names in PostgreSQL with pg_trgm trigram search, indexing names and ranking close matches for shoppers."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "Tutorial"
+topics: ["postgresql pg trgm", "trigram fuzzy search", "misspelled product names", "similarity ranking"]
+entities: ["PostgreSQL", "pg_trgm", "similarity function", "trigram index"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql pg trgm trigram fuzzy product search"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What is a trigram?"
+    a: "It is a group of three consecutive characters from a string. Shared trigrams measure how alike two strings are. Misspellings still share many trigrams with the right name."
+  - q: "Why add an index for this?"
+    a: "Similarity checks over many rows are slow without help. A trigram index speeds up close match searches. Small tables may not need it yet."
+  - q: "How do I rank results?"
+    a: "Order by the similarity score, highest first. Show only matches above a sensible threshold. The best guess should sit at the top."
+  - q: "Does pg_trgm fix spelling for me?"
+    a: "No. It finds close matches in your data. Your app decides what to show. A did you mean line is a common pattern."
+  - q: "What threshold should I start with?"
+    a: "Start near the documented default and tune with real searches. Too low floods results with noise. Too high hides genuine misspellings."
+---
+
+Enable pg_trgm, index product names, and PostgreSQL returns close matches for misspelled searches. Trigram similarity ranks the likely intended product first. Shoppers find items despite typing errors. This guide was checked on 2026-12-15.
+
+Exact matching fails real shoppers. They type headfones and get zero results. The product exists under the correct spelling. A dead end search loses the sale.
+
+Trigram search forgives small errors. It compares three character groups between strings. Similar spellings share many groups. Ranking by similarity surfaces the best guess.
+
+Guided lessons in {{link:CRS-0032}} set the foundation for this topic. Related reading in {{link:BLG-10066}}, {{link:BLG-10067}} and {{link:BLG-10065}} supports the steps below. Extra practice in {{link:BLG-10031}} and {{link:BLG-10192}} deepens the same skills. Neighbouring guides {{link:BLG-10232}}, {{link:BLG-10623}}, {{link:BLG-13667}} and {{link:BLG-13669}} round out the route.
+
+<KeyFacts facts={[
+  { label: "Extension", value: "pg_trgm, created once" },
+  { label: "Measure", value: "Trigram similarity score" },
+  { label: "Index", value: "Trigram index on name" },
+  { label: "Ranking", value: "Highest similarity first" },
+  { label: "Use case", value: "Misspelled product search" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## How trigram similarity works
+
+A trigram is three consecutive characters. A product name breaks into many overlapping trigrams. The search text breaks down the same way. Shared trigrams signal similar spelling.
+
+The similarity function scores the overlap. Scores run from zero to one. Identical strings score one. Unrelated strings score near zero.
+
+Misspellings keep most trigrams intact. One wrong letter breaks only a few groups. The correct product still scores highest. That resilience makes the approach practical.
+
+## Enabling the extension and index
+
+Create the pg_trgm extension once per database. That registers the similarity functions and operators. Then add a trigram index on the name column. The index supports fast similarity searching.
+
+Index choice matters at scale. GiST and GIN operator classes both exist. The documentation explains their trade offs. Start with the common GIN trigram index.
+
+Small catalogues may skip the index at first. Similarity over a few hundred rows is fine. Add the index as the catalogue grows. Measure before and after.
+
+## Writing the fuzzy search query
+
+Select products with their similarity score. Filter to scores above your threshold. Order by score from highest to lowest. Limit the list to a handful of guesses.
+
+The similarity operator offers a shortcut. It tests against a threshold setting. Explicit scores give clearer control though. Beginners should see the numbers while tuning.
+
+Combine fuzzy results with exact results. Exact matches deserve the top spots. Fuzzy guesses fill in below them. A did you mean line can present the best guess.
+
+## Tuning threshold and presentation
+
+Threshold choice shapes the experience. Too low returns unrelated products. Too high misses real misspellings. Tune with searches your shoppers actually typed.
+
+Log zero result searches for a week. Those terms are your tuning dataset. Test thresholds against them offline. Pick the value that rescues the most real intent.
+
+Present guesses honestly. Label them as close matches. Never pretend a guess is exact. Shoppers forgive suggestions and resent tricks.
+
+<DataTable caption="Misspelled search against sample products" columns={["Product name", "Similarity idea", "Shown"]} rows={[["wireless headphones", "Highest overlap", "First"], ["wireless keyboard", "Some overlap", "Lower"], ["phone case", "Little overlap", "Hidden by threshold"]]} />
+
+Read the table row by row before you start. Each row names one case you will meet. Knowing the expected outcome first makes testing honest. Surprises then stand out clearly.
+
+<Callout type="tip" title="Tune with real failed searches">
+  Collect zero result search terms first. Test thresholds against those terms. Real shopper typos beat invented examples.
+</Callout>
+
+## Worked example: finding headphones from a typo
+
+The scenario is a small electronics shop. A shopper types a misspelled headphone search. Exact matching returns nothing. Trigram search should surface the headphone product first.
+
+Here is the PostgreSQL setup. The extension is created once. A trigram index covers the product name. The index keeps larger catalogues fast.
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+CREATE INDEX products_name_trgm
+  ON products USING gin (name gin_trgm_ops);
+```
+
+Here is the search query. It scores every product against the typed text. Only scores above the threshold survive. The best match sorts first.
+
+```sql
+SELECT name, similarity(name, 'wireles headfones') AS score
+FROM products
+WHERE similarity(name, 'wireles headfones') > 0.3
+ORDER BY score DESC
+LIMIT 5;
+```
+
+A PostgreSQL server is not runnable in this writing environment. pg_trgm is PostgreSQL specific, so no server output is claimed here. The ranking idea was checked with a labelled Python stand in instead. It built trigram sets and scored overlap the same basic way. Wireless headphones scored 0.609, wireless keyboard scored 0.25 and phone case scored 0.037 for the misspelled search.
+
+Those numbers come from the stand in model, not from pg_trgm. Real scores will differ in detail. The official pg_trgm documentation, fetched today, describes trigram matching and its index support. Run the query on your own PostgreSQL to see real scores.
+
+## Testing and checking your result
+
+On your PostgreSQL, search with a deliberate typo. The intended product should rank first. Note its similarity score. That score guides your threshold.
+
+Search with a correct spelling next. Exact results should still lead. Fuzzy guesses must not bury exact matches. Order exact first when you combine lists.
+
+Search with nonsense text last. Results should be empty or clearly weak. A threshold that returns junk needs raising. Tune until nonsense stays quiet.
+
+## How to practise this safely
+
+Practise with the product search in a throwaway copy first. Change one value at a time and watch the result. Small experiments teach faster than long reading. Write down what each change did.
+
+Keep a short checklist beside the product search while you learn. Note the input, the expected result and the actual result. Mismatches point at the exact step to revisit. That habit turns confusion into progress.
+
+Explain the similarity query to a teammate in plain words. Teaching exposes gaps that reading hides. Answer their questions without opening the docs. Then check the docs together for anything you missed.
+
+Revisit this guide after a week of real use. Details that felt abstract will feel concrete. Mark the steps you now do from memory. Focus practice on the steps you still check.
+
+Compare your result with the worked example side by side. Differences usually trace to one small choice. Find that choice before changing anything else. One fix at a time keeps cause and effect clear.
+
+Save a known good version before experimenting further. A safe copy makes bold tests cheap. Restore it whenever an experiment goes sideways. Confidence grows when recovery is easy.
+
+Test the unhappy paths around the product search as well. Empty values, wrong values and repeat actions reveal weak spots. Happy path success alone proves very little. Robust code handles the awkward cases calmly.
+
+Read the official reference once with your working example open. Match each line of your code to a documented behaviour. Undocumented luck is a future bug. Documented behaviour is a foundation.
+
+Plan the product search on paper before touching code. Sketch the input, the steps and the expected output. A two minute sketch prevents an hour of wandering. Keep the sketch beside your keyboard while you build.
+
+Name things in the product search after their job. Clear names make the next reading faster. Future you is a real reader of this code. Write for that reader on purpose.
+
+Change one setting of the similarity query and predict the outcome first. Prediction turns trial and error into learning. When the result surprises you, investigate that gap. Surprises mark the edge of your understanding.
+
+Keep the first version of the product search deliberately small. Small versions finish and teach. Extra features can join after the core works. Scope discipline is a skill worth practising daily.
+
+Write the test for the product search before the final polish. A passing check gives permission to refactor. Without a check, every edit is a gamble. Checks convert gambles into routine work.
+
+Ask what happens when the product search runs twice in a row. Repeat runs expose hidden state problems. Idempotent behaviour is a quiet superpower. Design for the second run, not only the first.
+
+Document the one decision in the similarity query that a newcomer would question. A short comment saves a long investigation. Explain why, not what the code already says. Why comments age far better than what comments.
+
+Finish by removing anything the product search does not need. Dead code confuses readers and hides bugs. A lean example teaches the core idea cleanly. Deletion is part of building well.
+
+Review the product search once with fresh eyes the next morning. Yesterday choices look different after sleep. Fix the one rough edge you notice first. Small daily polish compounds into quality.
+
+Share the finished product search with one other learner. Their questions show where the explanation is thin. Answer by improving the example, not by adding jargon. Clarity is the whole point of the exercise.
+
+## Common mistakes
+
+### 1. No threshold on results
+
+Weak matches flood the page. Filter by a minimum score. Tune that value with real searches.
+
+### 2. Skipping the index at scale
+
+Similarity scans slow down as catalogues grow. Add the trigram index early. Measure search time before and after.
+
+### 3. Presenting guesses as exact
+
+Shoppers feel tricked by wrong products. Label close matches clearly. Honesty keeps trust intact.
+
+### 4. Tuning on invented typos only
+
+Your typos differ from shopper typos. Log real zero result searches. Tune against that evidence.
+
+### 5. Fuzzy search replacing exact search
+
+Exact matches deserve top placement. Combine both result sets thoughtfully. Fuzzy fills gaps, it does not lead.
+
+## Go deeper
+
+Read the official reference: [PostgreSQL pg_trgm documentation](https://www.postgresql.org/docs/current/pgtrgm.html)
+
+Read the official reference: [PostgreSQL CREATE EXTENSION reference](https://www.postgresql.org/docs/current/sql-createextension.html)
+
+Then return to the guided path. Lessons in {{link:CRS-0032}}, reading in {{link:BLG-10066}} and practice in {{link:BLG-10067}} support your next attempt. Neighbours {{link:BLG-10065}} and {{link:BLG-10031}} extend the same theme.
+
+## Frequently asked questions
+
+**What is a trigram?**
+
+It is a group of three consecutive characters from a string. Shared trigrams measure how alike two strings are. Misspellings still share many trigrams with the right name.
+
+**Why add an index for this?**
+
+Similarity checks over many rows are slow without help. A trigram index speeds up close match searches. Small tables may not need it yet.
+
+**How do I rank results?**
+
+Order by the similarity score, highest first. Show only matches above a sensible threshold. The best guess should sit at the top.
+
+**Does pg_trgm fix spelling for me?**
+
+No. It finds close matches in your data. Your app decides what to show. A did you mean line is a common pattern.
+
+**What threshold should I start with?**
+
+Start near the documented default and tune with real searches. Too low floods results with noise. Too high hides genuine misspellings.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

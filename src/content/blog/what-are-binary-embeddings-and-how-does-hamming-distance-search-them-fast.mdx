@@ -1,0 +1,216 @@
+---
+id: BLG-13327
+title: "What Are Binary Embeddings and How Does Hamming Distance Search Them Fast?"
+slug: what-are-binary-embeddings-and-how-does-hamming-distance-search-them-fast
+description: "Binary embeddings compress each vector dimension to a single bit, and Hamming distance counts differing bits to find near matches quickly and cheaply."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+articleType: "What is"
+topics: ["binary embeddings", "Hamming distance search", "embedding quantisation", "vector compression"]
+entities: ["Hamming distance", "sentence transformers", "bit vectors", "cosine similarity"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "binary embeddings hamming distance fast search"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "How do you turn an embedding into bits?"
+    a: "The simplest method records the sign of each dimension. Positive values become one bit value and negative values become the other, discarding magnitude."
+  - q: "What does Hamming distance count?"
+    a: "It counts positions where two bit vectors differ. Fewer differing bits means the original embeddings pointed in more similar directions."
+  - q: "How much storage do binary embeddings save?"
+    a: "Each dimension shrinks from four bytes in float32 to one bit. That is a thirty two fold reduction before any index overhead."
+  - q: "Do binary embeddings lose search quality?"
+    a: "Some quality drops because magnitudes are discarded. Many systems recover most of it by reranking a shortlist with full precision vectors."
+  - q: "When should you use binary embeddings?"
+    a: "Use them when corpus size or memory limits dominate your design. Keep full precision when the corpus is small and ranking quality is everything."
+---
+Binary embeddings compress each embedding dimension down to a single bit. Search then compares bit patterns with Hamming distance, which simply counts how many bits differ. Fewer differing bits means a closer match, and the comparison runs extremely fast.
+
+Full precision embeddings are hungry. A 768 dimension vector in float32 takes about three kilobytes. Millions of documents turn that into gigabytes before index overhead.
+
+One honest limit comes first. No embedding model ran in this writing environment. The bit patterns, distances, and sizes below were computed exactly in Python on 2026-12-15, and practice guidance follows official sentence transformers documentation checked on 2026-12-15.
+
+The course {{link:CRS-0022}} covers large language models. Agents in {{link:BLG-10173}} often search document stores like these. Machine learning basics in {{link:BLG-10164}} explain vectors and similarity.
+
+<KeyFacts facts={[
+  { label: "Compression", value: "One bit per embedding dimension" },
+  { label: "Distance", value: "Hamming distance counts differing bits" },
+  { label: "Storage saving", value: "Thirty two fold against float32" },
+  { label: "Quality effect", value: "Some recall loss from discarded magnitude" },
+  { label: "Recovery trick", value: "Rerank a shortlist with full precision" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## From float vectors to bit patterns
+
+An embedding is a list of numbers describing meaning. Similar texts produce vectors pointing in similar directions. Cosine similarity measures that directional agreement.
+
+Binary quantisation keeps only the sign of each number. Positive dimensions become 1 and negative dimensions become 0. Magnitude information disappears entirely.
+
+That sounds destructive, yet direction survives surprisingly well. The pattern of signs across hundreds of dimensions still fingerprints the vector direction. Similar vectors tend to share most signs.
+
+Thresholds can be smarter than zero. Some methods centre dimensions or learn thresholds from data. The sign rule remains the common starting point because it is simple and robust.
+
+Embeddings in {{link:BLG-10169}} explain where these vectors come from. Cosine similarity in {{link:BLG-10527}} explains the full precision comparison being approximated.
+
+## Why Hamming distance is so fast
+
+Comparing float vectors means multiplying and adding hundreds of numbers. Comparing bit vectors means one exclusive or operation per machine word. A 768 bit vector fits in twelve 64 bit words.
+
+Hardware counts set bits in a single instruction. So one Hamming distance needs about a dozen fast operations. A float comparison needs hundreds of multiplications by contrast.
+
+Memory bandwidth matters even more. Scanning a binary index moves thirty two times less data. When search is limited by data movement, smaller vectors win twice.
+
+These gains compound at corpus scale. A billion document index becomes plausible on modest hardware. Latency drops because both storage reads and arithmetic shrink.
+
+Vector databases in {{link:BLG-10175}} increasingly support binary indexes directly. Deep learning in {{link:BLG-10165}} produces the models whose outputs get compressed.
+
+## Worked example: signs, bits, and distance
+
+Take two toy embeddings with eight dimensions each. Convert signs to bits, then count differing positions. Also compute the true cosine similarity for comparison.
+
+```python
+import math
+
+a = [0.8, -0.2, 0.5, -0.9, 0.1, 0.3, -0.4, 0.6]
+b = [0.7, -0.1, -0.5, -0.8, 0.2, -0.3, -0.5, 0.9]
+bits_a = [1 if x > 0 else 0 for x in a]
+bits_b = [1 if x > 0 else 0 for x in b]
+hamming = sum(x != y for x, y in zip(bits_a, bits_b))
+cosine = sum(x * y for x, y in zip(a, b)) / math.sqrt(
+    sum(x * x for x in a) * sum(y * y for y in b))
+print(bits_a, bits_b, hamming, round(cosine, 4))
+```
+
+Running that code in Python printed exact results. Vector A became bits 1, 0, 1, 0, 1, 1, 0, 1. Vector B became 1, 0, 0, 0, 1, 0, 0, 1. The Hamming distance was 2, and true cosine similarity was 0.6970.
+
+Two differing bits out of eight signals a fairly close match. Cosine similarity of 0.6970 agrees that the vectors point in a similar direction. The cheap bit count reached the same judgement as the float maths.
+
+Now scale the storage maths. A 384 dimension vector takes 1,536 bytes in float32 and 48 bytes in binary. At 768 dimensions the figures are 3,072 bytes against 96 bytes. At 1,536 dimensions they are 6,144 bytes against 192 bytes.
+
+<DataTable caption="Storage per vector before index overhead" columns={["Dimensions", "Float32 bytes", "Binary bytes"]} rows={[["384", "1536", "48"], ["768", "3072", "96"], ["1536", "6144", "192"]]} />
+
+<Callout type="tip" title="Retrieve wide, then rerank">
+  Use binary search to gather a generous shortlist quickly. Then rerank that shortlist with full precision vectors. You keep most quality and most of the speed.
+</Callout>
+
+## The quality trade you are making
+
+Discarding magnitude loses information. A dimension barely above zero and one far above zero become identical bits. Near the sign boundary, small changes flip bits and add noise.
+
+Recall usually drops somewhat at the same shortlist size. The drop depends on the embedding model and dimension count. Higher dimensional vectors tolerate binarisation better because more signs carry the fingerprint.
+
+Reranking repairs much of the loss. Binary search returns, say, ten times more candidates than you need. Full precision scoring then orders that shortlist accurately.
+
+Oversampling factor is your tuning knob. Larger shortlists recover more quality and cost more reranking time. Measure recall against your current system before choosing.
+
+Retrieval in {{link:BLG-10170}} shows why recall matters downstream. A missed passage cannot inform the answer. Language models in {{link:BLG-10166}} only see what search returns.
+
+## Designing a binary search pipeline
+
+Start by measuring your current baseline. Record recall and latency with full precision search on real queries. Binary search must beat that baseline on the axis you care about.
+
+Binarise the same embeddings and search again. Compare recall at several shortlist sizes. The oversampling factor that restores recall tells you the true cost.
+
+Check your vector database support. Native binary indexes handle Hamming distance and reranking inside one system. Hand rolled bit storage invites subtle bugs.
+
+Plan memory honestly. Binary vectors shrink storage, yet metadata and graph indexes still take space. Whole system memory decides hardware, not vector bytes alone.
+
+Fine tuning in {{link:BLG-10172}} and retrieval versus fine tuning in {{link:BLG-10171}} frame the wider system choice. Compression is one lever inside the retrieval half of that choice.
+
+## Alternatives on the compression spectrum
+
+Binary quantisation is the aggressive end of a spectrum. Scalar quantisation stores each dimension in one byte instead of four. That gives a fourfold saving with gentler quality loss than one bit per dimension.
+
+Product quantisation splits vectors into chunks and replaces each chunk with a codebook entry. It achieves strong compression with well studied quality behaviour. Index structures and training steps are more involved than sign thresholding.
+
+Matryoshka style embeddings offer a different lever. They train vectors so early dimensions carry most meaning. Truncating dimensions then shrinks storage while keeping a usable representation.
+
+These methods combine. A truncated vector can still be binarised, and a reranking stage can still repair order. Each combination needs its own recall measurement, because losses stack in ways intuition misses.
+
+Choose by constraint, not fashion. Memory bound billion scale search points toward binary. Modest corpora with strict quality needs point toward light compression or none.
+
+Also consider query side costs. Binarising the query is trivial, yet some systems keep queries in full precision against binary documents. That asymmetric scoring can recover quality at small extra cost.
+
+Benchmark on your corpus and queries. Published compression results depend on embedding model and data distribution. Your measurement, on your traffic, is the only number that should drive the decision.
+
+## Common mistakes
+
+### 1. Binarising without a recall baseline
+
+You cannot judge the trade without before and after numbers. Measure recall on real queries first. Then decide whether savings justify the loss.
+
+### 2. Returning the binary ranking directly
+
+Raw Hamming order is approximate. Rerank a shortlist with full precision vectors. Quality recovery is cheap at shortlist scale.
+
+### 3. Using tiny dimension vectors
+
+Few dimensions mean few bits carrying the fingerprint. Binarisation noise dominates quickly. Prefer higher dimensional embeddings for binary search.
+
+### 4. Forgetting metadata memory
+
+Vectors shrink, but ids, text, and index structures remain. Budget whole system memory. Vector bytes alone flatter the estimate.
+
+### 5. Thresholding without checking distribution
+
+Sign thresholds assume balanced dimensions. Skewed embeddings produce lopsided bits. Inspect sign balance before trusting the index.
+
+## Practice tasks
+
+Change one value in vector B so its sign flips. Recompute bits, Hamming distance, and cosine similarity. Describe which measure moved more and why.
+
+Next, compute storage for one million vectors at 768 dimensions. Compare float32 and binary totals in megabytes. State what hardware difference that implies.
+
+Finally, design a reranking step for your own search. Choose a shortlist multiplier and justify it. Note how you would measure whether recall recovered.
+
+## Sign balance checks before you trust an index
+
+Count how often each dimension is positive across a sample. Balanced dimensions near half positive carry the most information per bit. Dimensions almost always positive waste their bit.
+
+Skew often comes from embedding models with systematic offsets. Centring vectors by subtracting a corpus mean can rebalance signs. Measure recall before and after centring on the same queries.
+
+Also check duplicate bit patterns. Many identical patterns signal collapsed representations or repeated documents. Either cause deserves investigation before scaling the index.
+
+Repeat these checks after model changes. A new embedding model brings new dimension behaviour. Yesterday's thresholds and balance may not suit today's vectors.
+
+Hardware deserves a final mention. Modern processors count bits and compare words extremely quickly, and some vector databases exploit that directly. Test on the machine class you will actually deploy, because memory bandwidth differs sharply between instance types. A benchmark on a laptop can mislead a production decision in either direction.
+
+Measure twice, then commit the design.
+
+## Go deeper
+
+Read the official sentence transformers guide: [Embedding quantisation with sentence transformers](https://sbert.net/examples/sentence_transformer/applications/embedding-quantization/README.html)
+
+Read the ColBERT paper for the opposite design extreme: [ColBERT on arXiv](https://arxiv.org/abs/2004.12832)
+
+Then revisit {{link:BLG-10527}} for cosine similarity and {{link:CRS-0022}} for the language model course. Binarise a sample of your embeddings and measure recall before committing.
+
+## Frequently asked questions
+
+**How do you turn an embedding into bits?**
+
+The simplest method records the sign of each dimension. Positive values become one bit value and negative values become the other, discarding magnitude.
+
+**What does Hamming distance count?**
+
+It counts positions where two bit vectors differ. Fewer differing bits means the original embeddings pointed in more similar directions.
+
+**How much storage do binary embeddings save?**
+
+Each dimension shrinks from four bytes in float32 to one bit. That is a thirty two fold reduction before any index overhead.
+
+**Do binary embeddings lose search quality?**
+
+Some quality drops because magnitudes are discarded. Many systems recover most of it by reranking a shortlist with full precision vectors.
+
+**When should you use binary embeddings?**
+
+Use them when corpus size or memory limits dominate your design. Keep full precision when the corpus is small and ranking quality is everything.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

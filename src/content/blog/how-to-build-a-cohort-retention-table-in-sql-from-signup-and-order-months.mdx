@@ -1,0 +1,221 @@
+---
+id: BLG-13909
+title: "How to Build a Cohort Retention Table in SQL from Signup and Order Months"
+slug: how-to-build-a-cohort-retention-table-in-sql-from-signup-and-order-months
+description: "Group customers by signup month, count how many order again in each later month and check one cohort row by hand against the raw list."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["cohort retention", "SQL grouping", "signup month", "customer retention"]
+entities: ["SQL", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "sql cohort retention table signup order months"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "What is a cohort in retention analysis?"
+    a: "A cohort is a group of customers who share a starting point. Here the shared start is the signup month. Tracking each cohort separately shows how behaviour changes over time. Newer cohorts can then be compared with older ones fairly."
+  - q: "What does month offset zero mean?"
+    a: "It means the order happened in the signup month itself. Offset one means the following month, and so on. Offsets align cohorts of different ages on one scale. That alignment makes retention patterns comparable."
+  - q: "Why count distinct customers instead of orders?"
+    a: "Retention asks how many people came back, not how often. One keen customer ordering five times is still one retained person. Counting distinct customers prevents keen buyers inflating retention. Order counts answer a different question."
+  - q: "How do I turn counts into retention percentages?"
+    a: "Divide active customers by the cohort size. Multiply by one hundred for a percentage. Cohort size comes from counting signups in that month. Keep raw counts beside percentages for honest reading."
+  - q: "Why do recent cohorts have fewer offset rows?"
+    a: "Recent cohorts have lived through fewer months so far. A March cohort cannot show offset two in March data. Those cells are not zero, they are unobserved yet. Mark them as pending rather than failed retention."
+---
+
+Build a cohort retention table in SQL by grouping customers by signup month and counting distinct customers who order in each later month. The distance between signup month and order month becomes a month offset. Each cohort row then shows activity at offset zero, one, two and beyond. Percentages come from dividing by cohort size. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Overall repeat rates hide when customers drift away. Cohorts reveal whether newer signups stick better than older ones. They also show how quickly interest fades after joining. That shape guides onboarding and reminder decisions.
+
+Start with {{link:CRS-0032}} for the SQL course behind this query. Then read {{link:BLG-10118}}, {{link:BLG-10131}} and {{link:BLG-10128}} for query and dashboard background. Extra support sits in {{link:BLG-12103}}, {{link:BLG-11421}}, {{link:BLG-11703}}, {{link:BLG-10032}}, {{link:BLG-10503}} and {{link:BLG-10123}}.
+
+<KeyFacts facts={[{ label: "Cohort key", value: "Signup month" }, { label: "Activity measure", value: "Distinct ordering customers" }, { label: "Offset zero", value: "Signup month itself" }, { label: "Sample cohorts", value: "January, February, March" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Design the two sample tables
+
+Retention needs customers with signup months. It also needs orders with order months. Joining the two connects each order to a cohort. Month arithmetic then measures distance from signup.
+
+The sample holds nine invented customers. Four signed up in January, three in February and two in March. Ten invented orders spread across the same three months. Small numbers let you verify every cell by hand.
+
+```sql
+CREATE TABLE customers (
+  customer_id INTEGER PRIMARY KEY,
+  signup_month TEXT
+);
+CREATE TABLE orders (
+  order_id INTEGER PRIMARY KEY,
+  customer_id INTEGER,
+  order_month TEXT
+);
+INSERT INTO customers VALUES
+  (1, '2026-01'), (2, '2026-01'), (3, '2026-01'), (4, '2026-01'),
+  (5, '2026-02'), (6, '2026-02'), (7, '2026-02'),
+  (8, '2026-03'), (9, '2026-03');
+INSERT INTO orders VALUES
+  (1, 1, '2026-01'), (2, 2, '2026-01'), (3, 1, '2026-02'),
+  (4, 3, '2026-02'), (5, 1, '2026-03'), (6, 5, '2026-02'),
+  (7, 6, '2026-02'), (8, 5, '2026-03'), (9, 8, '2026-03'),
+  (10, 2, '2026-03');
+```
+
+That setup ran in SQLite for this article. Months are stored as year and month text. The format sorts correctly and slices cleanly. Real systems often store full dates and truncate them to months.
+
+## Compute the month offset for each order
+
+Offset measures months between signup and order. Subtract signup year from order year and multiply by twelve. Add the difference between order month and signup month. The result counts whole months of distance.
+
+In SQLite, text slices extract year and month parts. Casting those slices to integers enables arithmetic. PostgreSQL users would use date difference functions instead. The offset idea stays identical across engines.
+
+Join orders to customers on customer id first. Every order then knows its cohort month. Group by cohort month and offset together. Count distinct customers inside each group.
+
+```sql
+SELECT
+  c.signup_month,
+  (CAST(substr(o.order_month, 1, 4) AS INTEGER)
+   - CAST(substr(c.signup_month, 1, 4) AS INTEGER)) * 12
+  + CAST(substr(o.order_month, 6, 2) AS INTEGER)
+  - CAST(substr(c.signup_month, 6, 2) AS INTEGER) AS month_offset,
+  COUNT(DISTINCT o.customer_id) AS active_customers
+FROM customers c
+JOIN orders o ON o.customer_id = c.customer_id
+GROUP BY c.signup_month, month_offset
+ORDER BY c.signup_month, month_offset;
+```
+
+That exact query ran in SQLite for this article. It returned six rows across the three cohorts. January shows two active customers at offsets zero, one and two. February shows two at offset zero and one at offset one.
+
+March shows one active customer at offset zero. No later offsets exist for March yet. The cohort has only lived through its first month. Empty future cells mean unobserved, not failed.
+
+```text
+2026-01|0|2
+2026-01|1|2
+2026-01|2|2
+2026-02|0|2
+2026-02|1|1
+2026-03|0|1
+```
+
+That output is quoted exactly from the run. Read each cohort as a small story across offsets. January holds steady at two active customers. February slips from two active customers to one.
+
+<DataTable caption="Active customers by cohort and month offset" columns={["Cohort", "Offset 0", "Offset 1", "Offset 2"]} rows={[["2026-01 (4 customers)", "2", "2", "2"], ["2026-02 (3 customers)", "2", "1", "pending"], ["2026-03 (2 customers)", "1", "pending", "pending"]]} />
+
+## Turn counts into retention percentages
+
+Counts alone mislead when cohort sizes differ. Divide active customers by cohort size for a fair rate. January has four customers, so two active means fifty percent. February has three customers, so two active means about sixty seven percent.
+
+February at offset one shows one of three customers. That is about thirty three percent retention. March at offset zero shows one of two customers. That opening rate is fifty percent of the cohort.
+
+Get cohort sizes with a simple grouped count. January counts four, February counts three and March counts two. Join those sizes onto the activity result. Then compute percentages in the outer select.
+
+Keep counts beside percentages in every report. Fifty percent of four customers is fragile evidence. Fifty percent of four thousand customers is sturdy. Readers deserve both numbers to judge weight.
+
+<Callout type="tip" title="Distinct people, not orders">Count distinct customers inside each cohort cell. One keen buyer ordering often should not inflate retention for the whole cohort.</Callout>
+
+## Verify one cohort row by hand
+
+Hand checking catches join and offset mistakes early. Take the January cohort with customers one to four. January orders came from customers one and two. Offset zero therefore shows two active customers.
+
+February orders from January customers came from one and three. Offset one therefore shows two active customers. March orders came from customers one and two again. Offset two therefore shows two active customers.
+
+Customer four never ordered in the sample. Customer three skipped January and March entirely. The steady count of two hides changing membership. Retention counts activity, not identical people each month.
+
+That nuance matters when reading real tables. Flat retention can mask churn plus return patterns. Deeper analysis tracks individual paths when needed. Start with cohort counts, then dig where shape surprises you.
+
+## Read the table shape like an analyst
+
+Rows compare cohorts at the same age. Columns compare ages within one cohort story. Diagonals share the same calendar month. Each direction answers a different business question.
+
+Falling values across a row show natural fade. A sudden drop at one offset suggests a fixable moment. Onboarding emails might end right before that offset. Product changes might land in that calendar month instead.
+
+Newer rows starting higher suggest improving acquisition quality. Newer rows starting lower suggest weaker targeting or onboarding. Compare offset zero rates across cohorts first. Then compare how fast each row decays.
+
+Small cohorts wobble a lot between months. One customer swings March rates by fifty points. Wait for larger cohorts before celebrating or panicking. Note cohort sizes wherever rates appear.
+
+## Extend the pattern carefully
+
+Weekly cohorts suit fast moving products. The offset arithmetic changes to weeks instead of months. Everything else about the query shape survives. Choose the grain that matches buying rhythm.
+
+Revenue retention adds money to the picture. Sum order totals per cohort and offset beside counts. A cohort can shrink in people yet grow in spend. Both views together guide investment decisions.
+
+Segment cohorts by signup channel when data allows. Channels often retain at very different rates. Blended tables hide those differences completely. One extra grouping column reveals them.
+
+Guard against orders dated before signup. Data errors create negative offsets that pollute tables. Filter or investigate those rows explicitly. Clean inputs keep cohort stories believable.
+
+## Worked example: three cohorts compared
+
+Picture a small subscription shop reviewing its first quarter. January brought four customers and steady activity from two. February brought three customers, with activity slipping to one. March brought two customers, one active so far.
+
+Retention rates sharpen the comparison. January holds fifty percent across three offsets. February falls from about sixty seven percent to thirty three percent. March opens at fifty percent with future months pending.
+
+The team investigates February onboarding first. Something changed for that cohort after signup month. January steadiness shows retention is achievable. March needs more time before judgement.
+
+Repeat the same build on your own tables. Join orders to cohorts, compute offsets, count distinct customers. Verify one row by hand against the raw list. Then read rows, columns and diagonals for the story.
+
+## Present the table so readers read it correctly
+
+Label rows with cohort month and cohort size together. Readers then weigh percentages against real headcounts. A rate from four customers looks different from four thousand. Sizes beside rates prevent overreaction to wobbles.
+
+Shade cells by retention strength if your tool allows. Strong cells and weak cells then separate visually. Patterns across rows and diagonals emerge faster. Keep the numbers visible inside shaded cells regardless.
+
+Mark pending cells with a clear word, not a blank. Blanks look like missing data or zero activity. The word pending tells the true story instantly. Recent cohorts deserve that fairness in every report.
+
+Add a short note under the table explaining offsets. New readers should not guess what offset one means. One sentence of definition saves repeated questions. Reports travel further than their authors expect.
+
+Refresh the table on a fixed monthly rhythm. Each refresh adds one offset to every cohort. Watching cells fill in builds intuition over time. Retention stories unfold slowly and reward patience.
+
+## Common mistakes
+
+### 1. Counting orders instead of distinct customers
+
+Keen buyers inflate retention when orders are counted. Retention asks how many people returned. Count distinct customer ids in each cell. Order volume belongs in a separate metric.
+
+### 2. Comparing counts across unequal cohorts
+
+Bigger cohorts naturally show bigger counts. Divide by cohort size for fair rates. Keep raw counts visible beside percentages. Both numbers together prevent misreading.
+
+### 3. Treating pending cells as zero
+
+Recent cohorts have not lived through later offsets. Those cells are unobserved, not failed. Mark them pending in reports and charts. Zero would falsely punish the newest cohort.
+
+### 4. Forgetting orders before signup
+
+Bad dates create negative offsets. Those rows distort cohort tables quietly. Filter or investigate them before grouping. Clean inputs keep stories believable.
+
+### 5. Reading flat rows as identical people
+
+Steady counts can hide changing membership. January kept two active while members rotated. Track individual paths when composition matters. Counts start the story, not finish it.
+
+## Go deeper
+
+Read the [SQLite date functions page](https://www.sqlite.org/lang_datefunc.html) for month handling in the tested engine. Read the [PostgreSQL date and time functions](https://www.postgresql.org/docs/current/functions-datetime.html) for the same ideas in PostgreSQL. Then revisit {{link:BLG-12103}} and {{link:CRS-0032}}.
+
+## Frequently asked questions
+
+**What is a cohort in retention analysis?**
+
+A cohort is a group of customers who share a starting point. Here the shared start is the signup month. Tracking each cohort separately shows how behaviour changes over time. Newer cohorts can then be compared with older ones fairly.
+
+**What does month offset zero mean?**
+
+It means the order happened in the signup month itself. Offset one means the following month, and so on. Offsets align cohorts of different ages on one scale. That alignment makes retention patterns comparable.
+
+**Why count distinct customers instead of orders?**
+
+Retention asks how many people came back, not how often. One keen customer ordering five times is still one retained person. Counting distinct customers prevents keen buyers inflating retention. Order counts answer a different question.
+
+**How do I turn counts into retention percentages?**
+
+Divide active customers by the cohort size. Multiply by one hundred for a percentage. Cohort size comes from counting signups in that month. Keep raw counts beside percentages for honest reading.
+
+**Why do recent cohorts have fewer offset rows?**
+
+Recent cohorts have lived through fewer months so far. A March cohort cannot show offset two in March data. Those cells are not zero, they are unobserved yet. Mark them as pending rather than failed retention.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

@@ -1,0 +1,223 @@
+---
+id: BLG-13888
+title: "How to Fix \"DOMException: Failed to execute 'writeText' on 'Clipboard': Document is not focused\" in JavaScript"
+slug: how-to-fix-domexception-failed-to-execute-writetext-on-clipboard-document-is-not-focused-in-javascript
+description: "Fix the clipboard Document is not focused error by copying inside the button click handler and handling the rejected promise with a fallback."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+articleType: "Fix an error"
+topics: ["Clipboard API", "writeText", "document focus", "DOMException"]
+entities: ["JavaScript", "Clipboard API"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "javascript clipboard writetext document not focused domexception"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "Why must the document be focused to copy?"
+    a: "Browsers guard the clipboard against background pages. A focused document proves the user is present and acting. Unfocused copy attempts are rejected for safety."
+  - q: "Why did my timer based copy fail?"
+    a: "A timer fires without a user gesture and possibly while the tab is in the background. Both conditions break clipboard rules. Move the copy into a click handler."
+  - q: "Does writeText return a promise?"
+    a: "Yes. It returns a promise that resolves when the copy succeeds. It rejects with a DOMException when blocked. Always await it or attach a catch handler."
+  - q: "What fallback should I offer when copying fails?"
+    a: "Show the text in a selectable field and ask the user to copy it manually. A clear message beats silent failure. Keep the link visible either way."
+  - q: "How do I confirm the fix worked?"
+    a: "Click the copy button, then paste into a text field. The share link should appear exactly as copied. Also test with the tab in the background to see the fallback."
+---
+
+The error means your code tried to write to the clipboard while the document did not have focus. Copying from a timer while the tab sits in the background triggers it reliably. Move the copy call into the button click handler and pasting after the click returns the link. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Clipboard access is guarded for good reason. A background page silently replacing your clipboard contents would be a nasty trick. Browsers therefore demand a focused document and usually a user gesture. Your code must copy at the moment the user asks.
+
+Start with {{link:CRS-0008}} for DOM and events foundations. Then read {{link:BLG-10088}}, {{link:BLG-10085}} and {{link:BLG-10086}} for nearby JavaScript errors. Extra support sits in {{link:BLG-10217}}, {{link:BLG-10218}}, {{link:BLG-10216}}, {{link:BLG-10010}}, {{link:BLG-10018}}, {{link:BLG-10215}} and {{link:BLG-10014}}.
+
+<KeyFacts facts={[{ label: "Error", value: "DOMException Document is not focused" }, { label: "Method", value: "navigator.clipboard.writeText" }, { label: "Usual trigger", value: "Copying from a timer or background tab" }, { label: "Fix", value: "Copy inside the click handler" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## The rules browsers put around the clipboard
+
+The asynchronous clipboard API lives at navigator.clipboard. Its writeText method copies a string and returns a promise. Success resolves the promise. Refusal rejects it with a DOMException.
+
+Three conditions commonly gate that promise. The page needs a secure context, meaning https or localhost. The document needs focus, meaning its tab is active and selected. A user gesture such as a click usually needs to be in progress.
+
+Timers break the last two conditions. A setTimeout callback fires whenever it fires, focused or not. If the user switched tabs meanwhile, the document has no focus. The browser rejects the write and your promise fails.
+
+An honest limit belongs here. This guide was tested without a real browser clipboard, because the test environment has none. A small labelled stand in verified the focus check logic only. Browser behaviour follows the MDN documentation linked below, checked on 2026-12-16.
+
+## Reproduce the logic with a labelled stand in
+
+The stand in below mimics the focus rule. It is not a browser and does not touch a real clipboard. It proves the control flow your fix needs.
+
+```js
+async function copyLink(text, clipboard, doc) {
+  if (!doc.hasFocus()) {
+    throw new DOMException("Document is not focused", "NotAllowedError");
+  }
+  await clipboard.writeText(text);
+  return "copied";
+}
+```
+
+Calling it with an unfocused fake document raised the rejection. Calling it focused stored the text and reported success:
+
+```text
+NotAllowedError: Document is not focused
+copied
+```
+
+In a real browser, Chrome phrases the rejection as the title of this guide. The name and meaning match the stand in. Treat the stand in output as logic proof, not browser evidence.
+
+The document.hasFocus method is real and available in browsers. Checking it before copying lets you choose a fallback early. That check is worth keeping in production code.
+
+## Move the copy into the click handler
+
+The fix ties copying to the gesture that requests it. Put writeText directly inside the button click handler. The document is focused and the gesture is fresh.
+
+```js
+const button = document.querySelector("#copy-link");
+button.addEventListener("click", async () => {
+  const link = "https://example.test/share";
+  try {
+    await navigator.clipboard.writeText(link);
+    button.textContent = "Copied";
+  } catch (error) {
+    button.textContent = "Copy failed";
+  }
+});
+```
+
+Await the promise so failures land in your catch block. An unhandled rejection only prints to the console. Users deserve visible feedback either way.
+
+Confirm success in the interface. Changing the button label to Copied closes the loop. Reset the label after a few seconds so the button stays truthful. Small feedback prevents repeated clicking.
+
+Keep the copied text ready before the click. Fetching the link inside the handler adds delay. Some browsers tie clipboard permission to the gesture moment. Prepare the string early and copy instantly on click.
+
+## Offer a fallback when copying is refused
+
+Refusals still happen. Permissions, focus quirks and older browsers all play a part. A fallback keeps the feature useful instead of broken.
+
+Show the link in a read only text field. Select its contents so the user can copy with the keyboard. Tell them plainly what to do. Manual copying always works.
+
+```js
+function showManualCopy(link) {
+  const field = document.querySelector("#share-link");
+  field.value = link;
+  field.select();
+}
+```
+
+Call that from your catch block. The user sees the link selected and presses the copy shortcut. One extra step beats a dead button.
+
+Check focus before attempting the write when timing is uncertain. If the document lacks focus, go straight to the fallback. Skipping a doomed attempt keeps console noise down. Your error reporting stays meaningful.
+
+<DataTable caption="Clipboard refusal causes and responses" columns={["Cause", "Sign", "Response"]} rows={[["Document not focused", "DOMException on writeText", "Copy inside the click handler"], ["No user gesture", "Rejection from timer code", "Tie copying to a click"], ["Insecure context", "clipboard is undefined", "Serve over https or localhost"], ["Permission refused", "NotAllowedError rejection", "Show manual copy fallback"]]} />
+
+<Callout type="tip" title="Prepare the text before the click">Build the share link when the page loads. The click handler then copies instantly. Delay between gesture and write invites refusals.</Callout>
+
+## Secure context and permission notes
+
+The clipboard API requires a secure context. Pages on https qualify, and localhost counts as trustworthy for development. Plain http pages on real domains do not get navigator.clipboard at all. Check for its existence before calling methods on it.
+
+```js
+if (navigator.clipboard && window.isSecureContext) {
+  // Safe to attempt writeText here.
+}
+```
+
+That guard prevents a different crash on insecure pages. Without it, reading writeText of undefined throws. Two failure modes, one small check.
+
+Reading the clipboard is stricter than writing. Browsers may prompt for permission before revealing contents. This guide only writes, which is the common share link case. Do not request read access you do not need.
+
+Test in the browsers your users actually use. Clipboard rules have shifted over the years and differ in detail. A quick manual test in each target browser settles questions documentation cannot.
+
+## Testing clipboard code honestly
+
+Clipboard behaviour resists automated testing. Test environments rarely provide a real clipboard or a focused document. That is why this guide labelled its stand in so carefully. Honest limits beat invented evidence.
+
+Structure your code so the logic is testable without the browser. A small function that checks focus and calls an injected clipboard can be tested with fakes. The browser wiring stays thin. Thin wiring needs only a manual check.
+
+Manual testing still matters here. Click the button and paste somewhere visible. Switch tabs mid flow and repeat. Try the keyboard only path as well. Five minutes of clicking covers what automation cannot.
+
+Test the failure path on purpose. Temporarily copy from a timer to force the refusal. Confirm the fallback appears and the message makes sense. A fallback nobody has seen is a fallback that probably does not work.
+
+Record which browsers you tested. Clipboard rules differ in detail between engines. A note in the project saves the next developer from repeating your matrix. Evidence ages, but it ages in the open.
+
+## Designing copy feedback users trust
+
+Copying is invisible by nature. Nothing on screen changes when it succeeds. Your feedback must supply the missing evidence. A label change, a small toast or a check mark all work.
+
+Keep feedback near the button. Users look where they clicked. A message across the page goes unnoticed. Proximity is half of clarity.
+
+Reset the feedback after a few seconds. A button that says Copied forever becomes a lie after the clipboard changes. Returning to the original label keeps the interface honest. Honest interfaces get trusted and reused.
+
+Announce the result for assistive technology too. A live region can speak the confirmation. Visual feedback alone excludes some users. One extra attribute includes them.
+
+Never claim success before the promise resolves. Optimistic labels that later fail teach users to distrust every message. Await the write, then celebrate. The delay is tiny and the trust is real.
+
+## Worked example: a share button that copied too late
+
+Picture a share button that copies a link after a short delay. The delay was meant to show a spinner first. Users who clicked and switched tabs got nothing on their clipboard.
+
+The console explained it. The timer fired while the document lacked focus. Chrome rejected writeText with our DOMException. Users who stayed on the tab never saw the problem, which made reports sound inconsistent.
+
+Remove the delay from the copy path. Copy immediately inside the click handler, then show feedback. The spinner can animate after the copy succeeds.
+
+Test both behaviours. Click and paste at once, and the link appears. Click, switch tabs and return, and the earlier copy still stands. The fallback covers any refusal that remains.
+
+The principle generalises beyond clipboards. Browsers grant sensitive powers at gesture time. Spend that moment on the sensitive action. Decoration can wait its turn.
+
+One more habit protects this feature over time. Keep the copy handler small and separate from rendering code. A focused handler is easy to test, easy to move and easy to reason about during reviews. When clipboard rules shift in a future browser release, you will know exactly which function to open first.
+
+## Common mistakes
+
+### 1. Copying from a timer callback
+
+Timers fire without gestures and possibly without focus. Move the write into the click handler. Timing is the whole bug.
+
+### 2. Forgetting to await writeText
+
+The promise rejection then goes unhandled. Users see nothing and you learn nothing. Await it inside a try block.
+
+### 3. Assuming clipboard exists everywhere
+
+Insecure pages have no navigator.clipboard. Guard the access with a secure context check. Otherwise a new crash replaces the old one.
+
+### 4. Fetching the text inside the handler
+
+Delay can outlive the gesture window. Prepare the string in advance. Copy the instant the user clicks.
+
+### 5. Offering no fallback
+
+Refusals happen even in good code. Show the link for manual copying. A visible path forward keeps users moving.
+
+## Go deeper
+
+Read the [MDN page on Clipboard writeText](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText) for the method rules. Read the [MDN guide to using fetch](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch) for preparing share data. Then revisit {{link:BLG-10217}} and {{link:CRS-0008}}.
+
+## Frequently asked questions
+
+**Why must the document be focused to copy?**
+
+Browsers guard the clipboard against background pages. A focused document proves the user is present and acting. Unfocused copy attempts are rejected for safety.
+
+**Why did my timer based copy fail?**
+
+A timer fires without a user gesture and possibly while the tab is in the background. Both conditions break clipboard rules. Move the copy into a click handler.
+
+**Does writeText return a promise?**
+
+Yes. It returns a promise that resolves when the copy succeeds. It rejects with a DOMException when blocked. Always await it or attach a catch handler.
+
+**What fallback should I offer when copying fails?**
+
+Show the text in a selectable field and ask the user to copy it manually. A clear message beats silent failure. Keep the link visible either way.
+
+**How do I confirm the fix worked?**
+
+Click the copy button, then paste into a text field. The share link should appear exactly as copied. Also test with the tab in the background to see the fallback.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

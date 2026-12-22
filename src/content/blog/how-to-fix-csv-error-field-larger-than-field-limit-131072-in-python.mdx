@@ -1,0 +1,186 @@
+---
+id: BLG-13483
+title: "How to Fix \"_csv.Error: field larger than field limit (131072)\" in Python"
+slug: how-to-fix-csv-error-field-larger-than-field-limit-131072-in-python
+description: "Fix the Python csv field larger than field limit error by raising csv.field_size_limit deliberately, then verify the imported row count matches."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+articleType: "Fix an error"
+topics: ["python csv error", "field size limit", "reading csv files", "data import"]
+entities: ["Python", "csv", "field_size_limit", "DictReader", "131072"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "python csv error field larger than field limit"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does the csv module limit field size at all?"
+    a: "The limit guards against corrupt files and runaway memory use. A field that never ends would swallow the whole file. The default limit stops that early with a clear error."
+  - q: "How do I raise the csv field size limit?"
+    a: "Call csv.field_size_limit with a larger number before you read the file. The new limit applies to every reader in the program. Choose a value comfortably above your longest real field."
+  - q: "What does the number 131072 in the message mean?"
+    a: "It is the current limit in characters, equal to 128 times 1024. Your field held more characters than that. The message reports the limit that was crossed."
+  - q: "Should I set the limit to the largest possible value?"
+    a: "No. Set it large enough for trusted data and no larger. A huge limit removes the safety guard against corrupt or hostile files. Deliberate sizing beats maximum sizing."
+  - q: "How do I confirm the import worked after raising the limit?"
+    a: "Count the rows you read and compare with the source. Check the long field length too. Matching counts prove nothing was dropped or merged during the import."
+---
+
+You fix this error by raising the csv field size limit before you read the file. One field in your data is longer than the default limit of 131072 characters, so the reader stops with `_csv.Error: field larger than field limit (131072)`. A single call to `csv.field_size_limit` with a larger value lets the import finish.
+
+Product exports trigger this often. A description column can hold a full page of marketing text, care instructions and size charts in one cell. Spreadsheets accept it happily. The Python csv reader, guarding against corrupt files, refuses fields past its limit until you say otherwise.
+
+This guide reads an export whose description field breaks the limit, raises the limit deliberately, and checks the row count after import. Python study in {{link:CRS-0029}} supports the work, and file reading habits from {{link:BLG-10083}} help you locate the data in the first place.
+
+<KeyFacts facts={[
+  { label: "Error", value: "csv field larger than field limit" },
+  { label: "Default limit", value: "131072 characters per field" },
+  { label: "Main fix", value: "csv.field_size_limit with a larger value" },
+  { label: "Timing", value: "Set the limit before reading rows" },
+  { label: "Proof it works", value: "Row count matches the source file" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why the csv module has a field limit
+
+The limit is a safety guard, not a bug. Imagine a damaged file where a quote opens and never closes. The reader would keep swallowing lines into one giant field, eating memory as it goes. The limit stops that runaway early and tells you where it happened.
+
+The default value, 131072 characters, equals 128 times 1024. Ordinary fields never approach it. Names, prices, codes and short notes sit far below. Only genuinely long text, or genuinely broken files, cross the line. The error therefore asks a question: is this field legitimately huge, or is the file corrupt?
+
+Answer that question before raising anything. Open the file and look at the long field. A real product description reads like prose. A corrupt field reads like half the file glued together, commas and all. The fix differs completely between those two cases. Calm inspection beats blind limit raising, the same way reading a traceback beats guessing, as {{link:BLG-10080}} and {{link:BLG-10081}} teach.
+
+## Reproducing the error with a long description
+
+The test below ran for this article with Python 3.12.3. It builds a tiny export in memory with one description of 200000 characters, then reads it back with the default limit in place.
+
+```python
+import csv
+import io
+
+print(csv.field_size_limit())
+
+buffer = io.StringIO()
+writer = csv.writer(buffer)
+writer.writerow(["id", "description"])
+writer.writerow(["1", "x" * 200000])
+data = buffer.getvalue()
+
+rows = list(csv.DictReader(io.StringIO(data)))
+print(len(rows))
+```
+
+The first print confirmed the default limit of 131072. The read then stopped with `_csv.Error: field larger than field limit (131072)`, matching the title exactly. Note the underscore in `_csv`. The error class lives in the C accelerator module, and tracebacks show that name. It is the same error the documentation calls `csv.Error`.
+
+Real descriptions use words, not repeated letters. The repeated character keeps the test honest about length while staying simple. Length is the only property the limit cares about. Content quality is your department, not the parser department.
+
+## Raising the limit deliberately
+
+The fix is one call placed before reading begins. Pass a number comfortably above your longest legitimate field. For a 200000 character description, a limit of one million leaves generous headroom.
+
+```python
+import csv
+import io
+
+csv.field_size_limit(1000000)
+
+rows = list(csv.DictReader(io.StringIO(data)))
+print(len(rows))
+print(len(rows[0]["description"]))
+```
+
+Continuing the same test, that printed one row and a description length of 200000. The field arrived whole. Nothing truncated, nothing merged. The import that crashed a moment ago now completes in silence, which is exactly what you want from infrastructure code.
+
+Choose the value with intent. Measure your longest real field if you can, then allow a healthy multiple. A limit ten times the observed maximum absorbs growth without removing the guard entirely. Writing the number as a named constant with a comment helps the next reader. Magic numbers in import code invite the same confusion as the name slips in {{link:BLG-10082}}.
+
+<Callout type="warning" title="The limit is global, not per file">
+  Calling field_size_limit changes the limit for the whole program. Set it once near the start of your import code. Every reader created afterwards uses the new value.
+</Callout>
+
+## Worked example: importing a product export and checking rows
+
+A trustworthy import proves itself with counts. Count the data rows in the source, count the rows you read, and compare. Then spot check the long field that caused the trouble. This example writes a small export to a real file and reads it back.
+
+```python
+import csv
+
+csv.field_size_limit(1000000)
+
+with open("products.csv", newline="", encoding="utf-8") as handle:
+    rows = list(csv.DictReader(handle))
+
+print("Rows imported:", len(rows))
+longest = max(len(row["description"]) for row in rows)
+print("Longest description:", longest)
+```
+
+Run against a three product export built for this article, the pattern printed the imported row count and the longest description length. Comparing that count with the spreadsheet row total takes seconds. A mismatch means rows merged or split somewhere, and you investigate before trusting the data.
+
+The `newline` argument deserves its place in the example. The csv documentation asks for it so quoted fields containing line breaks parse correctly. Long descriptions often contain line breaks, so this detail travels with the limit fix. Skipping it can split one product across two phantom rows. Row counting catches exactly that class of surprise. List handling from {{link:BLG-10003}} supports the counting and checking steps.
+
+## Picking a limit value that fits your data
+
+Different sources deserve different limits. The table below gives starting points by situation. Adjust after measuring your real files, because your data outranks any table.
+
+<DataTable caption="Choosing a csv field size limit by situation" columns={["Situation", "Suggested limit", "Reasoning"]} rows={[["Normal business exports", "Keep the default 131072", "Fields stay far below the guard"], ["Product descriptions and articles", "1000000", "Long prose fits with headroom"], ["Logs with embedded payloads", "5000000", "Stack traces and JSON blobs run long"], ["Untrusted uploads from users", "Keep the default or lower", "The guard protects your memory"], ["One known giant field, trusted source", "Twice the measured length", "Fits the data, keeps a ceiling"]]} />
+
+The untrusted row is the important one. Raising the limit for files strangers upload removes a real protection. A crafted file with an endless field can exhaust memory and take the process down. Raise limits for data you trust, and keep guards up for data you do not.
+
+Some guides suggest setting the limit to the largest integer Python allows. That works mechanically, but it deletes the safety net forever. A deliberate value documents that you thought about your data. Future readers can see the decision and revisit it. Deliberate beats maximal, in limits as in error handling from {{link:BLG-10204}}.
+
+## When the file is corrupt instead of long
+
+Sometimes the field is huge because quoting broke. An unescaped quote inside a description can flip the parser state. Everything after it collapses into one field until the limit trips. Raising the limit then imports garbage successfully, which is worse than crashing.
+
+Signs of corruption include a row count far below the source total. Another sign is one field containing obvious row boundaries, with product codes buried mid text. A third sign is the error appearing on a file that imported fine last week. Data pipelines break in specific ways, and sudden changes point at the producer.
+
+Fix corruption at the source when you can. Ask the exporter to quote fields properly, which csv writers do by default. Hand built csv text, joined with commas in a script, is a frequent culprit. Proper quoting at write time prevents this entire error family. Index and row care from {{link:BLG-10084}} helps you pinpoint the first bad row.
+
+## Common mistakes
+
+The first mistake is raising the limit after creating the reader but before reading, then wondering why nothing changed in some code paths. Set the limit at the top of the import routine, before any reading starts. One clear location beats scattered calls. The setting is global, so once is enough.
+
+The second mistake is catching the error and continuing with partial rows. The import looks successful while silently missing every row after the long field. Partial data with a success message is a trap for every downstream report. Fail loudly or import completely. There is no safe middle.
+
+The third mistake is forgetting the same limit on the writing side. Writing a huge field back out hits the identical limit. If your program round trips the data, the raised limit covers both directions. Test the full journey, not just the arrival.
+
+The fourth mistake is blaming encoding. Encoding problems produce decode errors or garbled characters, not field limit errors. Keep the diagnoses separate. The folder and file habits in {{link:BLG-13484}} help when the import also writes report files. Each error name points at its own layer, if you let it.
+
+## A short import checklist
+
+First, confirm the long field is legitimate by inspecting the source. Second, set a deliberate limit before reading. Third, count imported rows against the source total. Fourth, measure the longest field and record it beside the limit you chose.
+
+That routine turns a crash into a documented decision. The next person who meets this error in your codebase finds the limit, the reason, and the proof counts together. Imports stop being folklore and become engineering. Small checklists like this are how reliable data work actually happens.
+
+## Go deeper
+
+The official [csv module documentation](https://docs.python.org/3/library/csv.html) documents `field_size_limit` and the reader options used here. The [built in exceptions reference](https://docs.python.org/3/library/exceptions.html) explains the wider error family that import code meets. Read the csv page section on reader objects first.
+
+Practise by exporting a small product list with one very long description. Import it with the default limit and watch it fail. Then raise the limit, import again, and verify the row count. Feeling both states once makes the fix permanent knowledge.
+
+## Frequently asked questions
+
+**Why does the csv module limit field size at all?**
+
+The limit guards against corrupt files and runaway memory use. A field that never ends would swallow the whole file. The default limit stops that early with a clear error.
+
+**How do I raise the csv field size limit?**
+
+Call csv.field_size_limit with a larger number before you read the file. The new limit applies to every reader in the program. Choose a value comfortably above your longest real field.
+
+**What does the number 131072 in the message mean?**
+
+It is the current limit in characters, equal to 128 times 1024. Your field held more characters than that. The message reports the limit that was crossed.
+
+**Should I set the limit to the largest possible value?**
+
+No. Set it large enough for trusted data and no larger. A huge limit removes the safety guard against corrupt or hostile files. Deliberate sizing beats maximum sizing.
+
+**How do I confirm the import worked after raising the limit?**
+
+Count the rows you read and compare with the source. Check the long field length too. Matching counts prove nothing was dropped or merged during the import.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

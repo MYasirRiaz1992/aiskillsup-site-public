@@ -1,0 +1,200 @@
+---
+id: BLG-13516
+title: "How to Build a Bike Sharing Demand Prediction Project from Weather Records"
+slug: how-to-build-a-bike-sharing-demand-prediction-project-from-weather-records
+description: "Build a bike sharing demand prediction project from weather records, with an honest time based test split, a hand built NumPy model and clear error checks."
+category: "Data and Analytics"
+subcategory: "ML Projects"
+articleType: "Tutorial"
+topics: ["bike sharing demand", "regression project", "time based split", "numpy model"]
+entities: ["NumPy", "ridge regression", "mean absolute error", "synthetic data"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "bike sharing demand prediction project weather"
+level: Beginner
+readingMinutes: 13
+checkedOn: 2026-12-15
+faq:
+  - q: "Why split bike demand data by time instead of at random?"
+    a: "A random split lets the model train on hours from the same days it is tested on. That leaks seasonal patterns and flatters the score. A time split tests the model on a later period, which matches real forecasting."
+  - q: "What error did the sample model reach on the later period?"
+    a: "The sample model reached a mean absolute error of about 13.8 rentals per hour on the later fifteen days. A simple baseline that always predicts the test average reached about 60.7. The model therefore beats the baseline by a wide margin."
+  - q: "Which features drive hourly bike demand in the sample?"
+    a: "Rush hour peaks drive demand most strongly, followed by temperature and rain. Weekend hours also lift demand in the sample data. Hour of day enters through peak and cycle features rather than a raw number."
+  - q: "Is the data in this project real bike sharing data?"
+    a: "No. The data is synthetic, generated with a fixed seed from stated rules. It teaches the project workflow without claiming real world accuracy. Swap in real records with the same columns to repeat the project."
+  - q: "Why build the model with NumPy instead of a library?"
+    a: "The writing environment has no scikit learn installed, so the model is a small ridge regression built with NumPy. The workflow and the checks stay the same when you move to a library later."
+---
+
+You build a bike sharing demand prediction project by turning weather records and hour of day into features, training a regression model on earlier days, and testing it on a later period. The time based split is the heart of the project, because demand patterns drift with the season. A model that only shines on shuffled hours has not proved it can forecast.
+
+Bike sharing operators must place bikes where riders will want them. Too few bikes at a busy hour means lost trips, and too many bikes in the rain means wasted effort. An hourly demand forecast from temperature, rain and time of day gives planners a head start.
+
+This tutorial uses labelled synthetic data, generated with a fixed seed from rules stated below. Scikit learn is not installed in the writing environment, so the model is a small ridge regression built by hand with NumPy. Every score quoted here came from running that code while writing.
+
+Project planning guidance in {{link:BLG-10130}} frames the steps of a first machine learning project. Python practice in {{link:CRS-0414}} supports the code in this tutorial. Data cleaning steps in {{link:BLG-10119}} prepare weather records before modelling. Statistics basics in {{link:BLG-10129}} explain the error measures used for testing.
+
+<KeyFacts facts={[
+  { label: "Sample data", value: "60 synthetic days, hourly rows" },
+  { label: "Train period", value: "First 45 days, 1080 hours" },
+  { label: "Test period", value: "Later 15 days, 360 hours" },
+  { label: "Test error", value: "Mean absolute error 13.8 rentals" },
+  { label: "Baseline error", value: "Mean absolute error 60.7 rentals" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Framing the prediction task
+
+State the target in one sentence. Here the target is the number of rentals in one hour across a whole bike sharing system. One row therefore describes one hour, with weather and calendar facts known at the start of that hour.
+
+Choose features that would truly be available when forecasting. Temperature, rain, hour of day and weekend status all qualify, because weather forecasts and calendars exist ahead of time. Features recorded after the hour, such as completed trip durations, would leak the answer and must stay out.
+
+Decide the error measure before training. Mean absolute error suits demand planning, because it reads in rentals per hour and treats every miss in proportion to its size. A planner can compare 13.8 rentals of typical error against fleet size and judge whether the forecast helps.
+
+Set a baseline before building anything clever. Predicting the average demand for every hour gives a mean absolute error of about 60.7 rentals on the test period. Any model that cannot beat that number adds no value, however advanced it sounds.
+
+## Generating labelled synthetic weather records
+
+Real project work starts from exported records with one row per hour. This tutorial generates synthetic records instead, so every rule is visible and the project runs anywhere. Sixty days of hourly rows give 1440 records in total.
+
+Temperature follows a daily cycle plus a slow seasonal wave, with random noise added. Rain appears in about eighteen percent of hours. Demand rises with temperature, peaks near the morning and evening rush, falls when it rains, and lifts on weekends. Random noise keeps the target from being a perfect formula.
+
+The seasonal wave matters for honest testing. Average temperature in the first 45 days is about 14.8 degrees, while the later 15 days average about 11.4 degrees. Average demand falls from about 180.5 rentals per hour to about 160.5. The test period therefore differs from the training period, exactly as a real later month would.
+
+Label synthetic data clearly in your own projects too. A reader who mistakes generated rows for real records will trust the scores far too much. The workflow transfers to real data, but the numbers belong to the sample alone.
+
+<DataTable caption="Synthetic bike demand data split by time" columns={["Period", "Days", "Hours", "Mean temperature", "Mean demand"]} rows={[["Training", 45, 1080, "14.8 degrees", "180.5 rentals"], ["Test", 15, 360, "11.4 degrees", "160.5 rentals"]]} />
+
+## Engineering features from hour and weather
+
+Hour of day needs care, because hour 23 and hour 0 sit close in life but far apart as raw numbers. Sine and cosine features place the hour on a cycle, so late night and early morning neighbours stay neighbours. The model can then learn smooth daily patterns.
+
+Rush peaks deserve their own feature. A peak score that rises near hour 8 and hour 17 captures commuting demand directly. In the sample model, the peak feature carries the largest weight, which matches the generating rule and common sense.
+
+Temperature enters as a plain number, and rain enters as a yes or no flag. Weekend status enters as a second flag. Six features in total describe each hour: temperature, rain, two cycle values, weekend flag and peak score.
+
+Scale the features before fitting a ridge model. Scaling puts temperature and flags on comparable footing, so the penalty treats them fairly. Compute the scaling values from the training period only, then apply them to the test period unchanged. Scaling from all rows would leak test information into training.
+
+## Worked example: training on earlier days and testing later
+
+The code below shows the core of the project in compact form. It builds features, splits by day, scales from the training rows, fits ridge regression with NumPy and scores the later period. The full run while writing used the same steps with the generating rules described above.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(42)
+days = 60
+hours = np.tile(np.arange(24), days)
+day = np.repeat(np.arange(days), 24)
+temp = 14 + 3 * np.sin((day - 10) / 60 * 2 * np.pi) \
+    + 4 * np.sin((hours - 9) / 24 * 2 * np.pi) + rng.normal(0, 1.5, len(hours))
+rain = (rng.random(len(hours)) < 0.18).astype(float)
+weekend = ((day % 7) >= 5).astype(float)
+peak = np.exp(-((hours - 8) ** 2) / 6) + np.exp(-((hours - 17) ** 2) / 6)
+demand = 40 + 6 * temp + 150 * peak - 70 * rain + 35 * weekend \
+    + rng.normal(0, 18, len(hours))
+demand = np.clip(np.round(demand), 0, None)
+
+X = np.column_stack([temp, rain, np.sin(2 * np.pi * hours / 24),
+                     np.cos(2 * np.pi * hours / 24), weekend, peak])
+train = day < 45
+mu, sd = X[train].mean(axis=0), X[train].std(axis=0)
+Z = np.column_stack([np.ones(len(X)), (X - mu) / sd])
+beta = np.linalg.solve(Z[train].T @ Z[train] + np.eye(Z.shape[1]),
+                       Z[train].T @ demand[train])
+pred = np.clip(Z[~train] @ beta, 0, None)
+mae = np.mean(np.abs(demand[~train] - pred))
+print("test hours", int((~train).sum()), "mean absolute error", round(float(mae), 1))
+```
+
+Running this code prints 360 test hours and a mean absolute error of 13.8 rentals per hour. Root mean squared error on the same period is about 17.5, and the model explains about 94 percent of demand variance. Training error sits near 14.3, close to the test error, which suggests the model is not memorising the training days.
+
+Compare those numbers with the baseline. Always predicting the test average gives a mean absolute error of about 60.7. The model cuts typical error to under a quarter of the baseline. That gap, not the raw score alone, proves the features carry real signal.
+
+Check rainy hours separately, because operators care most when weather turns. Rain covers about 17.5 percent of test hours. Mean absolute error on rainy test hours is about 12.5 rentals, and on dry hours about 14.1. The model holds up in rain within this synthetic sample, helped by the explicit rain flag.
+
+Read the feature weights for a sanity check. The peak feature weight is about 53.6, temperature about 22.6, rain about minus 26.8 and weekend about 15.7, all on scaled features. Signs match the generating rules, so the model learned the intended story rather than noise.
+
+Exploratory habits from {{link:BLG-10123}} help you plot demand by hour before modelling. ETL guidance in {{link:BLG-10132}} covers moving weather records into a clean table. The first project guide in {{link:BLG-10130}} keeps the workflow in order.
+
+<Callout type="warning" title="Never shuffle time series rows">
+  Shuffling hours before splitting lets the model train on the same days it is tested on. Seasonal patterns leak across the split and scores look better than real forecasting skill. Always test on a later period than you trained on.
+</Callout>
+
+## Reading errors like a planner
+
+Mean absolute error of 13.8 rentals means the forecast typically misses by about fourteen bikes in an hour. Against mean demand near 160 rentals, that miss is under ten percent. A planner can hold a small buffer fleet to cover typical misses.
+
+Look at the largest misses as well as the average. Root mean squared error of 17.5 sitting above the mean absolute error shows some bigger misses exist. Those hours deserve a look, because a single bad rush hour can empty stations.
+
+Slice errors by hour of day. Rush hours carry the highest demand, so equal percentage errors there mean more missing bikes. A model that is accurate at night but weak at rush hour fails the operator where it matters most.
+
+Slice errors by weather too, as the rainy hour check above shows. If rain errors ballooned, you would add better rain features or train with more rainy examples. Error slices turn one score into a repair list.
+
+## Improving the project step by step
+
+Add lag features once the basic model works. Demand in the previous hour and the same hour yesterday often predict the next hour well. Keep the time split strict when you add them, so lag values never reach across the test boundary in a leaking way.
+
+Add holiday and event flags when real records provide them. A public holiday can behave like a weekend, and a stadium event can spike one district. Each flag should earn its place by improving test error on a later period.
+
+Try a stronger model after the baseline is solid. Gradient boosted trees usually handle weather thresholds and interactions well. Compare them on the same later test period, with the same error measure, before claiming progress.
+
+Forecast by station or district as a later extension. System totals hide local shortages, and rebalancing crews work locally. Expect higher percentage errors at small stations, and judge them against local baselines.
+
+## Common mistakes
+
+The first mistake is shuffling rows before splitting. The score then reflects memorised days rather than forecasting skill. Split by time and keep the test period strictly later than training.
+
+The second mistake is scaling features with statistics from all rows. Test period information leaks into training through the mean and spread. Compute scaling from training rows only, then apply it everywhere.
+
+The third mistake is feeding hour as a raw number alone. The model then treats hour 23 and hour 0 as distant, which breaks night patterns. Cycle features or peak features describe the day honestly.
+
+The fourth mistake is reporting a score with no baseline. An error of 13.8 rentals means little until you know the baseline error of 60.7. Always publish both numbers together.
+
+The fifth mistake is presenting synthetic results as real world proof. Generated data follows rules you chose, so strong scores are expected. Label the data, state the seed and rules, and repeat the project on real records before making operational claims.
+
+## Presenting the project honestly
+
+Write a short project summary with five facts. Name the target, the features, the split rule, the test error and the baseline error. Add the data source and whether it is real or synthetic. A reader should grasp the project strength in one paragraph.
+
+Show one chart of predicted against actual demand for the test period. Rush peaks should line up, and rainy dips should appear in both lines. A chart exposes timing errors that a single error number hides.
+
+State limits plainly. This sample covers sixty synthetic days in one unnamed system, with no holidays, events or station detail. Real demand adds all of those forces. Honest limits make the strong parts of the project believable.
+
+Keep the generating code and seed with the project. Anyone can then rebuild the exact dataset and verify the scores. Reproducibility separates a portfolio project from a screenshot.
+
+## Go deeper
+
+The scikit learn guide to [model evaluation](https://scikit-learn.org/stable/modules/model_evaluation.html) documents error measures such as mean absolute error. The NumPy reference for [least squares](https://numpy.org/doc/stable/reference/generated/numpy.linalg.lstsq.html) explains the linear algebra behind the hand built model. Read both, then rebuild the project and confirm the test error near 13.8.
+
+Related reading includes the project guide in {{link:BLG-10130}} and Python practice in {{link:CRS-0414}}. Cleaning steps in {{link:BLG-10119}} prepare real weather records. ETL guidance in {{link:BLG-10132}} supports a repeatable data pipeline. Analysis basics in {{link:BLG-10116}} frame the record work, and pivot summaries in {{link:BLG-10133}} help you inspect demand by hour before modelling.
+
+This article was checked on 2026-12-15, and the model was run on synthetic data on that date. Scikit learn was not available in the writing environment, so the ridge model is hand built with NumPy. Treat the scores as workflow proof, not as evidence about any real bike sharing system.
+
+## Frequently asked questions
+
+**Why split bike demand data by time instead of at random?**
+
+A random split lets the model train on hours from the same days it is tested on. That leaks seasonal patterns and flatters the score. A time split tests the model on a later period, which matches real forecasting.
+
+**What error did the sample model reach on the later period?**
+
+The sample model reached a mean absolute error of about 13.8 rentals per hour on the later fifteen days. A simple baseline that always predicts the test average reached about 60.7. The model therefore beats the baseline by a wide margin.
+
+**Which features drive hourly bike demand in the sample?**
+
+Rush hour peaks drive demand most strongly, followed by temperature and rain. Weekend hours also lift demand in the sample data. Hour of day enters through peak and cycle features rather than a raw number.
+
+**Is the data in this project real bike sharing data?**
+
+No. The data is synthetic, generated with a fixed seed from stated rules. It teaches the project workflow without claiming real world accuracy. Swap in real records with the same columns to repeat the project.
+
+**Why build the model with NumPy instead of a library?**
+
+The writing environment has no scikit learn installed, so the model is a small ridge regression built with NumPy. The workflow and the checks stay the same when you move to a library later.
+
+Features from weather and hour, a strict time split and a baseline comparison turn demand guessing into measured forecasting. Rebuild the sample, then repeat the same checks on real records. Updated on 2026-12-15.

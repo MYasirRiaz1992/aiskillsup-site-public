@@ -1,0 +1,238 @@
+---
+id: BLG-14059
+title: "How to Lock an Account After Repeated Failed Logins and Unlock It After a Wait in Express"
+slug: how-to-lock-an-account-after-repeated-failed-logins-and-unlock-it-after-a-wait-in-express
+description: "Lock an account after five failed logins in Express, pause tries for fifteen minutes, and unlock automatically so owners are not stuck."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["account lockout", "failed login limit", "express authentication", "brute force defence"]
+entities: ["Express", "Node.js"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "express lock account repeated failed logins unlock wait"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "How does account lockout after failed logins work?"
+    a: "Each failed attempt increments a counter stored for the account. At five failures the account locks until a timestamp fifteen minutes ahead. Attempts during the lock are refused. After the wait passes, login works again without manual help."
+  - q: "Why unlock automatically after a wait?"
+    a: "Permanent locks punish real owners for attacker behaviour. A timed pause slows guessing to a crawl while owners recover on their own. Support teams avoid manual unlock queues. Attackers gain almost nothing from waiting."
+  - q: "Should the error message reveal the lock?"
+    a: "Tell the user to wait and try again, in plain words. Avoid confirming whether the account exists for unknown emails. The same generic message covers both cases. Helpful timing without account disclosure is the balance."
+  - q: "Where should failure counters be stored?"
+    a: "Store them in your database beside the account, or in a shared cache. In memory counters reset on restart and split across servers. Persistent storage keeps the lock honest. Every instance must see the same counter."
+  - q: "Does lockout alone stop password guessing attacks?"
+    a: "No. Attackers spread guesses across many accounts and addresses. Rate limits per address, strong password storage and two factor authentication all help. Lockout is one layer among several. Defence in depth keeps accounts safe."
+---
+
+Lock an account after repeated failed logins in Express by counting failures for the account, pausing further tries for fifteen minutes after five failures, and letting the lock expire on its own so the real owner is never locked out for good. The sixth try is refused with a clear message, and login works again after the wait. Guidance here is dated 2026-12-16 and was checked on 2026-12-16.
+
+Use the guides below beside your practice file. Start with {{link:CRS-0036}} as the course pillar for this topic. Then read {{link:BLG-10056}}, {{link:BLG-10054}}, {{link:BLG-10057}} for the closest sibling guides. Extra practice sits in {{link:BLG-10260}}, {{link:BLG-10257}}, {{link:BLG-10855}}, {{link:BLG-10655}}, {{link:BLG-10256}}, {{link:BLG-10654}}, {{link:BLG-10455}}. Keep one guide open while you type. Small checked steps beat long passive reading.
+
+<KeyFacts facts={[{ label: "Threshold", value: "Five failed attempts" }, { label: "Lock duration", value: "Fifteen minutes" }, { label: "Sixth try", value: "Refused, even if correct" }, { label: "Unlock", value: "Automatic after the wait" }, { label: "Storage", value: "Database or shared cache" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Why guessing needs slowing down
+
+Attackers guess passwords at machine speed. Common passwords fall in the first handful of tries. Without limits, a login form is an oracle. Each answer teaches the attacker something. Unlimited tries eventually win.
+
+Lockout changes the economics. Five tries per fifteen minutes is painfully slow. Guessing a decent password becomes hopeless. Attackers move to softer targets. Your users keep a usable login.
+
+Permanent locks overshoot the goal. Anyone can lock a victim out forever. Support teams drown in unlock requests. Owners suffer for attacker behaviour. Timed pauses punish guessing, not people.
+
+The numbers here are a starting point. Five failures and fifteen minutes suit many apps. High value accounts may lock sooner or longer. Tune with your risk and support capacity in mind. Document the choice where users can find it.
+
+<DataTable caption="Login attempts against the lockout rule" columns={["Attempt", "Password", "Result"]} rows={[["1 to 4", "Wrong", "Refused, counter rises"], ["5", "Wrong", "Refused, lock starts"], ["6", "Correct", "Refused, still locked"], ["After 15 minutes", "Correct", "Accepted, counter reset"]]} />
+
+## Storing counters and lock times
+
+Each account needs two extra fields. A failed attempt counter and a locked until timestamp. Both live beside the account record. A shared cache works for high traffic setups. Every server instance must agree on the values.
+
+In memory counters are a demo shortcut. Restarts wipe them and locks evaporate. Multiple servers each keep separate counts. Attackers then get five tries per server. Persistent storage keeps the promise honest.
+
+Update the counter atomically where possible. Concurrent attempts should not lose increments. Database increment operations handle this. Race conditions otherwise grant extra guesses. Small details decide real strength.
+
+Reset the counter on successful login. A owner who finally remembers should start fresh. Old failures should not haunt future typos. Success proves identity and clears suspicion. That reset is part of the design.
+
+<Callout type="warning" title="Lockout can be abused against owners">Anyone who knows an email can trigger its lock. Short timed locks limit that harm while still slowing guessing. Pair lockout with per address rate limits and a password reset path so owners always have a way back in.</Callout>
+
+## The login flow step by step
+
+Look up the account by email first. If a lock timestamp lies in the future, refuse immediately. Do not even check the password during a lock. Checking wastes resources and leaks timing. Refusal comes first.
+
+If not locked, verify the password against its stored hash. Passwords must be stored with a proper slow hash. Plain or fast hashes fall quickly if leaked. Lockout cannot rescue bad storage. Hashing and lockout protect different moments.
+
+On success, reset the counter and clear the lock. Create the session as usual. On failure, increment the counter. When it reaches five, set the lock timestamp. Reset the counter so the next window starts clean.
+
+Unknown emails get the same generic refusal. Revealing which emails exist aids attackers. Count failures for unknown addresses by address based limits instead. The response wording stays identical. Consistency is a security property.
+
+## Messages that help without leaking
+
+Tell locked users to wait and try again. Mentioning the wait length helps planning. A message like too many attempts, try again in fifteen minutes works. Owners understand and stop hammering. Attackers learn nothing useful.
+
+Keep wrong password messages generic. Say the email or password is incorrect. Never say which part failed. That ambiguity frustrates attackers more than owners. Owners can use the reset path.
+
+Offer password reset beside the login form. Locked owners may simply have forgotten. Reset by email proves mailbox control. Completing a reset can clear the lock. Recovery paths reduce support load.
+
+Avoid countdown timers that invite retry storms. A plain wait message suffices. Exact second counts help scripts schedule retries. Human friendly rounding is fine. Design messages for people, not bots.
+
+## Worked example: five failures, a lock, then recovery
+
+Model the gate as a pure function first. A fake clock makes time testable. Attempts return simple verdict strings. The logic is identical inside a real route. Pure logic first, framework second.
+
+```javascript
+function makeGate() {
+  let fails = 0;
+  let lockedUntil = 0;
+  return {
+    tryLogin(ok, now) {
+      if (now < lockedUntil) return "locked";
+      if (ok) { fails = 0; return "ok"; }
+      fails++;
+      if (fails >= 5) {
+        lockedUntil = now + 15 * 60 * 1000;
+        fails = 0;
+        return "locked-now";
+      }
+      return "fail " + fails;
+    },
+  };
+}
+const gate = makeGate();
+const t0 = 1000000;
+for (let i = 0; i < 5; i++) console.log(gate.tryLogin(false, t0 + i));
+console.log(gate.tryLogin(true, t0 + 6000));
+console.log(gate.tryLogin(true, t0 + 15 * 60 * 1000 + 6000));
+// Output:
+// fail 1
+// fail 2
+// fail 3
+// fail 4
+// locked-now
+// locked
+// ok
+```
+
+The output walks the whole story. Four failures warn, the fifth locks. A correct password during the lock is still refused. After fifteen minutes the same password succeeds. That sequence is the acceptance test.
+
+Now place the same decisions in an Express route. The account record holds the counter and lock time. Password verification uses your existing hash check. Responses stay generic and calm.
+
+```javascript
+app.post("/login", async (req, res) => {
+  const user = await db.users.findByEmail(req.body.email);
+  if (!user) return res.status(401).json({ error: "Email or password is incorrect." });
+  if (user.lockedUntil && user.lockedUntil > Date.now()) {
+    return res.status(429).json({ error: "Too many attempts. Try again in 15 minutes." });
+  }
+  const ok = await verifyPassword(req.body.password, user.passwordHash);
+  if (ok) {
+    await db.users.update(user.id, { failedLogins: 0, lockedUntil: null });
+    return res.json({ message: "Welcome back." });
+  }
+  const fails = user.failedLogins + 1;
+  if (fails >= 5) {
+    await db.users.update(user.id, { failedLogins: 0, lockedUntil: Date.now() + 15 * 60 * 1000 });
+    return res.status(429).json({ error: "Too many attempts. Try again in 15 minutes." });
+  }
+  await db.users.update(user.id, { failedLogins: fails });
+  return res.status(401).json({ error: "Email or password is incorrect." });
+});
+```
+
+Test with a throwaway account. Fail five times and confirm the lock message. Try the correct password and confirm refusal. Wait or adjust the stored lock time, then log in. Recovery without admin help proves the design.
+
+Honest limits apply here. The gate logic was run in Node for this article with a fake clock, and its output is quoted exactly. No Express server or database ran here, so the route is a faithful sketch following the official references checked on 2026-12-16, not captured live behaviour. Wire it to your own user store and run the five failure test.
+
+## Layers that belong beside lockout
+
+Rate limit by network address as well. One address guessing many accounts should slow down. Address limits catch password spraying. Account lockout catches focused guessing. Together they cover both shapes.
+
+Encourage or require two factor authentication. A guessed password alone then fails. Owners gain real protection. Lockout becomes a backup layer. Strong layers reduce pressure on each other.
+
+Screen new passwords against known breached lists. Reused leaked passwords are early guesses. Rejecting them at signup prevents easy wins. Users choose something fresh instead. Prevention beats detection.
+
+Alert owners about lock events. A short email saying login was paused builds awareness. Owners who did not try can reset passwords. Attackers hate informed victims. Keep alerts calm and factual.
+
+## Tuning thresholds without hurting owners
+
+Watch support tickets after enabling lockout. Forgotten password lockouts are the common cost. A clear reset path absorbs most of them. Rising tickets signal thresholds too tight. Data beats guessing about friction.
+
+Consider progressive delays instead of hard locks. Each failure adds waiting time before the next try. Owners typing carefully barely notice. Scripts slow to a crawl. Some teams prefer this gentler shape.
+
+High risk accounts deserve stricter rules. Admin accounts can lock sooner and longer. Two factor authentication should be mandatory there. Uniform policy is simpler but not always wiser. Match strictness to blast radius.
+
+Never lock based on success patterns alone. Travel and new devices look unusual naturally. Punishing normal behaviour erodes trust. Lockout responds to failures only. Keep the trigger narrow and explainable.
+
+## Testing the lock like an attacker and an owner
+
+Run the five failure sequence on a test account. Confirm the sixth correct try is refused. Confirm login works after the wait. Both halves matter equally. A lock that never lifts is a bug.
+
+Test counter reset after success. Fail twice, succeed, then fail four times. No lock should trigger yet. The fifth fresh failure should lock. Reset behaviour proves counters track windows.
+
+Test unknown email responses. Wording and timing should match wrong password replies. Account existence must stay hidden. Compare responses side by side. Differences are information for attackers.
+
+Test concurrent attempts if you can. Parallel failures should each count. Atomic increments keep the total honest. Race bugs grant free guesses. Load shaped tests find them.
+
+## A practice ladder from gate to guarded login
+
+Start with the pure gate and fake clock. Predict every verdict before running. Change thresholds and predict again. Logic confidence comes first. Framework wiring follows easily.
+
+Next, add fields to a test user store. Wire the Express route with generic messages. Run the five failure sequence by hand. Watch the lock and recovery. Manual proof builds intuition.
+
+Then add address rate limiting. Spray attempts across accounts from one address. Confirm the address limit engages. Layered defences should cooperate. Neither layer should break normal login.
+
+Finish with alerts and reset clearing the lock. Trigger a lock and read the owner email. Reset the password and log in at once. Recovery paths complete the feature. Owners stay safe and unstuck.
+
+## Common mistakes
+
+### 1. Locking accounts permanently
+
+Permanent locks punish owners for attacker behaviour. Support queues fill with unlock requests. Use a timed pause instead. Fifteen minutes slows guessing enough.
+
+### 2. Checking the password during a lock
+
+Verification during lock wastes resources and leaks timing. Refuse before checking anything. The correct password must also wait. That firmness is the point.
+
+### 3. Keeping counters only in memory
+
+Restarts wipe counters and locks. Multiple servers split the counts. Store them in the database or shared cache. Every instance must agree.
+
+### 4. Revealing whether an email exists
+
+Different messages for unknown emails aid attackers. Keep refusals generic and identical. Owners still have the reset path. Ambiguity protects accounts.
+
+### 5. Treating lockout as the only defence
+
+Spraying attacks spread guesses across accounts. Add address rate limits and two factor authentication. Screen breached passwords at signup. Layers together keep accounts safe.
+
+## Go deeper
+
+Read the [OWASP authentication cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) for lockout guidance and the [429 status reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429) for too many requests responses. Type each example yourself. Your five failure test decides when the topic is done.
+
+## Frequently asked questions
+
+**How does account lockout after failed logins work?**
+
+Each failed attempt increments a counter stored for the account. At five failures the account locks until a timestamp fifteen minutes ahead. Attempts during the lock are refused. After the wait passes, login works again without manual help.
+
+**Why unlock automatically after a wait?**
+
+Permanent locks punish real owners for attacker behaviour. A timed pause slows guessing to a crawl while owners recover on their own. Support teams avoid manual unlock queues. Attackers gain almost nothing from waiting.
+
+**Should the error message reveal the lock?**
+
+Tell the user to wait and try again, in plain words. Avoid confirming whether the account exists for unknown emails. The same generic message covers both cases. Helpful timing without account disclosure is the balance.
+
+**Where should failure counters be stored?**
+
+Store them in your database beside the account, or in a shared cache. In memory counters reset on restart and split across servers. Persistent storage keeps the lock honest. Every instance must see the same counter.
+
+**Does lockout alone stop password guessing attacks?**
+
+No. Attackers spread guesses across many accounts and addresses. Rate limits per address, strong password storage and two factor authentication all help. Lockout is one layer among several. Defence in depth keeps accounts safe.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

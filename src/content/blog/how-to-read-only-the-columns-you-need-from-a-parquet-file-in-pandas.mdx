@@ -1,0 +1,206 @@
+---
+id: BLG-13302
+title: "How to Read Only the Columns You Need from a Parquet File in Pandas"
+slug: how-to-read-only-the-columns-you-need-from-a-parquet-file-in-pandas
+description: "Read only the columns you need from a Parquet file in Pandas with the columns argument, then compare memory use against reading all forty columns."
+category: "Data and Analytics"
+subcategory: "Python for Data"
+articleType: "How to"
+topics: ["Pandas read_parquet", "Parquet columns", "column pruning", "memory saving"]
+entities: ["Pandas", "Parquet", "PyArrow", "Python"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "pandas read parquet selected columns only"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "How do you read only some columns from Parquet in Pandas?"
+    a: "Pass a list of column names to the columns argument of read_parquet. Pandas then loads only those columns and ignores the rest of the file."
+  - q: "Why does column selection save so much with Parquet?"
+    a: "Parquet stores each column separately on disk. Skipping a column means its stored data is never read, decoded or held in memory."
+  - q: "What happens if you ask for a column that does not exist?"
+    a: "The read fails with an error naming the missing column. Check the file schema first when column names come from another team or system."
+  - q: "Does selecting columns change the values you get?"
+    a: "No. The selected columns hold the same values as a full read. Only the unselected columns are absent from the resulting data frame."
+  - q: "Do you need an extra library to read Parquet?"
+    a: "Yes. Pandas needs an engine such as PyArrow or fastparquet installed. Without one, read_parquet raises an import error before reading anything."
+---
+You can read only the columns you need from a Parquet file in Pandas by passing a list to the columns argument of read_parquet. Pandas loads just those columns and skips the rest. With a forty column file and a three column question, that choice cuts memory use several times over.
+
+Wide files are normal in data work. A sales export may carry forty columns of metrics, flags and identifiers. Your question often needs three of them, such as order id, customer and amount. Reading everything first wastes memory and time on data you will drop.
+
+Parquet makes selective reading cheap because of its layout. It stores each column separately inside the file. Skipping a column means never reading its stored bytes at all. A row based format like CSV cannot offer the same shortcut, since every row mixes all columns together.
+
+Spreadsheet habits in the course {{link:CRS-0049}} show the select what you need mindset. SQL reading in {{link:BLG-10118}} covers choosing columns in queries. Excel tips in {{link:BLG-10121}} and chart reading in {{link:BLG-10122}} sit downstream of a lean data load.
+
+<KeyFacts facts={[
+  { label: "Function", value: "pandas.read_parquet with columns" },
+  { label: "File shape", value: "20,000 rows and 40 columns" },
+  { label: "Columns read", value: "order_id, customer and amount" },
+  { label: "Full read memory", value: "7,304,100 bytes in the run" },
+  { label: "Selected read memory", value: "1,384,100 bytes in the run" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Why Parquet supports column pruning
+
+Column pruning is the practice of reading only needed columns. Parquet was designed for it. Each column lives in its own chunk of the file, with metadata describing names and types. A reader can jump straight to the chunks it wants.
+
+The file metadata also lets you inspect the schema without loading data. PyArrow exposes the column names and row count from the footer. That check costs almost nothing compared with a full read.
+
+Contrast this with CSV. A CSV reader must scan every row and split every field, even fields you plan to discard. Selecting columns there saves memory after parsing, but the parsing work still happens for the whole file.
+
+Saving Parquet first is covered in {{link:BLG-12102}}, which writes a frame and reads it back. CSV saving in {{link:BLG-11102}} shows the row based alternative. Knowing both formats helps you choose storage for repeated analysis.
+
+## Worked example: three columns from a forty column file
+
+The example ran in Python with Pandas 2.1.4 and PyArrow 14.0.2 on 2026-12-15. It built a synthetic file with 20,000 rows and 40 columns, then read it two ways. The file itself occupied 4,613,801 bytes on disk.
+
+```python
+import pandas as pd
+
+full = pd.read_parquet("orders.parquet")
+part = pd.read_parquet(
+    "orders.parquet",
+    columns=["order_id", "customer", "amount"],
+)
+
+print(full.shape, int(full.memory_usage(deep=True).sum()))
+print(part.shape, int(part.memory_usage(deep=True).sum()))
+print(part.head(3).to_string(index=False))
+```
+
+The exact output from that run was:
+
+```text
+(20000, 40) 7304100
+(20000, 3) 1384100
+ order_id customer  amount
+        1    Amina   74.64
+        2    Amina  125.82
+        3     Dana   80.74
+```
+
+Memory fell from about 7.3 million bytes to about 1.38 million bytes. That is roughly a fivefold saving from naming three columns. The row count stayed at 20,000 in both reads, because column selection never filters rows.
+
+Load time also favoured the selective read in this run. The full read took about 0.034 seconds and the selected read about 0.005 seconds on this machine. Treat those timings as one small local measurement, not a promise for your hardware or file size.
+
+Values matched between the two reads. The mean amount was 99.08 in both frames. Column pruning changes what you load, never the values inside the columns you kept.
+
+## Checking the schema before you read
+
+Column names must match the file exactly. Asking for a missing name fails fast. In the run, requesting a column called nope raised an ArrowInvalid error reporting no match for that field name. The error listed the real schema, which helps you spot typos.
+
+Inspecting metadata first avoids that failure in shared pipelines. PyArrow reported 40 columns and 20,000 rows for the example file, with names starting order_id, customer and amount. Reading that footer is far cheaper than loading data to discover names.
+
+Schemas drift when upstream teams add or rename columns. A pipeline that names columns explicitly will break loudly on a rename, which is good. A pipeline that reads everything and hopes may break later and quieter, deep inside a chart step.
+
+Pandas foundations in {{link:BLG-10300}} cover frame basics before file work. Combining files in {{link:BLG-11701}} shows the CSV side of loading. Excel reading in {{link:BLG-11501}} covers another common source format.
+
+<DataTable caption="Full read versus selected columns in the run" columns={["Read", "Shape", "Memory bytes", "Time seconds"]} rows={[["All columns", "20000 by 40", "7304100", "0.034"], ["Three columns", "20000 by 3", "1384100", "0.005"], ["File on disk", "40 columns stored", "4613801", "Not timed"]]} />
+
+<Callout type="tip" title="Name columns at the read step">
+  Selecting columns after a full read saves nothing during loading. Pass the columns list to read_parquet itself, so unwanted data never enters memory.
+</Callout>
+
+## When reading everything is still fine
+
+Small files do not need pruning. A twenty column file with a thousand rows loads instantly either way. Adding a columns list there is harmless but pointless, and it can annoy exploration when you keep changing your mind.
+
+Exploration is the honest exception. When you do not yet know which columns matter, read the file once and look around. Then write the production version with an explicit columns list. Curiosity first, efficiency second, in that order.
+
+Repeated jobs are where pruning pays. A nightly report reading three columns from a wide file saves memory and time every run. The saving also lowers the chance of running out of memory on a small server.
+
+Cleaning reading in {{link:BLG-10119}} explains why lean inputs simplify later steps. Mistake reading in {{link:BLG-10903}} lists common Pandas slips, including loading more than needed. Both support naming columns early.
+
+## Combining column selection with other options
+
+The columns argument combines with other read_parquet options. Filters can prune row groups when the file was written with useful statistics. Engine choice can switch between PyArrow and fastparquet when both are installed.
+
+Keep the columns list close to the analysis code that uses it. A reader should see which columns the report needs without hunting through configuration. When a new column joins the report, the list change shows up clearly in review.
+
+Order in the list sets column order in the frame. That helps when a report expects order_id first and amount last. The file order no longer dictates your presentation order.
+
+One caution concerns duplicate or renamed columns upstream. Explicit names make such changes visible as errors. Treat that visibility as a feature. Silent column drift produces wrong charts that nobody questions.
+
+## Memory measurement you can trust
+
+The memory figures above used memory_usage with deep set to true. Deep measurement counts the actual text held in object columns, such as customer names. Without deep measurement, text columns report only pointer sizes and understate real use.
+
+Measure both reads the same way when you compare. Mixing deep and shallow figures invents savings that do not exist. The run used deep measurement for both frames, so the fivefold gap is honest.
+
+Your own file will show a different ratio. Wide numeric files save roughly in proportion to columns skipped. Files dominated by one huge text column save less when you keep that column. Measure before quoting savings to a team.
+
+## Planning columns from the report backwards
+
+Start from the finished report and list every column it displays or filters on. That list becomes your columns argument. Columns used only for a join key still belong on the list, since dropping a key breaks the merge silently at analysis time.
+
+Keep a short comment beside the list naming the report it serves. Future editors then know whether a column is safe to remove. Without that note, cautious editors keep everything forever and the saving evaporates.
+
+Review the list when the report changes. New charts often need one more column, and the read step is the right place to add it. Loading everything just in case is the habit this article exists to break.
+
+## Common mistakes
+
+### 1. Reading everything, then dropping columns
+
+Dropping after the read saves no loading time or peak memory. Pass columns to read_parquet instead. The unwanted bytes then stay on disk.
+
+### 2. Guessing column names
+
+A wrong name raises an error and stops the job. Inspect the schema from file metadata first. Copy names exactly, including case and underscores.
+
+### 3. Forgetting the Parquet engine
+
+Pandas needs PyArrow or fastparquet installed. Without an engine, the read fails before touching data. Install the engine in the same environment that runs the job.
+
+### 4. Expecting row filtering from columns
+
+The columns argument selects columns only. All 20,000 rows arrived in both reads of the example. Filter rows separately when you need fewer rows.
+
+### 5. Quoting one timing as a guarantee
+
+Load times depend on disk, cache and machine load. The run times describe one small file on one machine. Report memory savings confidently and timings cautiously.
+
+## Practice tasks
+
+Create a small Parquet file with ten columns and read back two of them. Compare shapes and deep memory use. Confirm the kept values match a full read.
+
+Next, request a column name that does not exist. Read the error message carefully and find the real schema inside it. Then inspect the schema through PyArrow metadata instead.
+
+Finally, take a wide file from your own work and list the columns a report truly uses. Rewrite the read with that list. Measure memory before and after with deep measurement.
+
+## Go deeper
+
+Read the official Pandas reference for this function: [pandas.read_parquet](https://pandas.pydata.org/docs/reference/api/pandas.read_parquet.html)
+
+Read the official Apache Arrow guide to datasets: [Arrow Python datasets](https://arrow.apache.org/docs/python/dataset.html)
+
+Then revisit {{link:BLG-12102}} for writing Parquet files and {{link:BLG-10300}} for Pandas basics. Rerun the forty column example with your own column list.
+
+## Frequently asked questions
+
+**How do you read only some columns from Parquet in Pandas?**
+
+Pass a list of column names to the columns argument of read_parquet. Pandas then loads only those columns and ignores the rest of the file.
+
+**Why does column selection save so much with Parquet?**
+
+Parquet stores each column separately on disk. Skipping a column means its stored data is never read, decoded or held in memory.
+
+**What happens if you ask for a column that does not exist?**
+
+The read fails with an error naming the missing column. Check the file schema first when column names come from another team or system.
+
+**Does selecting columns change the values you get?**
+
+No. The selected columns hold the same values as a full read. Only the unselected columns are absent from the resulting data frame.
+
+**Do you need an extra library to read Parquet?**
+
+Yes. Pandas needs an engine such as PyArrow or fastparquet installed. Without one, read_parquet raises an import error before reading anything.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

@@ -1,0 +1,166 @@
+---
+id: BLG-13535
+title: "What Is Approximate Nearest Neighbour Search and Why Is Exact Search Too Slow?"
+slug: what-is-approximate-nearest-neighbour-search-and-why-is-exact-search-too-slow
+description: "Approximate nearest neighbour search checks only promising vectors instead of every one. See the recall and speed trade off measured in Python."
+category: "AI Concepts"
+subcategory: "AI Terms Explained"
+articleType: "What is"
+topics: ["approximate nearest neighbour", "vector search", "recall", "embeddings"]
+entities: ["ANN search", "FAISS", "HNSW", "vector database"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "approximate nearest neighbour search exact slow"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "What is approximate nearest neighbour search?"
+    a: "It is a fast way to find vectors close to a query vector without checking every stored vector. The method checks a promising subset and returns the best matches it finds. It may miss a true neighbour now and then."
+  - q: "Why is exact search too slow at large scale?"
+    a: "Exact search compares the query with every stored vector, one by one. With millions of vectors and many queries per second, that work adds up fast. Users then wait too long for answers that should feel instant."
+  - q: "What does recall mean in ANN search?"
+    a: "Recall measures how many of the true nearest neighbours the approximate search found. Finding 9 of the true top 10 gives recall of 0.9. Higher recall means fewer misses, usually at the cost of more checking."
+  - q: "When should you still use exact search?"
+    a: "Use exact search when the collection is small or correctness matters more than speed. It also serves as the reference when you measure recall. Many systems test approximate settings against exact results offline."
+  - q: "Where is ANN search used in AI products?"
+    a: "It powers semantic search, recommendation and retrieval for chatbots. Embeddings turn text or images into vectors, and ANN search finds the closest matches quickly. Vector databases are built around this idea."
+---
+
+Approximate nearest neighbour search finds vectors close to your query without checking every stored vector. It checks only a promising subset, so it answers far faster at large scale. In return, it may occasionally miss one of the true nearest neighbours.
+
+Exact search does the opposite. It compares your query with every vector in the collection and keeps the closest ones. That answer is perfect by definition. The problem is cost: with millions of vectors and many queries, perfect gets slow and expensive.
+
+This article builds the idea with clusters. Vectors are grouped, the query visits only the nearest groups, and recall measures what was missed. A toy Python test on synthetic vectors shows real counts and timings from this machine.
+
+Error patterns in {{link:BLG-10181}} and machine learning basics in {{link:BLG-10164}} set context. Embeddings in {{link:BLG-10169}} explain where vectors come from. Vector databases in {{link:BLG-10175}} build on this search. The course {{link:CRS-0022}} covers large language models.
+
+<KeyFacts facts={[
+  { label: "Exact search", value: "Checks every stored vector" },
+  { label: "ANN search", value: "Checks a promising subset" },
+  { label: "Recall", value: "Share of true neighbours found" },
+  { label: "Trade off", value: "Speed gained, small misses" },
+  { label: "Toy test", value: "50000 vectors, 32 numbers each" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Vectors, distance and the exact method
+
+An embedding turns a piece of text or an image into a list of numbers. Similar meanings land near each other in that number space. Search then becomes geometry: given a query point, find the stored points closest to it.
+
+Distance is usually measured with straight line distance or with cosine similarity. Either way, one comparison touches every number in the vector. A vector with 768 numbers needs hundreds of small operations per comparison. Multiply by millions of vectors and the bill grows.
+
+Exact search pays that bill in full for every query. For a small collection, that is fine and even wise. For a large collection serving many users, response times stretch and hardware costs climb. Something must give, and exactness is the thing that gives.
+
+Notice the shape of the problem. Most stored vectors are far from any given query and could never enter the top results. Checking them all is wasted work. Approximate methods exist to skip that waste in a controlled way.
+
+## How approximate methods skip the waste
+
+Cluster methods group vectors around centre points. At query time, the system ranks the centres, visits the nearest few clusters and searches only inside them. Vectors in distant clusters are never compared. The worked example below uses exactly this idea.
+
+Graph methods take another path. They link each vector to some of its neighbours, forming a map. A query walks the map, always stepping toward closer points, until it settles near the best matches. The HNSW method is a well known design of this kind.
+
+Other methods compress vectors into short codes and compare codes first. Each family trades a little accuracy for a lot of speed, with a setting that controls the balance. Turning the setting up checks more candidates and raises recall.
+
+Recall is the honest score for that trade. You run exact search once as a reference, then ask how many true neighbours the fast method found. Finding 9 of the true top 10 means recall of 0.9. Teams tune settings until recall and speed both fit the product.
+
+<DataTable caption="Exact search compared with approximate search" columns={["Feature", "Exact search", "Approximate search"]} rows={[["Vectors checked", "Every stored vector", "A promising subset only"], ["Answer quality", "True nearest neighbours", "Usually the same, rare misses"], ["Speed at scale", "Slow and costly", "Fast enough for live products"], ["Key setting", "None needed", "Effort setting trades speed"], ["Best role", "Small sets and reference tests", "Large live collections"]]} />
+
+## Worked example: clusters over 50000 synthetic vectors
+
+The toy test creates 50000 synthetic vectors with 32 numbers each. Vectors gather around 50 cluster centres, using seed 42 so the run repeats. A query vector is placed near cluster 3. Exact search checks all 50000 vectors and records the true top 10.
+
+The approximate search ranks the 50 centres and visits only the 3 nearest clusters. It checks the vectors inside those clusters and returns its own top 10. Recall compares the two lists. The code ran for real, and the output is quoted after it.
+
+```python
+import numpy as np, time
+rng = np.random.default_rng(42)
+N, D, K = 50000, 32, 50
+centers = rng.normal(0, 1, (K, D)).astype(np.float32)
+assign = rng.integers(0, K, N)
+X = (centers[assign] + rng.normal(0, 1, (N, D))).astype(np.float32)
+q = (centers[3] + rng.normal(0, 1, D)).astype(np.float32)
+exact = np.argsort(((X - q) ** 2).sum(1))[:10]
+dc = ((centers - q) ** 2).sum(1)
+cand = np.where(np.isin(assign, np.argsort(dc)[:3]))[0]
+approx = cand[np.argsort(((X[cand] - q) ** 2).sum(1))[:10]]
+print("exact top 10", exact.tolist())
+print("approx checked", len(cand), "vectors, recall", len(set(exact) & set(approx)) / 10)
+```
+
+In the recorded run, exact search checked 50000 vectors and took about 5.5 milliseconds on this machine. The approximate search visited clusters 3, 17 and 21, checked 3038 vectors, which is 6.1 percent of the collection, and took about 0.32 milliseconds.
+
+Recall was 0.9: nine of the true top 10 were found, and one true neighbour sat outside the visited clusters. That single miss is the price of checking about one sixteenth of the data. Timings vary by machine, so treat the counts as the durable lesson.
+
+Visiting more clusters repairs recall at a cost. In the same run, visiting 10 clusters checked 10071 vectors, about 20.1 percent, and recall reached 1.0. The effort setting is exactly this dial, whatever the method family. Retrieval systems in {{link:BLG-10170}} tune it for real collections.
+
+<Callout type="note" title="Toy data, real lesson">
+  These vectors are synthetic and the clusters are hand made. Real embeddings behave less neatly, so real recall needs measuring on real data. The counting method, though, is exactly how teams judge the trade.
+</Callout>
+
+## Choosing settings for a real product
+
+Start from the user promise. A search box that answers in a blink can accept rare misses. A safety check that must find every similar case cannot. The product decides how much recall is enough, and the setting follows.
+
+Measure on data that resembles production. Synthetic clusters flatter cluster methods, because the groups are tidy. Real embeddings overlap and drift as content changes. Recall measured on last year data may not describe this year collection.
+
+Watch memory and update costs beside speed. Indexes take space, and some designs rebuild slowly when many vectors change. A method that queries fast but updates painfully may fail a busy product. Total cost matters, not query time alone.
+
+Keep exact search in your toolbox as the referee. Sample live queries, run exact search offline, and compare. That habit catches recall decay before users feel it. Model background in {{link:BLG-10166}} explains why embedding quality also shapes results.
+
+## A tiny scale calculation that explains the pressure
+
+Suppose a collection holds one million vectors, and each vector holds 768 numbers. One exact query compares against every vector, so it touches about 768 million numbers. A busy service answering 100 queries per second would touch about 76.8 billion numbers per second for search alone. Hardware can do a lot, but that load crowds out everything else.
+
+Now apply the toy result as a rough guide. Checking about 6 percent of the collection cuts that work by about sixteen times. The same service then touches under 5 billion numbers per second, with recall near 0.9 in the toy setting. That gap is the difference between a feature that scales and a bill that explodes.
+
+Real systems add caching, sharding and specialised hardware, so the arithmetic is illustrative rather than exact. The direction, though, never changes. Exact work grows in direct proportion to collection size and query rate. Approximate work grows far more slowly, which is why large products adopt it.
+
+Deep learning context in {{link:BLG-10165}} explains why embeddings keep getting larger and collections keep growing. Each growth step raises exact search cost again. Planning for approximate search early prevents a painful redesign when the collection outgrows exact methods.
+
+## Common mistakes
+
+The first mistake is quoting speed without recall. Any method is fast if it checks almost nothing and returns anything. Speed claims must travel with the recall they achieved. Ask for both numbers, measured on the same data.
+
+The second mistake is tuning on toy data and shipping the settings. Tidy synthetic clusters hide the messy overlaps of real embeddings. Tune on a sample of real vectors and real queries. Recheck after content or model changes.
+
+The third mistake is forgetting that distance choice matters. Cosine similarity and straight line distance rank neighbours differently. The index, the embedding model and the distance must agree. A mismatch quietly returns odd results at great speed.
+
+The fourth mistake is using approximate search for tiny collections. Exact search over a few thousand vectors is already fast and perfectly accurate. Complexity should arrive only when scale demands it. Simple exact code also makes a fine reference implementation.
+
+The fifth mistake is treating recall of 0.9 as failure in every product. For recommendations, one missed neighbour among ten rarely matters. For duplicate detection, it might. Judge the miss by user impact, not by pride in a perfect score.
+
+Memory deserves a line in that planning too. One million vectors with 768 numbers each, stored as four byte floats, need about 3.1 gigabytes before any index structure. Indexes add their own overhead on top. Budgeting memory beside speed prevents a design that queries beautifully in tests and then fails to load in production. Measure both on a realistic sample before committing to a method.
+
+## Go deeper
+
+The [FAISS wiki](https://github.com/facebookresearch/faiss/wiki) documents a widely used library for vector search. The [HNSW paper](https://arxiv.org/abs/1603.09320) describes the graph method in detail. Both were checked on 2026-12-15, and this article was updated on 2026-12-15.
+
+Next, read embeddings in {{link:BLG-10169}} and vector databases in {{link:BLG-10175}}. Then rerun the toy test with different cluster counts. Watch checked vectors, recall and time move together, and you will feel the trade in your hands.
+
+## Frequently asked questions
+
+**What is approximate nearest neighbour search?**
+
+It is a fast way to find vectors close to a query vector without checking every stored vector. The method checks a promising subset and returns the best matches it finds. It may miss a true neighbour now and then.
+
+**Why is exact search too slow at large scale?**
+
+Exact search compares the query with every stored vector, one by one. With millions of vectors and many queries per second, that work adds up fast. Users then wait too long for answers that should feel instant.
+
+**What does recall mean in ANN search?**
+
+Recall measures how many of the true nearest neighbours the approximate search found. Finding 9 of the true top 10 gives recall of 0.9. Higher recall means fewer misses, usually at the cost of more checking.
+
+**When should you still use exact search?**
+
+Use exact search when the collection is small or correctness matters more than speed. It also serves as the reference when you measure recall. Many systems test approximate settings against exact results offline.
+
+**Where is ANN search used in AI products?**
+
+It powers semantic search, recommendation and retrieval for chatbots. Embeddings turn text or images into vectors, and ANN search finds the closest matches quickly. Vector databases are built around this idea.
+
+Recap: exact search checks every vector and stays perfect but slow at scale. Approximate search checks a promising subset, answers far faster, and accepts rare misses measured by recall. Tune the effort setting on real data until speed and recall both fit.

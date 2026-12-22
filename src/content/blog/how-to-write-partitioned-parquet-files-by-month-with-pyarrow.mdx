@@ -1,0 +1,210 @@
+---
+id: BLG-13502
+title: "How to Write Partitioned Parquet Files by Month with PyArrow"
+slug: how-to-write-partitioned-parquet-files-by-month-with-pyarrow
+description: "Write partitioned Parquet files by month with PyArrow, then read back one month only so the other folders are skipped and queries stay fast."
+category: "Data and Analytics"
+subcategory: "Python for Data"
+articleType: "How to"
+topics: ["pyarrow parquet", "partitioned dataset", "parquet by month", "python data storage"]
+entities: ["PyArrow", "Parquet", "write_dataset", "hive partitioning", "pandas"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "pyarrow partitioned parquet files by month"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "What does partitioning by month mean?"
+    a: "It means rows are stored in separate folders based on their month value. January rows sit in one folder and February rows in another. A query for one month then reads only that folder."
+  - q: "Why not keep one big Parquet file?"
+    a: "One file is simpler for small data and works well there. Partitioning helps when data grows and most questions touch a small slice, such as one month. Readers skip whole folders instead of scanning everything."
+  - q: "What does a hive style folder name look like?"
+    a: "It looks like month equals three, written as a folder name with the column and value joined by an equals sign. Readers understand that pattern and rebuild the month column from the folder path. The value does not need to repeat inside each file."
+  - q: "Can I partition by year and month together?"
+    a: "Yes. Pass both columns as partitioning keys and folders nest by year, then month. That layout suits data spanning several years. Keep the number of folders sensible so listing them stays fast."
+  - q: "How do I read back a single month?"
+    a: "Open the dataset folder and filter on the month column before collecting rows. The reader uses folder names to skip other months. Convert the filtered result to a table or a pandas DataFrame for analysis."
+---
+
+You write partitioned Parquet files by month with PyArrow by passing the month column as the partitioning key when you write the dataset. PyArrow creates one folder per month and stores each month rows inside its own folder. Reading one month later touches only that folder.
+
+Imagine a year of orders in one table. Most questions ask about a single month, such as March sales or December refunds. Scanning all twelve months for every question wastes time and memory. Partitioning lets the storage layout match the questions you actually ask.
+
+Parquet itself already helps, because it stores data by column and compresses well. Partitioning adds a second layer of skipping on top. Whole folders are ignored before a single row is read. The two ideas work together.
+
+SQL analysis in {{link:BLG-10118}} shows the query side of monthly reporting. Data cleaning in {{link:BLG-10119}} and spreadsheet cleaning in {{link:BLG-10120}} cover the messy inputs that often feed a dataset like this. The Google Sheets course in {{link:CRS-0049}} is a gentle starting point for tabular thinking.
+
+<KeyFacts facts={[
+  { label: "Tool", value: "PyArrow dataset writer" },
+  { label: "Partition key", value: "Month column" },
+  { label: "Layout", value: "One folder per month" },
+  { label: "Read trick", value: "Filter skips other folders" },
+  { label: "Sample data", value: "Twelve orders, one per month" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why partition by month
+
+Time is the most common filter in business data. Reports ask for this month, last quarter or one named year. When folders follow the calendar, those filters map straight onto the storage layout. The reader opens a few folders and ignores the rest.
+
+Partitioning also makes data management calmer. You can archive old months by moving their folders. You can rewrite one month after a correction without touching the whole year. Each folder is a small, understandable unit of data.
+
+There is a limit, though. Too many tiny folders slow down listing and opening files. Partitioning by day for a small table creates hundreds of folders with almost nothing inside. Match the partition size to the data volume and the questions asked.
+
+Saving a DataFrame as Parquet is covered in {{link:BLG-12102}}, and reading selected columns is covered in {{link:BLG-13302}}. Partitioning builds on both skills. First learn the single file flow, then add folders when size or query patterns justify them.
+
+## How the folder layout looks
+
+With hive style partitioning, folder names carry the column name and value. A March folder is named with month, an equals sign and the number three. Inside it sits one or more Parquet files holding March rows. The month value lives in the path, so it may not repeat inside the files.
+
+This naming pattern is a shared convention. PyArrow writes it, and PyArrow reads it back, rebuilding the month column from folder names. Other tools that understand the convention can read the same dataset. That portability is a real advantage over private folder schemes.
+
+Order of keys matters when you partition by more than one column. Year first and month second gives a natural calendar tree. Month first would scatter one year across twelve top folders. Think about your most common filter before you choose the order.
+
+Combining monthly files into one table is covered in {{link:BLG-11701}}. Partitioned writing is the reverse journey. You start with one table and split it into month folders on purpose, with the reader able to stitch the right pieces back together.
+
+<DataTable caption="Partition choices and when each one fits" columns={["Partition key", "Folder count for one year", "Good when", "Watch out for"]} rows={[["Month", "12 folders", "Monthly reports dominate", "Several years need a year level too"], ["Year and month", "12 folders per year", "Data spans many years", "Deeper paths to manage"], ["Day", "365 folders", "Huge daily volumes", "Tiny files for small tables"], ["None", "1 folder", "Small tables", "Every query scans all rows"]]} />
+
+## Worked example: twelve orders into twelve month folders
+
+PyArrow is not installed in the writing environment for this article, so no captured PyArrow output is claimed here. The writing and reading code below follows the official PyArrow documentation, checked on 2026-12-15. A labelled stand in simulation in plain Python was run for real, and it shows the same folder layout and single month read.
+
+Here is the PyArrow code you would run in a project that has the library installed. It builds a small table of twelve orders, one per month, then writes it as a partitioned dataset. The month column is the partitioning key.
+
+```python
+import pyarrow as pa
+import pyarrow.dataset as ds
+
+table = pa.table(
+    {
+        "order_id": list(range(1, 13)),
+        "month": list(range(1, 13)),
+        "amount": [10 * i for i in range(1, 13)],
+    }
+)
+
+ds.write_dataset(
+    table,
+    base_dir="orders_by_month",
+    format="parquet",
+    partitioning=["month"],
+)
+```
+
+Reading back a single month uses a filter on the month column. The dataset reader compares the filter with folder names first. Only the March folder needs to open, so the other eleven folders are skipped. That skipping is the whole point of the layout.
+
+```python
+dataset = ds.dataset("orders_by_month", format="parquet", partitioning="hive")
+march = dataset.to_table(filter=ds.field("month") == 3)
+print(march.to_pandas())
+```
+
+Now the stand in simulation. Plain Python and pandas created the same folder names, with a small text file inside each folder instead of a Parquet file. This proves the layout idea and the single month read. It does not prove anything about Parquet encoding, and the article does not claim otherwise.
+
+```python
+import pathlib
+import pandas as pd
+
+orders = pd.DataFrame(
+    {
+        "order_id": range(1, 13),
+        "month": range(1, 13),
+        "amount": [10 * i for i in range(1, 13)],
+    }
+)
+root = pathlib.Path("orders_by_month")
+for month, group in orders.groupby("month"):
+    folder = root / f"month={month}"
+    folder.mkdir(parents=True, exist_ok=True)
+    group.drop(columns=["month"]).to_csv(folder / "part.csv", index=False)
+
+march = pd.read_csv(root / "month=3" / "part.csv")
+print(march.to_string(index=False))
+```
+
+The exact output from the simulation run shows only the March order. Order three, amount thirty, and nothing from other months. The folder listing from the same run showed twelve month folders, each holding one part file.
+
+```text
+order_id  amount
+       3      30
+```
+
+Notice that the simulation dropped the month column inside each file, just as hive partitioning stores the value in the path. When PyArrow reads the real dataset, it restores the month column from the folder name. Your analysis table therefore still has a month column to group and filter by.
+
+<Callout type="warning" title="Honest limits beat borrowed output">
+  When a library is missing from your environment, say so, follow the official documentation, and label any simulation as a simulation. Never paste output you did not capture. Readers can forgive a limit, but not a fabrication.
+</Callout>
+
+## Choosing partition keys with care
+
+Pick keys that appear in your filters again and again. Month and year are classic choices for sales and events. Region can work when teams query one region at a time. A key that nobody filters on adds folders without saving reads.
+
+Avoid keys with huge numbers of distinct values. Partitioning by customer identifier creates a folder per customer, which can mean millions of tiny folders. Readers then spend longer listing folders than reading data. High variety columns belong inside files, not in paths.
+
+Keep each partition big enough to be worth opening. As a rough habit, aim for files that hold a meaningful chunk of rows rather than a handful. If one month of your data is tiny, partition by quarter or keep one file. Simplicity wins at small scale.
+
+Pandas basics in {{link:BLG-10300}} and the learning path in {{link:BLG-10559}} help you judge when data is big enough for these tricks. Saving to a plain text file is covered in {{link:BLG-11102}} for comparison. Each format earns its place at a different scale.
+
+## Reading, filtering and evolving the dataset
+
+Always filter on the partition column when you can. A filter on month lets the reader skip folders. A filter only on amount forces the reader to open every folder and check rows inside. Design queries and layout together, not in isolation.
+
+You can also select only the columns you need. Parquet stores columns separately, so reading amount alone skips other column data inside each file. Folder skipping plus column selection is a powerful pair. Reading selected columns from a large file is explored in {{link:BLG-12302}}.
+
+Plan for corrections. When March data is restated, rewrite the March partition and leave other months untouched. Decide whether writing replaces a partition or adds files beside old ones. Mixing old and new files for one month is a classic source of double counting.
+
+Schema changes need thought too. Adding a column to new months while old months lack it can confuse readers. Keep column names and types stable across partitions. When the schema must change, rewrite the dataset or document the change where future readers will find it.
+
+## A small layout audit for partitioned data
+
+Write down the partition keys, the folder pattern and the expected folder count for a year. That note belongs beside the writing code, where the next reader will find it. When data grows into a second year, the note explains whether folders should gain a year level. Storage decisions stay deliberate instead of accidental.
+
+Audit the dataset after each write. List the folders, count rows per month and compare the yearly total with the source table. A missing month or a doubled month shows up immediately in that check. Small audits keep partitioned storage boring, which is exactly what storage should be.
+
+## Common mistakes
+
+The first mistake is partitioning tiny data. Twelve folders for twelve rows is a teaching sample, not a production layout. Partition when volume and query patterns justify the extra structure.
+
+The second mistake is choosing a key nobody filters on. Folders then multiply while every query still scans everything. Let real questions choose the key.
+
+The third mistake is forgetting the filter when reading. Opening the whole dataset and filtering in pandas afterwards reads every folder. Push the month filter into the dataset read so skipping can happen.
+
+The fourth mistake is writing corrections beside old files. The reader happily reads both copies and totals double. Replace a partition cleanly, or version the whole dataset folder.
+
+The fifth mistake is hiding the layout from teammates. A short note naming the partition keys and folder pattern saves every future reader from reverse engineering your storage. Documentation is part of the dataset.
+
+## Go deeper
+
+The official [PyArrow dataset guide](https://arrow.apache.org/docs/python/dataset.html) explains partitioned writing and reading in depth. The [write_dataset reference](https://arrow.apache.org/docs/python/generated/pyarrow.dataset.write_dataset.html) lists every argument and option. Both pages were checked on 2026-12-15 for this article.
+
+Rebuild the twelve order sample in a project with PyArrow installed. List the folders, then read March with a filter and confirm only March rows return. Then read without a filter and compare the row counts. That contrast makes partition skipping concrete.
+
+Partitioning is a promise between writer and reader. The writer organises folders by month, and the reader filters by month to skip the rest. Keep that promise, and monthly questions stay fast as data grows.
+
+## Frequently asked questions
+
+**What does partitioning by month mean?**
+
+It means rows are stored in separate folders based on their month value. January rows sit in one folder and February rows in another. A query for one month then reads only that folder.
+
+**Why not keep one big Parquet file?**
+
+One file is simpler for small data and works well there. Partitioning helps when data grows and most questions touch a small slice, such as one month. Readers skip whole folders instead of scanning everything.
+
+**What does a hive style folder name look like?**
+
+It looks like month equals three, written as a folder name with the column and value joined by an equals sign. Readers understand that pattern and rebuild the month column from the folder path. The value does not need to repeat inside each file.
+
+**Can I partition by year and month together?**
+
+Yes. Pass both columns as partitioning keys and folders nest by year, then month. That layout suits data spanning several years. Keep the number of folders sensible so listing them stays fast.
+
+**How do I read back a single month?**
+
+Open the dataset folder and filter on the month column before collecting rows. The reader uses folder names to skip other months. Convert the filtered result to a table or a pandas DataFrame for analysis.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

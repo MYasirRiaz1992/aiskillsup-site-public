@@ -1,0 +1,223 @@
+---
+id: BLG-14068
+title: "How to Allow Only One Active Subscription per Customer in PostgreSQL with a Partial Unique Index"
+slug: how-to-allow-only-one-active-subscription-per-customer-in-postgresql-with-a-partial-unique-index
+description: "Add a partial unique index in PostgreSQL so each customer can hold many cancelled subscriptions but only one active plan at a time."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["partial index", "unique constraint", "subscriptions", "data integrity"]
+entities: ["PostgreSQL", "SQL", "partial unique index"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "postgresql partial unique index one active subscription customer"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "What makes the index partial?"
+    a: "A WHERE clause limits which rows enter the index. Only active subscription rows are indexed here. Cancelled rows stay outside it. Uniqueness then applies only among active rows."
+  - q: "Why not check in application code instead?"
+    a: "Two requests can check at the same moment and both pass. The database index decides atomically at write time. Application checks still help user experience. The index is the final guard."
+  - q: "What error does a second active insert raise?"
+    a: "PostgreSQL raises a unique violation error naming the index. Your application should catch it and show a friendly message. The failed insert changes nothing. Existing data stays intact."
+  - q: "Can a customer switch plans with this index?"
+    a: "Yes, with care about order inside a transaction. Cancel or expire the old active row before activating the new one. The index checks each statement result. Plan the switch sequence in advance."
+  - q: "Does the index slow down cancelled row inserts?"
+    a: "Rows outside the WHERE clause skip the index entirely. Cancelled history inserts stay light. Active lookups also benefit from the smaller index. Partial indexes are efficient by design."
+---
+
+You allow only one active subscription per customer in PostgreSQL by creating a unique index on the customer column with a WHERE clause that covers only rows whose status is active. Cancelled rows pile up freely outside the index. A second active row for the same customer is refused by the database itself. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Subscription history matters. Customers cancel, return and switch plans. Every past row explains billing questions later. Deleting history to enforce rules destroys evidence.
+
+The rule is narrow: one active plan per customer. A plain unique constraint on customer would block history. Application checks alone lose races. A partial unique index fits the rule exactly.
+
+Start with {{link:CRS-0032}} for SQL foundations. Then read {{link:BLG-10065}}, {{link:BLG-10236}} and {{link:BLG-10066}} for database design basics. Extra support sits in {{link:BLG-10067}}, {{link:BLG-10031}}, {{link:CRS-0035}}, {{link:CRS-0036}}, {{link:BLG-14067}} and {{link:BLG-14069}}.
+
+<KeyFacts facts={[{ label: "Tool", value: "Partial unique index" }, { label: "Indexed rows", value: "Status equals active only" }, { label: "Cancelled rows", value: "Unlimited history" }, { label: "Second active row", value: "Unique violation error" }, { label: "Guard level", value: "Database, not application" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## The rule and why plain constraints fail
+
+State the rule precisely before choosing tools. Each customer may have many subscription rows. At most one of those rows may be active. Every other status is unrestricted.
+
+A unique constraint on customer id alone is too strict. The second row of any status would fail. History becomes impossible. Support teams lose the record they need.
+
+A unique constraint on customer and status also misses. Two active rows share both values, so that part works. But two cancelled rows also share both values. History breaks again.
+
+The partial index targets only active rows. Uniqueness applies inside that subset. Everything outside the subset is free. Precision is the whole appeal.
+
+<DataTable caption="Constraint choices for subscriptions" columns={["Approach", "History rows", "One active rule"]} rows={[["Unique on customer", "Blocked", "Enforced, too strict"], ["Unique on customer and status", "One per status only", "Enforced, history limited"], ["Partial unique index on active", "Unlimited", "Enforced exactly"], ["Application check only", "Unlimited", "Races can break it"]]} />
+
+## Why application checks are not enough
+
+The usual application flow checks then inserts. It queries for an active row, finds none, then inserts. Two simultaneous requests both find none. Both insert, and the rule breaks.
+
+This race needs no malice. Double clicks and retries trigger it. Mobile networks resend requests. Payment callbacks arrive twice.
+
+Database uniqueness decides at write time. One insert wins, the other raises an error. No timing window exists. The guarantee holds under load.
+
+Keep the application check for user experience. Friendly messages beat raw errors. But treat the index as the authority. Defence in depth, with the database as judge.
+
+## Create the partial unique index
+
+The index definition reads like the rule. Unique, on the customer column, where status is active. Name it clearly for error messages and future maintainers. Good names explain themselves in logs.
+
+```sql
+CREATE UNIQUE INDEX one_active_subscription_per_customer
+ON subscriptions (customer_id)
+WHERE status = 'active';
+```
+
+Existing duplicate active rows block creation. PostgreSQL refuses to build a unique index over violating data. Clean duplicates first, with business approval. The failure is a helpful audit.
+
+Status values must be consistent. Active spelled three ways defeats the WHERE clause. A check constraint on allowed statuses protects the rule. Data hygiene and indexes work together.
+
+Consider which statuses count as active in your product. Trialing might count alongside active. The WHERE clause can list several statuses. Decide with billing rules, not guesses.
+
+<Callout type="warning" title="Clean duplicates before creating the index">If two active rows already exist for one customer, index creation fails. Find and resolve those rows first. The failed build is telling you the rule is already broken.</Callout>
+
+## Worked example: cancelled rows pass, second active fails
+
+The checking environment had no PostgreSQL server, so the same partial index idea was mirrored in SQLite during checking, and the PostgreSQL syntax follows the official documentation checked on 2026-12-16. SQLite supports partial indexes with the same shape. Run the PostgreSQL version on your own database to verify.
+
+Set up a small table and the index. Insert a cancelled row, an active row and another cancelled row for one customer. All three should succeed.
+
+```sql
+CREATE TABLE subscriptions (
+  id integer PRIMARY KEY,
+  customer_id integer NOT NULL,
+  status text NOT NULL
+);
+
+CREATE UNIQUE INDEX one_active_subscription_per_customer
+ON subscriptions (customer_id)
+WHERE status = 'active';
+
+INSERT INTO subscriptions (id, customer_id, status) VALUES (1, 10, 'cancelled');
+INSERT INTO subscriptions (id, customer_id, status) VALUES (2, 10, 'active');
+INSERT INTO subscriptions (id, customer_id, status) VALUES (3, 10, 'cancelled');
+```
+
+In the SQLite mirror run during checking, those three inserts succeeded and a count query returned 3. History and one active plan coexist. That is the design working.
+
+Now attempt a second active row for the same customer. The database must refuse it. In the mirror run, this insert failed with a unique constraint error. PostgreSQL raises its unique violation error naming the index.
+
+```sql
+INSERT INTO subscriptions (id, customer_id, status) VALUES (4, 10, 'active');
+```
+
+A different customer can still hold an active plan. The rule is per customer, not global. Insert an active row for customer 11 to confirm. Scope checks prevent over strict rules.
+
+## Switching plans without tripping the index
+
+Plan switches update two rows. The old active row becomes cancelled or expired. A new row becomes active. Order inside the transaction matters.
+
+Cancel the old row first, then insert or activate the new one. At no statement boundary do two active rows exist. The index stays satisfied throughout. Wrap both steps in one transaction.
+
+Reversing the order fails. Activating the new row while the old is active violates the index. The error surprises developers who tested only single inserts. Document the switch sequence for the team.
+
+Some products update the same row instead. Changing plan fields on the active row avoids the dance. History of the old plan then needs its own record. Choose based on billing audit needs.
+
+## Handle the unique violation gracefully
+
+Users should never see a raw database error. Catch the unique violation in application code. Translate it into a clear message about an existing active plan. Offer the switch flow as the next step.
+
+Log the event with customer context. Repeated violations may signal a bug or abuse. Patterns in logs guide fixes. Silent swallowing hides problems.
+
+Retries need idempotency thinking. A retried request may hit the index because the first attempt succeeded. Check for the existing active row before erroring. Distinguish duplicate delivery from real conflict.
+
+Tests should cover the race shape. Simulate two inserts and expect one failure. Automated tests keep the guard honest. Future schema changes then get challenged early.
+
+## Extend the pattern carefully
+
+The same pattern fits one default address per customer. One primary email per account is another fit. Any single active flag rule qualifies. The WHERE clause carries the business meaning.
+
+Multi column versions exist too. One active subscription per customer and product line, for example. Add columns to the index as the rule requires. Keep the rule statement beside the migration.
+
+Soft deleted rows need thought. A deleted active row may still sit in the index. Include the deletion flag in the WHERE clause when relevant. Forgotten flags cause mysterious violations.
+
+Document every partial index in your schema notes. New teammates must understand which rows are covered. The index name helps, comments help more. PostgreSQL supports comments on indexes.
+
+## Practice on a sample table
+
+Create the sample table and index. Insert cancelled, active and cancelled rows for one customer. Confirm all three succeed. Then watch the second active insert fail.
+
+Add a second customer with an active row. Confirm success. The per customer scope is now proven. Small proofs prevent big misunderstandings.
+
+Practise the plan switch in a transaction. Cancel first, then activate the new row. Commit and inspect the table. Then try the wrong order and read the error.
+
+Finally, try creating the index over duplicate active data. Watch creation fail and read the message. Clean the duplicates and retry. That failure mode will meet you in production one day.
+
+## Audit existing data before enforcing the rule
+
+Run a duplicate finder before creating the index. Group active rows by customer and count them. Customers with counts above one need resolution. Business owners decide which row truly stays active.
+
+```sql
+SELECT customer_id, count(*) AS active_rows
+FROM subscriptions
+WHERE status = 'active'
+GROUP BY customer_id
+HAVING count(*) > 1;
+```
+
+Each duplicate tells a story. A race, a manual fix or a billing bug created it. Understanding the cause prevents recurrence. Deleting rows without asking destroys that evidence.
+
+Resolve duplicates by changing status, not deleting history. Mark the wrong row cancelled or expired with a note. Billing teams may need the record later. Status changes keep the audit trail.
+
+Re-run the audit until it returns nothing. Then create the index. A clean audit plus a successful build proves the rule now holds. Keep the audit query in your runbook.
+
+Schedule the audit as a periodic check anyway. The index should make duplicates impossible. A periodic zero result confirms the guard still stands. Trust, verified on a schedule.
+
+## Common mistakes
+
+### 1. Using a plain unique constraint on customer
+
+History rows become impossible. Support loses billing evidence. Use the partial index so only active rows compete. Match the tool to the narrow rule.
+
+### 2. Trusting application checks alone
+
+Simultaneous requests both pass the check. Duplicate active plans appear under load. Let the database index decide. Keep application checks for friendly messages.
+
+### 3. Inconsistent status spelling
+
+Active written three ways escapes the WHERE clause. The rule silently stops applying. Constrain allowed statuses and normalise writes. Hygiene protects the index.
+
+### 4. Activating the new plan before cancelling the old
+
+The switch transaction violates the index midway. Users see errors during upgrades. Cancel first, then activate, in one transaction. Document the sequence.
+
+### 5. Showing raw database errors to users
+
+Unique violation text means nothing to customers. Catch it and explain the existing active plan. Offer the switch path. Errors are interface moments too.
+
+## Go deeper
+
+Read the [PostgreSQL partial indexes page](https://www.postgresql.org/docs/current/indexes-partial.html) for the WHERE clause mechanics. Read the [PostgreSQL unique indexes page](https://www.postgresql.org/docs/current/indexes-unique.html) for uniqueness behaviour. Then revisit {{link:BLG-10066}} and {{link:BLG-14069}}.
+
+## Frequently asked questions
+
+**What makes the index partial?**
+
+A WHERE clause limits which rows enter the index. Only active subscription rows are indexed here. Cancelled rows stay outside it. Uniqueness then applies only among active rows.
+
+**Why not check in application code instead?**
+
+Two requests can check at the same moment and both pass. The database index decides atomically at write time. Application checks still help user experience. The index is the final guard.
+
+**What error does a second active insert raise?**
+
+PostgreSQL raises a unique violation error naming the index. Your application should catch it and show a friendly message. The failed insert changes nothing. Existing data stays intact.
+
+**Can a customer switch plans with this index?**
+
+Yes, with care about order inside a transaction. Cancel or expire the old active row before activating the new one. The index checks each statement result. Plan the switch sequence in advance.
+
+**Does the index slow down cancelled row inserts?**
+
+Rows outside the WHERE clause skip the index entirely. Cancelled history inserts stay light. Active lookups also benefit from the smaller index. Partial indexes are efficient by design.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

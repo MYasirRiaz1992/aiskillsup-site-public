@@ -1,0 +1,203 @@
+---
+id: BLG-13725
+title: "What Are Attention Sinks and Why Do Early Tokens Collect So Much Attention?"
+slug: what-are-attention-sinks-and-why-do-early-tokens-collect-so-much-attention
+description: "Attention sinks are early tokens that collect large attention scores despite little meaning. Learn why they appear and why removing them breaks generation."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["attention sinks", "streamingllm", "kv cache", "long context"]
+entities: ["Attention Sink", "StreamingLLM", "KV Cache"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "attention sinks early tokens collect attention"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is an attention sink in plain words?"
+    a: "It is an early token that attracts large attention scores. The token often carries little meaning itself. Scores pile onto it anyway across many heads and layers. The name describes where attention drains toward."
+  - q: "Why does removing the first token hurt generation?"
+    a: "The model learned to park excess attention on that token. Removing it forces scores onto tokens that should stay quiet. Representations shift away from training conditions. Output quality can collapse surprisingly fast."
+  - q: "How does StreamingLLM use attention sinks?"
+    a: "It keeps the KV states of a few initial tokens forever. Recent tokens slide through a rolling window beside them. Older middle tokens are evicted from the cache. Generation stays stable over very long streams."
+  - q: "Is the sink token always the first token?"
+    a: "Initial tokens are the classic sink location in the paper. A dedicated placeholder sink token can also be trained in. Exact patterns vary by model and layer. Measure your own model before assuming."
+  - q: "How was the example in this article checked?"
+    a: "Softmax weights were computed with a small NumPy toy. No language model was run in this workspace. Scores were invented to show renormalisation arithmetic. Real sink strength must be measured on real models."
+---
+
+Attention sinks are early tokens that collect large attention scores even when they carry little meaning, acting as a parking place for excess attention. Removing them can break generation quality. This article was checked on 2026-12-15.
+
+Attention weights in a transformer must sum to one for each query. Softmax enforces that budget. But sometimes a token has nothing useful to attend to. The budget still has to go somewhere.
+
+Researchers found that scores pile onto initial tokens in exactly those moments. The first token often becomes a sink. It attracts attention far beyond its semantic importance. The phenomenon appears across popular model families.
+
+The StreamingLLM paper turned this observation into a practical method. Keeping the key value states of initial tokens largely recovers window attention performance. That enables stable generation over extremely long streams. A quirk became infrastructure.
+
+Build context with {{link:CRS-0022}}, then read {{link:BLG-10171}}, {{link:BLG-10172}} and {{link:BLG-10173}}. Cache memory management appears in {{link:BLG-13723}}. Token choice appears in {{link:BLG-13724}}. Graph attention in {{link:BLG-13722}} shows attention weights in another domain.
+
+<KeyFacts facts={[
+  { label: "Sink", value: "Early token collecting large scores" },
+  { label: "Cause", value: "Softmax budget must go somewhere" },
+  { label: "Risk", value: "Evicting sinks breaks generation" },
+  { label: "Fix", value: "Keep initial token KV states" },
+  { label: "System", value: "StreamingLLM rolling cache" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Softmax budgets and the need for a parking place
+
+Every attention head computes scores over visible tokens. Softmax converts scores into weights summing to one. There is no option to attend to nothing. Even a token with no relevant context must spend its full budget.
+
+During training, models solve this problem themselves. They learn to dump excess attention on a safe token. The first token is visible to everyone and semantically light. It becomes the default parking place.
+
+This is not a bug in the usual sense. It is an emergent adaptation to softmax arithmetic. Heads that need little context park their budget. Heads that need real context spend it on content tokens.
+
+The sink token representation absorbs this traffic. Its value vector is shaped by training to be harmless when attended. Removing the token removes the parking place. Budgets then flood content tokens that expected quiet.
+
+## What the StreamingLLM paper observed
+
+Streaming applications, such as long dialogues, stress two limits. Caching key value states for every token consumes extensive memory. Models also struggle beyond their training sequence length. Window attention, caching only recent tokens, looks like the natural fix.
+
+The paper shows window attention fails when text length surpasses cache size. Quality collapses once initial tokens fall out of the window. Keeping the KV of initial tokens largely recovers performance. The sink, it turns out, is load bearing.
+
+The authors attribute sink emergence to strong attention scores toward initial tokens. Those tokens act as a sink even when not semantically important. Their framework, StreamingLLM, keeps sink states plus a rolling window. It needs no fine tuning for the models they studied.
+
+Reported results include stable language modelling up to millions of tokens in their experiments. Those are the authors results on named model families. Your model and workload need their own measurement. The mechanism, though, is broadly instructive.
+
+<DataTable caption="Cache policies for long generation" columns={["Policy", "Keeps", "Evicts", "Effect"]} rows={[["Full cache", "Every token KV state", "Nothing", "Memory grows without bound"], ["Window only", "Most recent tokens", "Everything older, including sinks", "Quality collapses past window"], ["Sink plus window", "Initial tokens and recent tokens", "Middle tokens", "Stable long streams, bounded memory"], ["Summarise then evict", "Compressed summary states", "Raw middle tokens", "Extra complexity, possible information loss"]]} />
+
+The table highlights a design lesson. Eviction policy is not only about recency. Some old tokens are structurally important. Cache design must respect how the model actually uses attention.
+
+## Worked example: removing the sink renormalises everything
+
+This worked example is a labelled toy computed with NumPy. No language model was run in this workspace. Scores are invented to show softmax renormalisation arithmetic. Real sink strength must be measured on real models.
+
+One query scores five tokens. The first token score is far higher than the rest, mimicking a sink. Softmax turns scores into weights. Then the first token is removed and weights recompute.
+
+```python
+import numpy as np
+
+scores = np.array([3.0, 0.5, 0.2, 0.0, 0.1])
+w = np.exp(scores) / np.exp(scores).sum()
+print("weights with first token", w)
+w2 = np.exp(scores[1:]) / np.exp(scores[1:]).sum()
+print("weights after removing first token", w2)
+print("first token share percent", round(float(w[0] * 100), 1))
+```
+
+```text
+weights with first token [0.8015 0.0658 0.0487 0.0399 0.0441]
+weights after removing first token [0.3314 0.2455 0.201 0.2221]
+first token share percent 80.1
+```
+
+With the sink present, it holds about eighty percent of the budget. Content tokens receive small, calm weights. The head output mostly reflects the harmless sink value. That is the parking behaviour in numbers.
+
+Remove the sink and the budget redistributes violently. The second token jumps from about seven percent to thirty three percent. Every content token weight multiplies several times. Representations shift far from training conditions.
+
+Real models have many heads and layers, each with its own pattern. Some heads are local, some are global, some park on sinks. Evicting sinks disturbs all parking heads at once. That is why quality can collapse rather than degrade gently.
+
+<Callout type="warning" title="Old does not mean unimportant">Cache eviction by age alone throws away sink tokens. Those early tokens hold the attention budget together. Keep them, or expect quality trouble in long streams.</Callout>
+
+## Designing around sinks
+
+The simplest design keeps a few initial token states permanently. A rolling window handles recent context beside them. Memory stays bounded while generation continues. StreamingLLM is exactly this recipe.
+
+The paper also explores training with a dedicated sink token. A placeholder token added during pretraining can serve as the sink. That makes the parking place explicit by design. It can further improve streaming behaviour in their findings.
+
+Quantisation and cache compression interact with sinks too. Sink states are few but influential. Compressing them carelessly risks outsized damage. Treat sink states as precious in any cache scheme.
+
+Position handling matters as well. Streaming methods must assign positions so the model stays in familiar ranges. The paper addresses this within its framework. Copying only the eviction rule without position care invites trouble.
+
+## Sinks, interpretability and honest limits
+
+Attention weights tempt people to read them as explanations. Sinks are a warning against that habit. A huge weight may mean parking, not importance. Interpretation needs layer, head and context awareness.
+
+Sinks also differ across models. Training data, architecture and special tokens all influence patterns. Some models concentrate sink behaviour in few heads. Others spread it widely. Measure before designing around assumptions.
+
+An honest limit applies to this article. No model attention was inspected here. Claims rest on the StreamingLLM paper and softmax arithmetic. Your deployment needs measurements on your model.
+
+None of that weakens the core lesson. Softmax budgets need somewhere to go. Models chose early tokens. Systems that respect that choice stream stably, and systems that ignore it break.
+
+## How to check for sinks in your model
+
+Run a long prompt through the model and capture attention weights. Average weights per position across heads and layers. A spike at initial positions signals sink behaviour. Compare against middle positions for scale.
+
+Break the average down by head next. Some heads park heavily, others barely at all. Layer patterns matter too. Early and late layers often behave differently.
+
+Then test the operational question directly. Generate with a window cache that evicts initial tokens. Compare quality against a cache that pins them. Perplexity on long text gives a quick numeric signal.
+
+Repeat across prompt types. Dialogue, code and documents may sink differently. System prompts with special tokens deserve special attention. Evidence from your workload beats borrowed assumptions.
+
+## Sinks and the wider cache design space
+
+Modern serving stacks juggle several cache ideas at once. Paged blocks manage where states live. Prefix caching reuses shared beginnings. Sink pinning protects structurally important states.
+
+These ideas compose rather than compete. Blocks can hold pinned sink states beside rolling windows. Shared prefixes often include the sink region anyway. Design reviews should check all three together.
+
+Research continues on learned eviction and compression. Importance scoring tries to keep the right tokens automatically. Sink awareness is a baseline any such method must beat. Simple pinning remains hard to outperform for its cost.
+
+## Why beginners should care about sinks
+
+Sinks connect three topics beginners often study separately. Softmax arithmetic explains the cause. KV cache design shows the consequence. Long context engineering reveals the stakes. One phenomenon links theory to systems.
+
+The lesson generalises beyond attention. Emergent model behaviour creates constraints for infrastructure. Systems built on assumptions break where behaviour differs. Measuring real model internals prevents expensive surprises.
+
+Keep that mindset for every optimisation. Cache policies, quantisation and batching all interact with model quirks. Evidence from the actual model beats clean diagrams. Sinks are simply the clearest example.
+
+## Common mistakes
+
+### 1. Evicting purely by age
+
+Oldest first eviction deletes sink states. Quality then collapses in long streams. Pin initial tokens in the cache. Evict middle tokens instead.
+
+### 2. Reading sink weights as importance
+
+Large weights on the first token usually mean parking. The token content may be meaningless. Interpret weights with head and layer context. Avoid explanation claims from weights alone.
+
+### 3. Assuming every model sinks identically
+
+Sink strength and location vary by model. Special tokens change patterns further. Measure attention on your model. Design cache policy from evidence.
+
+### 4. Compressing sink states carelessly
+
+Sink states are few but load bearing. Aggressive quantisation can damage them disproportionately. Keep them at higher precision. Test long stream quality after compression.
+
+### 5. Forgetting position handling
+
+Eviction without position care confuses the model. Positions must stay in familiar ranges. Follow a complete streaming recipe. Partial copies invite subtle failures.
+
+## Go deeper
+
+Read the original paper, [Efficient Streaming Language Models with Attention Sinks](https://arxiv.org/abs/2309.17453), for the observation and the StreamingLLM framework. Pair it with the [PagedAttention paper](https://arxiv.org/abs/2309.06180) to see how cache blocks are managed in serving systems.
+
+Continue with {{link:CRS-0022}} for foundations. Cache blocks appear in {{link:BLG-13723}}, token sampling in {{link:BLG-13724}}, and neighbouring background in {{link:BLG-10172}} and {{link:BLG-10173}}.
+
+## Frequently asked questions
+
+**What is an attention sink in plain words?**
+
+It is an early token that attracts large attention scores. The token often carries little meaning itself. Scores pile onto it anyway across many heads and layers. The name describes where attention drains toward.
+
+**Why does removing the first token hurt generation?**
+
+The model learned to park excess attention on that token. Removing it forces scores onto tokens that should stay quiet. Representations shift away from training conditions. Output quality can collapse surprisingly fast.
+
+**How does StreamingLLM use attention sinks?**
+
+It keeps the KV states of a few initial tokens forever. Recent tokens slide through a rolling window beside them. Older middle tokens are evicted from the cache. Generation stays stable over very long streams.
+
+**Is the sink token always the first token?**
+
+Initial tokens are the classic sink location in the paper. A dedicated placeholder sink token can also be trained in. Exact patterns vary by model and layer. Measure your own model before assuming.
+
+**How was the example in this article checked?**
+
+Softmax weights were computed with a small NumPy toy. No language model was run in this workspace. Scores were invented to show renormalisation arithmetic. Real sink strength must be measured on real models.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

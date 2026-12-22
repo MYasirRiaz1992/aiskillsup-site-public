@@ -1,0 +1,196 @@
+---
+id: BLG-13728
+title: "What Is Prefix Tuning and How Do Trainable Prefix Vectors Steer a Frozen Model?"
+slug: what-is-prefix-tuning-and-how-do-trainable-prefix-vectors-steer-a-frozen-model
+description: "Prefix tuning learns small continuous prefix vectors at every layer while the base model stays frozen, adapting behaviour with a tiny parameter budget."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+articleType: "What is"
+topics: ["prefix tuning", "parameter efficient fine tuning", "frozen model", "peft"]
+entities: ["Prefix Tuning", "PEFT", "Hugging Face"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "prefix tuning trainable prefix vectors frozen model"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What exactly is trained in prefix tuning?"
+    a: "Only the prefix vectors are trained, nothing else. A small set of continuous vectors sits before each layer input. The base model parameters stay completely frozen. Gradients update the prefix to steer behaviour."
+  - q: "How is prefix tuning different from prompt engineering?"
+    a: "Prompts are discrete words chosen by humans. Prefixes are continuous vectors learned by gradient descent. They need not correspond to any real words. Learning finds steering directions humans would never type."
+  - q: "How is prefix tuning different from LoRA?"
+    a: "LoRA adds trainable low rank matrices inside model layers. Prefix tuning adds trainable vectors that attention reads as context. Both freeze the base model and train few parameters. Choice depends on task, tooling and measured quality."
+  - q: "Why does freezing the base model matter?"
+    a: "One frozen base can serve many tasks with different prefixes. Storage per task shrinks to the small prefix alone. Switching tasks means swapping prefixes, not whole models. Catastrophic forgetting of base skills is also avoided."
+  - q: "How was the example in this article checked?"
+    a: "Parameter counts were computed with a small Python toy. No model was trained in this workspace. Numbers show storage arithmetic only. Real quality depends on model, data and prefix length."
+---
+
+Prefix tuning adapts a frozen language model by learning a small set of continuous prefix vectors placed before every layer input, so later tokens attend to them like virtual tokens. Only those vectors train, which keeps adaptation cheap and storage tiny. This article was checked on 2026-12-15.
+
+Fine tuning traditionally updates every model parameter. That works, but each task needs its own full model copy. Storage, serving and versioning costs multiply with every task. Small teams feel this pain quickly.
+
+Prompting sits at the opposite extreme. Humans write instruction words and hope the model follows. No parameters change at all. Control is limited to what words can express.
+
+Prefix tuning occupies the middle ground. The original paper proposes optimising a small continuous task specific vector, the prefix, while language model parameters stay frozen. Subsequent tokens attend to this prefix as if it were virtual tokens. Learning replaces hand written prompting.
+
+Start with {{link:CRS-0022}}, then read {{link:BLG-10174}}, {{link:BLG-10175}} and {{link:BLG-10176}}. Preference training appears in {{link:BLG-13729}}. Retrieval context appears in {{link:BLG-13726}}. Sampling behaviour appears in {{link:BLG-13724}}.
+
+<KeyFacts facts={[
+  { label: "Trained", value: "Prefix vectors only" },
+  { label: "Frozen", value: "Entire base model" },
+  { label: "Placement", value: "Before every layer input" },
+  { label: "Paper result", value: "About 0.1 percent of parameters learned" },
+  { label: "Storage", value: "One small prefix per task" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Virtual tokens that no human wrote
+
+A normal prompt is a sequence of word embeddings. Prefix vectors live in the same mathematical space. But they are free parameters, not tied to vocabulary words. Gradient descent shapes them directly for the task.
+
+Imagine adapting a model for support replies with a calm, precise tone. A prompt might say be calm and precise. A learned prefix encodes that steering in vectors instead. The encoding can capture subtler patterns than words allow.
+
+The prefix is not one vector at the input only. Prefix tuning places trainable vectors at every transformer layer. Each layer attention can read its own prefix keys and values. Steering therefore happens throughout the network depth.
+
+That per layer placement distinguishes prefix tuning from simpler prompt tuning. Prompt tuning typically learns embeddings at the input layer only. Prefix tuning intervenes everywhere. The extra reach can matter for generation tasks.
+
+## How training and serving work
+
+Training freezes every base parameter. Forward passes run the frozen model with prefix vectors attached. Loss gradients flow back into the prefix alone. Optimiser state stays tiny because trainable parameters are few.
+
+A reparameterisation trick often helps optimisation. A small network generates the prefix vectors during training. After training, the generated prefix is kept and the helper network discarded. Implementations vary, so read your library documentation.
+
+Serving swaps prefixes per task. One base model stays loaded in memory. A support tone prefix, a summarisation prefix and a classification prefix take turns. Each prefix file is small enough to version like configuration.
+
+Hugging Face PEFT exposes prefix tuning through its configuration classes. You declare the task type and number of virtual tokens. The library wraps the base model and manages trainable parameters. Saving stores the adapter, not the base.
+
+<DataTable caption="Adaptation methods compared" columns={["Method", "What trains", "Storage per task", "Control level"]} rows={[["Prompting", "Nothing", "Prompt text only", "Limited to words"], ["Prefix tuning", "Prefix vectors per layer", "Tiny vector file", "Learned continuous steering"], ["LoRA", "Low rank matrices in layers", "Small adapter file", "Learned weight changes"], ["Full fine tuning", "Every parameter", "Full model copy", "Maximum flexibility"]]} />
+
+The table frames a spectrum of commitment. More trainable parameters buy more control and more cost. Prefix tuning bets that steering beats rewriting. For many generation tasks, that bet pays.
+
+## Worked example: counting prefix parameters
+
+This worked example is a labelled toy computed with Python. No model was trained in this workspace. A toy architecture shows storage arithmetic only. Real quality depends on model, data and prefix length.
+
+Take a twelve layer model with hidden size seven hundred sixty eight. Use a prefix of twenty virtual tokens. Each layer stores prefix keys and prefix values. Count the trainable parameters and compare with a one hundred twenty four million parameter base.
+
+```python
+layers, prefix_len, hidden = 12, 20, 768
+prefix_params = layers * prefix_len * hidden * 2  # keys and values per layer
+print("prefix params (K and V, all layers)", prefix_params)
+print("share of 124M toy base percent", round(prefix_params / 124_000_000 * 100, 3))
+print("full fine tune copies params", 124_000_000, "prefix only", prefix_params)
+```
+
+```text
+prefix params (K and V, all layers) 368640
+share of 124M toy base percent 0.297
+full fine tune copies params 124000000 prefix only 368640
+```
+
+The prefix holds three hundred sixty eight thousand six hundred forty parameters. That is about zero point three percent of the toy base. A full fine tune copy stores all one hundred twenty four million. The storage ratio is dramatic.
+
+The original paper reports learning only about zero point one percent of parameters in its setups. It found comparable performance to fine tuning in full data settings. It also reported better results in low data settings and better extrapolation to unseen topics. Those are the authors results on their generation tasks.
+
+Prefix length is the main capacity knob. Longer prefixes steer harder and store more. They also consume attention context at inference. Tune length against validation quality, not enthusiasm.
+
+<Callout type="tip" title="Steer, do not rewrite">Prefix tuning leaves the base model untouched and learns how to steer it. One frozen base plus many tiny prefixes beats many full model copies for storage and serving.</Callout>
+
+## Where prefix tuning shines and struggles
+
+Low data tasks are a natural fit. Few trainable parameters resist overfitting. The paper reports outperforming fine tuning when training data is scarce. Small labelled sets are exactly where teams need help.
+
+Multi task serving is the other sweet spot. One base, many prefixes, fast switching. Personalisation per customer becomes plausible. Each customer prefix is a small file, not a model deployment.
+
+Struggles appear when tasks demand deep knowledge changes. Steering cannot teach facts the base never learned. Heavy domain shifts may need fuller training. Retrieval can supply facts while prefixes steer style.
+
+Optimisation can be finicky. Prefix vectors interact with frozen attention in complex ways. Learning rates and initialisation matter. Library defaults and reparameterisation exist for a reason.
+
+## Prefix tuning among parameter efficient methods
+
+LoRA dominates many current workflows. It modifies layer computations with low rank updates. Tooling support is broad and results are strong. Prefix tuning remains conceptually important and sometimes preferable.
+
+Adapters insert small trainable modules between layers. Prompt tuning learns input embeddings only. Each method trades capacity, latency and implementation complexity. Benchmarks on your task settle the choice.
+
+Latency deserves attention. Prefix tokens lengthen every attention computation. The cost is small for short prefixes. Long prefixes on long contexts add up. Measure serving latency, not only quality.
+
+An honest limit applies here. Nothing was trained for this article. Quality claims rest on the original paper and library documentation. Your task, data and base model decide real outcomes.
+
+## Choosing prefix length and training data
+
+Start with modest prefix lengths and grow with evidence. Validation quality usually rises, then plateaus. Extra length beyond the plateau wastes context. Record length alongside every experiment.
+
+Data quality beats data quantity here. Clean task examples teach steering precisely. Noisy labels teach noisy steering. A few hundred excellent examples can outperform thousands of sloppy ones.
+
+Hold out examples with unseen topics. The paper highlights extrapolation behaviour. Your validation should test that promise directly. In distribution scores alone flatter every method.
+
+Compare against prompting and LoRA baselines. Prefix tuning must beat a good prompt to justify training. It should rival LoRA to justify choosing it. Baselines keep adaptation choices honest.
+
+## Versioning and governing many prefixes
+
+Tiny files invite casual proliferation. Every prefix needs an owner, a dataset record and an evaluation result. Name prefixes by task and version. Treat them like model releases, because they are.
+
+Base model upgrades invalidate old prefixes. Vectors tuned for one checkpoint may misbehave on another. Retrain and revalidate after base changes. Pin prefix versions to base versions in deployment records.
+
+Access control matters when prefixes encode customer behaviour. A prefix trained on private data is a private asset. Store and serve it with the same care as data. Small size does not mean low sensitivity.
+
+Rollback stays simple by design. Swapping back to a previous prefix is a configuration change. Keep previous versions deployable. Fast rollback is a genuine operational advantage.
+
+A final practical note concerns reproducibility. Record base checkpoint, prefix length, training data version and seed together. Prefix files are tiny, but their provenance is not. Future debugging depends on that record.
+
+## Common mistakes
+
+### 1. Expecting prefixes to teach new facts
+
+Steering cannot inject knowledge the base lacks. Use retrieval for facts. Use prefixes for behaviour and style. Confusing the two wastes training runs.
+
+### 2. Making the prefix very long by default
+
+Long prefixes consume attention context and latency. Capacity beyond need invites overfitting. Start short and grow with validation evidence. Length is a hyperparameter.
+
+### 3. Skipping prompt baselines
+
+A strong prompt may match a trained prefix. Training then adds cost without benefit. Always benchmark prompting first. Earn the complexity.
+
+### 4. Ignoring serving latency
+
+Prefix tokens join every attention computation. Costs compound over long contexts. Measure latency under realistic load. Quality wins that break latency budgets fail in production.
+
+### 5. Training on noisy labels
+
+Small trainable sets memorise label noise quickly. Clean examples matter more than many examples. Audit training data before blaming the method. Steering quality mirrors data quality.
+
+## Go deeper
+
+Read the original paper, [Prefix-Tuning: Optimizing Continuous Prompts for Generation](https://arxiv.org/abs/2101.00190), for the method and generation results. For implementation, study the [Hugging Face PEFT prefix tuning documentation](https://huggingface.co/docs/peft/en/package_reference/prefix_tuning).
+
+Continue with {{link:CRS-0022}} for foundations. Preference based training appears in {{link:BLG-13729}}, retrieval context in {{link:BLG-13726}}, and neighbouring fine tuning background in {{link:BLG-10175}} and {{link:BLG-10176}}.
+
+## Frequently asked questions
+
+**What exactly is trained in prefix tuning?**
+
+Only the prefix vectors are trained, nothing else. A small set of continuous vectors sits before each layer input. The base model parameters stay completely frozen. Gradients update the prefix to steer behaviour.
+
+**How is prefix tuning different from prompt engineering?**
+
+Prompts are discrete words chosen by humans. Prefixes are continuous vectors learned by gradient descent. They need not correspond to any real words. Learning finds steering directions humans would never type.
+
+**How is prefix tuning different from LoRA?**
+
+LoRA adds trainable low rank matrices inside model layers. Prefix tuning adds trainable vectors that attention reads as context. Both freeze the base model and train few parameters. Choice depends on task, tooling and measured quality.
+
+**Why does freezing the base model matter?**
+
+One frozen base can serve many tasks with different prefixes. Storage per task shrinks to the small prefix alone. Switching tasks means swapping prefixes, not whole models. Catastrophic forgetting of base skills is also avoided.
+
+**How was the example in this article checked?**
+
+Parameter counts were computed with a small Python toy. No model was trained in this workspace. Numbers show storage arithmetic only. Real quality depends on model, data and prefix length.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

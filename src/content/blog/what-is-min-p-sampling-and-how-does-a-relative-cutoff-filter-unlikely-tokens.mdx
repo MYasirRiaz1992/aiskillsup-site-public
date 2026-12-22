@@ -1,0 +1,203 @@
+---
+id: BLG-13724
+title: "What Is Min P Sampling and How Does a Relative Cutoff Filter Unlikely Tokens?"
+slug: what-is-min-p-sampling-and-how-does-a-relative-cutoff-filter-unlikely-tokens
+description: "Min p sampling sets the token cutoff as a fraction of the top token probability, shrinking the pool when the model is confident. Worked examples inside."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["min p sampling", "token sampling", "temperature", "decoding"]
+entities: ["Min P Sampling", "Hugging Face Transformers", "Top P Sampling"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "min p sampling relative cutoff unlikely tokens"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "How is the min p cutoff calculated?"
+    a: "Multiply the top token probability by your min p value. Tokens below that product are removed from the pool. Remaining probabilities are renormalised before sampling. The cutoff therefore moves with model confidence."
+  - q: "How does min p differ from top p sampling?"
+    a: "Top p keeps the smallest set reaching a cumulative probability. Min p keeps tokens within a fraction of the top probability. Top p reacts to total mass distribution. Min p reacts directly to the leading token strength."
+  - q: "What min p value should beginners try?"
+    a: "Small values such as a tenth are a common starting point. Lower values keep more candidates and more variety. Higher values filter harder and favour safe tokens. Tune with samples from your own prompts."
+  - q: "Does min p replace temperature?"
+    a: "No, the two settings work together. Temperature reshapes the probability distribution first. Min p then filters unlikely tokens relative to the top. The paper motivates min p especially at higher temperatures."
+  - q: "How was the example in this article checked?"
+    a: "Cutoffs were computed with a small NumPy toy on invented probabilities. No language model was run in this workspace. Numbers show the filtering arithmetic only. Real behaviour depends on model and prompt."
+---
+
+Min p sampling filters unlikely tokens with a relative cutoff: keep only tokens whose probability is at least a chosen fraction of the top token probability. When the model is confident, the candidate pool shrinks automatically. This article was checked on 2026-12-15.
+
+Language models generate text one token at a time. At each step the model assigns probabilities across the vocabulary. Sampling picks the next token from that distribution. The picking rule shapes quality, variety and coherence.
+
+Greedy picking always takes the top token. It is safe but repetitive and dull. Pure sampling from the full distribution invites bizarre tokens. Truncation methods sit between those extremes, removing the unlikely tail before sampling.
+
+The min p paper proposes a dynamic truncation method. It adjusts the threshold using the top token probability as a scaling factor. The authors report better quality and diversity in their experiments, especially at higher temperatures. Popular frameworks, including Hugging Face Transformers and vLLM, adopted the method.
+
+Start with {{link:CRS-0022}}, then read {{link:BLG-10170}}, {{link:BLG-10171}} and {{link:BLG-10172}}. Memory for generation appears in {{link:BLG-13723}}. Attention behaviour appears in {{link:BLG-13725}}. Preference training in {{link:BLG-13729}} shapes the distributions sampling later reads.
+
+<KeyFacts facts={[
+  { label: "Cutoff", value: "Min p fraction times top probability" },
+  { label: "Confident model", value: "Pool shrinks automatically" },
+  { label: "Unsure model", value: "Pool stays wide" },
+  { label: "Partner setting", value: "Temperature reshapes first" },
+  { label: "Relative", value: "Top p cumulative truncation" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## The problem with fixed truncation
+
+Top k sampling keeps a fixed number of candidates. Ten candidates may be too many when one token clearly dominates. Ten may be too few when many continuations are equally good. A fixed count ignores confidence.
+
+Top p sampling keeps the smallest set reaching a cumulative probability. It adapts to distribution shape better than top k. But at high temperature, distributions flatten and the set can include weak tokens. The paper argues this harms coherence exactly when creativity settings rise.
+
+Temperature itself flattens or sharpens probabilities. High temperature boosts unlikely tokens relative to likely ones. That adds variety and also nonsense. Filtering must work harder precisely then.
+
+Min p ties the filter to the strongest signal available. The top token probability measures confidence directly. Scaling the cutoff by that value makes filtering confidence aware. Confident steps get strict filtering, unsure steps stay open.
+
+## How the relative cutoff works
+
+Read the top token probability for this step. Multiply it by your min p value, a fraction between zero and one. That product is the cutoff. Discard every token below the cutoff, then renormalise what remains and sample.
+
+Suppose the top token holds seventy percent probability. With min p at one tenth, the cutoff is seven percent. Tokens under seven percent leave the pool. Only genuinely competitive continuations survive.
+
+Now suppose the top token holds only twenty two percent. The cutoff drops to about two percent. Many tokens clear that bar. The pool stays wide, preserving variety where the model itself is unsure.
+
+That asymmetry is the whole idea. Confidence earns strictness. Uncertainty earns openness. One parameter expresses the trade off across all steps.
+
+<DataTable caption="Token truncation methods compared" columns={["Method", "Keeps tokens that", "Adapts to confidence", "Weakness"]} rows={[["Greedy", "Are the single top token", "Not applicable", "Repetitive and dull"], ["Top k", "Rank within a fixed count", "No", "Count ignores distribution shape"], ["Top p", "Reach a cumulative probability", "Partly", "Weak tokens enter at high temperature"], ["Min p", "Clear a fraction of top probability", "Yes, directly", "Needs tuning per use case"]]} />
+
+Methods combine in real stacks. Temperature, top p and min p often coexist in one generation config. Order of operations matters. Read your framework documentation before stacking filters blindly.
+
+## Worked example: confident and flat distributions
+
+This worked example is a labelled toy computed with NumPy. No language model was run in this workspace. Probabilities are invented to show filtering arithmetic. Real distributions come from a model and a prompt.
+
+Two steps contrast sharply. In the confident step, one token holds seventy percent. In the flat step, the leader holds only twenty two percent. Min p is one tenth in both cases.
+
+```python
+import numpy as np
+
+for name, p in [("confident", np.array([0.70, 0.15, 0.08, 0.04, 0.02, 0.01])),
+                ("flat", np.array([0.22, 0.20, 0.18, 0.16, 0.14, 0.10]))]:
+    cutoff = 0.1 * p.max()
+    keep = p >= cutoff
+    print(name, "top", p.max(), "cutoff", round(float(cutoff), 4),
+          "kept", int(keep.sum()), "kept probs", p[keep],
+          "renorm", p[keep] / p[keep].sum())
+```
+
+```text
+confident top 0.7 cutoff 0.07 kept 3 kept probs [0.7 0.15 0.08] renorm [0.7527 0.1613 0.086 ]
+flat top 0.22 cutoff 0.022 kept 6 kept probs [0.22 0.2 0.18 0.16 0.14 0.10] renorm [0.22 0.2 0.18 0.16 0.14 0.1 ]
+```
+
+In the confident step, three of six tokens survive. The cutoff of seven percent removes the weak tail. Renormalised, the leader rises to about seventy five percent. Sampling now chooses among plausible continuations only.
+
+In the flat step, every token survives. The cutoff sits near two percent, below the smallest candidate. Nothing is filtered because the model shows no strong preference. Variety is preserved exactly where it is safe.
+
+Compare with a fixed top three rule. It would keep three tokens in both steps. That over filters the flat step and matches here by luck. Relative cutoffs respond to the distribution instead.
+
+<Callout type="tip" title="Confidence sets the bar">Min p asks one question each step. How strong is the leading token? The answer sets how strict filtering should be right now.</Callout>
+
+## Temperature, creativity and coherence
+
+The paper title, Turning Up the Heat, signals its motivation. Writers raise temperature for creative output. Quality often collapses into incoherence or repetition. Min p aims to keep creativity while cutting the tokens that break sense.
+
+The authors evaluated on benchmarks including GPQA, GSM8K and creative writing tasks. They report improvements across model families and sizes in their experiments. Human evaluations in the paper favoured min p outputs. Those are the authors results, and your prompts may differ.
+
+For factual tasks, low temperature with mild filtering suits most teams. For brainstorming, higher temperature with min p filtering is worth testing. For code, conservative settings usually win. Match sampling to the cost of a wrong token.
+
+Always sample several outputs when tuning. One lucky generation proves nothing. Compare settings across many prompts. Judge coherence and variety together, not one at the expense of the other.
+
+## Using min p in real frameworks
+
+Hugging Face Transformers exposes min p through its generation configuration. The generation strategies documentation explains how sampling options combine. Setting a value enables the filter during sampling. Greedy decoding ignores it, because no sampling happens.
+
+Serving engines expose the same knob per request. That lets one deployment serve factual and creative traffic differently. Defaults vary by framework and version. Check your installed version documentation rather than assuming.
+
+Log your sampling settings with outputs. Reproducing a generation requires the full configuration and seed. Debugging quality complaints without settings is guesswork. Treat sampling parameters as part of the product.
+
+An honest limit applies here. No model generated text for this article. Behaviour claims rest on the paper and framework documentation. Test on your model, prompts and quality criteria.
+
+## A tuning workflow that respects randomness
+
+Start from a baseline configuration you trust. Change one setting at a time. Generate multiple samples for a fixed prompt set. Score them with criteria written before you look.
+
+Include prompts that stress different failure modes. Factual questions expose hallucination. Story prompts expose repetition and drift. Instruction prompts expose format breaking. One prompt style cannot tune everything.
+
+Track simple automatic signals alongside human judgement. Repetition rate, length and refusal rate are cheap to compute. Human ratings catch coherence that metrics miss. Combine both before changing defaults.
+
+Revisit settings when the model changes. A new model brings new probability shapes. Yesterday tuning may misfire today. Sampling configuration belongs in release checklists.
+
+## Where min p sits in the decoding toolbox
+
+Decoding tools answer different questions. Beam search optimises sequence probability and suits translation style tasks. Sampling suits open ended generation. Penalties fight repetition directly.
+
+Min p belongs to the truncation family. It decides which tokens may compete at each step. It does not fix a weak model or a vague prompt. Prompt quality and model quality still dominate outcomes.
+
+Constrained decoding solves yet another problem. Grammars and schemas force valid structure. Truncation cannot guarantee JSON validity. Choose tools by failure mode, not by novelty.
+
+## Reading generation configs like an engineer
+
+A generation config is a small contract. Temperature, truncation filters, penalties and length limits together define behaviour. Changing one value changes the whole system. Review configs as carefully as prompts.
+
+Defaults deserve suspicion. Framework defaults target demos, not your product. A chat assistant, a code completer and a story generator need different settings. Copying defaults across products copies their trade offs too.
+
+Version your configs with your prompts. When quality shifts after a model upgrade, config history explains options. Rollback becomes possible. Sampling discipline is release discipline.
+
+## Common mistakes
+
+### 1. Setting min p near one
+
+A value near one keeps only near ties with the leader. Output turns greedy and repetitive. Variety dies quietly. Start small and raise gradually with evidence.
+
+### 2. Stacking filters without reading order
+
+Temperature, top p, top k and min p interact. Order changes results. Frameworks apply them in defined sequences. Read the documentation for your stack.
+
+### 3. Judging from one sample
+
+Sampling is random by design. One output cannot rank settings. Generate many samples per prompt. Compare distributions of quality, not anecdotes.
+
+### 4. Using creative settings for factual work
+
+High temperature invites confident nonsense. Filtering reduces but does not remove that risk. Factual tasks deserve conservative sampling. Save heat for brainstorming.
+
+### 5. Forgetting to log settings
+
+Unlogged parameters make bugs irreproducible. Record temperature, filters and seed with outputs. Future you will need them. Quality investigations start there.
+
+## Go deeper
+
+Read the original paper, [Turning Up the Heat: Min-p Sampling for Creative and Coherent LLM Outputs](https://arxiv.org/abs/2407.01082), for the method and evaluations. For practical configuration, study the [Hugging Face Transformers generation strategies documentation](https://huggingface.co/docs/transformers/en/generation_strategies).
+
+Continue with {{link:CRS-0022}} for foundations. Serving memory appears in {{link:BLG-13723}}, attention behaviour in {{link:BLG-13725}}, and distribution shaping through training in {{link:BLG-13729}}, with background in {{link:BLG-10171}} and {{link:BLG-10172}}.
+
+## Frequently asked questions
+
+**How is the min p cutoff calculated?**
+
+Multiply the top token probability by your min p value. Tokens below that product are removed from the pool. Remaining probabilities are renormalised before sampling. The cutoff therefore moves with model confidence.
+
+**How does min p differ from top p sampling?**
+
+Top p keeps the smallest set reaching a cumulative probability. Min p keeps tokens within a fraction of the top probability. Top p reacts to total mass distribution. Min p reacts directly to the leading token strength.
+
+**What min p value should beginners try?**
+
+Small values such as a tenth are a common starting point. Lower values keep more candidates and more variety. Higher values filter harder and favour safe tokens. Tune with samples from your own prompts.
+
+**Does min p replace temperature?**
+
+No, the two settings work together. Temperature reshapes the probability distribution first. Min p then filters unlikely tokens relative to the top. The paper motivates min p especially at higher temperatures.
+
+**How was the example in this article checked?**
+
+Cutoffs were computed with a small NumPy toy on invented probabilities. No language model was run in this workspace. Numbers show the filtering arithmetic only. Real behaviour depends on model and prompt.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

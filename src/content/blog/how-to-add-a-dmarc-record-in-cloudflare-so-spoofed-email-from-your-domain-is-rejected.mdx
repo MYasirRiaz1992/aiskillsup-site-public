@@ -1,0 +1,161 @@
+---
+id: BLG-14072
+title: "How to Add a DMARC Record in Cloudflare So Spoofed Email from Your Domain Is Rejected"
+slug: how-to-add-a-dmarc-record-in-cloudflare-so-spoofed-email-from-your-domain-is-rejected
+description: "Publish a DMARC record in Cloudflare starting in monitoring mode, read the reports, then tighten the policy so spoofed mail is rejected."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+articleType: "How to"
+topics: ["DMARC", "Cloudflare DNS", "email authentication", "SPF", "DKIM"]
+entities: ["DMARC", "Cloudflare", "SPF", "DKIM"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "cloudflare dmarc record spoofed email domain rejected dns"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "Where does the DMARC record live?"
+    a: "It lives as a TXT record on the _dmarc subdomain of your domain. Receiving servers look there for your policy. The record starts with the version tag v=DMARC1. One record per domain is the rule."
+  - q: "Why start with p=none instead of p=reject?"
+    a: "Monitoring mode collects reports without changing delivery. Reports show every service sending mail as your domain. You fix the forgotten senders first. Rejecting too early can block your own real mail."
+  - q: "Does DMARC replace SPF and DKIM?"
+    a: "No, DMARC builds on both of them. A message passes when SPF or DKIM passes and aligns with the visible From domain. DMARC adds the policy and the reporting. Keep all three records healthy."
+  - q: "How long before reports arrive?"
+    a: "Aggregate reports usually arrive daily from large mailbox providers. Give the record at least a few days before judging coverage. Quiet domains may see few reports at first. Silence alone does not prove a broken record."
+  - q: "When is spoofed mail actually rejected?"
+    a: "Rejection happens when your policy says p=reject and the receiving server honours DMARC. A spoofed message that fails alignment then gets refused. Monitoring and quarantine modes stop short of that step. Tighten only after reports look clean."
+---
+
+Add a DMARC record in Cloudflare by publishing a TXT record on the _dmarc subdomain, starting with a monitoring policy so reports show who sends mail as your domain, then tightening the policy once real senders pass. At the reject policy, receiving servers that honour DMARC refuse spoofed mail that fails alignment. This guide was checked on 2026-12-16 and updated on 2026-12-16, following the official Cloudflare and DMARC documentation.
+
+Start with {{link:CRS-0001}} for the internet foundations. Then read {{link:BLG-10074}}, {{link:BLG-10073}}, and {{link:BLG-10062}} for the Cloudflare and deployment background. Keep going with {{link:BLG-10376}}, {{link:BLG-10790}}, {{link:BLG-10793}}, {{link:BLG-11874}}, {{link:BLG-10474}}, {{link:BLG-11257}}, and {{link:BLG-10143}}. Open your Cloudflare dashboard beside this guide, but do not save anything yet. First you will list every service that sends mail for your domain. That list decides whether tightening the policy is safe.
+
+<KeyFacts facts={[{ label: "Record type", value: "TXT on _dmarc subdomain" }, { label: "Start policy", value: "p=none, monitoring" }, { label: "End policy", value: "p=reject" }, { label: "Reports go to", value: "rua mailbox you control" }, { label: "Builds on", value: "SPF and DKIM alignment" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## What DMARC does and does not do
+
+Anyone can write your domain in the From line of an email. That trick is called spoofing, and it powers phishing that borrows your good name. SPF and DKIM each check part of the message. SPF checks whether the sending server is allowed for a domain. DKIM checks a cryptographic signature added by the sender.
+
+DMARC ties those checks to the domain readers actually see. A message passes DMARC when SPF or DKIM passes and the checked domain aligns with the visible From domain. When a message fails, your published policy tells the receiver what to do. The choices are monitor, quarantine, or reject. DMARC also asks receivers to send you reports about what they saw.
+
+Be clear about the limits. DMARC protects your exact domain, not lookalike domains with swapped letters. It also depends on receivers honouring the policy, which large mailbox providers generally do. And it only works when your real senders are set up correctly. That is why the rollout starts with monitoring, not rejection.
+
+Honest limits for this guide too. No Cloudflare account was opened and no DNS record was changed inside this writing environment. The steps follow the official Cloudflare documentation checked on 2026-12-16. A small record parsing test ran in Python and is labelled as a logic test. Your dashboard and your reports give the real proof.
+
+## List every sender before you publish
+
+Write down every service that sends mail using your domain. Your mailbox provider is one. A shop platform sending receipts is another. Newsletter tools, helpdesk tools, invoicing apps, and website contact forms all count. Forgotten senders are the main way DMARC rollouts break real mail.
+
+For each sender, confirm that SPF or DKIM is set up and aligned. Most sending services give you DNS records to add in Cloudflare, and their setup pages walk you through it. DKIM signing with your own domain is the stronger signal, because it survives forwarding better than SPF does. Aim for DKIM on every sender you can.
+
+Create a mailbox or alias to receive aggregate reports. Reports arrive as XML attachments from mailbox providers, usually once a day per provider. They are not human friendly, but they list sending sources and pass or fail counts. A dedicated address keeps that traffic out of your main inbox. Cloudflare also offers DMARC management tooling that can collect and present these reports, if you prefer a dashboard over raw files.
+
+## Publish the monitoring record in Cloudflare
+
+In the Cloudflare dashboard, open your domain and go to the DNS records page. Add a new TXT record. The name is _dmarc. The content is your DMARC policy string. Leave the proxy setting alone, since TXT records are not proxied. Save the record, then wait for DNS to pick it up.
+
+Start with a monitoring policy like this sample. Replace the sample domain with a report address you control. The sample uses a .test address, which never receives real mail, so it is safe to print here and useless to copy as is.
+
+```text
+v=DMARC1; p=none; rua=mailto:dmarc@shop.test; fo=1
+```
+
+Read the tags one by one. The v tag states the DMARC version and must come first. The p tag sets the policy, and none means monitor only. The rua tag gives the address for aggregate reports. The fo tag asks for failure reports in more cases, though many providers send few or none of those. Keep the first record this simple. Extra tags can come later, once the basics work.
+
+A tiny Python logic test split that sample record into its tags. It proves the string parses cleanly into version, policy, report address, and failure option. No DNS lookup ran in this test. The output is real, and the record is sample data.
+
+```text
+{'v': 'DMARC1', 'p': 'none', 'rua': 'mailto:dmarc@shop.test', 'fo': '1'}
+version ok: True
+policy: none
+```
+
+<DataTable caption="DMARC policy steps in a safe rollout" columns={["Stage", "Policy tag", "Effect on failing mail"]} rows={[["Monitor", "p=none", "Delivered, reports collected"], ["Quarantine", "p=quarantine", "Treated as suspicious, often spam folder"], ["Reject", "p=reject", "Refused by the receiving server"]]} />
+
+## Verify the record resolves
+
+Check the published record from outside Cloudflare. A DNS lookup for the TXT record on the _dmarc subdomain should return your exact policy string. Use a lookup tool you trust, or the dig command if you have a terminal. Replace the sample domain with your own.
+
+```bash
+dig +short TXT _dmarc.shop.test
+```
+
+That command is shown as a pattern to copy with your real domain. It was not run against a real domain here, and the sample domain will not return your record. What matters is the shape of the check. One TXT answer, starting with v=DMARC1, matching what you saved. Two DMARC records on the same name is a common error, and receivers may ignore both. Keep exactly one.
+
+Then send yourself test mail from each real sender. A receipt from the shop, a newsletter preview, a contact form message. Confirm each one arrives normally. Monitoring mode should not change delivery at all. If something breaks now, the cause lies elsewhere, and you have found it before enforcement could hurt you.
+
+<Callout type="warning" title="Monitor first, reject later">Jumping straight to p=reject can block your own receipts and password resets. Publish p=none, read reports for at least a week or two, and fix every real sender that fails. Tighten only when the reports show your mail passing.</Callout>
+
+## Read reports and tighten the policy
+
+Aggregate reports list the sources that sent mail claiming your domain. For each source you see counts and whether SPF and DKIM passed with alignment. Match every source against your sender list. Known senders that fail need their SPF or DKIM fixed. Unknown sources sending failing mail are likely spoofers, and they are exactly what enforcement will stop.
+
+Give monitoring real time. A weekly newsletter sender appears only when it sends. A monthly invoice run appears even later. Two to four weeks of reports cover most sending patterns for a small domain. Rushing this stage is how real mail gets rejected later.
+
+When reports look clean, move to quarantine. Edit the same TXT record in Cloudflare and change the policy tag to p=quarantine. Failing mail now gets treated as suspicious, often landing in spam. Watch reports and your own inboxes for another stretch. Some teams also apply the policy to a share of mail first with the pct tag, then raise the share gradually.
+
+Finally, set p=reject. Spoofed mail that fails alignment is now refused by receivers that honour DMARC. Keep the report address in place after enforcement. Reports remain your early warning system when a new tool starts sending as your domain or an old record breaks. DMARC is a standing guard, not a one time task.
+
+Subdomains deserve one thought. By default, the policy on your main domain also covers subdomains that have no record of their own. The sp tag can set a different subdomain policy if you need one. Most small sites leave the default and keep things simple.
+
+## Worked example: a shop domain stops spoofed receipts
+
+Picture a small shop whose customers receive fake receipts from spoofed addresses. The owner lists the real senders first. The mailbox provider, the shop platform, and the newsletter tool make the list. Each one gets DKIM signing with the shop domain, following the setup records each service provides.
+
+The owner publishes the monitoring record in Cloudflare and verifies it resolves. Reports arrive over the next two weeks. They show the three known senders passing, plus unknown sources failing in small numbers. One surprise appears. An old invoicing app still sends as the domain and fails alignment. Its DKIM setup gets fixed before any enforcement.
+
+With reports clean, the policy moves to quarantine for two weeks, then to reject. Real receipts keep arriving, because real senders pass. Spoofed receipts now fail alignment and get refused by the large mailbox providers. The owner keeps reading the weekly report summary. When a new review tool starts sending mail a month later, the reports flag it, and its DKIM gets set up before customers notice a problem.
+
+## Common mistakes
+
+### 1. Starting at p=reject
+
+Enforcement before monitoring blocks forgotten real senders. Receipts, resets, and invoices can vanish. Start at p=none and earn your way to reject. Reports tell you when it is safe.
+
+### 2. Publishing two DMARC records
+
+Receivers expect exactly one TXT record on the _dmarc name. Duplicates can make the whole policy be ignored. Edit the existing record when tightening. Never add a second one beside it.
+
+### 3. Forgetting a sending service
+
+Every tool that sends as your domain must pass alignment. Helpdesks, forms, and billing apps are easy to forget. List senders first and match reports against the list. Unknown failing sources need a decision, not a shrug.
+
+### 4. Sending reports to an unread mailbox
+
+Reports only help if someone reads them. Use a dedicated address and check it on a schedule. A dashboard tool helps if raw XML puts you off. Unread reports are the same as no reports.
+
+### 5. Expecting DMARC to stop lookalike domains
+
+DMARC guards your exact domain. A scammer can still register a similar name and mail from it. Teach customers where real mail comes from, and watch for lookalikes separately. Know what each tool covers.
+
+## Go deeper
+
+Read the [Cloudflare email records guide](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/). Read the [Cloudflare DMARC management documentation](https://developers.cloudflare.com/dmarc-management/). Read the [DMARC overview from dmarc.org](https://dmarc.org/overview/). Then revisit {{link:BLG-11874}} and {{link:CRS-0001}} before you edit any record. Change one tag at a time, verify the record resolves, and keep notes with dates. That patience is what makes enforcement safe.
+
+## Frequently asked questions
+
+**Where does the DMARC record live?**
+
+It lives as a TXT record on the _dmarc subdomain of your domain. Receiving servers look there for your policy. The record starts with the version tag v=DMARC1. One record per domain is the rule.
+
+**Why start with p=none instead of p=reject?**
+
+Monitoring mode collects reports without changing delivery. Reports show every service sending mail as your domain. You fix the forgotten senders first. Rejecting too early can block your own real mail.
+
+**Does DMARC replace SPF and DKIM?**
+
+No, DMARC builds on both of them. A message passes when SPF or DKIM passes and aligns with the visible From domain. DMARC adds the policy and the reporting. Keep all three records healthy.
+
+**How long before reports arrive?**
+
+Aggregate reports usually arrive daily from large mailbox providers. Give the record at least a few days before judging coverage. Quiet domains may see few reports at first. Silence alone does not prove a broken record.
+
+**When is spoofed mail actually rejected?**
+
+Rejection happens when your policy says p=reject and the receiving server honours DMARC. A spoofed message that fails alignment then gets refused. Monitoring and quarantine modes stop short of that step. Tighten only after reports look clean.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

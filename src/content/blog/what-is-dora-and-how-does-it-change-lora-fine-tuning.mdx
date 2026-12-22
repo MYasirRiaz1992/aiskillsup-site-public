@@ -1,0 +1,190 @@
+---
+id: BLG-13528
+title: "What Is DoRA and How Does It Change LoRA Fine Tuning?"
+slug: what-is-dora-and-how-does-it-change-lora-fine-tuning
+description: "DoRA splits a weight update into magnitude and direction, training both parts so LoRA style fine tuning can move weights more like full fine tuning does."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+articleType: "What is"
+topics: ["dora", "lora", "fine tuning", "adapter training"]
+entities: ["DoRA", "LoRA", "magnitude vector", "direction matrix"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "dora change lora fine tuning explained"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "What does DoRA add to LoRA?"
+    a: "It adds a learned magnitude vector, one length per weight column. Direction still changes through the low rank LoRA update. Magnitude and direction can then move independently during training."
+  - q: "Do base weights stay frozen with DoRA?"
+    a: "Yes. Base weights remain frozen, as in LoRA. Trainable parts are the two thin adapter matrices and the magnitude vector. Memory savings of adapter training are preserved."
+  - q: "How many extra parameters does DoRA need?"
+    a: "One magnitude value per column of each adapted layer. For a width 4096 layer at rank 8, that is 4096 extra values beside 65536 adapter parameters. The increase is about 6.25 percent."
+  - q: "Can a DoRA adapter merge into the base model?"
+    a: "Yes. Final weights equal magnitude times normalised direction, computed once at export. The merged model serves like a standard model. Verify outputs match before and after merging."
+  - q: "Does DoRA always beat LoRA?"
+    a: "No. Gains depend on task, rank and tuning. The paper reports improvements across several settings, but your data decides. Compare at equal rank and budget before switching."
+---
+DoRA changes LoRA fine tuning by splitting each weight update into magnitude and direction. LoRA trains a small direction changing adapter while base weights stay frozen. DoRA also trains a magnitude vector, so column lengths can adjust separately from column direction.
+
+That separation sounds minor, yet it changes learning behaviour. Full fine tuning adjusts magnitude and direction together in a particular pattern. Plain LoRA couples them through one low rank update. DoRA frees them to move more independently.
+
+Model context in {{link:CRS-0022}} and chatbots in {{link:BLG-10174}} frame why adaptation matters. Vector databases in {{link:BLG-10175}} and answer checking in {{link:BLG-10176}} sit nearby in real systems. Fine tuning basics in {{link:BLG-10172}} explain the training DoRA modifies.
+
+<KeyFacts facts={[
+  { label: "Split", value: "Magnitude and direction" },
+  { label: "LoRA part", value: "Trains direction change" },
+  { label: "Extra part", value: "Learned magnitude vector" },
+  { label: "Base weights", value: "Stay frozen" },
+  { label: "Goal", value: "Closer to full fine tuning" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## LoRA in one paragraph
+
+LoRA freezes the pretrained weight matrix. It learns a small update built from two thin matrices. Their product has low rank, so trainable parameters stay few. At inference the update merges into the base weights or runs beside them.
+
+Parameter efficient fine tuning in {{link:BLG-12128}} covers the family LoRA belongs to. Choosing LoRA settings in {{link:BLG-10528}} covers rank and learning rate choices. Full fine tuning versus LoRA in {{link:BLG-10728}} weighs cost against flexibility.
+
+The low rank update changes both direction and magnitude of weight columns. Those changes are tied together by the same small matrices. If direction needs a large move but magnitude needs a small one, LoRA must compromise. That coupling is what DoRA addresses.
+
+QLoRA in {{link:BLG-11928}} adds quantisation to save memory. DoRA is a different axis of improvement. It changes update structure rather than storage precision. The two ideas can combine in some setups.
+
+## Magnitude and direction split
+
+Any weight column can be described by its length and its direction. Length is the magnitude, a single positive number. Direction is a unit length vector pointing where the column points. Multiplying them rebuilds the column.
+
+DoRA keeps that split explicit during training. A magnitude vector holds one length per column. The direction part starts from base weights plus the LoRA update, then normalises each column. Final weights equal magnitude times normalised direction.
+
+Training updates three things: the two LoRA matrices and the magnitude vector. Base weights remain frozen throughout. The magnitude vector is small, one number per column. Extra parameters stay modest compared with the adapter.
+
+The DoRA paper analysed how full fine tuning moves magnitude and direction. It found patterns that LoRA struggles to copy. Decoupling the two parts let DoRA follow those patterns more closely. Reported gains appeared across several tasks and model sizes.
+
+<DataTable caption="LoRA beside DoRA" columns={["Feature", "LoRA", "DoRA", "Effect"]} rows={[["Base weights", "Frozen", "Frozen", "Memory stays low"], ["Direction change", "Low rank update", "Low rank update", "Shared mechanism"], ["Magnitude change", "Coupled to update", "Separate learned vector", "Freer column lengths"], ["Extra parameters", "None", "One per column", "Small increase"]]} />
+
+## Worked example: one tiny matrix
+
+Take a toy weight matrix with columns 3, 0 and 4, 2. This is a labelled toy computation run in Python with NumPy for this article. No live model or GPU produced these numbers. Column lengths are 3.0 and about 4.4721.
+
+```python
+import numpy as np
+W = np.array([[3.0, 4.0], [0.0, 2.0]])
+D = np.array([[0.3, -0.4], [0.4, 0.3]])
+V = W + D
+m = np.array([5.0, 2.5])
+out = V / np.linalg.norm(V, axis=0) * m
+print(np.round(np.linalg.norm(W, axis=0), 4))
+print(np.round(np.linalg.norm(V, axis=0), 4))
+print(np.round(out, 4))
+print(np.round(np.linalg.norm(out, axis=0), 4))
+```
+
+A toy LoRA style update D gives V with columns 3.3, 0.4 and 3.6, 2.3. Column lengths become about 3.3242 and 4.2720. Direction and magnitude moved together, driven by the same update. That is the plain LoRA picture.
+
+Now apply DoRA with trained magnitudes 5.0 and 2.5. Normalising V columns and scaling by those magnitudes gives about 4.9637, 0.6017 and 2.1067, 1.3460. Column lengths are exactly 5.0 and 2.5. Direction came from the adapter, while length came from the magnitude vector.
+
+The first column grew much longer while the second shrank. Plain LoRA would need its update to force both changes through direction maths. DoRA sets lengths directly. That direct control is the whole idea in miniature.
+
+<Callout type="note" title="Magnitude starts from base weights">
+  The magnitude vector usually initialises to the column lengths of the base matrix. Training then adjusts from a sensible starting point rather than from scratch.
+</Callout>
+
+## Parameter cost in practice
+
+Consider a square layer of width 4,096 with LoRA rank 8. The two thin matrices hold 2 times 4,096 times 8 parameters, which is 65,536. DoRA adds a magnitude vector of 4,096 values. That is about 6.25 percent more trainable parameters for that layer.
+
+Memory impact stays small beside base model storage. Optimiser state grows in proportion to trainable count. A single digit percentage increase rarely changes hardware choices. Quality per parameter is the real question.
+
+Merging adapters in {{link:BLG-12129}} still applies after DoRA training. Final weights compute from magnitude and normalised direction. The merged model runs like any standard model. Serving needs no special DoRA machinery.
+
+Library support varies, so check your training framework. Some expose a simple switch to enable DoRA on LoRA configs. Others need custom code. Verify the switch truly adds the magnitude vector before trusting results.
+
+## When DoRA helps most
+
+Tasks needing strong style or behaviour shifts may benefit. Magnitude freedom helps weights rescale features boldly. Instruction tuning and preference style tasks are common test beds in the paper.
+
+Small rank settings may also benefit. When adapter capacity is tight, better update structure matters more. DoRA can squeeze more from the same rank. Compare at equal rank and equal training steps for fairness.
+
+DoRA is not a substitute for good data. Weak training examples still teach weak behaviour. Data preparation in {{link:BLG-10529}} matters as much as adapter structure. Fix data before shopping for methods.
+
+Learning rate may need retuning when switching. Magnitude and direction gradients behave differently from plain LoRA. A rate that suited LoRA can overshoot or undershoot with DoRA. Run a small sweep on validation data.
+
+## Evaluating a DoRA run
+
+Hold data, rank, steps and evaluation fixed between LoRA and DoRA runs. Change only the adapter structure. That isolation tells you whether DoRA helped your task. Casual comparisons teach nothing reliable.
+
+Watch validation loss and task metrics together. Loss can improve while answer quality stalls. Human spot checks on sample outputs catch what metrics miss. Keep prompts fixed across runs.
+
+Check merged model behaviour after export. Merging maths must include magnitude scaling. A merge that drops the magnitude vector silently changes the model. Compare outputs before and after merging on fixed prompts.
+
+Record configuration details with results. Rank, target modules, learning rate and DoRA switch state belong in the run log. Future comparisons depend on that record. Memory is not a logging system.
+
+## DoRA beside other adapter variants
+
+Adapter research offers many variants beyond LoRA and DoRA. Some allocate rank unevenly across layers. Some initialise from weight decompositions. Each variant attacks a different weakness of the plain adapter.
+
+DoRA attacks update structure specifically. It does not choose target layers or allocate rank. Those decisions remain yours. Combining variants is possible but multiplies tuning surface.
+
+Resist stacking every variant at once. When quality moves, you will not know which change helped. Add one variant, measure, then decide. Sequential evidence beats fashionable bundles.
+
+Framework support also differs by variant. A method without maintained library support costs engineering time. That cost belongs in the adoption decision. Research gains must survive contact with your stack.
+
+Keep a simple LoRA baseline always. Every variant must beat that baseline on your validation set. Baselines protect you from complexity that only looks advanced. Simplicity is a feature until evidence says otherwise.
+
+## Magnitude patterns worth watching
+
+Trained magnitude vectors can reveal adaptation intensity. Layers whose magnitudes move far from initial values adapted strongly. Layers barely moving may not need adapters at all. That signal can guide future target module choices.
+
+Extreme magnitude growth deserves scrutiny. It can signal learning rate trouble or data quirks. Compare magnitude movement across runs. Outlier layers often explain unstable behaviour.
+
+Save magnitude vectors with adapter checkpoints. They are part of the trained model, not metadata. Losing them makes exact reproduction impossible. Checkpoint completeness is a quiet professional habit.
+
+## Common mistakes
+
+The first mistake is thinking DoRA replaces LoRA entirely. DoRA builds on the LoRA update and adds magnitude training. Removing the low rank part removes the direction learning mechanism.
+
+The second mistake is forgetting magnitude during merging. Exported weights must equal magnitude times normalised direction. Dropping magnitude returns column lengths to one. Output quality collapses in confusing ways.
+
+The third mistake is comparing DoRA at higher rank against LoRA at lower rank. Extra capacity, not structure, may explain gains. Match rank and training budget for honest conclusions.
+
+The fourth mistake is reusing LoRA learning rates blindly. Decoupled magnitude changes gradient behaviour. Sweep rates on validation data when switching methods.
+
+The fifth mistake is expecting gains on every task. Some tasks barely move magnitude in useful ways. Measure on your data and keep LoRA if it ties. Simpler wins ties.
+
+## Go deeper
+
+The [DoRA paper](https://arxiv.org/abs/2402.09353) presents the magnitude and direction split with experiments. The original [LoRA paper](https://arxiv.org/abs/2106.09685) defines the adapter DoRA extends. Both were checked on 2026-12-15.
+
+Read the DoRA abstract and its analysis of update patterns. Then revisit {{link:BLG-10528}} for LoRA settings and {{link:BLG-12128}} for parameter efficient tuning. The family picture will be clear.
+
+Repeat the toy matrix calculation with magnitudes equal to original column lengths. Confirm the output direction matches the adapter update while lengths return to base values. That contrast isolates what magnitude training adds.
+
+## Frequently asked questions
+
+**What does DoRA add to LoRA?**
+
+It adds a learned magnitude vector, one length per weight column. Direction still changes through the low rank LoRA update. Magnitude and direction can then move independently during training.
+
+**Do base weights stay frozen with DoRA?**
+
+Yes. Base weights remain frozen, as in LoRA. Trainable parts are the two thin adapter matrices and the magnitude vector. Memory savings of adapter training are preserved.
+
+**How many extra parameters does DoRA need?**
+
+One magnitude value per column of each adapted layer. For a width 4096 layer at rank 8, that is 4096 extra values beside 65536 adapter parameters. The increase is about 6.25 percent.
+
+**Can a DoRA adapter merge into the base model?**
+
+Yes. Final weights equal magnitude times normalised direction, computed once at export. The merged model serves like a standard model. Verify outputs match before and after merging.
+
+**Does DoRA always beat LoRA?**
+
+No. Gains depend on task, rank and tuning. The paper reports improvements across several settings, but your data decides. Compare at equal rank and budget before switching.
+
+DoRA decouples magnitude from direction in LoRA style training. A small learned magnitude vector frees column lengths while the adapter steers direction. That structure can track full fine tuning patterns more closely at modest extra cost.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

@@ -1,0 +1,292 @@
+---
+id: BLG-14063
+title: "How to Build a Command Palette That Opens with Ctrl+K in React"
+slug: how-to-build-a-command-palette-that-opens-with-ctrl-k-in-react
+description: "Build a React command palette that opens with Ctrl+K, filters page links as you type, moves with arrow keys and Enter, and closes with Escape."
+category: "Web Development"
+subcategory: "React and Next.js"
+articleType: "Tutorial"
+topics: ["command palette", "keyboard shortcut", "filter list", "focus management"]
+entities: ["React", "KeyboardEvent", "ARIA dialog"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "react command palette ctrl k search navigate pages"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "How do I stop Ctrl+K from triggering browser actions?"
+    a: "Call preventDefault on the keydown event when you handle the shortcut. That stops the browser default for that combination. Only prevent the default for keys you truly handle. Leave other shortcuts alone."
+  - q: "Should the palette also open from a button?"
+    a: "Yes. A visible button helps touch users and people who never learn shortcuts. Both paths should open the same palette. The button also gives focus a home to return to."
+  - q: "What happens when no pages match the search?"
+    a: "Show a short empty message inside the palette. Keep the input focused so the reader can edit the text. Enter should do nothing when the list is empty. Never navigate to a guessed page."
+  - q: "How does focus return after Escape?"
+    a: "Remember the element that opened the palette before moving focus. On close, call focus on that element again. Keyboard users land back where they started. Test this with the keyboard only."
+  - q: "Do I need a library for a command palette?"
+    a: "No, a small palette needs only state, an input and a filtered list. Libraries help with large command sets and fuzzy matching. Start simple and learn the mechanics. Add a library when needs outgrow the basics."
+---
+
+You build a command palette in React by listening for Ctrl+K at the window level, opening a dialog with a search input, filtering page links as the reader types, and handling ArrowDown, ArrowUp, Enter and Escape on the input. Focus moves into the input on open and returns to the opening button on close. That loop makes keyboard navigation feel instant. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Menus hide pages behind clicks and scrolling. A palette turns navigation into typing. Two keys open it from anywhere. A few letters find the destination.
+
+Power users love this pattern in editors and dashboards. Regular readers benefit too, once a visible button teaches the shortcut. The build is smaller than it looks. State, filtering and key handling carry the whole feature.
+
+Start with {{link:CRS-0034}} for React foundations. Then read {{link:BLG-10059}}, {{link:BLG-10060}} and {{link:BLG-10058}} for lists, hooks and React basics. Extra support sits in {{link:CRS-0008}}, {{link:CRS-0007}}, {{link:BLG-10061}}, {{link:BLG-10068}}, {{link:BLG-14060}} and {{link:BLG-14062}}.
+
+<KeyFacts facts={[{ label: "Open shortcut", value: "Ctrl+K" }, { label: "Filter", value: "Page titles as you type" }, { label: "Move", value: "ArrowDown and ArrowUp" }, { label: "Choose", value: "Enter" }, { label: "Close", value: "Escape, focus returns" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Plan the palette behaviour first
+
+Write the behaviour list before the code. Ctrl+K opens, Escape closes. Typing filters the list. Arrow keys move a highlight, Enter navigates.
+
+Decide what happens at the list ends. Wrapping from last to first feels fast. Stopping at the ends feels calmer. Either is fine when it is consistent and tested.
+
+Decide the empty result behaviour now too. A short message beats a blank box. Enter must do nothing with no matches. Surprises during navigation erode trust.
+
+A visible open button belongs in the plan. Touch users cannot press Ctrl+K. New readers discover the feature from the button label. The shortcut is an accelerator, not the only door.
+
+<DataTable caption="Palette keys and their jobs" columns={["Key", "Job", "Notes"]} rows={[["Ctrl+K", "Open the palette", "Prevent the browser default"], ["ArrowDown", "Move highlight down", "Wrap or stop at the end"], ["ArrowUp", "Move highlight up", "Mirror of ArrowDown"], ["Enter", "Open highlighted page", "Do nothing when list is empty"], ["Escape", "Close without navigating", "Return focus to the opener"]]} />
+
+## Hold palette state in one component
+
+Four pieces of state run the palette. Open or closed, the query text, the highlighted index, and a reference to the opener. Keep them together in one component. Scattered state makes keyboard bugs hard to trace.
+
+The page list can be a plain array at first. Each entry needs a title and a path. Later you can load it from your router or content data. Start with real pages from your app.
+
+Filtering is derived data, not state. Compute the filtered list from query and pages on each render. Stored copies drift out of sync. Derived values stay honest.
+
+Reset the highlight when the query changes. The first match becomes the new highlight. Readers expect Enter to open the top result. A stale index pointing past the list end causes bugs.
+
+## Listen for Ctrl+K at the window
+
+A window keydown listener catches the shortcut anywhere. Register it in an effect and remove it on cleanup. Forgotten listeners stack up during development. Cleanup is part of the feature.
+
+Check the control key and the letter together. Also support the command key on Mac keyboards if your audience uses them. Many palettes accept both. Decide once and document it in the button label.
+
+Call preventDefault when you handle the shortcut. Some browsers use Ctrl+K for search focus. Your palette should win inside your app. Leave every other key untouched.
+
+Ignore the shortcut while the reader types in another field, if that suits your product. Some apps still open the palette. The rule should be deliberate, not accidental. Test both contexts before shipping.
+
+## Filter pages as the reader types
+
+Lowercase both query and titles before comparing. Case should never hide a page. Trim stray spaces from the query. Small kindnesses make search feel smart.
+
+Substring matching covers most small palettes. A reader typing bill finds Billing settings. Fuzzy matching helps larger catalogues later. Start with the simple rule and measure complaints.
+
+Show the filtered count or a hint when results are many. Long lists need scrolling with the highlight kept visible. Cap the visible height with CSS overflow. Keyboard users must always see the highlight.
+
+Highlight matching text only if it stays readable. Bold matches can help scanning. Overdone highlighting hurts more than it helps. Keep the title the hero.
+
+<Callout type="tip" title="Teach the shortcut in the button">Label the open button with the shortcut, for example Search with Ctrl+K. Readers learn the keys by seeing them during normal use.</Callout>
+
+## Worked example: filter and move logic, tested
+
+The checking environment could not run a browser, so the pure logic was tested in Node during checking. Filtering and highlight movement are plain functions. The component below uses the same rules. Browser behaviour follows the keyboard documentation checked on 2026-12-16.
+
+```js
+const pages = [
+  { title: "Dashboard", path: "/dashboard" },
+  { title: "Billing settings", path: "/settings/billing" },
+  { title: "Blog posts", path: "/blog" },
+  { title: "User profile", path: "/profile" },
+];
+function filterPages(query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return pages;
+  return pages.filter((p) => p.title.toLowerCase().includes(q));
+}
+console.log(filterPages("bill").map((p) => p.title).join(", "));
+console.log(filterPages("").length);
+console.log(filterPages("zzz").length);
+function move(current, key, count) {
+  if (count === 0) return 0;
+  if (key === "ArrowDown") return (current + 1) % count;
+  if (key === "ArrowUp") return (current - 1 + count) % count;
+  return current;
+}
+console.log(move(0, "ArrowDown", 4), move(0, "ArrowUp", 4), move(3, "ArrowDown", 4));
+```
+
+The Node run printed the following lines. The bill query found one page. An empty query kept all four pages. A nonsense query found none, and movement wrapped at both ends.
+
+```text
+Billing settings
+4
+0
+1 3 0
+```
+
+Now wire the same logic into the component. The effect registers the shortcut. The input handles navigation keys. Closing restores focus to the opener.
+
+```jsx
+import { useEffect, useRef, useState } from "react";
+
+export function CommandPalette({ pages, onNavigate }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const inputRef = useRef(null);
+  const openerRef = useRef(null);
+
+  const results = pages.filter((p) =>
+    p.title.toLowerCase().includes(query.trim().toLowerCase())
+  );
+
+  function openPalette() {
+    openerRef.current = document.activeElement;
+    setQuery("");
+    setIndex(0);
+    setOpen(true);
+  }
+
+  function closePalette() {
+    setOpen(false);
+    if (openerRef.current) openerRef.current.focus();
+  }
+
+  useEffect(() => {
+    function onKey(event) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        openPalette();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    if (open && inputRef.current) inputRef.current.focus();
+  }, [open ]);
+
+  function onInputKey(event) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setIndex((i) => (results.length ? (i + 1) % results.length : 0));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setIndex((i) => (results.length ? (i - 1 + results.length) % results.length : 0));
+    } else if (event.key === "Enter" && results[index]) {
+      onNavigate(results[index].path);
+      closePalette();
+    } else if (event.key === "Escape") {
+      closePalette();
+    }
+  }
+
+  if (!open) return null;
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Command palette">
+      <input
+        ref={inputRef}
+        value={query}
+        onChange={(e) => { setQuery(e.target.value); setIndex(0); }}
+        onKeyDown={onInputKey}
+        placeholder="Type a page name"
+      />
+      {results.length === 0 ? (
+        <p>No pages match your search.</p>
+      ) : (
+        <ul>
+          {results.map((page, i) => (
+            <li key={page.path} aria-selected={i === index} className={i === index ? "active" : ""}>
+              {page.title}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+```
+
+Mouse users need click support on results too. Add a click handler that navigates and closes. Hover can move the highlight to match the pointer. Keyboard and mouse should agree on the selection.
+
+Style the dialog as an overlay near the top of the screen. A dimmed backdrop focuses attention. Clicking the backdrop should close the palette. That matches reader expectations from other apps.
+
+## Accessibility details that matter
+
+The dialog role and label announce the palette purpose. aria-modal tells assistive tools the rest of the page is paused. Focus inside the input completes the picture. Test with a screen reader if you can.
+
+The highlighted item needs a visible style. Colour alone may not be enough for every reader. Add weight or a border change as well. The highlight is the cursor, so make it obvious.
+
+Keep the input label available to assistive tools. A placeholder alone is not a label. Use an aria-label or a visually hidden label. Small markup, real benefit.
+
+Trap focus inside the palette while it is open. Tab should not wander into the page behind. A simple trap cycles between input and results. Escape always offers the exit.
+
+## Practice the keyboard loop yourself
+
+Open your app and put the mouse aside. Press Ctrl+K, type a few letters, arrow to a result, press Enter. Repeat until the loop feels boring. Boring means reliable.
+
+Press Escape from the palette and check focus. The opening button should show the focus ring again. If focus vanishes to the page top, fix the restore step. Keyboard users notice this instantly.
+
+Type a query with no matches and press Enter. Nothing should happen, and the empty message should show. Then clear the query and confirm the full list returns. Edge cases are the feature.
+
+Ask a teammate to navigate using only the palette. Watch where they hesitate. Their hesitation points at your next fix. Real hands beat imagined users.
+
+## Rank results so the best match leads
+
+Substring filtering returns matches in list order. That order may bury the page readers want most. Simple ranking improves Enter behaviour. The top result should usually be the intended one.
+
+Exact title starts deserve priority. A query matching the beginning of a title is a strong signal. Contains matches rank below starts matches. Recent or frequent pages can rank higher still.
+
+Keep ranking rules explainable. Readers build mental models of search. Wild reordering feels random and untrustworthy. Small stable rules beat clever opaque scoring.
+
+Test ranking with real page names from your app. Type the first letters of common destinations. Confirm the expected page leads each time. Adjust rules until Enter feels predictable.
+
+Grouping results adds clarity at larger sizes. Pages, actions and recent items can sit under headings. Highlight movement must cross groups smoothly. Add grouping only when the flat list feels crowded.
+
+## Common mistakes
+
+### 1. Forgetting listener cleanup
+
+Effects without cleanup stack listeners on every remount. The shortcut then fires several times. Return the removal function from the effect. Test by mounting and unmounting.
+
+### 2. Losing focus on close
+
+Closing without restoring focus strands keyboard users. Their next Tab starts from the page top. Remember the opener and focus it on close. Verify with the keyboard only.
+
+### 3. A stale highlight index
+
+Filtering shrinks the list under an old index. Enter then points at nothing or the wrong page. Reset the index when the query changes. Guard Enter against empty results.
+
+### 4. No visible open button
+
+A shortcut nobody knows about helps nobody. Touch users are locked out completely. Add a labelled button that opens the same palette. Teach the shortcut in its label.
+
+### 5. Hijacking keys you do not handle
+
+Preventing defaults broadly breaks browser habits. Only intercept Ctrl+K and keys inside the open palette. Leave the rest of the keyboard alone. Respect is a feature.
+
+## Go deeper
+
+Read the [MDN KeyboardEvent reference](https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent) for key values and modifiers. Read the [MDN dialog role page](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Roles/dialog_role) for palette semantics. Read the [React useEffect reference](https://react.dev/reference/react/useEffect) for listener cleanup. Then revisit {{link:BLG-10060}} and {{link:CRS-0008}}.
+
+## Frequently asked questions
+
+**How do I stop Ctrl+K from triggering browser actions?**
+
+Call preventDefault on the keydown event when you handle the shortcut. That stops the browser default for that combination. Only prevent the default for keys you truly handle. Leave other shortcuts alone.
+
+**Should the palette also open from a button?**
+
+Yes. A visible button helps touch users and people who never learn shortcuts. Both paths should open the same palette. The button also gives focus a home to return to.
+
+**What happens when no pages match the search?**
+
+Show a short empty message inside the palette. Keep the input focused so the reader can edit the text. Enter should do nothing when the list is empty. Never navigate to a guessed page.
+
+**How does focus return after Escape?**
+
+Remember the element that opened the palette before moving focus. On close, call focus on that element again. Keyboard users land back where they started. Test this with the keyboard only.
+
+**Do I need a library for a command palette?**
+
+No, a small palette needs only state, an input and a filtered list. Libraries help with large command sets and fuzzy matching. Start simple and learn the mechanics. Add a library when needs outgrow the basics.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

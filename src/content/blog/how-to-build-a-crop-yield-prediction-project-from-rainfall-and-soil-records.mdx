@@ -1,0 +1,203 @@
+---
+id: BLG-13917
+title: "How to Build a Crop Yield Prediction Project from Rainfall and Soil Records"
+slug: how-to-build-a-crop-yield-prediction-project-from-rainfall-and-soil-records
+description: "Build a crop yield prediction project on labelled synthetic rainfall and soil records, then test on farms from a different district to check travel."
+category: "Data and Analytics"
+subcategory: "ML Projects"
+articleType: "Tutorial"
+topics: ["crop yield prediction", "regression project", "rainfall and soil records", "model evaluation"]
+entities: ["Python", "NumPy", "linear regression"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "crop yield prediction project rainfall soil records"
+level: Intermediate
+readingMinutes: 11
+checkedOn: 2026-12-16
+faq:
+  - q: "What data does a crop yield prediction project need?"
+    a: "It needs farm records with growing conditions, such as seasonal rainfall, soil nitrogen, soil phosphorus and planting month. Each record needs a measured yield label, here in tonnes per hectare. This tutorial uses labelled synthetic records. Real projects need verified field data."
+  - q: "Why test on farms from a different district?"
+    a: "A model can memorise local patterns that fail elsewhere. Testing on a drier district checks whether learned relationships travel. That mirrors real use on new farms and new seasons. A random split from one district would flatter the score."
+  - q: "Which error metric suits yield prediction?"
+    a: "Mean absolute error reads directly in tonnes per hectare, so planners grasp it fast. Root mean squared error punishes large misses harder. Reporting both shows typical error and worst case behaviour. Always compare against predicting the average yield."
+  - q: "Why did planting month get a near zero weight?"
+    a: "The synthetic rule rewards planting near the middle month and penalises both early and late planting. A straight line cannot express that hill shape. The fitted slope therefore shrinks toward zero. Feature engineering, such as distance from the ideal month, would fix it."
+  - q: "Can this tutorial model predict real harvests?"
+    a: "No. The farms, soil values and yields are synthetic, and the model is a teaching exercise. Real yield forecasting needs verified field records and agronomy expertise. Treat this project as machine learning practice only. Never plan planting or sales around it."
+---
+
+Build a crop yield prediction project by fitting a regression model on rainfall and soil records, then testing it on farms from a different, drier district. Rainfall, soil nitrogen, soil phosphorus and planting month become the features, and yield in tonnes per hectare becomes the target. The district test shows whether the model travels beyond its training area. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+This is an educational project on labelled synthetic data. Farm records were generated with NumPy for this article from a known rule plus noise, so every number can be reproduced. Nothing here forecasts a real harvest. Real yield work needs verified field records, local agronomy knowledge and careful measurement.
+
+Start with {{link:CRS-0414}} for the Python for AI course behind this project. Then read {{link:BLG-10130}}, {{link:BLG-10164}} and {{link:BLG-10117}} for first project structure and Python data habits. Extra support sits in {{link:BLG-10715}}, {{link:BLG-10919}}, {{link:BLG-11719}}, {{link:BLG-10516}}, {{link:BLG-11720}}, {{link:BLG-10916}}, {{link:BLG-12719}} and {{link:BLG-12117}}.
+
+<KeyFacts facts={[{ label: "Data", value: "Synthetic labelled farm records" }, { label: "Features", value: "Rainfall, nitrogen, phosphorus, month" }, { label: "Model", value: "Hand built linear regression" }, { label: "Test", value: "Farms from a drier district" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Frame the regression question clearly
+
+Yield prediction is a regression problem, because the target is a quantity rather than a category. The model outputs an expected yield in tonnes per hectare for a farm with given conditions. Errors are measured in the same units, which keeps evaluation grounded. A miss of half a tonne per hectare means something concrete to a planner.
+
+Framing also fixes what the model may use. Rainfall total for the season, soil nutrient levels and planting month are known or measurable inputs. Harvest time information, such as final crop height, would leak the answer. Leakage inflates test scores while helping nobody at planting time. Every feature needs a timestamp story.
+
+The test design carries the main lesson. Training farms come from one district with average rainfall near 644 millimetres. Test farms come from a different district averaging near 550 millimetres. A model that only memorised local averages will stumble there. A model that learned real relationships between rain, soil and yield should travel.
+
+Baselines belong in the frame from the start. Predicting the training average yield for every farm is the lazy competitor. Any useful model must beat that baseline on the new district, not just at home. Without a baseline, an error number floats without meaning.
+
+## Generate labelled synthetic farm records
+
+Each synthetic farm record holds four features. Seasonal rainfall is measured in millimetres. Soil nitrogen and phosphorus are measured in kilograms per hectare style units. Planting month runs from March to June, stored as numbers 3 to 6. The yield label follows a hidden rule with noise.
+
+The rule rewards rainfall up to a point, then penalises excess through a squared term centred near 650 millimetres. Nitrogen and phosphorus each add yield with diminishing importance. Planting near the middle of the window helps, while early or late planting hurts. Random noise keeps individual farms from following the rule exactly.
+
+Training data holds 200 farms from the wetter district. Their average yield is 5.50 tonnes per hectare. Test data holds 100 farms from the drier district, averaging 5.11 tonnes per hectare. Soil averages stay similar across districts, so rainfall is the main shift. That controlled shift makes the travel test interpretable.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(5)
+
+def make_farms(n, rainfall_mean):
+    rainfall = rng.normal(rainfall_mean, 90, n)
+    nitrogen = rng.normal(70, 18, n)
+    phosphorus = rng.normal(35, 9, n)
+    month = rng.integers(3, 7, n).astype(float)
+    yield_t = (1.2 + 0.0045 * rainfall + 0.016 * nitrogen
+               + 0.012 * phosphorus - 0.11 * np.abs(month - 4.5)
+               - 0.000004 * (rainfall - 650) ** 2
+               + rng.normal(0, 0.35, n))
+    return np.column_stack([rainfall, nitrogen, phosphorus, month]), yield_t
+
+X_a, y_a = make_farms(200, 650)
+X_b, y_b = make_farms(100, 540)
+print("district A mean yield", round(float(y_a.mean()), 2))
+print("district B mean yield", round(float(y_b.mean()), 2))
+```
+
+Running that code prints mean yields of 5.5 and 5.11 tonnes per hectare. The fixed seed keeps the dataset identical across runs. Anyone can rerun the project and land on the same numbers. Reproducibility turns a tutorial into a checkable artefact.
+
+## Standardize features and fit linear regression
+
+Scikit learn is not installed in the environment used for this article, so the regression is fitted by hand with NumPy least squares. That constraint is stated openly. The method is ordinary linear regression, solved directly rather than by gradient steps. A column of ones joins the features so the model learns an intercept.
+
+Standardizing comes first, as in most regression workflows. Subtract each feature training mean and divide by its training spread. Coefficients then read as yield change per one spread of each feature. Comparisons across rainfall and nutrients become fair. District B farms must be transformed with district A statistics, never their own.
+
+The fitted intercept is 5.495, close to the training mean yield. Rainfall carries the largest coefficient at 0.388 tonnes per hectare per spread. Nitrogen follows at 0.268, and phosphorus at 0.097. Planting month lands near zero at minus 0.002, which looks wrong until you remember the rule shape. That near zero weight becomes a teaching moment below.
+
+```python
+mean, spread = X_a.mean(0), X_a.std(0)
+Z_a = np.column_stack([np.ones(len(X_a)), (X_a - mean) / spread])
+Z_b = np.column_stack([np.ones(len(X_b)), (X_b - mean) / spread])
+coef, *_ = np.linalg.lstsq(Z_a, y_a, rcond=None)
+print("coefficients", np.round(coef, 3))
+for name, Z, y in [("district A", Z_a, y_a), ("district B", Z_b, y_b)]:
+    pred = Z @ coef
+    mae = np.abs(pred - y).mean()
+    rmse = np.sqrt(((pred - y) ** 2).mean())
+    baseline = np.abs(y - y_a.mean()).mean()
+    print(name, "MAE", round(float(mae), 3),
+          "RMSE", round(float(rmse), 3),
+          "baseline MAE", round(float(baseline), 3))
+```
+
+That code prints coefficients of 5.495, 0.388, 0.268, 0.097 and minus 0.002. District A mean absolute error prints as 0.284, and district B as 0.264. Both beat their average yield baselines by a wide margin. The next section reads those numbers carefully.
+
+<Callout type="warning" title="Synthetic farms, teaching model">The farm records and yield rule in this project are invented for learning. The model must never guide real planting, buying or selling decisions.</Callout>
+
+## Read the district test results
+
+On its home district, the model average absolute error is 0.284 tonnes per hectare. Root mean squared error is 0.357. Predicting the training average for every farm would give a mean absolute error of 0.478. The model cuts typical error by roughly two fifths at home.
+
+On the drier district, mean absolute error is 0.264 tonnes per hectare, with root mean squared error of 0.326. The average yield baseline there gives 0.585, because district B yields sit below the district A average. The model travels well in this synthetic world. It learned rainfall and nutrient relationships rather than memorising one district mean.
+
+That result should still be read with care. District B is drier, but soil distributions match district A closely. A real new district could differ in soil type, seed variety and practice all at once. Travel tests get harder as more things shift. Report exactly what shifted, so readers know what the test proved.
+
+Error size also needs yield context. An average miss near 0.26 tonnes on yields near 5.1 tonnes is about five percent. Whether that is good enough depends on the decision. Rough planning may accept it, while contract pricing may not. Metrics inform decisions, they do not make them.
+
+<DataTable caption="Yield errors in tonnes per hectare by district" columns={["District", "Farms", "Mean yield", "Model MAE", "Model RMSE", "Baseline MAE"]} rows={[["District A (train)", "200", "5.50", "0.284", "0.357", "0.478"], ["District B (test)", "100", "5.11", "0.264", "0.326", "0.585"]]} />
+
+## Inspect the worst predictions
+
+Aggregate errors hide individual failures. The three worst district B misses teach more than the average. One farm with 398 millimetres of rain yielded 3.44 tonnes, while the model predicted 4.30. Very dry conditions hurt more than the straight line rainfall term expects. The squared penalty in the hidden rule bites hardest at extremes.
+
+Another farm with 585 millimetres of rain and modest nitrogen yielded 4.39, against a prediction of 5.16. A third farm with 739 millimetres of rain but low nitrogen yielded 6.37, against a prediction of 5.62. Misses run in both directions. Noise in the generating rule guarantees some of this, and no model can predict pure luck.
+
+Planting month explains part of the pattern. The hidden rule rewards planting near month 4.5 and penalises distance from it. A linear term cannot draw that hill, so its coefficient collapsed near zero. The model effectively ignores planting month. Farms planted at the window edges carry error the model cannot see.
+
+Feature engineering fixes that specific blindness. Replace raw month with distance from the ideal month, or add a squared month term. The model could then learn the hill shape. This is the standard project loop. Inspect errors, form a hypothesis, engineer a feature, and retest on the same district split.
+
+Rainfall curvature deserves the same treatment. Adding a squared rainfall term would let the model bend at extremes. Each added term needs the travel test again. Complexity that helps at home but hurts abroad is not progress. The district split guards against that self deception.
+
+## Improve and document the project
+
+Stronger models can follow the linear baseline. Tree ensembles capture interactions, such as nitrogen mattering more when rainfall is adequate. Keep the linear model in the report as the reference point. New models must beat it on district B, not merely on home data.
+
+Richer features would help a real version. Soil moisture through the season, temperature sums, seed variety and irrigation records all carry signal. Each feature needs a leakage and timing check. Information only known after harvest must stay out of a planting time model.
+
+Validation can also widen. Test across several districts and several seasons, and report the spread of errors. One friendly district proves little. A model whose error doubles in dry years needs that fact printed beside its average. Honest spread reporting builds user trust.
+
+Documentation completes the work. Record data origin, seed, feature definitions, district split rule and baseline errors. State the synthetic boundary in plain language. A reader should rerun the code and reproduce every number. That reproducibility is the portfolio value of the project.
+
+## Worked example: predicting one farm by hand
+
+Take a district B style farm with rainfall near the training mean, nitrogen one spread above average, and average phosphorus. Standardized rainfall is near zero, so it adds little beyond the intercept. Nitrogen at one spread adds about 0.268 tonnes. Phosphorus near average adds about nothing. Planting month adds almost nothing in this model.
+
+The prediction lands near 5.495 plus 0.268, about 5.76 tonnes per hectare. That reading shows how standardized coefficients work as a price list. Each feature contributes its coefficient times its standardized distance from average. The intercept anchors the prediction at the typical farm.
+
+Now drop rainfall by one spread, roughly 90 millimetres. The prediction falls by about 0.388 tonnes, to near 5.37. Raise nitrogen another spread and it climbs back by 0.268. Trade offs between water and nutrients become arithmetic you can discuss. That interpretability is a real advantage of linear models in advisory settings.
+
+Check the directions once more. More rain helps within the observed range, more nitrogen helps, and more phosphorus helps a little. Planting month shows no linear effect because its true effect is a hill. Directions match the generating rule, with the month caveat explained. A sign surprise anywhere would demand investigation before presentation.
+
+## Common mistakes
+
+### 1. Testing only on a random split from one district
+
+Random splits share local patterns across train and test, flattering the score. Test on a different district or season. Travel performance is the number users will experience.
+
+### 2. Skipping the average yield baseline
+
+An error number means little without a lazy competitor. Always report baseline error beside model error. Beating the average is the minimum bar for usefulness.
+
+### 3. Standardizing test farms with their own statistics
+
+Test statistics leak information from the new district into preprocessing. Transform test farms with training means and spreads. The same rule covers imputation and encoding.
+
+### 4. Ignoring curved effects
+
+Rainfall and planting month effects bend, and straight lines miss bends. Inspect worst predictions for shape clues. Add squared or distance features, then retest abroad.
+
+### 5. Presenting synthetic results as farm advice
+
+Invented records cannot support real planting or trading decisions. Label synthetic work clearly everywhere it appears. Real advice needs verified field data and agronomy expertise.
+
+## Go deeper
+
+Read the [scikit learn linear models guide](https://scikit-learn.org/stable/modules/linear_model.html) for regression methods beyond this hand built version. Read the [scikit learn cross validation guide](https://scikit-learn.org/stable/modules/cross_validation.html) for stronger test designs. Then revisit {{link:BLG-10715}} and {{link:CRS-0414}} for a first regression project and course practice.
+
+## Frequently asked questions
+
+**What data does a crop yield prediction project need?**
+
+It needs farm records with growing conditions, such as seasonal rainfall, soil nitrogen, soil phosphorus and planting month. Each record needs a measured yield label, here in tonnes per hectare. This tutorial uses labelled synthetic records. Real projects need verified field data.
+
+**Why test on farms from a different district?**
+
+A model can memorise local patterns that fail elsewhere. Testing on a drier district checks whether learned relationships travel. That mirrors real use on new farms and new seasons. A random split from one district would flatter the score.
+
+**Which error metric suits yield prediction?**
+
+Mean absolute error reads directly in tonnes per hectare, so planners grasp it fast. Root mean squared error punishes large misses harder. Reporting both shows typical error and worst case behaviour. Always compare against predicting the average yield.
+
+**Why did planting month get a near zero weight?**
+
+The synthetic rule rewards planting near the middle month and penalises both early and late planting. A straight line cannot express that hill shape. The fitted slope therefore shrinks toward zero. Feature engineering, such as distance from the ideal month, would fix it.
+
+**Can this tutorial model predict real harvests?**
+
+No. The farms, soil values and yields are synthetic, and the model is a teaching exercise. Real yield forecasting needs verified field records and agronomy expertise. Treat this project as machine learning practice only. Never plan planting or sales around it.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

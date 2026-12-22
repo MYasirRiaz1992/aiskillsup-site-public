@@ -1,0 +1,199 @@
+---
+id: BLG-13723
+title: "What Is PagedAttention and How Do Paged KV Cache Blocks Reduce Wasted GPU Memory?"
+slug: what-is-pagedattention-and-how-do-paged-kv-cache-blocks-reduce-wasted-gpu-memory
+description: "PagedAttention stores KV cache in small shared blocks like operating system pages, cutting wasted GPU memory. Learn how with a worked toy calculation."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["pagedattention", "kv cache", "vllm", "gpu memory"]
+entities: ["PagedAttention", "vLLM", "KV cache"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "pagedattention paged kv cache blocks gpu memory"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is the KV cache in a language model?"
+    a: "It stores key and value vectors for tokens already processed. New tokens attend to those stored vectors instead of recomputing them. The cache grows with sequence length and batch size. It often dominates GPU memory during serving."
+  - q: "Why does contiguous cache allocation waste memory?"
+    a: "Systems reserve space for the maximum possible length upfront. Short answers leave most of that reservation empty. Fragmentation wastes more space between reservations. Reserved but unused memory cannot serve other requests."
+  - q: "What does paging borrow from operating systems?"
+    a: "It borrows fixed size blocks and a block table for mapping. Logical token positions map to physical blocks anywhere in memory. Blocks are allocated only as sequences grow. Sharing blocks between requests becomes possible too."
+  - q: "Does PagedAttention change model outputs?"
+    a: "No, it changes memory management, not model mathematics. Attention reads the same keys and values through block tables. Outputs should match a correct contiguous implementation. Speed and capacity are what improve."
+  - q: "How was the example in this article checked?"
+    a: "Waste was computed with a small Python toy calculation. No GPU and no serving system were run here. Numbers illustrate allocation arithmetic only. Real gains depend on workload, model and hardware."
+---
+
+PagedAttention stores each request KV cache in small blocks borrowed from a shared pool, like pages in an operating system, so short and long answers waste far less GPU memory. It is the memory idea behind the vLLM serving system. This article was checked on 2026-12-15.
+
+Serving a large language model means batching many requests at once. Batching keeps the GPU busy and raises throughput. But every request carries a growing key value cache, usually called the KV cache. That cache is huge, and it grows and shrinks dynamically as requests arrive and finish.
+
+Older systems reserved one contiguous memory region per request. The reservation had to fit the maximum possible sequence length. Most answers are far shorter than the maximum. The reserved but unused space sat idle while new requests waited.
+
+The PagedAttention paper attacks exactly this waste. It borrows virtual memory and paging from operating systems. The authors report near zero waste in KV cache memory in their system. They also report flexible sharing of cache within and across requests.
+
+Build context with {{link:CRS-0022}}, then read {{link:BLG-10169}}, {{link:BLG-10170}} and {{link:BLG-10171}}. Attention sinks in {{link:BLG-13725}} explore what sits inside the cache. Sampling in {{link:BLG-13724}} decides which token comes next. Graph attention in {{link:BLG-13722}} shows attention in another setting.
+
+<KeyFacts facts={[
+  { label: "Problem", value: "KV cache fragmentation and waste" },
+  { label: "Idea", value: "Fixed size blocks plus a block table" },
+  { label: "Inspiration", value: "Operating system virtual memory paging" },
+  { label: "System", value: "vLLM serving engine" },
+  { label: "Bonus", value: "Cache blocks can be shared" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why the KV cache dominates serving memory
+
+A transformer generating text processes one new token at a time. Attention for that token needs keys and values from every earlier token. Recomputing them each step would be wasteful. So the system caches them, layer by layer, head by head.
+
+Cache size scales with sequence length. It also scales with batch size, layers and hidden dimensions. Long prompts and long answers multiply memory fast. Model weights are fixed, but cache memory swings with traffic.
+
+That swing makes memory management the serving bottleneck. Too little usable cache means small batches. Small batches mean low GPU utilisation and low throughput. Users feel this as slow or expensive generation.
+
+The paper frames it plainly. High throughput serving requires batching sufficiently many requests. Inefficient cache memory limits batch size through fragmentation and duplication. Fix the memory, and throughput follows.
+
+## Contiguous reservations and their waste
+
+The classic approach reserves a contiguous slab per request. Size it for the maximum sequence length, because growth must not fail mid answer. A request that stops after forty tokens still holds a slab sized for thousands. Internal waste is enormous.
+
+External fragmentation adds a second problem. Finished requests free slabs of varying sizes. New reservations may not fit the gaps neatly. Memory exists in total but not in usable contiguous pieces.
+
+Duplication wastes a third slice. Beam search and parallel sampling branch one prompt into several sequences. Contiguous systems copy the shared prefix cache for each branch. Identical data sits in memory many times.
+
+All three wastes shrink the effective batch. The GPU idles while memory sits reserved, fragmented or duplicated. PagedAttention targets each waste directly.
+
+<DataTable caption="Contiguous allocation compared with paged blocks" columns={["Aspect", "Contiguous reservation", "Paged blocks"]} rows={[["Allocation timing", "Maximum size upfront", "Blocks added as sequence grows"], ["Internal waste", "Large for short answers", "At most part of one block"], ["Fragmentation", "Gaps between slabs", "Blocks fit anywhere in pool"], ["Sharing prefixes", "Copies per branch", "Shared blocks with reference counts"], ["Batch size", "Limited by reservations", "Limited by actual usage"]]} />
+
+The table shows why paging feels like an operating system idea. Fixed size blocks remove the need for contiguous space. A block table maps logical positions to physical blocks. Allocation follows actual growth.
+
+## How paged blocks and block tables work
+
+Divide the KV cache space into blocks. Each block holds keys and values for a fixed number of tokens. The vLLM design documentation uses a block size of sixteen tokens in its kernel example. Exact sizes are an implementation choice.
+
+Each request owns a block table. The table lists which physical blocks hold its tokens, in order. When a sequence grows past its current blocks, the system grabs a free block from the pool. When a request finishes, its blocks return to the pool.
+
+Attention kernels read through the block table. For a new token, the kernel gathers keys and values block by block. The mathematics is unchanged. Only the memory layout differs.
+
+Sharing becomes natural. Branches from one prompt can point at the same prefix blocks. Reference counts track how many sequences use a block. A block is freed only when its count reaches zero, and copy on write handles divergence.
+
+## Worked example: waste arithmetic for four requests
+
+This worked example is a labelled toy computed with Python. No GPU and no serving system were run in this workspace. Four invented requests show allocation arithmetic only. Real gains depend on workload, model and hardware.
+
+Requests finish with lengths of thirty seven, one hundred twenty, sixteen and two hundred fifty tokens. A contiguous system reserves two hundred fifty six slots for each. A paged system uses blocks of sixteen tokens. Compare reserved slots against actual use.
+
+```python
+import numpy as np
+
+lengths = [37, 120, 16, 250]
+block = 16
+reserved = 256
+paged = sum(int(np.ceil(n / block)) * block for n in lengths)
+print("lengths", lengths, "block", block)
+print("contiguous reserved slots", reserved * len(lengths),
+      "used", sum(lengths), "wasted", reserved * len(lengths) - sum(lengths))
+print("paged allocated slots", paged, "wasted", paged - sum(lengths))
+print("blocks per request", [int(np.ceil(n / block)) for n in lengths])
+```
+
+```text
+lengths [37, 120, 16, 250] block 16
+contiguous reserved slots 1024 used 423 wasted 601
+paged allocated slots 448 wasted 25
+blocks per request [3, 8, 1, 16]
+```
+
+The contiguous system reserves one thousand twenty four slots and uses four hundred twenty three. Waste is six hundred one slots, well over half. The paged system allocates four hundred forty eight slots. Waste falls to twenty five slots, the partial last blocks.
+
+That freed space admits more concurrent requests. More requests mean larger batches and better GPU use. The paper reports throughput improvements of two to four times against the serving systems it compared, at the same latency level. Those are the authors evaluation results, and your workload will differ.
+
+Notice the waste bound. Paged waste per request is at most one partial block. Smaller blocks waste less but add bookkeeping. Block size is a tuning choice, not a law of nature.
+
+<Callout type="tip" title="Reserve for growth, not for maximums">Contiguous systems pay for the longest possible answer on every request. Paged blocks pay only for tokens that actually exist, plus one partial block.</Callout>
+
+## Sharing, prefix reuse and scheduling effects
+
+Block sharing helps beyond beam search. Many requests share a system prompt or a common document prefix. Their early blocks can be shared instead of duplicated. Memory savings grow with prompt reuse.
+
+Sharing also speeds up work. A cached prefix need not be recomputed for each request. Systems built on paged blocks exploit this for prefix caching. Repeated context becomes cheap.
+
+Scheduling improves as a side effect. The scheduler admits requests based on free blocks, a precise signal. It can preempt and resume sequences by managing their blocks. Fine grained memory control enables fine grained scheduling.
+
+None of this changes the model. Weights, prompts and sampling stay the same. PagedAttention is systems engineering around attention. That is why it spread through serving stacks so quickly.
+
+## Limits and honest caveats
+
+Paging adds indirection. Kernels gather from scattered blocks instead of one slab. Well written kernels hide most of that cost. Poor implementations can lose the advantage.
+
+Block size tuning matters. Tiny blocks waste little but lengthen block tables. Large blocks simplify bookkeeping but waste more per request. The sweet spot depends on sequence length distribution.
+
+Memory is not the only serving constraint. Compute, bandwidth and network all bound throughput. PagedAttention removes a memory bottleneck. It does not repeal other limits.
+
+An honest limit applies here. This article ran no GPU benchmark. Performance figures come from the original paper and official documentation. Measure your own workload before promising capacity.
+
+## Why this idea spread so fast
+
+Serving costs dominate real language model deployments. Memory waste translates directly into idle GPU capacity. A technique that recovers most of that waste pays for itself quickly. Operators notice such wins immediately.
+
+The idea also composes with other optimisations. Continuous batching, prefix caching and speculative decoding all benefit from flexible memory. Paged blocks give schedulers precise control. Each optimisation becomes easier to build on top.
+
+Adoption followed the same logic. The min p sampling paper, for example, lists vLLM among popular frameworks. Serving stacks converged on paged cache management. Beginners now meet the idea as standard infrastructure.
+
+## Common mistakes
+
+### 1. Calling it a model improvement
+
+PagedAttention changes memory management, not model quality. Outputs should match a correct baseline. Expect throughput and capacity gains. Do not expect smarter answers.
+
+### 2. Sizing capacity from maximum length
+
+Planning with maximum sequence length overstates memory needs. Real length distributions matter. Paged systems allocate for actual tokens. Measure your traffic before buying hardware.
+
+### 3. Ignoring prefix sharing effects
+
+Shared prompts multiply the benefit of blocks. Duplicated prefixes waste memory and compute. Check whether your stack reuses prefix cache. System prompts are the obvious first candidate.
+
+### 4. Treating block size as magic
+
+Block size trades waste against bookkeeping. Sixteen is a documented example, not a universal optimum. Long sequences and short sequences prefer different settings. Tune with your workload.
+
+### 5. Forgetting other bottlenecks
+
+Memory relief exposes compute and bandwidth limits. Throughput gains plateau eventually. Profile the whole serving path. One fix rarely ends optimisation.
+
+## Go deeper
+
+Read the original paper, [Efficient Memory Management for Large Language Model Serving with PagedAttention](https://arxiv.org/abs/2309.06180), for the design and evaluations. Then study the [vLLM PagedAttention design documentation](https://docs.vllm.ai/en/latest/design/paged_attention/) for kernel level detail.
+
+Continue with {{link:CRS-0022}} for language model foundations. Attention behaviour inside the cache appears in {{link:BLG-13725}}, token choice in {{link:BLG-13724}}, and related serving context in {{link:BLG-10170}} and {{link:BLG-10171}}.
+
+## Frequently asked questions
+
+**What is the KV cache in a language model?**
+
+It stores key and value vectors for tokens already processed. New tokens attend to those stored vectors instead of recomputing them. The cache grows with sequence length and batch size. It often dominates GPU memory during serving.
+
+**Why does contiguous cache allocation waste memory?**
+
+Systems reserve space for the maximum possible length upfront. Short answers leave most of that reservation empty. Fragmentation wastes more space between reservations. Reserved but unused memory cannot serve other requests.
+
+**What does paging borrow from operating systems?**
+
+It borrows fixed size blocks and a block table for mapping. Logical token positions map to physical blocks anywhere in memory. Blocks are allocated only as sequences grow. Sharing blocks between requests becomes possible too.
+
+**Does PagedAttention change model outputs?**
+
+No, it changes memory management, not model mathematics. Attention reads the same keys and values through block tables. Outputs should match a correct contiguous implementation. Speed and capacity are what improve.
+
+**How was the example in this article checked?**
+
+Waste was computed with a small Python toy calculation. No GPU and no serving system were run here. Numbers illustrate allocation arithmetic only. Real gains depend on workload, model and hardware.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

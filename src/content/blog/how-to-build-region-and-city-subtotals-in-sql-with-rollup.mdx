@@ -1,0 +1,219 @@
+---
+id: BLG-13706
+title: "How to Build Region and City Subtotals in SQL with ROLLUP"
+slug: how-to-build-region-and-city-subtotals-in-sql-with-rollup
+description: "Build region and city subtotals in SQL with ROLLUP, label every level clearly, and avoid adding subtotal rows twice in reports."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["sql rollup", "subtotals", "group by", "sql analytics"]
+entities: ["SQL", "PostgreSQL", "ROLLUP", "SQLite", "GROUPING"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql rollup region city subtotals hierarchy"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does ROLLUP add to GROUP BY?"
+    a: "ROLLUP adds subtotal rows for prefixes of the grouping columns. Grouping by region and city also yields region subtotals. One grand total row completes the set. A single query returns every level."
+  - q: "How do you tell subtotal rows apart?"
+    a: "Subtotal rows carry null in the columns that were rolled up. Region subtotals have null city. The grand total has null region and null city. A grouping function can label levels explicitly."
+  - q: "Does SQLite support ROLLUP?"
+    a: "SQLite reported no such function when ROLLUP was tested for this article. A labelled UNION ALL stand in built the same levels instead. It returned city rows, region subtotals and one grand total. PostgreSQL supports ROLLUP directly."
+  - q: "Why must subtotals never be summed again?"
+    a: "Subtotal rows already contain the city rows beneath them. Summing every output row counts revenue several times. Filter to one level before totalling. Labels make that filtering reliable."
+  - q: "Which column order should ROLLUP use?"
+    a: "Put the wider grouping first, such as region before city. Rollup prefixes then follow the hierarchy. City before region would subtotal differently. Order encodes the reporting hierarchy."
+---
+
+You can build region and city subtotals in SQL with ROLLUP by grouping revenue by region and city in one query that also returns region subtotals and a grand total. Labelling each level prevents double counting later. This article was checked on 2026-12-15.
+
+Reports love hierarchy. City rows explain where revenue came from. Region subtotals compare territories. One grand total anchors the whole report. Three levels, ideally one query.
+
+Running three separate queries invites drift. Filters change in one and not the others. ROLLUP computes every level from the same grouped pass. Consistency comes built in.
+
+An honest limit applies here. No PostgreSQL server is available in this workspace. The ROLLUP syntax follows official PostgreSQL documentation fetched today. A labelled SQLite UNION ALL stand in was run instead, and its real output is quoted below. SQLite reported no rollup function when tested.
+
+Build foundations with {{link:CRS-0032}}, then read {{link:BLG-10122}} and {{link:BLG-10123}} for neighbouring SQL topics. Rank orders first with {{link:BLG-13704}}. Fill missing days using {{link:BLG-13705}} before summarising. Related reading includes {{link:BLG-10124}}, {{link:BLG-10125}} and {{link:BLG-10126}}.
+
+<KeyFacts facts={[
+  { label: "Pattern", value: "Hierarchical subtotals" },
+  { label: "PostgreSQL tool", value: "GROUP BY ROLLUP" },
+  { label: "Stand in run", value: "SQLite UNION ALL" },
+  { label: "Sample", value: "Four synthetic shops" },
+  { label: "Levels", value: "City, region, grand total" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## The hierarchy problem in reports
+
+Finance reports nest naturally. Cities sit inside regions. Regions sit inside the company total. Readers scan from detail to summary in one table.
+
+Separate queries per level seem simple. Each query repeats filters and joins. One missed filter makes levels disagree. Reconciliation meetings follow.
+
+Spreadsheet subtotals tempt people too. Manual subtotal rows break when data refreshes. Sorting destroys their meaning. Database rollups recompute correctly every run.
+
+One query with labelled levels is the durable answer. Every level shares filters and source rows. Totals reconcile by construction. Readers filter to the level they need.
+
+## How ROLLUP builds the levels
+
+Standard grouping by region and city returns city rows. ROLLUP adds rows for each prefix of the column list. Region alone becomes the subtotal level. The empty prefix becomes the grand total.
+
+Column order defines the hierarchy. Region first, city second yields region subtotals. Reversing them subtotals by city across regions instead. Order is meaning, not decoration.
+
+Rolled up columns show null in subtotal rows. Region subtotals have null city. The grand total has null region and city. Those nulls are markers, not missing data.
+
+Real nulls in source data complicate reading. A shop with unknown city also shows null city. The GROUPING function distinguishes marker nulls from data nulls. Use it to label levels explicitly.
+
+<DataTable caption="Levels produced by ROLLUP region and city" columns={["Level", "Region value", "City value"]} rows={[["City detail", "Present", "Present"], ["Region subtotal", "Present", "Null marker"], ["Grand total", "Null marker", "Null marker"], ["Unknown city shop", "Present", "Null from data"], ["Labelled output", "Level column added", "Filtering stays safe"]]} />
+
+The unknown city row is the trap. It looks like a region subtotal at a glance. Explicit level labels remove the ambiguity. Never rely on nulls alone in shared reports.
+
+## The PostgreSQL ROLLUP query
+
+Assume a shop table with region, city and revenue. Grouping by rollup of region and city returns all three levels. A case expression using GROUPING labels each row. Sorting keeps subtotals near their detail.
+
+```sql
+SELECT region,
+       city,
+       SUM(revenue) AS total,
+       CASE
+           WHEN GROUPING(region) = 1 THEN 'grand total'
+           WHEN GROUPING(city) = 1 THEN 'region subtotal'
+           ELSE 'city'
+       END AS level
+FROM shop
+GROUP BY ROLLUP (region, city)
+ORDER BY region NULLS LAST, city NULLS LAST;
+```
+
+Remember the honest limit. That query follows official PostgreSQL documentation but was not executed here. No PostgreSQL server is available in this workspace. Run it on your own PostgreSQL to see live output.
+
+The level label is the safety feature. Downstream tools filter level equals city for detail. Region charts filter region subtotal rows. Nobody sums the whole output by accident.
+
+Sorting with nulls last places subtotals after detail. Region subtotal follows its cities. Grand total lands at the very end. Report readers expect that order.
+
+<Callout type="warning" title="Never sum every rollup row">Subtotals already include the detail rows beneath them. Summing all output rows counts revenue multiple times. Filter to one labelled level first.</Callout>
+
+## Worked example: four sample shops
+
+The labelled SQLite stand in used four synthetic shops. North region held Lahore at 100 and Islamabad at 60. South region held Karachi at 140 and Hyderabad at 40. Three grouped queries combined with UNION ALL.
+
+```sql
+SELECT region, city, SUM(revenue) AS total, 'city' AS level
+FROM shop GROUP BY region, city
+UNION ALL
+SELECT region, NULL, SUM(revenue), 'region subtotal'
+FROM shop GROUP BY region
+UNION ALL
+SELECT NULL, NULL, SUM(revenue), 'grand total'
+FROM shop;
+```
+
+Real stand in output returned seven rows. City rows showed Islamabad 60, Lahore 100, Hyderabad 40 and Karachi 140. Region subtotals showed North 160 and South 180. The grand total was 340.
+
+Reconcile the levels by hand. North cities sum to 160, matching its subtotal. South cities sum to 180, matching theirs. Region subtotals sum to 340, the grand total. Every level agrees.
+
+Now see the double counting trap. Summing all seven totals gives 1020. That is exactly three times revenue, once per level. Labels exist to prevent precisely this mistake.
+
+SQLite reported no rollup function when tested. The UNION ALL version is therefore a labelled stand in. It is more verbose but fully explicit. PostgreSQL readers should prefer ROLLUP with GROUPING labels.
+
+## ROLLUP compared with UNION ALL
+
+ROLLUP states the hierarchy once. Adding a level means adding a column. Filters live in one place. Maintenance stays simple as reports grow.
+
+UNION ALL repeats the query per level. Each branch can drift from the others. Filters must be copied faithfully. The stand in works, but discipline is manual.
+
+Portability sometimes forces UNION ALL. SQLite lacks rollup support in this test. Other databases vary in grouping features. Check official documentation for your system.
+
+Either way, labels and reconciliation are non negotiable. Level columns prevent double counting. Hand checked sample totals prove correctness. Syntax choice matters less than those habits.
+
+Combine rollups with date spines from {{link:BLG-13705}} for complete monthly hierarchies. Rank top shops per region using {{link:BLG-13704}}. Course depth in {{link:CRS-0032}} covers grouping further.
+
+## Extending the hierarchy
+
+Three levels work the same way. Country, region and city rollup yields four row kinds. Each prefix becomes a subtotal level. Labels must name every level clearly.
+
+Measures beyond revenue roll up too. Order counts and quantities sum cleanly. Averages need care, since averaging averages misleads. Roll up sums and counts, then divide.
+
+Filters apply before grouping. Excluding cancelled orders changes every level consistently. That consistency is the point. One filter, all levels, no drift.
+
+Distinct counts resist rollup addition. Unique customers per city do not sum to region uniques. Compute distinct counts per level separately. Know which measures are additive.
+
+## A short subtotal checklist
+
+Order columns from widest to narrowest. Region before city encodes the hierarchy. Reversed order subtotals the wrong dimension. Check order before running.
+
+Label every level explicitly. Use GROUPING on PostgreSQL or literal labels in UNION ALL. Null markers alone invite misreading. Labels make filtering safe.
+
+Reconcile sample totals by hand. Detail sums must match subtotals. Subtotals must match the grand total. Small samples catch structural errors fast.
+
+Filter to one level before further maths. Charts and exports need a single grain. Mixed levels double count silently. Make level filtering a reflex.
+
+Sort subtotals after their detail. Nulls last ordering achieves this on PostgreSQL. Readers scan hierarchies top down. Grand total belongs at the end.
+
+## Testing subtotal queries
+
+Use sample data you can add by hand. Four shops proved every level here. Assert detail, subtotal and grand total rows. Exact values catch grouping errors.
+
+Include an unknown city shop in tests. Marker nulls and data nulls must stay distinct. Level labels should separate them. This edge case breaks naive reports.
+
+Test filters across levels. Exclude one shop and watch all levels move together. Inconsistent movement reveals copied filter mistakes. Reconciliation is the test.
+
+Keep expected output beside the query. Future editors rerun and compare. Hierarchy logic then survives refactors. Small fixtures guard big reports.
+
+## Common mistakes
+
+### 1. Summing all output rows
+
+Every level repeats the same revenue. Total output sums triple count in the example. Filter to one labelled level. Then sum safely.
+
+### 2. Reversing the column order
+
+City before region subtotals across regions. The hierarchy flips without error messages. Put widest grouping first. Order carries meaning in ROLLUP.
+
+### 3. Reading null markers as missing data
+
+Subtotal nulls are structural markers. Treating them as unknown cities corrupts analysis. Label levels with GROUPING. Distinguish markers from real nulls.
+
+### 4. Averaging the averages
+
+City averages do not average into region averages. Roll up sums and counts instead. Divide after grouping. Weighted results stay correct.
+
+### 5. Copying filters unevenly in UNION ALL
+
+One branch missing a filter breaks reconciliation. Levels stop agreeing silently. Prefer ROLLUP where supported. Otherwise review branches side by side.
+
+## Go deeper
+
+The official [PostgreSQL table expressions documentation](https://www.postgresql.org/docs/current/queries-table-expressions.html) covers grouping sets and rollup. The [PostgreSQL aggregate functions documentation](https://www.postgresql.org/docs/current/functions-aggregate.html) covers sums and grouping helpers. The [SQLite SELECT documentation](https://www.sqlite.org/lang_select.html) covers the stand in syntax.
+
+Then revisit {{link:CRS-0032}} for course depth and {{link:BLG-10122}} for related practice. Date spines in {{link:BLG-13705}} complete the reporting toolkit.
+
+## Frequently asked questions
+
+**What does ROLLUP add to GROUP BY?**
+
+ROLLUP adds subtotal rows for prefixes of the grouping columns. Grouping by region and city also yields region subtotals. One grand total row completes the set. A single query returns every level.
+
+**How do you tell subtotal rows apart?**
+
+Subtotal rows carry null in the columns that were rolled up. Region subtotals have null city. The grand total has null region and null city. A grouping function can label levels explicitly.
+
+**Does SQLite support ROLLUP?**
+
+SQLite reported no such function when ROLLUP was tested for this article. A labelled UNION ALL stand in built the same levels instead. It returned city rows, region subtotals and one grand total. PostgreSQL supports ROLLUP directly.
+
+**Why must subtotals never be summed again?**
+
+Subtotal rows already contain the city rows beneath them. Summing every output row counts revenue several times. Filter to one level before totalling. Labels make that filtering reliable.
+
+**Which column order should ROLLUP use?**
+
+Put the wider grouping first, such as region before city. Rollup prefixes then follow the hierarchy. City before region would subtotal differently. Order encodes the reporting hierarchy.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

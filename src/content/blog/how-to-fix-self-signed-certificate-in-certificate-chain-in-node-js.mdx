@@ -1,0 +1,167 @@
+---
+id: BLG-13493
+title: "How to Fix \"self signed certificate in certificate chain\" in Node.js"
+slug: how-to-fix-self-signed-certificate-in-certificate-chain-in-node-js
+description: "Fix the Node.js self signed certificate in certificate chain error safely by trusting the correct company certificate authority, never by disabling checks."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+articleType: "Fix an error"
+topics: ["node self signed certificate", "certificate chain error node", "node extra ca certs", "tls verification node"]
+entities: ["Node.js", "TLS", "certificate authority", "NODE_EXTRA_CA_CERTS", "SELF_SIGNED_CERT_IN_CHAIN"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "node self signed certificate certificate chain error"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does self signed certificate in certificate chain mean?"
+    a: "It means the server presented a certificate chain that ends at a self signed root your Node process does not trust. Node cannot verify who issued the certificate, so it refuses the connection for your safety."
+  - q: "Is it safe to turn off certificate verification to fix this?"
+    a: "No. Turning verification off removes the check that proves you reached the real server. Anyone in the middle could read or change your traffic. Trust the correct authority file instead and keep verification on."
+  - q: "How do I point Node at a company certificate authority?"
+    a: "Save the authority certificate as a PEM file. Then set the NODE_EXTRA_CA_CERTS environment variable to that file path before starting Node. Your app keeps full verification and now trusts your company chain."
+  - q: "Why does the browser accept the site but Node refuses it?"
+    a: "Your company probably installed its root certificate into the browser or operating system store. Node uses its own bundled trust list by default. Adding the company authority to Node closes that gap."
+  - q: "What if I do not have the company certificate file?"
+    a: "Ask your IT team for the root certificate in PEM format. They issue it for exactly this purpose. Never download a random certificate from the internet and trust it in your app."
+---
+
+You fix "self signed certificate in certificate chain" in Node.js by pointing Node at the correct certificate authority file while keeping verification switched on. The error means the server presented a chain that ends at a self signed root Node does not trust. Node is protecting you, not malfunctioning.
+
+This scene is common at work. Your app calls an internal service, or your traffic passes through a company proxy. The company signs certificates with its own authority. Browsers on company machines trust that authority because IT installed it. Node uses its own trust list, so it refuses until you teach it.
+
+This guide explains the chain in plain words, then shows the safe fix two ways. You will also see why the popular shortcut of disabling verification is dangerous and never necessary. Command line basics in {{link:CRS-0013}} help with the environment settings used below.
+
+<KeyFacts facts={[
+  { label: "Error code", value: "SELF_SIGNED_CERT_IN_CHAIN" },
+  { label: "Meaning", value: "Chain ends at an untrusted self signed root" },
+  { label: "Safe fix", value: "Trust the correct authority certificate" },
+  { label: "Setting", value: "NODE_EXTRA_CA_CERTS points to a PEM file" },
+  { label: "Never do", value: "Disable certificate verification" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## What a certificate chain actually is
+
+When your app opens a secure connection, the server presents a certificate. That certificate states the server name and who issued it. The issuer has its own certificate, and that issuer may have an issuer too. Linked together, they form the chain.
+
+Verification walks the chain upward. Each link must be signed by the next one. The walk ends at a root certificate that your software already trusts. Public websites chain up to well known public roots, which Node trusts out of the box.
+
+A company authority is different. Its root is self signed, meaning it vouches for itself. That is normal for an internal authority, but Node has never heard of it. The walk reaches a root it cannot verify, and the connection stops with this error. Networking basics in {{link:BLG-10143}} explain the wider picture of names, addresses and trust.
+
+Note the exact wording varies a little by Node version. Newer releases print the message with a hyphen in self-signed. The error code stays the same, so match on the code in your handling, not the sentence.
+
+## Why disabling verification is the wrong fix
+
+Search results for this error often suggest switching verification off. That makes the error vanish, which feels like a fix. It is not a fix. It removes the only check that proves you reached the real server.
+
+With verification off, any machine between you and the server can present any certificate. Your app will accept it and send data happily. Passwords, tokens and private records can be read or changed in transit. The connection still looks encrypted, which makes the danger invisible.
+
+The safe fix takes only slightly longer. You obtain the correct authority certificate and tell Node to trust it. Verification stays fully on, the chain now verifies, and impostors still fail. There is no honest reason to choose the shortcut in real code, even for a quick test that later ships. Browser fetch failures in {{link:BLG-10088}} teach the same respect for security boundaries.
+
+<Callout type="warning" title="Keep verification switched on">
+  If a guide tells you to disable certificate checks, close that guide. The correct fix is always to trust the right authority. Verification off is a security hole, not a solution.
+</Callout>
+
+## The safe fix with an environment variable
+
+First, get the root certificate from your IT team in PEM format. It is a text file that begins with a line naming a certificate. Store it with your project configuration, not inside your source code as a pasted string. Then point Node at it before your app starts.
+
+```bash
+NODE_EXTRA_CA_CERTS=/path/to/company-root-ca.pem node app.js
+```
+
+That variable adds your authority to the trust list Node already has. Public websites keep working, because the built in roots stay trusted. Your internal service now verifies too, because its chain ends at the root you added. One setting covers every secure request your process makes.
+
+Environment variables are the right home for machine specific paths like this. The certificate location differs between your laptop, a test server and production. Keeping it outside the code lets each machine point at its own file. The wider habit is explained in {{link:BLG-10258}}.
+
+If you run your app through a process manager or a container, set the variable in that configuration instead. The rule is the same everywhere. Node must see the variable at startup, before the first secure connection. Changing it after the process starts has no effect.
+
+## The safe fix inside code for one connection
+
+Sometimes only one service needs the extra trust. Then pass the authority certificate directly in the request options. This keeps the trust narrow, which security reviewers like. Other connections keep the default trust list only.
+
+```js
+const fs = require("node:fs");
+const https = require("node:https");
+
+const options = {
+  host: "internal-service.test",
+  path: "/health",
+  ca: fs.readFileSync("/path/to/company-root-ca.pem"),
+};
+
+https.get(options, (res) => {
+  console.log("Status:", res.statusCode);
+}).on("error", (err) => {
+  console.log("Code:", err.code);
+});
+```
+
+The sample host uses a test domain on purpose, standing in for your real internal address. The key line is the ca option, which hands Node the authority certificate for this connection. Verification stays on. The chain must still prove itself, now against a root you chose deliberately.
+
+Choose between the two fixes by scope. Use the environment variable when the whole app lives behind the company authority. Use the code option when one integration needs it and the rest should stay strict. Both are safe, and both beat disabling checks by a wide margin. Calling APIs from JavaScript in {{link:BLG-10047}} shows the request side of this work.
+
+## Worked example: a local chain that fails, then verifies
+
+This example was run for real while writing the article. A sample root authority was created on the local machine, and a server certificate for the local address was signed by that root. A small HTTPS server presented the leaf certificate plus the root, forming a chain that ends at a self signed root.
+
+The first request used default trust. Node refused it and reported the code SELF_SIGNED_CERT_IN_CHAIN with the message about a self signed certificate in the certificate chain. That is exactly the error from the title, reproduced safely on a local stand in.
+
+The second request passed the sample root through the ca option. Node verified the chain and returned status 200. Nothing about verification was weakened. The only change was telling Node which root to trust for that connection.
+
+That pair of results is the whole lesson in miniature. The error is a trust gap, not a broken server. Fill the gap with the correct authority file and the same connection succeeds with full checks. A tiny local server like the one in {{link:BLG-10055}} is a fine place to rehearse this yourself.
+
+## Reading the neighbouring certificate errors
+
+Certificate errors form a family, and telling them apart saves time. The table below lists the ones you are most likely to meet beside this error. Each has a different cause and a different honest fix.
+
+<DataTable caption="Certificate errors in Node and what each one means" columns={["Error code", "What it means", "Honest fix"]} rows={[["SELF_SIGNED_CERT_IN_CHAIN", "Chain ends at an untrusted self signed root", "Trust the correct authority file"], ["DEPTH_ZERO_SELF_SIGNED_CERT", "Server certificate itself is self signed", "Trust that certificate only if you issued it"], ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "Chain is incomplete or broken", "Fix the server chain presentation"], ["CERT_HAS_EXPIRED", "Certificate validity period has ended", "Renew the server certificate"], ["ERR_TLS_CERT_ALTNAME_INVALID", "Certificate name does not match the host", "Use the correct host name or certificate"]]} />
+
+Notice that none of the fixes say disable verification. Every row has a real remedy that keeps the safety check alive. When you meet a new code, look it up and apply its specific remedy. The name resolution failure in {{link:BLG-13494}} sits one step earlier in the connection and needs its own separate handling.
+
+## Common mistakes
+
+The first mistake is copying the disable verification snippet from a forum. It works instantly and endangers everything quietly. Teams have shipped that snippet to production and regretted it during security reviews.
+
+The second mistake is trusting a certificate you downloaded from a random page. A root certificate is a trust anchor for your whole app. Only accept it from your IT team or the service owner through a known channel.
+
+The third mistake is setting the environment variable after Node has started, or inside code that runs too late. Node reads the extra authority file at startup. Set it in the shell, the service file or the container configuration.
+
+The fourth mistake is confusing this error with a missing runtime or a broken install. Those produce different messages, as {{link:BLG-10091}} and {{link:BLG-10090}} show. Read the code, name the family, then apply the matching fix. Editor side confusion like {{link:BLG-10093}} belongs to yet another family.
+
+## Go deeper
+
+The official Node.js [TLS documentation](https://nodejs.org/api/tls.html) explains certificate verification and the ca option in detail. The Node.js [command line documentation](https://nodejs.org/api/cli.html) describes the NODE_EXTRA_CA_CERTS variable and when Node reads it. Read the TLS page first, then set up the variable on a test machine.
+
+When you report this error to your IT team, bring the exact error code and the host name you called. That pair tells them which chain your app received and which root it needs. It also proves you kept verification on, which earns a faster and friendlier answer than a screenshot of a disabled check. Good reports shorten every support queue.
+
+Rehearse with a local sample authority like the worked example. Watching the same connection fail, then verify, builds real understanding. After that, the production fix is just the same steps with your company file.
+
+## Frequently asked questions
+
+**What does self signed certificate in certificate chain mean?**
+
+It means the server presented a certificate chain that ends at a self signed root your Node process does not trust. Node cannot verify who issued the certificate, so it refuses the connection for your safety.
+
+**Is it safe to turn off certificate verification to fix this?**
+
+No. Turning verification off removes the check that proves you reached the real server. Anyone in the middle could read or change your traffic. Trust the correct authority file instead and keep verification on.
+
+**How do I point Node at a company certificate authority?**
+
+Save the authority certificate as a PEM file. Then set the NODE_EXTRA_CA_CERTS environment variable to that file path before starting Node. Your app keeps full verification and now trusts your company chain.
+
+**Why does the browser accept the site but Node refuses it?**
+
+Your company probably installed its root certificate into the browser or operating system store. Node uses its own bundled trust list by default. Adding the company authority to Node closes that gap.
+
+**What if I do not have the company certificate file?**
+
+Ask your IT team for the root certificate in PEM format. They issue it for exactly this purpose. Never download a random certificate from the internet and trust it in your app.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

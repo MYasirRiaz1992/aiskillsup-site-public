@@ -1,0 +1,251 @@
+---
+id: BLG-13684
+title: "How to Fix \"ConnectionResetError: [Errno 104] Connection reset by peer\" in Python"
+slug: how-to-fix-connectionreseterror-errno-104-connection-reset-by-peer-in-python
+description: "Handle ConnectionResetError in Python with a short retry, a clear final message and a local test server that drops the first connection on purpose."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+articleType: "Fix an error"
+topics: ["python connection reset", "errno 104 peer", "retry socket download", "network error handling"]
+entities: ["Python", "ConnectionResetError", "sockets", "TCP"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "python connectionreseterror errno 104 connection reset peer"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does connection reset by peer mean?"
+    a: "The other end closed the connection abruptly. Your program was reading or writing when the reset arrived. The data in flight may be lost."
+  - q: "Is a retry the right response?"
+    a: "Often yes, for downloads and other safe reads. Wait briefly between attempts and cap the count. Writes that may have succeeded need more care before repeating."
+  - q: "Why does the error number matter?"
+    a: "Errno 104 identifies this exact failure on Linux. Other numbers mean other problems, such as refused connections. Reading the number helps you search and log precisely."
+  - q: "What if every retry fails?"
+    a: "Report the server as unreachable with a clear message. Include how many attempts you made. Then a human can check the server instead of guessing."
+  - q: "Was this error reproduced for this guide?"
+    a: "Yes. A local socket server under full control dropped the first connection, checked on 2026-12-15. Exact output appears beside the code."
+---
+
+You handle this error with a short retry and a clear final message. The reset means the other end dropped the connection abruptly. One dropped connection is often temporary. A few spaced attempts separate a blip from a real outage.
+
+This guide reproduced the error for real, checked on 2026-12-15. A local socket server, fully under control, accepted a request and then reset the connection. The client saw the exact Errno 104 failure. Then the retry version succeeded on its second attempt.
+
+No public server was involved in the test. That matters for honesty and for repeatability. You can run the same experiment on your own machine and see the same behaviour.
+
+Guided study in {{link:CRS-0029}} builds the Python basics behind this fix. Index trouble in {{link:BLG-10084}} and name trouble in {{link:BLG-10082}} cover nearby errors. Module trouble in {{link:BLG-10083}} completes the beginner set. Error handling in {{link:BLG-10204}} explains the try and except shape used below.
+
+<KeyFacts facts={[
+  { label: "Cause", value: "Peer dropped the connection abruptly" },
+  { label: "Error number", value: "Errno 104 on Linux" },
+  { label: "Fix", value: "Retry briefly, then report clearly" },
+  { label: "Test setup", value: "Local server resets first attempt" },
+  { label: "Evidence", value: "Error and retry run in Python 3.12" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## What a reset actually is
+
+A healthy connection ends with a polite closing handshake. Both sides agree the conversation is over. A reset is the opposite. One side tears the connection down immediately, and the other side learns about it mid sentence.
+
+Servers reset connections for many reasons. The server process may have crashed or restarted. A load balancer may have dropped an idle connection. A firewall may have decided the connection lived too long. The client cannot tell which reason applies from the reset alone.
+
+That uncertainty shapes the fix. You cannot repair the server from the client. You can only decide how your program behaves when the drop happens. Retrying a safe read is reasonable. Retrying forever is not.
+
+Timeout trouble in {{link:BLG-13682}} is the close cousin here. A timeout means silence past a limit. A reset means an abrupt goodbye. Both need limits, retries with caps and honest messages.
+
+## Reproducing the error with a local server
+
+The test server accepts one connection, reads the request, then closes with a reset. A socket option forces the abrupt close instead of the polite one. The client asks for a report and reads the reply.
+
+```python
+import socket, struct, threading
+
+server = socket.socket()
+server.bind(("127.0.0.1", 0))
+server.listen(1)
+port = server.getsockname()[1]
+
+def drop():
+    conn, _ = server.accept()
+    conn.recv(1024)
+    conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                    struct.pack("ii", 1, 0))
+    conn.close()
+    server.close()
+
+threading.Thread(target=drop, daemon=True).start()
+
+with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+    sock.sendall(b"GET report")
+    print(sock.recv(1024))
+```
+
+Real output from this run, trimmed to the final line:
+
+```text
+ConnectionResetError: [Errno 104] Connection reset by peer
+```
+
+The client connected and sent its request without trouble. The failure arrived while reading the reply. That timing is typical. The reset often surfaces on the next read or write after the drop, not at the moment of the drop itself.
+
+Running the same test three times gave the same error each time. A controlled local server makes the failure deterministic. That is far better than hoping a public server misbehaves during your test.
+
+## Worked example: retry the download, then report clearly
+
+The worked example downloads a report from a server that drops the connection mid response. It adds a retry with a short wait and a clear message when the server stays unreachable. The local test server drops only the first attempt. The second attempt receives the report.
+
+```python
+import socket, struct, threading, time
+
+def serve_once():
+    server = socket.socket()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", 0))
+    server.listen(2)
+    port = server.getsockname()[1]
+    def handle():
+        for attempt in range(2):
+            conn, _ = server.accept()
+            conn.recv(1024)
+            if attempt == 0:
+                conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                                struct.pack("ii", 1, 0))
+                conn.close()
+            else:
+                conn.sendall(b"report ready")
+                conn.close()
+        server.close()
+    threading.Thread(target=handle, daemon=True).start()
+    return port
+
+def download(port):
+    for attempt in range(1, 4):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+                sock.sendall(b"GET report")
+                data = sock.recv(1024)
+                if not data:
+                    raise ConnectionResetError(104, "Connection reset by peer")
+                return data.decode()
+        except ConnectionResetError as error:
+            print(f"attempt {attempt}: {error}")
+            time.sleep(0.2)
+    return "server unreachable after 3 attempts"
+
+print(download(serve_once()))
+```
+
+Real output from this run:
+
+```text
+attempt 1: [Errno 104] Connection reset by peer
+report ready
+```
+
+The first attempt failed exactly as before. The handler logged the attempt and waited briefly. The second attempt connected fresh and received the report. Notice that each attempt opens a new connection. A reset connection cannot be reused.
+
+Three design choices deserve attention. The attempt count is capped at three, so the loop always ends. The wait between attempts is short but real, giving the server breathing room. The final message names the outcome plainly, ready for a log or a user screen.
+
+Real downloads need one more guard. A reset can arrive after part of the file has downloaded. Decide whether to restart from zero or resume from the bytes you hold. Restarting is simpler and safe for small files. Resuming needs server support and careful bookkeeping.
+
+<DataTable caption="Network failures and sensible client responses" columns={["Failure", "Meaning", "Response"]} rows={[["Connection reset", "Peer dropped abruptly", "Retry safe reads with a cap"], ["Connection refused", "Nothing listening there", "Check address, port and server"], ["Timeout", "Silence past your limit", "Retry once, then report"], ["Name lookup failure", "Host name not resolved", "Check spelling and DNS"], ["Empty reply", "Closed without data", "Treat like a drop, retry capped"]]} />
+
+## When retrying is wrong
+
+Retries suit safe operations, above all reads. Downloading a report twice harms nothing. Submitting a payment twice harms plenty. If a reset arrives after you sent a write, the server may have completed it before dropping. Repeating blindly can duplicate the action.
+
+For writes, design for safety before adding retries. Idempotency keys let a server recognise a repeated request. Checking state before resending also helps. When neither is possible, report the uncertainty to a human instead of guessing.
+
+Retry timing matters too. Hammering a struggling server every millisecond makes things worse. Short growing waits spread the load. Adding a little randomness prevents many clients from retrying in lockstep. Even simple versions of these habits help.
+
+The pickle guide in {{link:BLG-13681}} and the escape guide in {{link:BLG-13683}} cover other boundary failures. Boundaries are where programs meet things they do not control. Calm handling there is a core professional skill.
+
+## Testing the retry logic
+
+Test the drop then succeed path, as the worked example does. Then test the always drop path. Point the client at a server that resets every attempt, and confirm the final message appears after the capped count. Both endings must be proven, not assumed.
+
+Test the timing as well. Three attempts with short waits should finish quickly. If a test takes minutes, your waits or timeouts are too generous. Fast tests get run, and run tests catch regressions.
+
+Finally, test with a healthy server. The first attempt should succeed with no retry noise. Handlers that disturb the happy path cause the very incidents they were meant to soften.
+
+<Callout type="tip" title="Cap the attempts, space the waits">
+  A retry loop needs three things: a maximum attempt count, a wait between attempts and a clear final message. Missing any one of them turns resilience into a hang or a hammer.
+</Callout>
+
+## Extra practice: rehearse the outage before it happens
+
+Build a local server that always resets, using the same socket option as the worked example. Point your client at it and watch the full retry sequence. Count the attempts and time the whole run. The final message should arrive promptly, with the attempt count stated.
+
+Then build the opposite rehearsal. A healthy local server answers on the first attempt. Confirm no retry noise appears in the log. Calm success output matters, because noisy logs train people to ignore them.
+
+Next, rehearse the partial download case. Have the server send half the report, then reset. Watch what your client does with the partial bytes. Restarting cleanly is acceptable. Appending a fresh download to stale partial bytes is not.
+
+Write down the policy your rehearsals reveal. How many attempts, what waits, what the final message says, and who gets told. Put that policy beside the code as a short comment. During a real outage, nobody should be inventing policy under pressure.
+
+Repeat the rehearsal whenever the retry code changes. Network failure paths rot quietly because healthy days never exercise them. A five minute drill each release keeps the failure path as trustworthy as the success path.
+
+Finally, check what your monitoring would see during the drill. Failed attempts should be visible somewhere a human looks. A retry loop that only whispers to a forgotten log file helps nobody at 2 a.m. Visibility is part of handling, not an afterthought.
+
+## Common mistakes
+
+### 1. Retrying forever
+
+An uncapped loop hangs the program during a real outage. Always cap attempts. Then report the failure so a human can act.
+
+### 2. Retrying writes blindly
+
+The server may have finished the write before dropping. Repeating can duplicate orders or payments. Use idempotency keys or check state first.
+
+### 3. Reusing the reset connection
+
+A reset connection is dead. Each attempt needs a fresh connection. Reusing the old socket just raises fresh errors.
+
+### 4. No wait between attempts
+
+Instant retries hammer a struggling server. Add a short wait, growing with each attempt. A little randomness helps when many clients retry together.
+
+### 5. Swallowing the error silently
+
+A silent handler loses downloads without a trace. Log each failed attempt. End with a message that names the server and the attempt count.
+
+## A short checklist before you ship the fix
+
+Confirm attempts are capped and waits grow between them. Confirm each attempt opens a fresh connection. Confirm partial data is discarded or resumed deliberately, never appended blindly. Confirm the final message names the server and the attempt count. Confirm writes are protected against duplication before any retry touches them. If all five checks pass, a dropped connection becomes a brief delay or a clear report, never a hang and never silent data loss. Rehearse the always resetting server once more after any change to this code.
+
+One last habit completes the picture. Log the server name with every failed attempt, even when a later attempt succeeds. A rising count of first attempt resets is an early warning of server trouble. Catching that trend in logs beats discovering it during a full outage.
+
+## Go deeper
+
+Read the official reference: [Python socket module](https://docs.python.org/3/library/socket.html)
+
+Read how built in exceptions are organised: [Python exceptions](https://docs.python.org/3/library/exceptions.html)
+
+Then build your own dropping server. Guided study in {{link:CRS-0029}}, error handling in {{link:BLG-10204}} and the timeout guide in {{link:BLG-13682}} deepen the skill. The pickle guide in {{link:BLG-13681}} covers the process boundary.
+
+## Frequently asked questions
+
+**What does connection reset by peer mean?**
+
+The other end closed the connection abruptly. Your program was reading or writing when the reset arrived. The data in flight may be lost.
+
+**Is a retry the right response?**
+
+Often yes, for downloads and other safe reads. Wait briefly between attempts and cap the count. Writes that may have succeeded need more care before repeating.
+
+**Why does the error number matter?**
+
+Errno 104 identifies this exact failure on Linux. Other numbers mean other problems, such as refused connections. Reading the number helps you search and log precisely.
+
+**What if every retry fails?**
+
+Report the server as unreachable with a clear message. Include how many attempts you made. Then a human can check the server instead of guessing.
+
+**Was this error reproduced for this guide?**
+
+Yes. A local socket server under full control dropped the first connection, checked on 2026-12-15. Exact output appears beside the code.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

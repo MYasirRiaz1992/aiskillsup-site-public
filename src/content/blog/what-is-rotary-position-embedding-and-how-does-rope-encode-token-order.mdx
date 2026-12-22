@@ -1,0 +1,182 @@
+---
+id: BLG-13524
+title: "What Is Rotary Position Embedding and How Does RoPE Encode Token Order?"
+slug: what-is-rotary-position-embedding-and-how-does-rope-encode-token-order
+description: "Rotary position embedding rotates pairs of numbers in query and key vectors by position, so attention scores reflect the relative distance between tokens."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["rotary position embedding", "rope", "token order", "attention"]
+entities: ["RoPE", "query vector", "key vector", "relative position"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "rotary position embedding rope token order"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "What does RoPE rotate exactly?"
+    a: "RoPE rotates pairs of numbers inside query and key vectors. Each pair turns by an angle based on token position and pair index. Values and token embeddings are not rotated."
+  - q: "Why does relative distance appear in scores?"
+    a: "Attention scores use a dot product between a rotated query and a rotated key. That product depends on the difference between their rotation angles. Equal gaps therefore give equal position contributions."
+  - q: "What is the base constant in RoPE?"
+    a: "The base controls how quickly rotation speed falls across dimension pairs. A common value is 10,000, and larger values suit longer contexts. It is part of the trained design, so change it with care."
+  - q: "How is RoPE different from added position embeddings?"
+    a: "Added embeddings sum a position vector into each token vector. RoPE instead rotates queries and keys inside attention. Position affects where the model looks rather than the content it copies."
+  - q: "Does RoPE preserve vector length?"
+    a: "Yes. Rotation changes direction while keeping length exactly the same. In the toy example the length stayed about 1.4142 at every position. Only the angle carries order information."
+---
+Rotary position embedding, or RoPE, encodes token order by rotating query and key vectors. Each pair of numbers in the vector turns by an angle that grows with token position. When attention compares a query with a key, the angle difference carries their relative distance.
+
+Transformers have no built in sense of order. Without position information, a shuffled sentence looks the same to attention. Early designs added position vectors to token embeddings. RoPE instead bakes position into the attention maths itself.
+
+Model basics in {{link:CRS-0022}} and retrieval in {{link:BLG-10170}} frame the use case. Fine tuning in {{link:BLG-10171}} and {{link:BLG-10172}} often meets RoPE in model configs. Positional encoding in {{link:BLG-11526}} covers the older additive approach.
+
+<KeyFacts facts={[
+  { label: "Core move", value: "Rotate number pairs" },
+  { label: "Angle source", value: "Token position" },
+  { label: "Applied to", value: "Queries and keys" },
+  { label: "Score effect", value: "Depends on relative distance" },
+  { label: "Length preserved", value: "Rotation keeps vector size" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why order needs encoding at all
+
+Attention treats its input as a set unless you add order signals. The words dog bites man and man bites dog would blur together. Language depends on order for meaning. Position encoding restores that missing information.
+
+Additive methods add a position vector to each token embedding. The model must learn to separate content from position in the sum. That works, and many strong models used it. It also ties position to absolute slots seen in training.
+
+Relative methods aim for distance rather than slot number. What matters is often how far apart two tokens are. A subject and verb pattern repeats at many absolute positions. Encoding distance directly matches that structure.
+
+Token basics in {{link:BLG-10167}} and token limits in {{link:BLG-10723}} show why positions run into thousands. A good scheme must handle long ranges gracefully. Rotation angles offer a smooth way to do that.
+
+## Rotation in pairs
+
+RoPE splits a query or key vector into pairs of numbers. Each pair is treated like a point on a flat plane. The pair rotates around the origin by some angle. Rotation changes direction while preserving length.
+
+The angle depends on token position and on which pair you look at. Early pairs rotate fast, turning a lot per position step. Later pairs rotate slowly, barely moving per step. Fast pairs capture nearby order, and slow pairs capture long range order.
+
+A base constant controls how quickly rotation speed falls across pairs. Many models use a base of 10,000, and some use larger values for long context. Changing the base stretches or compresses the angle scale. That knob matters when extending context length.
+
+Values are not rotated. Only queries and keys receive the rotation, because they decide attention scores. The content being mixed stays untouched. Position influences where the model looks, not what it copies.
+
+<DataTable caption="RoPE ingredients and roles" columns={["Ingredient", "Applied to", "Depends on", "Effect"]} rows={[["Pair rotation", "Queries and keys", "Position and pair index", "Direction encodes order"], ["Fast pairs", "Early dimensions", "Large angle per step", "Sharp nearby distance signal"], ["Slow pairs", "Later dimensions", "Small angle per step", "Smooth long range signal"], ["Dot product", "Query with key", "Angle difference", "Score reflects relative distance"]]} />
+
+## Worked example: rotating a tiny vector
+
+Take a toy query vector with values 1, 0, 1 and 0, so two pairs. This is a labelled toy computation run in Python with NumPy for this article. No live model produced these numbers. The base is 10,000, so pair speeds are 1.0 and 0.01 radians per position.
+
+```python
+import numpy as np, math
+def rope(v, pos):
+    out = v.astype(float).copy()
+    for i in range(0, len(v), 2):
+        ang = pos * 10000 ** (-i / len(v))
+        c, s = math.cos(ang), math.sin(ang)
+        out[i] = v[i] * c - v[i+1] * s
+        out[i+1] = v[i] * s + v[i+1] * c
+    return np.round(out, 4)
+q = np.array([1.0, 0.0, 1.0, 0.0])
+for pos in [0, 1, 2, 5]:
+    print(pos, rope(q, pos))
+```
+
+At position 0 the vector stays 1, 0, 1, 0 because every angle is zero. At position 1 it becomes about 0.5403, 0.8415, 1.0000 and 0.0100. The fast pair turned by a full radian, about 57 degrees. The slow pair barely moved.
+
+At position 2 the fast pair reads minus 0.4161 and 0.9093. At position 5 it reads 0.2837 and minus 0.9589. The slow pair drifts gently through 0.9998 and 0.9988. Two clocks tick at very different speeds inside one vector.
+
+The key test is relative distance. A query at position 2 dotted with a key at position 5 gives about 0.0096 in this toy setup. A query at position 0 with a key at position 3 gives the same 0.0096. Same gap, same score contribution, different absolute slots. That equality is the heart of RoPE.
+
+<Callout type="note" title="Length never changes">
+  Rotation preserves vector length exactly. In the toy example the length stays about 1.4142 at every position. Only direction carries the position signal.
+</Callout>
+
+## Why relative distance helps
+
+Language patterns repeat at many offsets. A pronoun refers back a few tokens, wherever the sentence starts. Relative encoding lets the model learn distance based behaviour once. It need not relearn it for every absolute slot.
+
+Attention heads in {{link:BLG-12125}} can specialise by distance. One head may watch the previous token closely. Another may scan far back for a topic word. Fast and slow rotation pairs give heads material for both habits.
+
+Sliding window attention in {{link:BLG-13325}} limits how far heads can look. RoPE still encodes order within that window. The two methods solve different problems and combine freely.
+
+Extending context beyond training length stresses RoPE. Angles at unseen positions can behave poorly. Techniques that rescale angles or the base constant help models stretch. Always check how a model was extended before trusting long inputs.
+
+## Reading RoPE settings in configs
+
+Look for a base value, often named rope theta. Larger values slow the rotation across pairs. That suits longer contexts but changes behaviour at short range too. It is a trained setting, not a free dial to spin casually.
+
+Check which dimensions rotate. Some designs rotate only part of each head vector. The rest carries content without position. Partial rotation is a deliberate variant, not a bug.
+
+Check scaling settings for long context variants. Names mention linear scaling or dynamic scaling in some libraries. These adjust angles when sequences exceed training length. Mismatched settings silently degrade quality.
+
+Keep toy intuition separate from production claims. Your four number example proves the relative distance property. Real quality depends on training data, base choice and context length together.
+
+## Fast clocks and slow clocks
+
+The pair speeds form a ladder from fast to slow. Fast pairs complete a full turn within a few positions. They separate neighbouring tokens sharply. They also repeat their pattern quickly, so distant positions can look similar on those pairs alone.
+
+Slow pairs turn gradually across thousands of positions. They distinguish far apart tokens that fast pairs cannot. Together the ladder covers many distance scales at once. No single pair carries the whole order signal.
+
+This ladder resembles clock hands. A second hand moves fast and repeats every minute. An hour hand moves slowly and disambiguates the cycle. Reading all hands together gives a unique time. RoPE pairs give a unique position signature in the same spirit.
+
+Head dimension decides how many pairs exist. Wider heads hold more pairs and more speed variety. Narrow heads hold fewer pairs and coarser distance signals. Architecture width and position quality are quietly linked.
+
+When context stretches far beyond training, slow pairs enter unseen angles. That is where scaling methods intervene. Understanding the ladder explains why those methods adjust angles rather than embeddings.
+
+## RoPE and long context claims
+
+Context length claims deserve sceptical reading. A model may accept many tokens while using them poorly. Position angles beyond training range are one reason. Retrieval tests at several depths reveal the truth better than a headline number.
+
+Scaling methods adjust angles to stretch usable range. They trade some short range sharpness for long range stability. The right trade depends on your documents. Test at the lengths you actually serve.
+
+Keep position settings matched to the checkpoint. A config copied from another model can carry the wrong base or scaling. Symptoms include fluent short answers and confused long ones. Check settings before blaming the model.
+
+## Common mistakes
+
+The first mistake is rotating values as well as queries and keys. Standard RoPE rotates only queries and keys. Rotating values corrupts the content being mixed and breaks the design.
+
+The second mistake is using one angle for every pair. Pair speeds must vary, fast early and slow late. A single speed loses the multi scale distance signal that makes RoPE useful.
+
+The third mistake is treating RoPE as an added embedding. Nothing is added to token vectors. Rotation happens inside attention, at query and key time. Debugging with the wrong mental model wastes hours.
+
+The fourth mistake is changing the base constant at inference without thought. The model trained with specific angle scales. Casual changes shift every attention score and can damage output quality.
+
+The fifth mistake is assuming RoPE guarantees long context skill. It helps, but training length and scaling method still bound behaviour. Test with real long documents before trusting a claim.
+
+## Go deeper
+
+The [RoFormer paper](https://arxiv.org/abs/2104.09864) introduces rotary position embedding and proves the relative property. The original [attention paper](https://arxiv.org/abs/1706.03762) shows the mechanism RoPE plugs into. Both were checked on 2026-12-15.
+
+Read the RoFormer abstract first. Then revisit {{link:BLG-11526}} for additive positional encoding and {{link:BLG-12125}} for attention heads. Comparing the two order schemes makes the rotation idea clear.
+
+Repeat the toy rotation at two new positions with the same gap. Confirm the dot product matches the earlier gap result. That check is the whole RoPE promise in miniature. Keep it as your reference test.
+
+## Frequently asked questions
+
+**What does RoPE rotate exactly?**
+
+RoPE rotates pairs of numbers inside query and key vectors. Each pair turns by an angle based on token position and pair index. Values and token embeddings are not rotated.
+
+**Why does relative distance appear in scores?**
+
+Attention scores use a dot product between a rotated query and a rotated key. That product depends on the difference between their rotation angles. Equal gaps therefore give equal position contributions.
+
+**What is the base constant in RoPE?**
+
+The base controls how quickly rotation speed falls across dimension pairs. A common value is 10,000, and larger values suit longer contexts. It is part of the trained design, so change it with care.
+
+**How is RoPE different from added position embeddings?**
+
+Added embeddings sum a position vector into each token vector. RoPE instead rotates queries and keys inside attention. Position affects where the model looks rather than the content it copies.
+
+**Does RoPE preserve vector length?**
+
+Yes. Rotation changes direction while keeping length exactly the same. In the toy example the length stayed about 1.4142 at every position. Only the angle carries order information.
+
+RoPE rotates query and key pairs by position based angles at many speeds. Dot products then reflect relative distance between tokens. That elegant property, plus preserved length, explains why so many language models encode order this way.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

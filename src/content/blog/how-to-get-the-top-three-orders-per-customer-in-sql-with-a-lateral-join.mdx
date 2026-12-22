@@ -1,0 +1,217 @@
+---
+id: BLG-13704
+title: "How to Get the Top Three Orders per Customer in SQL with a Lateral Join"
+slug: how-to-get-the-top-three-orders-per-customer-in-sql-with-a-lateral-join
+description: "Get the top three orders per customer in SQL with a lateral join, compare a window function version, and verify both on sample orders."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["sql lateral join", "top n per group", "window functions", "sql analytics"]
+entities: ["SQL", "PostgreSQL", "LATERAL", "SQLite", "ROW_NUMBER"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql lateral join top three orders customer"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does a lateral join do?"
+    a: "A lateral join lets a subquery refer to columns from tables listed before it. The subquery runs once for each outer row. That makes per customer top three queries natural. PostgreSQL supports this syntax directly."
+  - q: "Does SQLite support lateral joins?"
+    a: "No, SQLite rejected the lateral syntax in testing for this article. A window function version ran instead as a labelled stand in. It returned the same top three orders per customer. Use lateral syntax on PostgreSQL."
+  - q: "Lateral join or window function, which is better?"
+    a: "Both return correct top three lists. Lateral joins read clearly when each group needs its own small query. Window functions suit databases without lateral support. Measure on your data before claiming speed differences."
+  - q: "What happens with tied order amounts?"
+    a: "Ties need a tie breaker rule. Add order date or order id as a secondary sort. Without one, the third place choice is arbitrary. Document the rule so results stay stable."
+  - q: "What if a customer has fewer than three orders?"
+    a: "They simply return fewer rows. The example customer Sara had two orders and returned two rows. No padding rows appear. That behaviour suits most reports."
+---
+
+You can get the top three orders per customer in SQL with a lateral join by running a small ranked subquery for each customer. The subquery sorts that customer orders by amount and keeps three. This article was checked on 2026-12-15.
+
+Top N per group is a classic reporting problem. A plain limit keeps three rows overall, not three per customer. Grouping alone cannot return the winning rows themselves. You need a per group ranking step.
+
+An honest limit applies here. No PostgreSQL server is available in this workspace. The lateral syntax follows the official PostgreSQL documentation fetched today. A labelled SQLite window function stand in was run instead, and its real output is quoted below. SQLite rejected lateral syntax when tested.
+
+Build foundations with {{link:CRS-0032}}, then read {{link:BLG-10120}} and {{link:BLG-10121}} for neighbouring SQL topics. Date spines in {{link:BLG-13705}} fill reporting gaps. Subtotals in {{link:BLG-13706}} summarise the same orders. Related reading includes {{link:BLG-10122}}, {{link:BLG-10123}} and {{link:BLG-10124}}.
+
+<KeyFacts facts={[
+  { label: "Pattern", value: "Top three per customer" },
+  { label: "PostgreSQL tool", value: "LATERAL join" },
+  { label: "Stand in run", value: "SQLite window function" },
+  { label: "Sample", value: "Ten synthetic orders" },
+  { label: "Result rows", value: "Eight" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why top three per group is tricky
+
+Reports often ask for best orders per customer. Sales teams want each customer largest purchases. Support wants each account recent tickets. The shape repeats across domains.
+
+A global sort and limit answers a different question. It returns the three largest orders overall. One big customer can fill every slot. Other customers vanish from the report.
+
+Grouping with maximum returns one value per customer. That gives the largest amount, not the top three rows. Order ids and dates of those rows are lost. You need ranking inside each group.
+
+Two standard tools solve it. Lateral joins run a subquery per outer row. Window functions rank rows inside partitions. Both deserve a place in your toolbox.
+
+## How the lateral join works
+
+In PostgreSQL, the LATERAL keyword lets a subquery reference earlier tables in the FROM clause. Without it, subqueries cannot see outer columns. With it, each customer row feeds its own inner query.
+
+The inner query filters orders to the current customer. It sorts by amount descending. A limit of three keeps the winners. The outer query lists customers once each.
+
+This reads like the problem statement. For each customer, fetch their top three orders. Clarity is the main benefit for beginners. The database still chooses an efficient execution plan.
+
+Indexes help the inner query. An index on customer and amount lets each lookup jump straight to sorted rows. Without it, the database may scan repeatedly. Check your query plan on realistic data volumes.
+
+<DataTable caption="Lateral join compared with window function" columns={["Aspect", "Lateral join", "Window function"]} rows={[["Idea", "Subquery per customer", "Rank inside partition"], ["PostgreSQL", "Supported", "Supported"], ["SQLite", "Rejected in testing", "Supported and run here"], ["Readability", "Mirrors the question", "Compact but denser"], ["Ties", "Sort tie breaker needed", "Sort tie breaker needed"]]} />
+
+Choose based on database support and team familiarity. Results should match when sort rules match. Differences signal a bug in one version. Comparing both is a strong correctness check.
+
+## The PostgreSQL lateral query
+
+Assume a customers table and an orders table with customer, order id and amount. The lateral subquery references the customer name from the outer table. That reference is exactly what LATERAL permits.
+
+```sql
+SELECT c.customer, o.order_id, o.amount
+FROM customers AS c
+CROSS JOIN LATERAL (
+    SELECT order_id, amount
+    FROM orders
+    WHERE orders.customer = c.customer
+    ORDER BY amount DESC, order_id DESC
+    LIMIT 3
+) AS o
+ORDER BY c.customer, o.amount DESC;
+```
+
+Remember the honest limit. That query follows official PostgreSQL documentation but was not executed here. No PostgreSQL server is available in this workspace. Run it on your own PostgreSQL to see live output.
+
+Note the tie breaker on order id. Equal amounts then sort deterministically. Reports stay stable between runs. Arbitrary third place choices confuse readers.
+
+Customers with no orders disappear under a cross join lateral. Use a left join lateral when every customer must appear. Their order columns then show null values. Choose based on report purpose.
+
+<Callout type="tip" title="Always add a tie breaker">Sort by amount, then by a unique column such as order id. Top three lists without tie breakers can change between runs.</Callout>
+
+## Worked example: ten sample orders
+
+The labelled SQLite stand in used ten synthetic orders. Ayesha had four orders, Bilal had four and Sara had two. A window function ranked orders inside each customer partition. Rows ranked three or better survived.
+
+```sql
+SELECT customer, order_id, amount
+FROM (
+    SELECT *,
+           ROW_NUMBER() OVER (
+               PARTITION BY customer
+               ORDER BY amount DESC
+           ) AS rn
+    FROM orders
+)
+WHERE rn <= 3
+ORDER BY customer, amount DESC;
+```
+
+Real stand in output returned eight rows. Ayesha contributed orders of 450, 300 and 120. Bilal contributed 500, 200 and 150. Sara contributed both her orders, 220 and 75. Her smaller orders were not padded to three.
+
+Check the exclusions by hand. Ayesha order of 80 ranked fourth and dropped out. Bilal order of 90 also ranked fourth. Every kept row truly sits in its customer top three.
+
+SQLite rejected the lateral form during testing. The error pointed at the subquery syntax. That is why the window version is labelled a stand in. On PostgreSQL, both forms should return these same eight rows.
+
+## Choosing between the two forms
+
+Portability favours window functions. They run on PostgreSQL, SQLite and most modern databases. Code moves between systems with fewer edits. Teams with mixed databases benefit.
+
+Clarity sometimes favours lateral joins. Per group limits, offsets and filters read naturally inside the subquery. Complex per group logic stays contained. Reviewers follow the intent faster.
+
+Performance depends on data and indexes. Neither form wins universally. Test with realistic row counts and query plans. Avoid repeating speed claims you have not measured.
+
+Correctness checks beat style debates. Run both forms on sample data when possible. Identical output builds confidence. Then keep the form your database and team prefer.
+
+Pair this pattern with date spines from {{link:BLG-13705}} for time based reports. Summarise winners using subtotals in {{link:BLG-13706}}. Course depth in {{link:CRS-0032}} covers joins more broadly.
+
+## Extending the pattern
+
+Top three by amount can become latest three by date. Swap the sort column and keep the structure. Recent activity reports use exactly that variant. Tie breakers still matter.
+
+Filters slot into the inner query. Restrict to completed orders or one year. Each customer ranking then reflects the filtered set. State filters clearly in report titles.
+
+The number three is just a parameter. Top five products per category uses the same shape. Keep the limit visible in code. Hidden limits surprise report readers.
+
+Joining extra details afterwards is easy. Match winning order ids back to product or region tables. Ranking first keeps the join small. Enrichment after selection stays efficient.
+
+## A short top N checklist
+
+Define the group clearly. Customer, category or region must be unambiguous. Grouping mistakes produce plausible but wrong lists. Write the group in the report title.
+
+Define the ranking measure and direction. Largest amount and most recent date differ. State both in code comments. Readers should never guess.
+
+Add a unique tie breaker. Stable output builds trust. Unstable third places trigger needless investigations. Deterministic sorts are cheap insurance.
+
+Test a group with fewer rows than N. Sara with two orders is the example here. Confirm no padding or errors appear. Edge groups reveal join mistakes.
+
+Verify exclusions by hand on sample data. The dropped fourth rows prove the limit works. Checking only kept rows misses off by one errors. Both sides deserve attention.
+
+## Testing top N queries
+
+Build tiny sample data with known winners. Include a group with more rows than N. Include a group with fewer. Include tied amounts at the boundary.
+
+Assert the exact expected rows. Customer, order id and amount all matter. Row count alone misses wrong winners. Exact assertions catch ranking bugs.
+
+Test the empty group case separately. A customer with no orders reveals join behaviour. Decide expected output before running. Surprises here become report bugs later.
+
+Keep the sample data in version control. Future query edits rerun the same test. Ranking logic then stays correct over time. Small fixtures protect big reports.
+
+## Common mistakes
+
+### 1. Using a global limit
+
+Limit three returns three rows overall. One customer can occupy every slot. Rank inside each group instead. Per group thinking is the whole pattern.
+
+### 2. Forgetting the tie breaker
+
+Equal amounts sort arbitrarily without one. Third place can flip between runs. Add a unique secondary sort. Stability matters in shared reports.
+
+### 3. Dropping customers with no orders
+
+Cross join lateral hides empty customers. Reports may need every customer listed. Use left join lateral then. Null order columns mark the empty cases.
+
+### 4. Assuming every database supports lateral
+
+SQLite rejected lateral syntax in testing here. Syntax support varies by database. Check official documentation for your system. Window functions are the portable fallback.
+
+### 5. Ranking before filtering
+
+Cancelled orders should not win top spots. Apply business filters before ranking. Otherwise winners include rows the report excludes. Order of operations changes results.
+
+## Go deeper
+
+The official [PostgreSQL table expressions documentation](https://www.postgresql.org/docs/current/queries-table-expressions.html) explains lateral joins. The [SQLite window functions documentation](https://www.sqlite.org/windowfunctions.html) explains the stand in ranking used here. The [SQLite SELECT documentation](https://www.sqlite.org/lang_select.html) covers the surrounding query syntax.
+
+Then revisit {{link:CRS-0032}} for course depth and {{link:BLG-10120}} for related practice. Date spines in {{link:BLG-13705}} complete many of the same reports.
+
+## Frequently asked questions
+
+**What does a lateral join do?**
+
+A lateral join lets a subquery refer to columns from tables listed before it. The subquery runs once for each outer row. That makes per customer top three queries natural. PostgreSQL supports this syntax directly.
+
+**Does SQLite support lateral joins?**
+
+No, SQLite rejected the lateral syntax in testing for this article. A window function version ran instead as a labelled stand in. It returned the same top three orders per customer. Use lateral syntax on PostgreSQL.
+
+**Lateral join or window function, which is better?**
+
+Both return correct top three lists. Lateral joins read clearly when each group needs its own small query. Window functions suit databases without lateral support. Measure on your data before claiming speed differences.
+
+**What happens with tied order amounts?**
+
+Ties need a tie breaker rule. Add order date or order id as a secondary sort. Without one, the third place choice is arbitrary. Document the rule so results stay stable.
+
+**What if a customer has fewer than three orders?**
+
+They simply return fewer rows. The example customer Sara had two orders and returned two rows. No padding rows appear. That behaviour suits most reports.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

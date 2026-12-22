@@ -1,0 +1,194 @@
+---
+id: BLG-13471
+title: "How to Show Database Time in Chrome DevTools with a Server-Timing Header"
+slug: how-to-show-database-time-in-chrome-devtools-with-a-server-timing-header
+description: "Show database and render time inside Chrome DevTools. Send a Server-Timing header from your server and read both values in the network panel."
+category: "Web Development"
+subcategory: "Performance"
+articleType: "How to"
+topics: ["server-timing header", "chrome devtools network panel", "database timing", "server performance"]
+entities: ["Server-Timing", "Chrome DevTools", "HTTP header", "database query", "Node.js"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "server timing header database time chrome devtools"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is a Server-Timing header?"
+    a: "It is an HTTP response header that carries server side timings to the browser. Each metric has a name, a duration in milliseconds and an optional description. Chrome DevTools displays the values in the network panel."
+  - q: "Where do I see the timings in DevTools?"
+    a: "Open the network panel and click the document request. The timing tab shows a server timing section with your metrics. You can compare database time with the total response time there."
+  - q: "Do I need a library to send the header?"
+    a: "No. You measure with a clock, build a short string and set one response header. The format is simple enough to write by hand. Frameworks only help when you collect many metrics."
+  - q: "Is it safe to expose database time in production?"
+    a: "Durations alone reveal little, but they still describe your internals. Many teams send the header only in staging or behind a debug flag. Decide based on how sensitive your setup is."
+  - q: "Why is my header missing in the network panel?"
+    a: "Common causes are a header set after the response started, a proxy stripping it, or reading a cached response. Check the raw response headers first. Then confirm your code sets the header before sending the body."
+---
+
+You show database time in Chrome DevTools by sending a Server-Timing header with your page response. Your server measures the query and the template render, then attaches both numbers to the response. DevTools reads the header and lists the values in the network panel.
+
+This solves a familiar guessing game. A page feels slow, and nobody knows which part is guilty. The database, the template and the network all look suspicious. One header turns that argument into two numbers.
+
+The best part is how little code it takes. You need a clock, a string and one header line. No agent, no dashboard and no extra service. This guide builds the header, sends it and reads it back.
+
+DevTools foundations live in {{link:CRS-0017}}. Slow site diagnosis in {{link:BLG-10069}} and speed checks in {{link:BLG-10068}} frame the wider hunt. Image weight in {{link:BLG-10070}} covers the front end side of the same problem.
+
+<KeyFacts facts={[
+  { label: "Header name", value: "Server-Timing" },
+  { label: "Metrics here", value: "db and render, in milliseconds" },
+  { label: "Sample header", value: "db dur 42.4, render dur 8.0" },
+  { label: "Read it in", value: "DevTools network panel, timing tab" },
+  { label: "Code needed", value: "A clock, a string, one header" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## What the header looks like
+
+A Server-Timing header is a comma separated list of metrics. Each metric starts with a short name. After the name you add parameters separated by semicolons. The duration parameter is called dur and its value is milliseconds.
+
+Here is a sample header with two metrics. The database query took about forty two milliseconds. Template rendering took about eight. A human readable description rides along in quotes.
+
+```text
+Server-Timing: db;dur=42.4;desc="Database query", render;dur=8.0;desc="Template render"
+```
+
+Names should stay short and stable. Use lowercase words without spaces. Descriptions can be friendly sentences for your team. Keep descriptions free of sensitive details like table names or user data.
+
+You can send several metrics in one header. You can also send the header more than once. Browsers combine the values for display. Start with two metrics and add more only when a question needs them.
+
+## Worked example: timing a product page
+
+Imagine a product page on a small shop site. The handler queries the database for the product. Then it renders an HTML template with the result. You want both durations visible while you develop.
+
+The code below measures each step with the performance clock. It builds the header string from the two measurements. Then it sets the header before sending the page. The query and render functions stand in for your real ones.
+
+```js
+async function productPage(req, res) {
+  const start = performance.now();
+  const product = await db.getProduct(req.params.id);
+  const dbMs = performance.now() - start;
+
+  const renderStart = performance.now();
+  const html = renderTemplate("product", { product });
+  const renderMs = performance.now() - renderStart;
+
+  const header =
+    `db;dur=${dbMs.toFixed(1)};desc="Database query", ` +
+    `render;dur=${renderMs.toFixed(1)};desc="Template render"`;
+  res.setHeader("Server-Timing", header);
+  res.send(html);
+}
+```
+
+The header building line was tested for this article in Node. With sample durations it produced the exact string shown earlier. The database value printed as 42.4 and the render value as 8.0. Rounding to one decimal keeps the header tidy.
+
+Notice the order of operations. Both measurements finish before the header is set. The header is set before the body is sent. Headers cannot join a response that already started streaming.
+
+A plain honesty note belongs here. Chrome DevTools itself cannot run in the writing environment for this article. The panel behaviour follows the official Chrome and MDN references checked on 2026-12-15. The header format and string building were run and verified locally.
+
+## Reading the values in the network panel
+
+Open DevTools and switch to the network panel. Reload the product page and click the document request. Open the timing tab for that request. A server timing section lists your db and render metrics.
+
+Compare the two numbers with the total waiting time. If waiting is ninety milliseconds and db shows forty two, half the wait is the query. The rest is other server work and network travel. That split tells you where to dig next.
+
+Reload a few times before you conclude anything. First loads warm caches and connection pools. Later loads show the steady state your readers feel. Watch whether db time jumps on some requests only.
+
+Sort your suspicions by size. A render time of eight milliseconds rarely deserves a week of work. A database time that swings between forty and four hundred does. Numbers keep optimisation honest and calm.
+
+Server basics in {{link:BLG-10054}} explain the request journey. A small JSON server in {{link:BLG-10055}} is a fine practice target. Connecting Node to a database in {{link:BLG-10057}} gives you a real query to time.
+
+<Callout type="warning" title="Measure around the real work">
+  Start the clock right before the query and stop it right after. Wrapping extra code inside the measurement blames the database for other work. Tight measurement boundaries make the numbers trustworthy. Sloppy boundaries create confident wrong answers.
+</Callout>
+
+## Choosing metrics worth sending
+
+Database time is the classic first metric. Render time is the natural second. Together they split most page handlers into two clear halves. Many slow page mysteries end at this split.
+
+Add a cache metric when caching enters the picture. A value showing cache hit or miss explains sudden speed changes. Keep the name short, like cache, with a clear description. Future you will thank present you during an incident.
+
+Add an external API metric when your page calls another service. Third party slowness often hides inside total response time. Naming it separately stops you blaming your own database. API concepts in {{link:BLG-10046}} support that split.
+
+Resist sending twenty metrics on day one. Every metric costs measurement code and attention. Two to four well chosen numbers beat a wall of noise. Add a metric when a real question appears, not before.
+
+## The header format in a table
+
+Small format errors make DevTools ignore a metric silently. The table below lists each part and its rule. Check your header against it when values go missing. Most failures are punctuation, not deep bugs.
+
+<DataTable caption="Parts of a Server-Timing metric and the rules for each part" columns={["Part", "Example", "Rule"]} rows={[["Metric name", "db", "Short token, no spaces"], ["Duration", "dur=42.4", "Milliseconds, decimals allowed"], ["Description", "desc in quotes", "Optional, quote it if it has spaces"], ["Separator", "Comma between metrics", "Semicolons separate parameters"], ["Header name", "Server-Timing", "Set before the body is sent"]]} />
+
+One subtle trap deserves attention. Descriptions with commas or semicolons need quotes. Unquoted punctuation breaks the parsing of later metrics. Quote every description and the trap disappears.
+
+Another trap is sending seconds instead of milliseconds. A query shown as 0.04 looks instant and misleads everyone. The dur value is always milliseconds by definition. Convert carefully if your clock reports seconds.
+
+## Common mistakes
+
+The first mistake is setting the header too late. Once the response starts, headers are already gone. Frameworks may warn you or may stay silent. Set timing headers before any send or write call.
+
+The second mistake is measuring with a wall clock. System clocks can jump when the machine syncs time. A monotonic clock like performance.now never jumps backwards. Use it for every duration you report.
+
+The third mistake is exposing internals without thinking. Durations are mild, but descriptions can leak structure. Keep descriptions generic and consider a debug flag for production. Staging only headers still help development a lot.
+
+The fourth mistake is trusting one reload. Cold caches, busy neighbours and network noise distort single samples. Reload several times and look at the pattern. Font loading delays in {{link:BLG-13470}} are a front end example of the same noise.
+
+## Where this fits in a speed workflow
+
+Server timing answers where server time goes. It does not measure image weight, script size or layout shifts. Pair it with the network waterfall for the full picture. Each tool covers the part it can see.
+
+Database choice and design shape the db number over time. Guidance in {{link:BLG-10065}} helps when queries stay slow after tuning. Sometimes the fix is an index, sometimes a different store. The header tells you when to have that talk.
+
+Keep the header in your toolbox permanently. When a page slows down next month, the numbers are already there. You will open DevTools and see the guilty half at once. That is the quiet value of two small metrics.
+
+## A worked reading of three reloads
+
+Suppose three reloads show database times of 42, 45 and 410 milliseconds. Two values agree and one spikes tenfold. That pattern points at an occasional cause, not steady slowness. A lock, a cold cache or a busy neighbour fits the shape.
+
+Now suppose render time stays near eight milliseconds every time. Rendering is innocent and can leave the suspect list. Your investigation narrows to the query and its surroundings. Narrowing is progress, even before the fix exists.
+
+Compare those numbers with total waiting time too. If waiting is 460 and database is 410, the query owns the problem. If waiting is 900 and database is 410, something else also contributes. The gap between totals is itself a metric worth watching.
+
+Write the three readings down before changing anything. Memory edits numbers in favour of hope. A tiny table of before values makes after values meaningful. Optimisation without a baseline is storytelling.
+
+## Naming metrics your team will understand
+
+Metric names appear in DevTools exactly as you send them. Short names keep the panel readable at a glance. Descriptions carry the friendly explanation for new teammates. Both halves serve different readers, so write both with care.
+
+Keep names stable across deploys. Renaming db to database breaks comparisons with old screenshots and notes. Stability lets trends speak across weeks. Change names rarely and announce it when you do.
+
+Agree a small naming set for the whole project. Every page handler then reports the same vocabulary. A developer moving between pages reads timings instantly. Shared language is a quiet performance tool.
+
+## Go deeper
+
+The [MDN Server-Timing reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Server-Timing) defines the header syntax and parameters. The [Chrome DevTools network reference](https://developer.chrome.com/docs/devtools/network/reference) shows where timings appear in the panel. Read the MDN page first, then explore the panel with your own page.
+
+Add the header to one slow page today. Measure the query, measure the render, and reload with DevTools open. Let the two numbers choose your next optimisation. Guessing is optional once the server reports its own time.
+
+## Frequently asked questions
+
+**What is a Server-Timing header?**
+
+It is an HTTP response header that carries server side timings to the browser. Each metric has a name, a duration in milliseconds and an optional description. Chrome DevTools displays the values in the network panel.
+
+**Where do I see the timings in DevTools?**
+
+Open the network panel and click the document request. The timing tab shows a server timing section with your metrics. You can compare database time with the total response time there.
+
+**Do I need a library to send the header?**
+
+No. You measure with a clock, build a short string and set one response header. The format is simple enough to write by hand. Frameworks only help when you collect many metrics.
+
+**Is it safe to expose database time in production?**
+
+Durations alone reveal little, but they still describe your internals. Many teams send the header only in staging or behind a debug flag. Decide based on how sensitive your setup is.
+
+**Why is my header missing in the network panel?**
+
+Common causes are a header set after the response started, a proxy stripping it, or reading a cached response. Check the raw response headers first. Then confirm your code sets the header before sending the body.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

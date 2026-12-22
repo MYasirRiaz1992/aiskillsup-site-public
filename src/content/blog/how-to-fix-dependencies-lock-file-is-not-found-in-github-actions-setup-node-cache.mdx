@@ -1,0 +1,206 @@
+---
+id: BLG-14093
+title: "How to Fix \"Dependencies lock file is not found\" in GitHub Actions setup-node Cache"
+slug: how-to-fix-dependencies-lock-file-is-not-found-in-github-actions-setup-node-cache
+description: "Fix the GitHub Actions lock file cache error by committing package-lock.json, or point cache-dependency-path at the folder that holds it."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+articleType: "Fix an error"
+topics: ["GitHub Actions", "setup-node cache", "package-lock.json", "npm ci"]
+entities: ["GitHub Actions", "setup-node", "npm"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "github actions dependencies lock file not found cache"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "Why does the cache need a lock file at all?"
+    a: "The lock file fingerprint decides whether the cache is still valid. Without it, setup-node cannot build a trustworthy cache key. The action stops instead of caching blindly. Commit the lock file to give it that fingerprint."
+  - q: "Should I just delete the cache setting?"
+    a: "Deleting the setting silences the error but loses faster installs. The missing lock file is the real problem. Committing it also makes installs reproducible for everyone. Keep the cache and fix the repository."
+  - q: "My lock file exists but the error remains. Why?"
+    a: "The file may sit in a subfolder while the action searches the root. It may also be listed in gitignore and never committed. Check both possibilities before changing the workflow. The cache-dependency-path setting handles subfolders."
+  - q: "Does yarn or pnpm hit the same error?"
+    a: "Yes, each package manager has its own lock file. Yarn expects yarn.lock and pnpm expects pnpm-lock.yaml. The cache setting must match the manager you use. A mismatch produces the same style of failure."
+  - q: "How do I confirm the cache works now?"
+    a: "Push the lock file and watch the next workflow run. The setup step should find the file without errors. Later runs report a cache restore when nothing changed. That message proves the whole chain works."
+---
+
+You fix the dependencies lock file error by committing package-lock.json to your repository, so setup-node can find it. The cache feature needs the lock file to build its cache key. Deleting the cache setting hides the problem and loses faster installs. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Many projects ignore the lock file by habit. It looks like machine noise next to package.json. In truth it records the exact dependency versions you tested. Your workflow needs that record for caching and for repeatable installs.
+
+The workflow sample below was parsed with a YAML parser during checking. GitHub itself was not run from the checking environment. Follow the official setup-node documentation for current options. Verify with a real workflow run in your repository.
+
+Start with {{link:CRS-0015}} for Git and GitHub foundations. Then read {{link:BLG-10037}}, {{link:BLG-10090}} and {{link:BLG-10239}} for related workflow help. Extra support sits in {{link:BLG-10064}}, {{link:BLG-10066}}, {{link:BLG-10067}}, {{link:BLG-10068}}, {{link:BLG-10069}}, {{link:BLG-10071}} and {{link:BLG-10072}}.
+
+<KeyFacts facts={[{ label: "Error", value: "Dependencies lock file is not found" }, { label: "Usual cause", value: "Lock file never committed" }, { label: "Best fix", value: "Commit package-lock.json" }, { label: "Subfolder fix", value: "cache-dependency-path setting" }, { label: "Install command", value: "npm ci uses the lock file" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Why the cache insists on a lock file
+
+Caching stores downloaded packages between workflow runs. Restoring them saves minutes on every run. But a stale cache can install wrong versions. The cache key must reflect your exact dependencies.
+
+The lock file provides that reflection. Its contents change whenever dependencies change. setup-node hashes the file into the cache key. Same lock file means same cache, and a changed lock file means a fresh cache.
+
+Without a lock file, no trustworthy key exists. The action could cache whatever happens to download. That randomness defeats the purpose of caching. So the action fails loudly and names the missing file.
+
+The sample message below shows the usual shape. Your path details may differ. The core complaint stays the same. A lock file was expected and none was found.
+
+```text
+Error: Dependencies lock file is not found in /home/runner/work/project.
+Supported file patterns: package-lock.json, npm-shrinkwrap.json, yarn.lock
+```
+
+<DataTable caption="Lock files by package manager" columns={["Manager", "Lock file", "Cache setting value"]} rows={[["npm", "package-lock.json", "cache set to npm"], ["Yarn", "yarn.lock", "cache set to yarn"], ["pnpm", "pnpm-lock.yaml", "cache set to pnpm"], ["npm in subfolder", "app/package-lock.json", "cache plus dependency path"]]} />
+
+## Worked example: caching turned on, lock file missing
+
+Picture a fresh repository with a simple workflow. The workflow checks out code and sets up Node. Caching is enabled for npm. The repository contains package.json but no lock file.
+
+```yaml
+name: CI
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm test
+```
+
+That workflow file parsed cleanly during checking, with four steps found. The YAML is fine, so the failure lives elsewhere. On GitHub, the setup step searches for the lock file. Finding none, it stops with the error in the title.
+
+Generate the lock file locally first. Running npm install in the project root creates package-lock.json. Commit that file like any other source file. Push, and the next run finds it immediately.
+
+Check gitignore before committing. Some templates ignore the lock file by mistake. Remove that ignore line if it exists. Then confirm the file appears in your commit.
+
+The install step benefits too. npm ci installs exactly what the lock file records. Every run and every teammate gets identical versions. Reproducibility and caching arrive together from one committed file.
+
+<Callout type="tip" title="Commit the lock file, keep the cache">The lock file is source, not noise. It records the versions you tested. Committing it fixes the cache error and makes installs repeatable everywhere.</Callout>
+
+## When the lock file lives in a subfolder
+
+Monorepos and nested apps move the lock file down a level. The action searches the repository root by default. Your file sits in an app folder instead. The error appears even though the file is committed.
+
+The cache-dependency-path setting points at the real location. Give it the path to the lock file. The action then hashes that file for the key. The rest of the workflow stays unchanged.
+
+```yaml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+```
+
+Multiple lock files need multiple paths. The setting accepts several lines, one path each. That suits workspaces with separate apps. Keep the list current as apps are added or removed.
+
+Working directory settings do not move the search. A default working directory affects run steps only. The cache search still starts at the root. This surprises many teams, so set the path explicitly.
+
+## Matching the cache to your package manager
+
+The cache value must name your actual manager. An npm project with cache set to yarn searches for yarn.lock. That file does not exist, so the error returns. Read the supported patterns in your error message for clues.
+
+Switching managers means switching lock files too. Delete the old lock file when you migrate. Generate the new one and commit it. Update the cache value in the same change.
+
+Mixed repositories need extra care. A frontend in npm and tools in pnpm can coexist. Each setup step should cache its own manager. Separate steps keep the configuration readable.
+
+Version pinning helps stability as well. Pin the Node version in the workflow. Match it with your local version where possible. Fewer moving parts means fewer mystery failures.
+
+## Verifying the repair on the next runs
+
+Push the committed lock file and watch the workflow. The setup step should complete without the lock file error. The first run saves a fresh cache. That save message confirms the key was built.
+
+Push a small unrelated change next. The setup step should report a cache restore. Installs should finish noticeably faster. That restore proves the fingerprint matched.
+
+Then change a dependency on purpose in a branch. The lock file changes with it. The cache key changes, so a fresh cache is saved. Old packages never leak into the new dependency set.
+
+If the error persists, recheck the basics in order. Confirm the file is committed on the branch being built. Confirm the path matches its real location. Confirm the cache value matches your manager.
+
+## Keeping the lock file healthy over time
+
+Dependency updates should update the lock file in the same commit. Reviewers then see version changes explicitly. A package.json change without a lock change is a smell. Ask for the matching lock update before merging.
+
+Automated update tools handle this pairing well. They open pull requests with both files changed. Your workflow caches against the new fingerprint automatically. Green runs confirm the new set installs cleanly.
+
+Merge conflicts in lock files need care. Regenerate the file after resolving package.json conflicts. Hand merging hashed entries invites corruption. A fresh install produces a consistent result.
+
+Pin your package manager version where practical. Different npm versions write slightly different lock formats. Consistent tooling keeps diffs small and readable. Your team avoids surprise format churn.
+
+## Cache behaviour on forks and branches
+
+Caches are scoped in ways that surprise newcomers. A branch can restore caches from its base branch. Forks have their own boundaries for safety. First runs on new branches may start cold.
+
+Cold caches are not failures. The run installs fully and saves a fresh cache. Later runs on that branch restore it. Judge caching over several runs, not one.
+
+Pull requests from forks deserve patience. Their caches cannot poison your main branch. That isolation protects your builds from tampering. Slower first runs are the price of that safety.
+
+Document expected timings for your team. A typical cached run versus a cold run sets expectations. Sudden slowdowns then stand out quickly. Someone investigates before minutes quietly multiply.
+
+## Workspaces with one shared lock file
+
+Workspace projects keep one lock file at the root. Packages inside share that single resolution. Point the cache path at the root file. One fingerprint then covers every workspace package.
+
+Install commands run from the root in that layout. The cache restores the shared download store. Individual package builds reuse it happily. Splitting caches per package adds complexity without benefit.
+
+Trouble starts when a package gains its own lock file. Nested installs then diverge from the workspace set. Decide on one strategy and enforce it in review. Mixed strategies confuse caching and humans alike.
+
+Document the chosen layout in the repository readme. New contributors then install the intended way. Workflow paths and local habits stay aligned. Small documentation prevents recurring cache mysteries.
+
+## Common mistakes
+
+### 1. Deleting the cache setting to go green
+
+The workflow passes and installs stay slow forever. The missing lock file also hurts reproducibility. Commit the lock file instead. You keep speed and gain exact versions.
+
+### 2. Leaving the lock file in gitignore
+
+The file exists locally and never reaches GitHub. Every runner starts without it. Remove the ignore rule and commit the file. Check templates that may re-add the rule.
+
+### 3. Pointing cache at the wrong manager
+
+Yarn settings cannot find an npm lock file. The error message lists the patterns it searched. Compare that list with your repository contents. Align the cache value with reality.
+
+### 4. Forgetting the subfolder path
+
+Nested apps hide the lock file from the root search. The file is committed and still not found. Set cache-dependency-path to its real location. One line fixes the whole workflow.
+
+### 5. Editing the lock file by hand
+
+Hand edits corrupt the recorded versions and hashes. Generate changes through your package manager instead. Review the diff like any other change. The file is machine written but human reviewed.
+
+## Go deeper
+
+Read the [setup-node documentation](https://github.com/actions/setup-node) for cache options and dependency paths. Read the [GitHub dependency caching guide](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching) for how caching works across workflows. Then revisit {{link:CRS-0015}} and {{link:BLG-10037}}.
+
+## Frequently asked questions
+
+**Why does the cache need a lock file at all?**
+
+The lock file fingerprint decides whether the cache is still valid. Without it, setup-node cannot build a trustworthy cache key. The action stops instead of caching blindly. Commit the lock file to give it that fingerprint.
+
+**Should I just delete the cache setting?**
+
+Deleting the setting silences the error but loses faster installs. The missing lock file is the real problem. Committing it also makes installs reproducible for everyone. Keep the cache and fix the repository.
+
+**My lock file exists but the error remains. Why?**
+
+The file may sit in a subfolder while the action searches the root. It may also be listed in gitignore and never committed. Check both possibilities before changing the workflow. The cache-dependency-path setting handles subfolders.
+
+**Does yarn or pnpm hit the same error?**
+
+Yes, each package manager has its own lock file. Yarn expects yarn.lock and pnpm expects pnpm-lock.yaml. The cache setting must match the manager you use. A mismatch produces the same style of failure.
+
+**How do I confirm the cache works now?**
+
+Push the lock file and watch the next workflow run. The setup step should find the file without errors. Later runs report a cache restore when nothing changed. That message proves the whole chain works.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

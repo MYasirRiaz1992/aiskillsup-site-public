@@ -1,0 +1,245 @@
+---
+id: BLG-13658
+title: "How to Use All CPU Cores for an Express App with the Node.js cluster Module"
+slug: how-to-use-all-cpu-cores-for-an-express-app-with-the-node-js-cluster-module
+description: "Use all CPU cores for an Express app with the Node.js cluster module, replace crashed workers, and check which worker responds."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["node cluster module", "express cpu cores", "worker processes", "crash replacement"]
+entities: ["Node.js", "cluster", "Express", "CPU cores"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "nodejs cluster module express all cpu cores"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does one Node process not use every core?"
+    a: "JavaScript in one process runs on one main thread. Other cores sit idle during heavy request work. Cluster starts extra processes to share the load."
+  - q: "How many workers should I start?"
+    a: "One per available core is the common starting point. Memory limits may argue for fewer workers. Measure under load before tuning the count."
+  - q: "Do workers share memory with each other?"
+    a: "No. Each worker is a separate process with its own memory. Shared state belongs in a database or cache. In memory sessions break across workers."
+  - q: "What happens when a worker crashes?"
+    a: "The primary process receives an exit event. Your code can fork a replacement worker. Requests continue on the surviving workers meanwhile."
+  - q: "Will requests spread evenly across workers?"
+    a: "Not always in a small local test. Distribution depends on the platform and connection patterns. Check worker ids in responses instead of assuming balance."
+---
+
+You use all CPU cores for an Express app with the Node.js `cluster` module. A primary process forks one worker per core. Workers share the same port and handle requests. This guide was checked on 2026-12-15.
+
+A single Node process runs JavaScript on one main thread. A busy server can saturate that thread. Other cores sit idle meanwhile. Response times grow despite spare hardware.
+
+Cluster starts several worker processes. Each worker runs your app independently. The operating system and primary share incoming connections. More cores then do useful request work.
+
+API design skills in {{link:CRS-0037}} support scaling decisions. Backend basics in {{link:BLG-10054}}, a REST API in {{link:BLG-10056}} and a JSON server in {{link:BLG-10055}} come first. Tracing in {{link:BLG-13655}} and spawn work in {{link:BLG-13656}} are neighbours. Deployment in {{link:BLG-10473}} and middleware in {{link:BLG-10256}} help next. Node basics in {{link:BLG-10854}} round out the path.
+
+<KeyFacts facts={[
+  { label: "Core module", value: "node:cluster" },
+  { label: "Primary job", value: "Fork and replace workers" },
+  { label: "Worker job", value: "Run the app and serve requests" },
+  { label: "Port sharing", value: "Workers share one listening port" },
+  { label: "Evidence", value: "Two workers and replacement tested" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## How the primary and workers divide work
+
+One file plays both roles. The primary branch runs first at startup. It forks workers and watches them. It should not serve requests itself.
+
+Each worker runs the same file again. The worker branch starts the HTTP server. In an Express app, that branch builds the app. It listens on the shared port.
+
+The cluster module coordinates the port. Workers do not collide on the address. Incoming connections distribute among them. Clients see one server address.
+
+Worker count usually follows core count. The os module reports available parallelism. That number guides how many to fork. Memory per worker may cap it lower.
+
+Each worker has separate memory. Caches and variables are not shared. A value set in one worker is invisible to others. Shared state needs an external store.
+
+That separation shapes app design. Sessions belong in a shared store. Rate limit counters need sharing too. Uploaded files need shared storage paths.
+
+<DataTable caption="Primary and worker responsibilities" columns={["Role", "Runs", "Never does"]} rows={[["Primary", "Forking and watching workers", "Serving HTTP requests"], ["Worker", "Express app and routes", "Forking more workers"], ["Replacement", "Forked after a crash", "Recovering lost memory"], ["Shutdown", "Primary stops workers", "Leaving orphans behind"]]} />
+
+The table keeps roles clean. Mixing roles causes confusing bugs. A primary serving requests wastes a core. A worker forking workers multiplies processes.
+
+## Replacing crashed workers safely
+
+Workers can crash from bugs or memory pressure. The primary receives an exit event. It can fork a replacement immediately. Capacity returns to full strength.
+
+Guard the replacement logic during shutdown. Stopping workers on purpose also fires exit events. Without a flag, replacements fight the shutdown. A simple boolean prevents that loop.
+
+That trap appeared in testing for this guide. Killing workers triggered fresh replacements. The shutdown flag fixed the cycle. Always design the stop path with the start path.
+
+Limit restart speed in production. A worker crashing instantly will loop forever. Backoff delays or a restart cap help. Alerting should notice repeated crashes.
+
+Log every worker exit with its signal or code. Crash patterns hide in those logs. One worker dying daily is a clue. Silence hides the clue completely.
+
+Graceful shutdown deserves equal care. Stop accepting new connections first. Let in flight requests finish. Then exit the worker process.
+
+<Callout type="tip" title="Add a shutdown flag before you need it">
+  Replacement logic must know when stopping is intentional. A shutdown flag stops the fork loop during deploys. Write it with the first version, not after an incident.
+</Callout>
+
+## Worked example: workers, requests and a replacement
+
+The worked example starts one worker per core. It replaces a worker that exits. It checks which worker answers requests. Express is not runnable in this writing setup.
+
+The test therefore uses the plain Node HTTP server. The cluster structure is identical for Express. Only the worker branch content changes. That honesty matters more than a fake capture.
+
+Here is the tested script, trimmed to the core. Two workers start for the test. Four requests check the answering worker. One worker is then killed to prove replacement.
+
+```javascript
+const cluster = require("node:cluster");
+const http = require("node:http");
+const os = require("node:os");
+
+let shuttingDown = false;
+
+if (cluster.isPrimary) {
+  const count = Math.min(2, os.availableParallelism());
+  console.log("primary starting " + count + " workers");
+  for (let i = 0; i < count; i++) cluster.fork();
+
+  cluster.on("exit", (worker, code, signal) => {
+    console.log("worker exited code=" + code + " signal=" + signal);
+    if (!shuttingDown) {
+      console.log("starting a replacement worker");
+      cluster.fork();
+    }
+  });
+} else {
+  http
+    .createServer((req, res) => {
+      res.end("served by worker " + process.pid);
+    })
+    .listen(3457, () => {
+      console.log("worker " + process.pid + " listening");
+    });
+}
+```
+
+The real run started two workers successfully. All four test requests were answered by the same worker. That result is worth stating plainly. Local distribution is not guaranteed even.
+
+```text
+primary starting 2 workers
+worker 15237 listening
+worker 15238 listening
+served by worker 15237
+served by worker 15237
+served by worker 15237
+served by worker 15237
+worker exited code=null signal=SIGTERM
+starting a replacement worker
+worker 15253 listening
+```
+
+Read the output in three parts. Startup shows both workers listening. Requests show one worker answering repeatedly. The kill shows replacement working correctly.
+
+Process ids differ on every run. Your numbers will not match these. The pattern is what matters. Two workers, honest distribution, clean replacement.
+
+For Express, the worker branch builds your app. It calls the listen method on the shared port. Routes and middleware stay unchanged. The primary branch never imports request handlers.
+
+Under real load, distribution usually improves. Many concurrent connections spread more naturally. Measure with realistic traffic before judging. Four sequential requests prove little about balance.
+
+## Testing workers under load and failure
+
+Start the app and read the startup logs. Worker count should match your expectation. Each worker should report listening. A missing worker means a startup error.
+
+Send a batch of concurrent requests. Record which worker answers each one. Look for broad participation over time. Sequential requests may favour one worker.
+
+Kill one worker during the test. The primary should log the exit. A replacement should start and listen. Requests should keep succeeding throughout.
+
+Test shutdown as carefully as startup. Stop the primary process cleanly. Workers should exit without replacements spawning. No orphan processes should remain.
+
+Test memory use with all workers running. Each worker carries its own heap. Total memory grows with worker count. Fewer workers may suit small machines.
+
+Test shared state assumptions in your app. Log in, then make several requests. Sessions must survive across workers. Failures here mean state lives in one process.
+
+Finally, test a crashing route in staging. One bad request should not kill every worker. Replacement should restore capacity. Error logs should name the failing worker.
+
+## When cluster is the wrong tool
+
+Cluster helps when CPU limits your app. It does little for database bound slowness. Waiting on queries leaves cores idle anyway. Profile before adding processes.
+
+Containers change the calculation too. Many platforms run one process per container. Scaling then means more containers. Cluster inside each container may duplicate effort.
+
+Process managers offer similar features. They can run several app instances for you. They also handle restarts and logs. Compare before hand rolling cluster logic.
+
+Single core machines gain nothing here. Extra workers only add memory pressure. Check available parallelism at startup. One worker is a valid configuration.
+
+The honest test is measurement. Load test with one worker first. Then load test with several workers. Keep cluster only if numbers improve.
+
+## Rolling restarts without dropping requests
+
+Deploys need worker replacement without downtime. Restart workers one at a time. Survivors keep serving during each restart. Readers notice nothing.
+
+Signal a worker to stop accepting connections. Let its current requests finish. Then exit and fork the replacement. Wait for the new worker to listen.
+
+Move to the next worker only after that. Rushing restarts every worker at once. Capacity then crashes during the deploy. Patience keeps the service whole.
+
+Automate the sequence in the primary process. Manual restarts invite ordering mistakes. Logs should narrate each step. A stalled restart must be visible.
+
+## Common mistakes
+
+### 1. Serving requests from the primary process
+
+The primary should manage workers only. Serving there wastes its coordinating role. It also complicates shutdown logic. Keep request handling in workers.
+
+### 2. Replacing workers during intentional shutdown
+
+Exit events fire for deliberate stops too. Unguarded replacement fights every deploy. Set a shutdown flag before stopping workers. Check it in the exit handler.
+
+### 3. Keeping sessions in worker memory
+
+Requests land on different workers over time. Memory sessions vanish between them. Readers get logged out randomly. Store sessions in a shared place.
+
+### 4. Forking more workers than memory allows
+
+Each worker duplicates app memory. Too many workers trigger swapping or crashes. Count memory before counting cores. Tune with measurements, not hope.
+
+### 5. Assuming perfectly even request spread
+
+Distribution depends on platform and traffic shape. Small tests can favour one worker. Measure worker ids under real load. Judge balance from data, not diagrams.
+
+Monitor workers as separate units in dashboards. One worker may leak memory while others stay healthy. Aggregate graphs hide that pattern. Per worker views reveal it early.
+
+Alert on replacement frequency as well. Occasional restarts are normal operations. Constant replacements signal a crashing build. The primary logs already hold that evidence.
+
+Capacity planning should count workers explicitly. Each worker needs memory and connection pools. Database connection limits multiply fast. Coordinate pool sizes with worker count.
+
+Document the chosen worker count and its reason. Future editors should not guess at tuning. Load test results belong beside that note. Decisions with evidence survive staff changes. Revisit the count when hardware changes.
+
+## Go deeper
+
+The official module reference is essential reading. The [Node.js cluster documentation](https://nodejs.org/api/cluster.html) explains primary and worker roles. It also covers scheduling policies per platform.
+
+Core counting lives in the os module. The [Node.js os documentation](https://nodejs.org/api/os.html) describes available parallelism. Use it instead of guessing machine size.
+
+Then connect scaling to the wider backend. Revisit {{link:BLG-10473}} for deployment practice. Pair it with {{link:BLG-13655}} for per request tracing.
+
+## Frequently asked questions
+
+**Why does one Node process not use every core?**
+
+JavaScript in one process runs on one main thread. Other cores sit idle during heavy request work. Cluster starts extra processes to share the load.
+
+**How many workers should I start?**
+
+One per available core is the common starting point. Memory limits may argue for fewer workers. Measure under load before tuning the count.
+
+**Do workers share memory with each other?**
+
+No. Each worker is a separate process with its own memory. Shared state belongs in a database or cache. In memory sessions break across workers.
+
+**What happens when a worker crashes?**
+
+The primary process receives an exit event. Your code can fork a replacement worker. Requests continue on the surviving workers meanwhile.
+
+**Will requests spread evenly across workers?**
+
+Not always in a small local test. Distribution depends on the platform and connection patterns. Check worker ids in responses instead of assuming balance.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

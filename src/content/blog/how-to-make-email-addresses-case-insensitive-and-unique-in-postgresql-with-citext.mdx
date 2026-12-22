@@ -1,0 +1,216 @@
+---
+id: BLG-13667
+title: "How to Make Email Addresses Case Insensitive and Unique in PostgreSQL with citext"
+slug: how-to-make-email-addresses-case-insensitive-and-unique-in-postgresql-with-citext
+description: "Make email addresses case insensitive and unique in PostgreSQL with citext, so signup duplicates with different capitals are rejected."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["postgresql citext email", "case insensitive unique", "signup duplicate email", "create extension citext"]
+entities: ["PostgreSQL", "citext", "unique index", "users table"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql citext case insensitive unique email"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does citext actually do?"
+    a: "It compares text without caring about capital letters. Internally it lowers values when comparing. The stored text keeps its original casing."
+  - q: "Do I still need a unique index?"
+    a: "Yes. The type makes comparisons case insensitive. The unique index enforces one account per address. Both pieces work together."
+  - q: "How do I enable citext?"
+    a: "Create the extension once in your database. Then use citext as a column type. Your database role needs permission for that step."
+  - q: "What happens to existing duplicate rows?"
+    a: "The unique index creation will fail while duplicates exist. Clean the duplicates first. Then add the index and test again."
+  - q: "Should I also trim spaces in emails?"
+    a: "Yes. Case handling does not remove stray spaces. Trim input in your app before saving. A padded address is a different value."
+---
+
+Store signup emails in a citext column with a unique index, and PostgreSQL rejects duplicates that differ only by capital letters. The type compares values case insensitively. The index enforces one account per address. This guide was checked on 2026-12-15.
+
+Email casing causes quiet account bugs. A reader signs up with capital letters in her address. Later she logs in with lower case. A case sensitive lookup finds no account.
+
+Worse, she may register twice. Two accounts then share one inbox. Password resets and receipts split between them. The database should prevent that split.
+
+Guided lessons in {{link:CRS-0032}} set the foundation for this topic. Related reading in {{link:BLG-10065}}, {{link:BLG-10066}} and {{link:BLG-10067}} supports the steps below. Extra practice in {{link:BLG-10031}} and {{link:BLG-10192}} deepens the same skills. Neighbouring guides {{link:BLG-10235}}, {{link:BLG-10236}}, {{link:BLG-13668}} and {{link:BLG-13669}} round out the route.
+
+<KeyFacts facts={[
+  { label: "Extension", value: "citext, created once" },
+  { label: "Column type", value: "citext for email" },
+  { label: "Enforcement", value: "Unique index on email" },
+  { label: "Stored casing", value: "Kept as typed" },
+  { label: "Duplicate result", value: "Insert rejected" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why plain text columns miss duplicates
+
+A plain text column compares exactly. Capital and lower case letters differ there. A unique index on plain text sees two values. Both accounts insert without complaint.
+
+Application checks often miss this too. One code path lowercases, another forgets. Imports and admin tools bypass checks entirely. Database enforcement covers every path.
+
+citext moves the rule into the type itself. Every comparison ignores case. Lookups, joins and unique checks agree. One definition protects all queries.
+
+## Enabling the extension and column
+
+Create the extension once per database. That step registers the citext type. Then declare the email column with that type. Existing tables can alter the column type instead.
+
+Plan the change like any migration. Back up first and test on a copy. Large tables need care during type changes. Small signup tables convert quickly.
+
+Keep the stored casing as typed. Readers recognise their own address formatting. Comparisons ignore case anyway. Display and matching both stay correct.
+
+## Adding the unique index
+
+The unique index delivers the rejection. Without it, duplicates still insert. With it, the second signup fails at the database. Your app turns that failure into a friendly message.
+
+Clean existing duplicates before adding the index. Index creation fails while duplicates remain. Merge or remove the extra accounts first. Then create the index and verify.
+
+Handle the rejection in application code. A raw database error helps nobody. Show a message saying the address is registered. Offer a sign in link beside it.
+
+## Lookups that now just work
+
+Login lookup uses the typed address as given. Case differences no longer matter. The row matches whatever casing was stored. Support tickets about missing accounts drop.
+
+Password reset lookup behaves the same way. Any casing finds the account. The reset mail goes to the stored address. The inbox is the same either way.
+
+Still trim spaces before saving and lookup. citext handles case, not padding. A trailing space makes a different value. Input hygiene remains your job.
+
+<DataTable caption="Signup attempts against a citext unique index" columns={["Attempt", "Stored already", "Result"]} rows={[["Ayesha@Shop.test", "Nothing", "Inserted"], ["ayesha@shop.test", "Ayesha@Shop.test", "Rejected as duplicate"], ["AYESHA@SHOP.TEST", "Ayesha@Shop.test", "Rejected as duplicate"], ["bilal@shop.test", "Nothing", "Inserted"]]} />
+
+Read the table row by row before you start. Each row names one case you will meet. Knowing the expected outcome first makes testing honest. Surprises then stand out clearly.
+
+<Callout type="tip" title="Clean duplicates before the index">
+  Unique index creation fails while duplicates exist. Find and merge them first. Then add the index in the same migration window.
+</Callout>
+
+## Worked example: one account per inbox
+
+The scenario is a shop signup form. Ayesha registers with capital letters in her address. Later the same address arrives in lower case. The database must reject the second account.
+
+Here is the PostgreSQL setup. The extension is created once. The email column uses citext. A unique index guards the column.
+
+```sql
+CREATE EXTENSION IF NOT EXISTS citext;
+
+CREATE TABLE users (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  email citext NOT NULL
+);
+
+CREATE UNIQUE INDEX users_email_unique ON users (email);
+```
+
+Here are the two signup inserts. The first succeeds. The second differs only by case. PostgreSQL rejects it as a unique violation.
+
+```sql
+INSERT INTO users (email) VALUES ('Ayesha@Shop.test');
+INSERT INTO users (email) VALUES ('ayesha@shop.test');
+```
+
+A PostgreSQL server is not runnable in this writing environment. citext is PostgreSQL specific, so no server output is claimed here. The same rule was checked with an honest SQLite mirror instead. A text column with no case collation and a unique rule accepted the first address. The lower case duplicate was rejected with a unique constraint failure. A lookup in full capitals still found the stored row.
+
+That mirror proves the uniqueness idea only. It is not citext and it is not PostgreSQL. The official citext documentation, fetched today, says the type internally lowers values when comparing. Run the SQL above on your own PostgreSQL to see the real rejection.
+
+## Testing and checking your result
+
+On your PostgreSQL, insert an address with capitals. Then insert the same address in lower case. The second insert must fail. Read the error to confirm it names the unique index.
+
+Look the account up with a third casing. The row should return. That proves login and reset lookups behave. Casing stops mattering everywhere.
+
+Try an address with a trailing space. Notice it counts as a different value. Trim input in your app to close that gap. Case handling alone is not full hygiene.
+
+## How to practise this safely
+
+Practise with the signup form in a throwaway copy first. Change one value at a time and watch the result. Small experiments teach faster than long reading. Write down what each change did.
+
+Keep a short checklist beside the signup form while you learn. Note the input, the expected result and the actual result. Mismatches point at the exact step to revisit. That habit turns confusion into progress.
+
+Explain the citext column to a teammate in plain words. Teaching exposes gaps that reading hides. Answer their questions without opening the docs. Then check the docs together for anything you missed.
+
+Revisit this guide after a week of real use. Details that felt abstract will feel concrete. Mark the steps you now do from memory. Focus practice on the steps you still check.
+
+Compare your result with the worked example side by side. Differences usually trace to one small choice. Find that choice before changing anything else. One fix at a time keeps cause and effect clear.
+
+Save a known good version before experimenting further. A safe copy makes bold tests cheap. Restore it whenever an experiment goes sideways. Confidence grows when recovery is easy.
+
+Test the unhappy paths around the signup form as well. Empty values, wrong values and repeat actions reveal weak spots. Happy path success alone proves very little. Robust code handles the awkward cases calmly.
+
+Read the official reference once with your working example open. Match each line of your code to a documented behaviour. Undocumented luck is a future bug. Documented behaviour is a foundation.
+
+Plan the signup form on paper before touching code. Sketch the input, the steps and the expected output. A two minute sketch prevents an hour of wandering. Keep the sketch beside your keyboard while you build.
+
+Name things in the signup form after their job. Clear names make the next reading faster. Future you is a real reader of this code. Write for that reader on purpose.
+
+Change one setting of the citext column and predict the outcome first. Prediction turns trial and error into learning. When the result surprises you, investigate that gap. Surprises mark the edge of your understanding.
+
+Keep the first version of the signup form deliberately small. Small versions finish and teach. Extra features can join after the core works. Scope discipline is a skill worth practising daily.
+
+Write the test for the signup form before the final polish. A passing check gives permission to refactor. Without a check, every edit is a gamble. Checks convert gambles into routine work.
+
+Ask what happens when the signup form runs twice in a row. Repeat runs expose hidden state problems. Idempotent behaviour is a quiet superpower. Design for the second run, not only the first.
+
+Document the one decision in the citext column that a newcomer would question. A short comment saves a long investigation. Explain why, not what the code already says. Why comments age far better than what comments.
+
+Finish by removing anything the signup form does not need. Dead code confuses readers and hides bugs. A lean example teaches the core idea cleanly. Deletion is part of building well.
+
+Review the signup form once with fresh eyes the next morning. Yesterday choices look different after sleep. Fix the one rough edge you notice first. Small daily polish compounds into quality.
+
+Share the finished signup form with one other learner. Their questions show where the explanation is thin. Answer by improving the example, not by adding jargon. Clarity is the whole point of the exercise.
+
+## Common mistakes
+
+### 1. Using citext without a unique index
+
+Comparisons ignore case but duplicates still insert. The index delivers enforcement. Add both pieces together.
+
+### 2. Adding the index over existing duplicates
+
+Index creation fails until duplicates are cleaned. Merge extra accounts first. Then create the index.
+
+### 3. Forgetting to trim spaces
+
+Padded addresses count as different values. Trim before saving and lookup. Case rules do not cover padding.
+
+### 4. Showing the raw database error
+
+Readers cannot act on constraint names. Catch the violation in your app. Show a friendly registered message instead.
+
+### 5. Lowercasing in some code paths only
+
+Inconsistent app rules recreate the bug. Let the column type own the rule. Every path then agrees.
+
+## Go deeper
+
+Read the official reference: [PostgreSQL citext documentation](https://www.postgresql.org/docs/current/citext.html)
+
+Read the official reference: [PostgreSQL CREATE EXTENSION reference](https://www.postgresql.org/docs/current/sql-createextension.html)
+
+Then return to the guided path. Lessons in {{link:CRS-0032}}, reading in {{link:BLG-10065}} and practice in {{link:BLG-10066}} support your next attempt. Neighbours {{link:BLG-10067}} and {{link:BLG-10031}} extend the same theme.
+
+## Frequently asked questions
+
+**What does citext actually do?**
+
+It compares text without caring about capital letters. Internally it lowers values when comparing. The stored text keeps its original casing.
+
+**Do I still need a unique index?**
+
+Yes. The type makes comparisons case insensitive. The unique index enforces one account per address. Both pieces work together.
+
+**How do I enable citext?**
+
+Create the extension once in your database. Then use citext as a column type. Your database role needs permission for that step.
+
+**What happens to existing duplicate rows?**
+
+The unique index creation will fail while duplicates exist. Clean the duplicates first. Then add the index and test again.
+
+**Should I also trim spaces in emails?**
+
+Yes. Case handling does not remove stray spaces. Trim input in your app before saving. A padded address is a different value.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

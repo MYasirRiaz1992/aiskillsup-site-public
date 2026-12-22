@@ -1,0 +1,194 @@
+---
+id: BLG-13504
+title: "How to Use SQL CUBE to Build Every Subtotal Combination"
+slug: how-to-use-sql-cube-to-build-every-subtotal-combination
+description: "Use SQL CUBE to build every subtotal combination for region and product sales, label each level, and avoid double counting the grand total."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["sql cube", "grouping sets", "sales subtotals", "sql aggregation"]
+entities: ["SQL", "CUBE", "GROUP BY", "GROUPING", "PostgreSQL"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql cube subtotal every combination grouping"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "What does CUBE add to a GROUP BY query?"
+    a: "It asks for subtotals for every combination of the grouping columns, plus the grand total, in one query. With region and product, you get both together, each one alone, and the overall total. One pass replaces several separate queries."
+  - q: "Why do subtotal rows show empty values?"
+    a: "An empty value marks a column that was rolled up for that subtotal level. A region subtotal has no single product, so the product cell is empty. Use the grouping function or labels to tell levels apart from real missing data."
+  - q: "How do I stop totals being double counted?"
+    a: "Never sum the whole result column, because detail rows and subtotal rows overlap. Filter to one level when you need a single number. Label each level clearly so report readers do the same."
+  - q: "Does SQLite support CUBE?"
+    a: "No. SQLite does not support CUBE or grouping sets, and this article shows that limit plainly. The same result can be built there with several grouped queries joined by union all, as the labelled stand in demonstrates."
+  - q: "When is ROLLUP better than CUBE?"
+    a: "Rollup fits a hierarchy, such as year then month then day, where only nested subtotals make sense. Cube fits independent dimensions, such as region and product. Choose based on whether every combination is meaningful."
+---
+
+You use SQL `CUBE` to build every subtotal combination in one query, by placing the grouping columns inside `CUBE` in the group by clause. With region and product, one query returns detail rows, region subtotals, product subtotals and the grand total. Labelling each level keeps readers from double counting.
+
+Sales reports ask for these levels together all the time. A manager wants each region and product pair, each region total, each product total and the company total. Writing four separate queries and stitching them together is slow and error prone.
+
+Cube expresses the whole request in one place. The database computes each grouping combination for you. Your job shifts to presenting the levels clearly, because a pile of overlapping totals is easy to misread.
+
+Spreadsheet cleaning in {{link:BLG-10120}} and Excel tips in {{link:BLG-10121}} show the manual subtotal world this replaces. Visualisation mistakes in {{link:BLG-10122}} warn what happens when totals are presented badly. The SQL course in {{link:CRS-0032}} builds the grouping skills used here.
+
+<KeyFacts facts={[
+  { label: "Clause", value: "GROUP BY CUBE with two columns" },
+  { label: "Levels returned", value: "Detail, each dimension, grand total" },
+  { label: "Sample total", value: "250 across four sales rows" },
+  { label: "SQLite support", value: "No CUBE, stand in shown" },
+  { label: "Main risk", value: "Double counting overlapping rows" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## The four levels hiding in two columns
+
+Two grouping columns create four grouping combinations. First, region and product together give the detail rows. Second, region alone gives one subtotal per region. Third, product alone gives one subtotal per product. Fourth, no grouping gives the grand total.
+
+Each added column doubles the combinations. Three columns give eight levels, and four columns give sixteen. That growth is powerful and dangerous. Cube is best with a small number of meaningful dimensions.
+
+Plain group by returns only one level per query. Grouping by region and product gives detail only. Grouping by region gives region totals only. Cube asks for all of these at once, in a single result set with a consistent shape.
+
+Grouping basics in {{link:BLG-10232}} and counting with group by in {{link:BLG-10305}} cover the single level building blocks. Read those first if group by itself is still new. Cube will make sense as soon as single level grouping feels routine.
+
+## Reading empty cells in subtotal rows
+
+Subtotal rows carry an empty marker in the column that was rolled up. A region subtotal row has a region value and an empty product value, because it covers all products. The grand total row is empty in both columns.
+
+That emptiness can clash with real missing data. If a sale truly has no region recorded, its detail row also shows an empty region. Readers cannot tell the two cases apart by sight. The grouping function solves this by reporting which columns were rolled up for each row.
+
+Use grouping flags or clear labels in every report built on cube. Replace empty markers with words such as ALL in presentation queries. A reader should never have to guess whether a row is detail or subtotal.
+
+Filtering groups with having is covered in {{link:BLG-10904}}, and plain group summaries in {{link:BLG-11304}}. Those skills help you trim cube output to the levels a report needs. Cube computes everything, then you present the slice that answers the question.
+
+<DataTable caption="Cube levels for region and product with sample totals" columns={["Level", "Region cell", "Product cell", "Example total"]} rows={[["Detail", "North", "pen", "100"], ["Region subtotal", "North", "ALL", "150"], ["Product subtotal", "ALL", "pen", "170"], ["Grand total", "ALL", "ALL", "250"]]} />
+
+## Worked example: region and product sales
+
+The sample sales table has four rows. North sold pens for 100 and books for 50. South sold pens for 70 and books for 30. The grand total is 250, the region totals are 150 and 100, and the product totals are 170 for pens and 80 for books.
+
+Here is the cube query for engines that support it, such as PostgreSQL. The syntax follows the official PostgreSQL documentation, checked on 2026-12-15. Coalesce turns empty markers into the word ALL, so each level reads clearly.
+
+```sql
+select
+    coalesce(region, 'ALL') as region,
+    coalesce(product, 'ALL') as product,
+    sum(amount) as total
+from sales
+group by cube (region, product)
+order by region, product;
+```
+
+SQLite is the engine available in the writing environment, and SQLite does not support cube. Running the cube form there fails with a plain error saying there is no such function as cube. That limit is stated here rather than hidden, and no captured cube output is claimed.
+
+Instead, a labelled stand in was run for real in SQLite 3.45. Four grouped queries joined by union all build the same four levels. This mirror proves the arithmetic and the level labels. On a cube capable engine, the single query above returns the same nine rows.
+
+```sql
+select region, product, sum(amount) as total
+from sales group by region, product
+union all
+select region, 'ALL', sum(amount) from sales group by region
+union all
+select 'ALL', product, sum(amount) from sales group by product
+union all
+select 'ALL', 'ALL', sum(amount) from sales
+order by 1, 2;
+```
+
+The exact output from the stand in run is shown below. Read it level by level. The grand total row shows 250, which matches a plain sum over the table. Region rows and product rows sit between the detail rows and the grand total.
+
+```text
+ALL   ALL   250.0
+ALL   book   80.0
+ALL   pen   170.0
+North ALL   150.0
+North book   50.0
+North pen   100.0
+South ALL   100.0
+South book   30.0
+South pen   70.0
+```
+
+Check the arithmetic by hand once. North detail rows add to 150, which matches the North subtotal. Pen detail rows add to 170, which matches the pen subtotal. All detail rows add to 250, the grand total. That hand check is how you build trust in any subtotal query.
+
+Counting rows per group is covered in {{link:BLG-10865}}, and duplicate counting in {{link:BLG-11619}}. Category totals in {{link:BLG-12623}} show a single level version of this report. Cube generalises those patterns to every level at once.
+
+<Callout type="warning" title="Never sum the whole cube result">
+  Detail rows and subtotal rows describe the same money at different levels. Adding the full total column counts each sale several times. Filter to one level whenever you need a single trustworthy number.
+</Callout>
+
+## Labelling levels so reports stay honest
+
+Give every row a level label that a non technical reader understands. Words such as Detail, Region total, Product total and Grand total beat empty cells and codes. The grouping function can drive those labels with a case expression on engines that support it.
+
+Sort the result so levels nest in a readable order. Detail rows under their region, then the region subtotal, reads like a printed report. Alphabetical sorting of labels rarely gives that order, so sort by grouping flags and names together.
+
+Style subtotal rows differently in charts and tables. Bold text or a shaded row signals that the number is a roll up. Without that signal, readers add rows that overlap and invent money that never existed.
+
+Document the levels in the report itself. One sentence explaining that ALL means every value in that column prevents most misreading. Subtotal queries are only as good as their labels.
+
+## Cube, rollup and grouping sets
+
+Cube, rollup and grouping sets are cousins. Grouping sets lets you list exactly the combinations you want. Rollup produces nested subtotals for a hierarchy, such as year, then month within year. Cube produces every combination of its columns.
+
+Choose grouping sets when only some combinations matter. A report might need detail rows and the grand total, but not product subtotals. Listing those two sets avoids computing and presenting levels nobody asked for.
+
+Choose rollup for calendar and organisation hierarchies. Month subtotals inside year subtotals make sense, while month alone across years may not. The hierarchy decides which levels are meaningful.
+
+Choose cube for independent dimensions such as region and product. Every combination answers a real question there. That independence is the signal that cube fits.
+
+## A quick audit before you share cube output
+
+Reconcile every level against the detail rows before sharing the report. Region subtotals should add to the grand total. Product subtotals should also add to the grand total. Detail rows should add to the grand total as well. Three routes to one number is strong evidence the levels are sound.
+
+Check the labels with fresh eyes too. A reader who has never seen cube output should still tell detail from subtotal at a glance. If the ALL marker needs explaining, add the explanation to the report. Clarity at this step prevents the double counting errors that give subtotal reports a bad name.
+
+## Common mistakes
+
+The first mistake is summing the full result column. Overlapping levels guarantee double counting. Always filter to one level for a single number, and teach report readers to do the same.
+
+The second mistake is leaving empty cells unlabelled. Readers mistake subtotal rows for missing data, or missing data for subtotals. Label levels with words and grouping flags.
+
+The third mistake is cubing too many columns. Each column doubles the levels, and the result becomes an unreadable flood. Keep cube to two or three dimensions that truly matter.
+
+The fourth mistake is assuming every engine supports cube. SQLite does not, as this article showed plainly. Check your engine documentation, and use the union all mirror where cube is missing.
+
+The fifth mistake is forgetting that averages do not roll up like sums. A subtotal average must be computed from the underlying rows, not averaged from detail averages. Let the database aggregate from source rows at each level.
+
+## Go deeper
+
+The official [PostgreSQL select reference](https://www.postgresql.org/docs/current/sql-select.html) documents cube, rollup and grouping sets in the group by clause. The [PostgreSQL aggregate functions guide](https://www.postgresql.org/docs/current/functions-aggregate.html) covers the grouping function for labelling levels. The [SQLite aggregate functions page](https://www.sqlite.org/lang_aggfunc.html) confirms what SQLite offers instead. All three were checked on 2026-12-15.
+
+Rebuild the four row sample in your own database. If your engine supports cube, run the single query and compare it with the stand in output. Then add a third dimension, such as channel, and predict the levels before you run it. Prediction is where understanding forms.
+
+Cube turns four queries into one honest result set. Label the levels, respect the overlap, and every subtotal combination is yours in a single pass.
+
+## Frequently asked questions
+
+**What does CUBE add to a GROUP BY query?**
+
+It asks for subtotals for every combination of the grouping columns, plus the grand total, in one query. With region and product, you get both together, each one alone, and the overall total. One pass replaces several separate queries.
+
+**Why do subtotal rows show empty values?**
+
+An empty value marks a column that was rolled up for that subtotal level. A region subtotal has no single product, so the product cell is empty. Use the grouping function or labels to tell levels apart from real missing data.
+
+**How do I stop totals being double counted?**
+
+Never sum the whole result column, because detail rows and subtotal rows overlap. Filter to one level when you need a single number. Label each level clearly so report readers do the same.
+
+**Does SQLite support CUBE?**
+
+No. SQLite does not support CUBE or grouping sets, and this article shows that limit plainly. The same result can be built there with several grouped queries joined by union all, as the labelled stand in demonstrates.
+
+**When is ROLLUP better than CUBE?**
+
+Rollup fits a hierarchy, such as year then month then day, where only nested subtotals make sense. Cube fits independent dimensions, such as region and product. Choose based on whether every combination is meaningful.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

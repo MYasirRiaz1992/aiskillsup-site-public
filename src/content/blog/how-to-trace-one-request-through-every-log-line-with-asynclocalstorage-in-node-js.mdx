@@ -1,0 +1,249 @@
+---
+id: BLG-13655
+title: "How to Trace One Request Through Every Log Line with AsyncLocalStorage in Node.js"
+slug: how-to-trace-one-request-through-every-log-line-with-asynclocalstorage-in-node-js
+description: "Trace one request through every log line with AsyncLocalStorage in Node.js, store a request id, and keep helper logs together."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["asynclocalstorage", "request id logging", "node tracing", "express middleware"]
+entities: ["Node.js", "AsyncLocalStorage", "Express", "request id"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "nodejs asynclocalstorage request id log tracing"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why not pass the request id to every function?"
+    a: "Passing it everywhere clutters every function signature. Deep helpers would carry a value they only log. AsyncLocalStorage keeps that value available without threading it."
+  - q: "Does the store leak between requests?"
+    a: "No, when each request runs inside its own run call. Concurrent requests keep separate stores. The test in this guide shows two ids staying apart."
+  - q: "Where should the middleware sit in Express?"
+    a: "Put it early, before routes and other middleware. Everything after it can read the store. Handlers before it would log without an id."
+  - q: "What if a log line has no request id?"
+    a: "Your logger should print a clear placeholder. Background jobs often run outside requests. A placeholder keeps log formats consistent and searchable."
+  - q: "Can I store the whole user object in the store?"
+    a: "You can, but keep the store small. An id and a user id are usually enough. Large objects invite stale data and memory waste."
+---
+
+You trace one request through every log line with AsyncLocalStorage in Node.js. Store a request id when the request starts. Every helper that logs can then read that id. This guide was checked on 2026-12-15.
+
+Server logs interleave under real traffic. A database line sits between payment lines. Another request writes in the middle. Reconstructing one story becomes guesswork.
+
+A request id on every line fixes that. Filter logs by one id and the story appears. The challenge is getting the id into deep helpers. Passing it through every function is painful.
+
+AsyncLocalStorage carries context across async calls. Code inside one request sees its own store. Concurrent requests keep separate stores. Helpers read the id without new parameters.
+
+Node foundations in {{link:CRS-0035}} support this pattern. A JSON server in {{link:BLG-10055}}, a REST API in {{link:BLG-10056}} and backend basics in {{link:BLG-10054}} come first. Middleware ideas in {{link:BLG-10256}} and Express middleware practice in {{link:BLG-10654}} help next. Error handling in {{link:BLG-10655}}, spawn work in {{link:BLG-13656}} and cluster work in {{link:BLG-13658}} are neighbours. Node basics in {{link:BLG-10854}} round out the path.
+
+<KeyFacts facts={[
+  { label: "Core class", value: "AsyncLocalStorage from async_hooks" },
+  { label: "Store created", value: "Once, shared by the app" },
+  { label: "Context set", value: "storage.run at request start" },
+  { label: "Context read", value: "storage.getStore in helpers" },
+  { label: "Evidence", value: "Two concurrent ids tested in Node" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## The problem with threading an id everywhere
+
+The naive fix adds a parameter everywhere. Route handlers pass the id to services. Services pass it to database helpers. Helpers pass it to the logger.
+
+Every signature grows for logging alone. Functions that never log still carry the value. Refactors must update every call site. New helpers easily forget the parameter.
+
+Global variables look tempting and fail badly. One shared variable holds the latest request id. Concurrent requests overwrite each other. Log lines then claim the wrong request.
+
+Async context solves the isolation problem. Node tracks which async chain belongs to which context. Awaited calls stay inside their chain. Timers and promises keep the association.
+
+That tracking is what AsyncLocalStorage exposes. You run code inside a store. Anything that code awaits can read the store. Other requests run in their own stores.
+
+The pattern fits request scoped data well. Request ids are the classic example. A user id or tenant id can ride along. Keep the store small and purposeful.
+
+<DataTable caption="Ways to carry a request id to log lines" columns={["Approach", "Helper signatures", "Concurrent safety"]} rows={[["Pass as parameter", "Every function grows", "Safe but noisy"], ["Global variable", "Unchanged", "Unsafe, ids overwrite"], ["AsyncLocalStorage", "Unchanged", "Safe, stores stay separate"], ["Logger child per request", "Logger passed around", "Safe with threading"]]} />
+
+The table shows the trade clearly. Parameters are safe but noisy. Globals are quiet but wrong. AsyncLocalStorage is quiet and safe.
+
+## Setting up the store and logger
+
+Create one storage instance for the app. Import the class from the async hooks module. Export the instance from a small module. Every file imports the same instance.
+
+Write a logger that reads the store. It prefixes each line with the request id. Outside a request it prints a placeholder. Log format stays consistent everywhere.
+
+Generate the id at request start. A random UUID from the crypto module works well. Honour an incoming id header if your platform sets one. That joins your logs with upstream logs.
+
+In Express, middleware is the entry point. It creates the store for the request. It calls the next handler inside the run callback. Routes and helpers then share the context.
+
+Order matters in the middleware chain. Register the context middleware early. Error handlers also benefit from the id. A failed request should log with its id too.
+
+Return the id in a response header as well. Support teams can ask readers for it. One id then connects a report to log lines. That small habit saves long debugging calls.
+
+<Callout type="tip" title="Log the id in the response header">
+  Send the request id back in a response header. A reader report can then name the exact request. Your log filter does the rest.
+</Callout>
+
+## Worked example: database and payment logs share one id
+
+The worked example follows the registry scenario. An Express request stores its id at the start. Database and payment helpers log deep in the call chain. Every line carries the same id.
+
+Express is not runnable in this writing setup, so the test uses plain Node. The storage and logger code is identical either way. Two fake requests run at the same time. Their ids must stay separate in the output.
+
+Here is the tested script. Helpers know nothing about request ids. They simply call the shared logger. The logger reads the current store.
+
+```javascript
+const { AsyncLocalStorage } = require("node:async_hooks");
+
+const storage = new AsyncLocalStorage();
+
+function log(message) {
+  const store = storage.getStore();
+  const id = store ? store.requestId : "no-request";
+  console.log("[" + id + "] " + message);
+}
+
+async function queryDatabase() {
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  log("database query finished");
+}
+
+async function chargePayment() {
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  log("payment checked");
+}
+
+async function handle(label) {
+  await storage.run({ requestId: label }, async () => {
+    log("request started");
+    await Promise.all([queryDatabase(), chargePayment()]);
+    log("request finished");
+  });
+}
+
+(async () => {
+  await Promise.all([handle("req-A"), handle("req-B")]);
+})();
+```
+
+The real output from Node shows interleaving with correct ids. Payment lines land before database lines. Each line still names its own request. No line borrows the other id.
+
+```text
+[req-A] request started
+[req-B] request started
+[req-A] payment checked
+[req-B] payment checked
+[req-A] database query finished
+[req-A] request finished
+[req-B] database query finished
+[req-B] request finished
+```
+
+Read the output as two stories mixed together. Filter mentally for req-A and the order makes sense. The same holds for req-B. That is exactly what log search will do.
+
+In Express, the handle function becomes middleware. The run callback wraps the next call. Route code then runs inside the store. Helpers below routes read the same id.
+
+```javascript
+const { randomUUID } = require("node:crypto");
+
+function requestContext(req, res, next) {
+  const requestId = req.get("x-request-id") || randomUUID();
+  res.set("x-request-id", requestId);
+  storage.run({ requestId }, () => next());
+}
+```
+
+That middleware snippet follows the Express shape. It was not run here because Express is unavailable. The storage behaviour beneath it was tested above. Treat the snippet as wiring, not captured output.
+
+## Testing that ids never cross
+
+Run two requests at once, as the example does. Give them clearly different ids. Check every line names the right request. Crossing ids mean shared state somewhere.
+
+Add different delays to the helpers. Slow database work should not steal another id. Fast payment work should keep its own. Timing changes must not change ownership.
+
+Test a log line outside any request. Startup messages are the usual case. The placeholder should appear instead of a crash. Your logger must handle a missing store.
+
+Test an error path inside a request. Throw inside a helper and catch in the handler. The error log should carry the request id. Failures are where tracing matters most.
+
+Test nested run calls if you use them. An inner run replaces the store for its scope. The outer store returns afterwards. Confirm that behaviour matches your intent.
+
+Finally, filter real logs by one id. The filtered lines should read as one story. Gaps mean some code logs outside the context. Hunt those call sites down.
+
+## Adding timing and outcome to the trace
+
+An id alone tells you which lines belong together. Timing tells you where the request spent its life. Record a start time in the store. Log elapsed time when the response finishes.
+
+That finish line closes the story. It can carry status and duration together. Slow requests then stand out in search. You can filter by duration in log tools.
+
+Structured log fields beat free text here. A JSON line can hold id, status and duration. Machines parse fields without fragile patterns. Humans still read them easily enough.
+
+Keep field names stable across services. One name for the request id everywhere. Dashboards then join logs across systems. Renaming fields breaks saved searches.
+
+Sample noisy success logs if volume hurts. Keep every error line regardless. Tracing matters most when things fail. Sampling should never hide failures.
+
+## Context beyond HTTP requests
+
+Background jobs benefit from the same pattern. Give each job run its own id. Helpers log under that id automatically. Job stories stay separate in shared logs.
+
+Queue workers can carry ids from producers. A request enqueues work with its id attached. The worker restores that context while processing. One story then spans both systems.
+
+Scheduled tasks can mint an id per run. Nightly reports become traceable units. Failures point at one run clearly. The placeholder case then happens rarely.
+
+The rule stays constant across cases. One unit of work, one store. Everything inside logs with that identity. Boundaries stay clean and searchable.
+
+## Common mistakes
+
+### 1. Creating a new storage instance per file
+
+Each instance holds separate context. Middleware writes to one instance. Helpers read from another and find nothing. Share one exported instance everywhere.
+
+### 2. Calling next outside the run callback
+
+The context covers code inside the callback. Calling next after run returns escapes it. Routes then log without an id. Always call next inside the callback.
+
+### 3. Storing too much in the context
+
+Whole request objects invite stale reads. Large stores also waste memory per request. Keep an id and maybe a user id. Fetch other data where it is used.
+
+### 4. Crashing when no store exists
+
+Background jobs run outside requests. Reading a missing store must not throw. Print a placeholder id instead. Consistent format beats clever handling.
+
+### 5. Trusting a client supplied id blindly
+
+Incoming id headers can be spoofed or oversized. Cap the length and clean the value. Generate your own when it looks wrong. Logs are only useful when ids are sane.
+
+Keep ids short enough to read aloud. Support calls often involve spelling an id. Short clean ids reduce transcription errors. Searchable and speakable is the goal.
+
+## Go deeper
+
+The official module reference is the best next step. The [Node.js async context documentation](https://nodejs.org/api/async_context.html) explains AsyncLocalStorage in full. It covers run, getStore and enterWith.
+
+Routing context helps place the middleware. The [Express routing guide](https://expressjs.com/en/guide/routing/) shows how handlers chain. Early middleware runs before those routes.
+
+Then deepen the surrounding backend skills. Revisit {{link:BLG-10256}} for middleware concepts. Pair it with {{link:BLG-10655}} for error handling.
+
+## Frequently asked questions
+
+**Why not pass the request id to every function?**
+
+Passing it everywhere clutters every function signature. Deep helpers would carry a value they only log. AsyncLocalStorage keeps that value available without threading it.
+
+**Does the store leak between requests?**
+
+No, when each request runs inside its own run call. Concurrent requests keep separate stores. The test in this guide shows two ids staying apart.
+
+**Where should the middleware sit in Express?**
+
+Put it early, before routes and other middleware. Everything after it can read the store. Handlers before it would log without an id.
+
+**What if a log line has no request id?**
+
+Your logger should print a clear placeholder. Background jobs often run outside requests. A placeholder keeps log formats consistent and searchable.
+
+**Can I store the whole user object in the store?**
+
+You can, but keep the store small. An id and a user id are usually enough. Large objects invite stale data and memory waste.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

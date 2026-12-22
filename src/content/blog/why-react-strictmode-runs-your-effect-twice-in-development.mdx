@@ -1,0 +1,170 @@
+---
+id: BLG-13499
+title: "Why React StrictMode Runs Your Effect Twice in Development"
+slug: why-react-strictmode-runs-your-effect-twice-in-development
+description: "Learn why React StrictMode runs effects twice in development, how the extra setup and cleanup cycle exposes missing cleanup and why production differs."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+articleType: "Mistakes to avoid"
+topics: ["react strictmode double effect", "useeffect runs twice", "effect cleanup function", "react development checks"]
+entities: ["React", "StrictMode", "useEffect", "cleanup function", "development mode"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "react strictmode effect runs twice development mode"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does my effect log twice in development?"
+    a: "Because StrictMode runs one extra setup and cleanup cycle for every effect in development. Your log sits in the setup, so it prints twice. Production builds do not do this extra cycle."
+  - q: "Is the double run a bug in my code?"
+    a: "No. The double run is a deliberate check by React. It exposes effects that lack cleanup. If the second run causes trouble, the effect needs a cleanup function, and that is the real fix."
+  - q: "Should I remove StrictMode to stop the double run?"
+    a: "No. Removing it hides the warning and keeps the missing cleanup. Production users can still hit remounts that expose the same flaw. Keep StrictMode and fix the effect instead."
+  - q: "What should a cleanup function do?"
+    a: "It should undo whatever the setup did. Disconnect connections, cancel subscriptions, clear timers and ignore stale responses. Setup and cleanup should mirror each other like opening and closing a door."
+  - q: "Does StrictMode affect the production build?"
+    a: "No. The extra checks run only in development and do not change production behaviour or speed. Your users never see the double cycle. It exists purely to help you while building."
+---
+
+React StrictMode runs your effect twice in development because it deliberately performs one extra setup and cleanup cycle for every effect. The double run is a check, not a bug. It exposes effects that are missing a cleanup function, while you can still fix them cheaply.
+
+The scene is familiar. You add a log inside an effect, open the page, and the message prints twice. You check for duplicate components, duplicate imports and duplicate mounts. Everything looks single, yet the log insists on two.
+
+This guide explains the extra cycle, shows the cleanup pattern that satisfies it, and separates development behaviour from production. Programming foundations in {{link:CRS-0027}} frame the lesson, and React basics in {{link:BLG-10058}} supply the component model.
+
+<KeyFacts facts={[
+  { label: "Symptom", value: "Effect log prints twice" },
+  { label: "Cause", value: "StrictMode extra setup and cleanup cycle" },
+  { label: "Where", value: "Development only, never production" },
+  { label: "Purpose", value: "Expose missing effect cleanup" },
+  { label: "Fix", value: "Return a cleanup function" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## What StrictMode actually does
+
+StrictMode is a wrapper you place around your app, or around part of it. Inside that wrapper, React enables extra development checks. Components render an extra time to reveal impure rendering. Effects run an extra setup and cleanup cycle to reveal missing cleanup. Ref callbacks get a similar extra cycle.
+
+Every one of these checks is development only. The production build skips them entirely. Your users never pay for them, and your production behaviour is unchanged. The checks exist to make latent bugs visible while the cost of fixing them is low.
+
+For effects, the sequence looks like this. The component mounts and the setup runs. React immediately runs the cleanup, then runs the setup again. From your log, that reads as setup, cleanup, setup. If your effect has no cleanup, you see two setups back to back and assume a double mount.
+
+The component did not mount twice in any lasting sense. React simulated a remount to test whether your effect survives one. Real remounts happen in production too, when users navigate away and back. Surviving the simulation means surviving the real thing. Hooks in {{link:BLG-10060}} introduce the effect tool itself.
+
+<Callout type="tip" title="Treat the double run as a free test">
+  StrictMode rehearses the remount your users will eventually cause. If the rehearsal breaks something, production would break later and quieter. Fix the effect during the rehearsal.
+</Callout>
+
+## Worked example: the log that printed twice
+
+Picture a small component that logs when it connects to a chat room. The effect runs the connection code and logs a message. There is no cleanup, because the first version felt too simple to need one.
+
+```jsx
+useEffect(() => {
+  console.log("connecting to the room");
+  const connection = createConnection(roomId);
+  connection.connect();
+}, [roomId]);
+```
+
+In development under StrictMode, the log prints twice and two connections open. One of them is now leaked. Nothing will ever close it, because no cleanup exists. The double run did not create the leak. It revealed that a remount leaks, and remounts are normal life.
+
+The fix returns a cleanup function that mirrors the setup. Whatever setup opens, cleanup closes. The sequence becomes connect, disconnect, connect, leaving exactly one live connection.
+
+```jsx
+useEffect(() => {
+  const connection = createConnection(roomId);
+  connection.connect();
+  return () => {
+    connection.disconnect();
+  };
+}, [roomId]);
+```
+
+Now the extra cycle is harmless. Setup and cleanup balance like opening and closing a door. The log may still print during the rehearsal, but the state of the world stays correct. That correctness, not silence, is the goal.
+
+Honest limit for this article: React cannot run inside the writing environment used here, so no captured console output is claimed. The behaviour follows the official React documentation checked on 2026-12-15. The connection helpers in the sample stand in for your own service code. Try it in a development build and watch the setup and cleanup sequence in your console.
+
+## Cleanup patterns for common effects
+
+Every effect that reaches outside React needs a mirror. Subscriptions need unsubscribing. Timers need clearing. Event listeners need removing. Data fetching needs a guard so a stale response cannot overwrite fresh state.
+
+The table below pairs common setups with their cleanups. If your effect appears in the left column, the right column is not optional decoration. It is half the effect.
+
+<DataTable caption="Effect setups and the cleanup each one needs" columns={["Setup does this", "Cleanup must do this", "Bug without cleanup"]} rows={[["Open a connection", "Disconnect it", "Leaked duplicate connections"], ["Subscribe to events", "Unsubscribe", "Handlers fire multiple times"], ["Start an interval timer", "Clear the interval", "Timers stack and speed up"], ["Add a window listener", "Remove the listener", "Stale handlers keep running"], ["Fetch data for the screen", "Ignore the stale response", "Old data overwrites new data"]]} />
+
+The fetch row deserves emphasis because it bites quietly. Two requests race, the slower older one finishes last, and the screen shows outdated data. A cleanup flag that marks the effect as cancelled lets you ignore that late response. The double run in development makes the race easy to spot.
+
+Component thinking in {{link:BLG-10250}} and building a list component in {{link:BLG-10059}} show where effects sit inside real components. The pattern is always the same. Reach out in setup, tidy up in cleanup.
+
+## Why removing StrictMode is the wrong answer
+
+The tempting fix is deleting the StrictMode wrapper. The double log stops at once, which feels like victory. Nothing about your effect improved. The missing cleanup still leaks on every real remount, now without a warning.
+
+Production remounts are not rare. Users navigate between screens, tabs hide and show, and frameworks preserve and restore views. Each return trip can remount your component. An effect without cleanup leaks a little more every time.
+
+StrictMode is essentially a smoke alarm for this class of bug. Removing the alarm stops the noise and keeps the fire. Keep the wrapper, fix the effect, and let the alarm guard the next effect you write.
+
+Phone layout surprises in {{link:BLG-10099}} and CSS changes that seem ignored in {{link:BLG-10097}} share the theme. The platform is signalling something true. Silencing the signal is never the repair. SQL rows hiding in {{link:BLG-10098}} make the same point from the data side.
+
+## Development and production, side by side
+
+Confusion grows when developers compare environments without naming the difference. In development with StrictMode, effects get the extra cycle and renders double. In production, neither happens. The same code behaves visibly differently, by design.
+
+This means a double log in development is expected, while a double log in production signals a real duplicate mount. Check which build you are looking at before debugging. Many hours die on that single mix up.
+
+It also means performance worries are misplaced. The extra work never ships. You are not slowing users down by keeping StrictMode. You are only spending a little development time to buy production correctness.
+
+Timer ordering in {{link:BLG-13495}} is the JavaScript cousin of this lesson. Both look like platform misbehaviour until the rule is known. Both become predictable the moment the rule clicks. General JavaScript slips in {{link:BLG-10018}} round out the family.
+
+## What to do when the double run breaks data fetching
+
+Data fetching effects feel the double cycle first. Two requests fire, and without a guard the slower response can win. The screen then shows data from the earlier request, which may describe a room or record you already left.
+
+The cleanup flag pattern solves it. Setup creates a local flag set to false and starts the request. Cleanup sets the flag to true. When a response arrives, the code checks the flag and ignores the result if cleanup already ran. Only the living effect writes to the screen.
+
+This pattern also protects real navigation. Leave a screen quickly and the late response is ignored instead of updating an unmounted view. StrictMode simply makes that race happen on every development load, where you can watch it. Promises in {{link:BLG-10214}} explain the response timing underneath, and async functions in {{link:BLG-10215}} show the syntax most fetch effects use.
+
+## Common mistakes
+
+The first mistake is removing StrictMode to silence the double run. The leak remains and the warning is gone. Fix the cleanup instead.
+
+The second mistake is adding a flag to run the effect only once. That fights the framework and breaks when dependencies genuinely change. A correct cleanup makes repeated setup safe, which is the real goal.
+
+The third mistake is writing cleanup that does not mirror setup. Disconnecting a different object, or clearing a timer you never stored, leaves the leak in place. Store what setup creates and undo exactly that.
+
+The fourth mistake is putting work in an effect that belongs in an event handler. Sending a message on click is an event, not a synchronisation. Effects are for keeping the screen in step with outside systems. Moving event work into handlers removes many double run puzzles at the root.
+
+## Go deeper
+
+The official React reference for [StrictMode](https://react.dev/reference/react/StrictMode) lists every development check, including the extra effect cycle. The React guide to [synchronising with effects](https://react.dev/learn/synchronizing-with-effects) teaches the setup and cleanup pattern in depth. Read the reference first, then work through the guide with your own leaking effect in mind.
+
+Practise by adding setup and cleanup logs to a sample effect. Watch the sequence in development, then build for production and compare. Seeing both behaviours once ends the confusion for good.
+
+## Frequently asked questions
+
+**Why does my effect log twice in development?**
+
+Because StrictMode runs one extra setup and cleanup cycle for every effect in development. Your log sits in the setup, so it prints twice. Production builds do not do this extra cycle.
+
+**Is the double run a bug in my code?**
+
+No. The double run is a deliberate check by React. It exposes effects that lack cleanup. If the second run causes trouble, the effect needs a cleanup function, and that is the real fix.
+
+**Should I remove StrictMode to stop the double run?**
+
+No. Removing it hides the warning and keeps the missing cleanup. Production users can still hit remounts that expose the same flaw. Keep StrictMode and fix the effect instead.
+
+**What should a cleanup function do?**
+
+It should undo whatever the setup did. Disconnect connections, cancel subscriptions, clear timers and ignore stale responses. Setup and cleanup should mirror each other like opening and closing a door.
+
+**Does StrictMode affect the production build?**
+
+No. The extra checks run only in development and do not change production behaviour or speed. Your users never see the double cycle. It exists purely to help you while building.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

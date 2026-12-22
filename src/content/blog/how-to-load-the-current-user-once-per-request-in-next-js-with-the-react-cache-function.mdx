@@ -1,0 +1,247 @@
+---
+id: BLG-14062
+title: "How to Load the Current User Once per Request in Next.js with the React cache() Function"
+slug: how-to-load-the-current-user-once-per-request-in-next-js-with-the-react-cache-function
+description: "Wrap the session user lookup in React cache() so a Next.js layout, page and sidebar share one database query per request instead of three."
+category: "Web Development"
+subcategory: "React and Next.js"
+articleType: "How to"
+topics: ["request memoisation", "current user", "server components", "database queries"]
+entities: ["React", "Next.js", "cache function"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "nextjs react cache load current user once request"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "Does cache() share data between different visitors?"
+    a: "No. The memoisation lives for one server request only. The next request starts with a clean store. One visitor never receives another visitor user record. That boundary is the whole point."
+  - q: "Where can I use the cache() function?"
+    a: "Use it in server code, such as Next.js server components and server data loaders. It is not a browser caching tool. Client components have other tools for shared data. Keep user loading on the server."
+  - q: "What arguments make two calls count as the same?"
+    a: "Calls with the same arguments share one result. Different arguments run the loader again. Primitive values compare by value, objects by identity. Pass simple ids where you can."
+  - q: "Does cache() replace database or HTTP caching?"
+    a: "No, it only deduplicates work inside one request. Longer lived caching needs other tools with expiry rules. Use cache() for repeated calls during one render. Use other layers for data that outlives a request."
+  - q: "How do I prove only one query ran?"
+    a: "Add a temporary log line inside the loader. Load a page where three components ask for the user. The log should print once per request. Remove or quiet the log after checking."
+---
+
+You load the current user once per request in Next.js by wrapping the session user lookup in the React cache() function and calling that wrapped loader from the layout, page and sidebar. The first call runs the database query. Later calls in the same request reuse the result. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Server components make data loading feel local. Each component asks for what it needs. A layout asks for the user to draw the header. A page asks again to personalise content.
+
+A sidebar asks a third time for the avatar. Without coordination, that is three identical queries. Each query costs time and database load. The page feels slower for no benefit.
+
+Start with {{link:CRS-0034}} for React foundations. Then read {{link:BLG-10058}}, {{link:BLG-10060}} and {{link:BLG-10061}} for hooks and Next.js basics. Extra support sits in {{link:BLG-10059}}, {{link:BLG-10065}}, {{link:BLG-10066}}, {{link:CRS-0035}}, {{link:BLG-14061}} and {{link:BLG-14060}}.
+
+<KeyFacts facts={[{ label: "Tool", value: "React cache() function" }, { label: "Scope", value: "One server request" }, { label: "Callers", value: "Layout, page and sidebar" }, { label: "Queries before", value: "Three identical lookups" }, { label: "Queries after", value: "One shared lookup" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## The repeated lookup problem
+
+Component based design encourages local data needs. That is good for readability. Each component declares what it renders. Nobody passes user props through five layers.
+
+The cost hides in repetition. Three components asking the same question means three round trips. A fast database hides it at first. Traffic growth exposes it later.
+
+Passing props from one parent is one fix. The layout loads the user and passes it down. That works until distant components need it. Prop chains grow messy in deep trees.
+
+Request memoisation is the cleaner fix. Components keep asking locally. The framework deduplicates identical calls. You keep the design and lose the waste.
+
+<DataTable caption="Ways to share the current user" columns={["Approach", "Queries per request", "Trade off"]} rows={[["Each component queries alone", "One per component", "Simple code, wasted work"], ["Props from a parent", "One", "Prop chains through the tree"], ["Wrapped loader with cache()", "One", "Server only, per request scope"]]} />
+
+## What the cache() function actually does
+
+cache() wraps a function and memoises its results. The first call with given arguments runs the real function. Later calls with the same arguments return the stored result. The store lives for the current server request.
+
+That scope is the safety guarantee. Data never leaks into the next request. A different visitor gets a fresh store. Personal data stays personal.
+
+The function comes from React itself. In Next.js server code you import it from the react package. No extra library is needed. The React documentation describes it as request level memoisation.
+
+Arguments decide identity. Same primitive arguments mean the same call. Object arguments compare by identity, not by contents. Simple ids and strings make the cleanest keys.
+
+## Write one shared user loader
+
+Create a small server module for session user loading. It reads the session, then loads the user record. Wrap the exported loader with cache(). Every component imports this one loader.
+
+```ts
+import { cache } from "react";
+import { cookies } from "next/headers";
+
+// Stand in database lookup. Replace with your real query.
+async function findUserBySession(sessionId: string) {
+  console.log("user query for session", sessionId);
+  return { id: 7, name: "Amina", role: "member" };
+}
+
+export const getCurrentUser = cache(async () => {
+  const cookieStore = await cookies();
+  const sessionId = cookieStore.get("session")?.value;
+  if (!sessionId) return null;
+  return findUserBySession(sessionId);
+});
+```
+
+Notice the loader takes no arguments. The session comes from the request itself. Zero arguments make every call identical. That is exactly what you want here.
+
+Returning null for guests keeps callers simple. Layouts can render a sign in button. Pages can redirect when needed. One loader serves both cases.
+
+Keep secrets and tokens inside this module. Components receive the user record only. They never touch raw session values. Narrow access means fewer accidents.
+
+## Call the loader from layout, page and sidebar
+
+Each server component now calls the same loader. The header shows the name. The page greets the user. The sidebar shows the avatar and role.
+
+```tsx
+import { getCurrentUser } from "./get-current-user";
+
+export async function Header() {
+  const user = await getCurrentUser();
+  return <header>{user ? user.name : "Guest"}</header>;
+}
+
+export async function Sidebar() {
+  const user = await getCurrentUser();
+  return <aside>{user ? user.role : "Please sign in"}</aside>;
+}
+
+export default async function Page() {
+  const user = await getCurrentUser();
+  return <main>Welcome, {user ? user.name : "visitor"}</main>;
+}
+```
+
+Three calls, one underlying query. The first caller triggers the load. The others reuse the stored promise result. Rendering order stops mattering.
+
+This pattern also removes timing bugs. Every component sees the same user snapshot. The header and page cannot disagree mid render. Consistency comes free with sharing.
+
+Client components cannot call this loader directly. Pass the needed fields down as props instead. Name and avatar address are usually enough. Keep the full record on the server.
+
+<Callout type="tip" title="One loader, many callers">Define the wrapped loader once in a shared server module. If two modules wrap separately, each keeps its own store and queries repeat.</Callout>
+
+## Worked example: three asks, one query
+
+The checking environment could not run a Next.js server, so the run below is a labelled simulation of the memoisation idea in plain Node. It mirrors the documented behaviour: same key, one loader run, shared result. Your real check is the query log in your own app.
+
+```js
+let queries = 0;
+function makeRequestCache(loader) {
+  const store = new Map();
+  return (key) => {
+    if (!store.has(key)) store.set(key, loader(key));
+    return store.get(key);
+  };
+}
+const loadUser = makeRequestCache(async (id) => {
+  queries++;
+  return { id, name: "Amina" };
+});
+const [a, b, c] = await Promise.all([loadUser(7), loadUser(7), loadUser(7)]);
+console.log(a.name, b.name, c.name);
+console.log("queries", queries);
+```
+
+The simulation printed the following lines during checking. All three callers received the same user. The query counter stopped at one. That is the behaviour you verify in the real app log.
+
+```text
+Amina Amina Amina
+queries 1
+```
+
+Now run the real verification. Add a temporary log inside your database lookup. Load a page with header, sidebar and page all asking. The log should print once for that request.
+
+Refresh the page. The log prints once again for the new request. That second print proves the scope boundary. Per request sharing with per request freshness is the goal.
+
+## Arguments, identity and subtle traps
+
+Loaders with arguments need care. A user loader by id memoises per id value. Two different ids correctly run twice. That suits admin screens loading several users.
+
+Object arguments are the trap. Two objects with equal contents are still different identities. Each call then runs the loader again. Pass primitive ids instead of option objects.
+
+Inline arrow wrappers break sharing quietly. Wrapping inside a component creates a new store each render. Always wrap once at module level. The module is the shared home.
+
+Errors deserve a decision too. A failed lookup result may be memoised for the request. Retrying inside the same request may return the same failure. Design error handling with that in mind.
+
+## What cache() is not
+
+It is not a cross request cache. Data does not survive into the next visit. Use dedicated caching layers for that job. Each layer has its own expiry rules.
+
+It is not a client side store. Browser components need props or client data tools. Sending the whole user record to the browser is wasteful. Send only the fields the interface shows.
+
+It is not a security boundary by itself. Authorisation checks still belong in every action. Knowing the user is step one. Deciding what they may do is step two.
+
+It does not fix slow queries. One slow query is better than three, but still slow. Index the session lookup properly. Measure before and after the change.
+
+## Practice in your own app
+
+Add the shared loader to a small project. Call it from three components. Watch the query log print once. Then remove the wrapper and watch it print three times.
+
+Try a loader with an id argument next. Call it with the same id twice and a different id once. Predict the query count before running. Prediction turns reading into skill.
+
+Test the guest path by clearing cookies. Every component should handle the null user. No component should crash. Guest handling is part of the pattern.
+
+Finally, check a second browser profile as another user. Names must never cross between profiles. That test guards the privacy promise. Run it before you trust the pattern with real accounts.
+
+## Measure the saving before and after
+
+Guessing about performance wastes effort. Count queries before the change, then count again after. A page with three callers should drop from three user lookups to one. That number is your evidence.
+
+Database logs make the count visible. Enable query logging in development only. Load the page once and read the log lines. Production logging of every query costs too much.
+
+Timing tells the second half of the story. One lookup instead of three saves two round trips. On a nearby database the saving is small but real. On a distant database it can dominate page time.
+
+Keep the measurement habit for other loaders too. Settings, feature flags and site configuration repeat across components. The same wrapper pattern deduplicates them. Each shared loader should live in one module.
+
+Beware wrapping loaders that must stay fresh inside a request. A balance that changes mid request is rare but possible. Memoised values freeze at first read. Choose candidates whose snapshot semantics suit the page.
+
+## Common mistakes
+
+### 1. Wrapping inside a component
+
+A wrapper created during render has its own fresh store. Sharing never happens. Wrap once at module level in a shared file. Import that single loader everywhere.
+
+### 2. Creating two wrapped copies
+
+Two modules each wrapping the lookup keep separate stores. Queries repeat despite good intentions. Keep one canonical loader module. Delete the duplicates.
+
+### 3. Passing object arguments
+
+Equal looking objects are different identities. The loader runs again for each one. Pass ids and strings as arguments. Simple keys memoise predictably.
+
+### 4. Expecting cross request caching
+
+The store dies with the request. The next visit queries again. That freshness is intentional for personal data. Use other layers for longer lived caching.
+
+### 5. Skipping the log check
+
+Assuming deduplication works is not verification. Log inside the lookup and load the page. One print per request is the proof. Remove the noisy log afterwards.
+
+## Go deeper
+
+Read the [React cache() reference](https://react.dev/reference/react/cache) for scope and argument rules. Read the [React useEffect reference](https://react.dev/reference/react/useEffect) to contrast client side data work. Then revisit {{link:BLG-10060}} and {{link:BLG-10061}}.
+
+## Frequently asked questions
+
+**Does cache() share data between different visitors?**
+
+No. The memoisation lives for one server request only. The next request starts with a clean store. One visitor never receives another visitor user record. That boundary is the whole point.
+
+**Where can I use the cache() function?**
+
+Use it in server code, such as Next.js server components and server data loaders. It is not a browser caching tool. Client components have other tools for shared data. Keep user loading on the server.
+
+**What arguments make two calls count as the same?**
+
+Calls with the same arguments share one result. Different arguments run the loader again. Primitive values compare by value, objects by identity. Pass simple ids where you can.
+
+**Does cache() replace database or HTTP caching?**
+
+No, it only deduplicates work inside one request. Longer lived caching needs other tools with expiry rules. Use cache() for repeated calls during one render. Use other layers for data that outlives a request.
+
+**How do I prove only one query ran?**
+
+Add a temporary log line inside the loader. Load a page where three components ask for the user. The log should print once per request. Remove or quiet the log after checking.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

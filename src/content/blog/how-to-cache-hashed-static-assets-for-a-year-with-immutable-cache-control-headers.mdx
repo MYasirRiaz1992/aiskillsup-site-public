@@ -1,0 +1,171 @@
+---
+id: BLG-14071
+title: "How to Cache Hashed Static Assets for a Year with Immutable Cache-Control Headers"
+slug: how-to-cache-hashed-static-assets-for-a-year-with-immutable-cache-control-headers
+description: "Serve hashed JavaScript and CSS with a one year immutable Cache-Control header, keep HTML fresh, and verify repeat visits use disk cache."
+category: "Web Development"
+subcategory: "Performance"
+articleType: "How to"
+topics: ["Cache-Control", "immutable", "static assets", "content hash", "browser cache"]
+entities: ["Cache-Control", "HTTP", "Chrome DevTools"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "cache hashed static assets immutable cache-control one year"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "Why is a one year cache safe for hashed files?"
+    a: "The file name changes whenever the content changes. A new build produces a new name, so browsers fetch the new file. The old cached copy is simply never requested again. Long caching and fast updates work together."
+  - q: "What does the immutable directive add?"
+    a: "It tells the browser the file will not change during its freshness lifetime. The browser then skips revalidation checks, even on reload. That saves a round trip per asset. Only use it when the name truly carries a content hash."
+  - q: "Why keep HTML on a short cache?"
+    a: "HTML points at the current hashed asset names. If HTML is cached for a year, readers keep loading old asset names. Fresh HTML is what makes new deploys reach readers at once. Cache the assets hard and the HTML lightly."
+  - q: "What goes wrong if a file has no hash?"
+    a: "The name stays the same when the content changes. Browsers then serve the stale cached copy for up to a year. Readers see old code with new HTML, which breaks pages in odd ways. Never mark an unhashed file immutable."
+  - q: "How do you verify the header works?"
+    a: "Load the page twice with the Network panel open. The second load should show assets served from disk cache. Then deploy a small change and confirm the new hashed name is fetched. Both checks together prove the setup."
+---
+
+Cache hashed static assets for a year by serving JavaScript and CSS files whose names contain a content hash with a public, max-age of 31536000, immutable Cache-Control header, while keeping HTML on a short cache. Repeat visits then load assets from disk cache, and a new deploy still reaches readers at once because the HTML points at new file names. This guide was checked on 2026-12-16 and updated on 2026-12-16, following the official HTTP documentation.
+
+Start with {{link:CRS-0017}} for the DevTools foundations. Then read {{link:BLG-10068}}, {{link:BLG-10069}}, and {{link:BLG-10070}} for the wider speed checks. Keep going with {{link:BLG-11659}}, {{link:BLG-11871}}, {{link:BLG-10053}}, {{link:BLG-10063}}, {{link:BLG-11873}}, {{link:BLG-10467}}, and {{link:BLG-10071}}. Open your own site beside this guide. You will check which asset names carry a hash, set the headers, and verify a repeat visit. Predict the result first, then measure it.
+
+<KeyFacts facts={[{ label: "Asset header", value: "public, max-age=31536000, immutable" }, { label: "One year", value: "31536000 seconds" }, { label: "HTML header", value: "no-cache or short max-age" }, { label: "Safety rule", value: "Hash in name or no long cache" }, { label: "Verify with", value: "Network panel, second load" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Why the hash makes a year safe
+
+A content hash is a short fingerprint of the file content, placed inside the file name. A bundle might be named app.9f2c41ab.js, where the middle part changes whenever the code changes. Build tools such as Vite, webpack, and Astro produce names like this by default. The name is a promise. Same name means same content, every time.
+
+That promise is what makes a one year cache safe. When you deploy new code, the new bundle gets a new name. Fresh HTML points at the new name, so browsers fetch the new file. The old cached copy sits unused until the browser clears it. Nobody is stuck on stale code, because nothing asks for the old name again.
+
+Without a hash, the logic collapses. A file named app.js keeps its name across deploys. A browser holding a year long cached copy will serve that copy and never ask the server. Readers get old code mixed with new HTML. That mix breaks pages in ways that are hard to reproduce, because your machine may hold a different cache state than a reader machine.
+
+So the rule is simple and strict. Long immutable caching belongs only to files whose names carry a content hash. Everything else gets a shorter cache or a revalidation check. Hold that line and the technique is safe. Cross it and you will ship stale code to real readers.
+
+## Read the header piece by piece
+
+The header value has three parts, and each part does one job. The word public allows shared caches, such as a content delivery network, to store the response. The max-age part sets the freshness lifetime in seconds. One year is 365 days, which works out to 31536000 seconds. The immutable part tells the browser the response will not change while it is fresh.
+
+Immutable earns its place on reloads. Without it, some browsers revalidate cached assets when a reader reloads the page, sending a check request per file. With immutable, the browser skips those checks entirely. A page with twenty assets saves twenty round trips. On a slow connection, that saving is easy to feel.
+
+Here is the full header as your server or host should send it for hashed assets.
+
+```text
+Cache-Control: public, max-age=31536000, immutable
+```
+
+HTML gets the opposite treatment. A no-cache value lets the browser store the page but forces a check with the server before reuse. A short max-age of a few minutes is another common choice. Either way, readers pick up new HTML quickly, and new HTML names the new assets. The pair of settings works as one system.
+
+Honest limits first. No live server was configured inside this writing environment, and no real site headers were changed here. The header values follow the official HTTP documentation checked on 2026-12-16. The name checking logic below was run in Node as a logic test. Your host settings and your Network panel give the real proof.
+
+## Decide which files qualify
+
+Before setting headers, list the asset names your build produces. Look for a hash segment in each name. Scripts and styles from a modern build tool usually qualify. Images copied from a public folder often do not, because they keep their original names. Fonts may or may not carry a hash, depending on how they are loaded.
+
+A small logic test shows the decision rule clearly. The function below returns the long header only when the name carries a hash of at least eight hex characters before a js or css ending. HTML gets no-cache. Everything else gets one hour. This ran in Node, and the output is real.
+
+```js
+function headerFor(path) {
+  const hashed = /\.[a-f0-9]{8,}\.(js|css)$/.test(path);
+  if (hashed) return "public, max-age=31536000, immutable";
+  if (path.endsWith(".html")) return "no-cache";
+  return "public, max-age=3600";
+}
+```
+
+```text
+/assets/app.9f2c41ab.js -> public, max-age=31536000, immutable
+/assets/site.01ab23cd.css -> public, max-age=31536000, immutable
+/index.html -> no-cache
+/assets/logo.png -> public, max-age=3600
+/assets/app.js -> public, max-age=3600
+one year in seconds: 31536000
+```
+
+Read the last two asset lines carefully. The logo and the unhashed script both fell back to one hour. That fallback is the safety net. When in doubt about a name, cache it briefly. A short cache costs a little speed. A wrong year long cache costs correctness, which matters more.
+
+Your host applies these rules by path pattern, not by running this function. Many static hosts read a headers file where you match a path pattern and list the header under it. Server frameworks offer middleware that sets the header per route. The mechanism differs, but the rule stays the same. Match the hashed asset folder, set the long header there, and set the short header for HTML.
+
+<DataTable caption="Cache settings by file kind" columns={["File kind", "Example name", "Header"]} rows={[["Hashed script", "app.9f2c41ab.js", "public, max-age=31536000, immutable"], ["Hashed style", "site.01ab23cd.css", "public, max-age=31536000, immutable"], ["HTML page", "index.html", "no-cache"], ["Unhashed image", "logo.png", "public, max-age=3600"], ["Unhashed script", "app.js", "public, max-age=3600"]]} />
+
+## Set the headers on your host
+
+Find where your host lets you set response headers. Static hosts commonly support a headers file in the project, or a settings page for header rules. A server you control sets headers in code or in the server configuration. Check the official docs for your host, because the file name and pattern syntax vary.
+
+Scope the long header narrowly. Match only the folder that holds hashed build output, such as an assets folder. Do not match the whole site, because that would sweep HTML and unhashed files into the year long rule. Narrow patterns are the difference between a safe setup and a stale site.
+
+<Callout type="warning" title="Hash in the name, or no long cache">Immutable caching is safe only when the file name changes with the content. One unhashed file under the long rule can serve stale code for a year. Scope the pattern to hashed build output only.</Callout>
+
+Deploy the header change on its own, separate from other work. A small deploy is easy to verify and easy to roll back. Then run the checks in the next section before you call the job done. Headers are invisible until you inspect them, so inspection is part of the task, not an extra.
+
+## Verify repeat visits and new deploys
+
+Open your site with the Network panel in DevTools and reload once. Click a hashed script and read its response headers. You should see the full Cache-Control value with max-age 31536000 and immutable. If the header is missing, the pattern did not match, and the host docs are your next stop.
+
+Reload a second time without clearing the cache. The hashed assets should now show as served from disk cache, with tiny transfer sizes. That is the payoff your readers feel. The HTML request, by contrast, should still check with the server. Both behaviours together mean the system works as designed.
+
+Now test a deploy. Change one visible word, rebuild, and deploy. Load the page again and watch the Network panel. The HTML arrives fresh and names a new hashed script, which the browser fetches over the network. Old assets stay cached but unrequested. If readers had to clear their cache to see the change, something in the chain is wrong, and the HTML header is the first place to look.
+
+Keep a short note of the pattern you matched and the date you verified it. Future you, debugging a stale page at midnight, will be glad the note exists. Header rules outlive the memory of setting them.
+
+## Worked example: a shop site that loads from cache
+
+Picture a small shop site built with a modern framework. Its scripts and styles land in an assets folder with hashed names. Repeat visits still download every bundle, because no cache headers are set. The owner asks why the second visit feels no faster than the first.
+
+You check the asset names and confirm the hash pattern. Then you add a header rule matching the assets folder with the one year immutable value, and a no-cache rule for HTML. After deploying, the first load fetches everything as before. The second load serves the bundles from disk cache, and the page paints noticeably sooner.
+
+A week later the owner changes a price and you deploy again. The HTML arrives fresh, names a new hashed bundle, and readers see the new price at once. No cache clearing, no stale code, no support messages. The two header rules did exactly the jobs they were given.
+
+## Common mistakes
+
+### 1. Marking unhashed files immutable
+
+A file whose name never changes will serve stale content for a year. Check every name the pattern matches. If any name lacks a hash, narrow the pattern. Correctness beats speed every time.
+
+### 2. Caching HTML for a long time
+
+Long cached HTML keeps pointing at old asset names. New deploys then never reach readers. Keep HTML on no-cache or a short lifetime. Fresh HTML is the switch that activates every deploy.
+
+### 3. Matching the whole site with one pattern
+
+A site wide pattern sweeps in images, downloads, and pages. Some of those files change under the same name. Match only the hashed build output folder. Narrow rules fail safe.
+
+### 4. Forgetting the immutable directive
+
+Without immutable, reloads may revalidate every asset. The cache still helps, but round trips return. Add the directive for hashed files. It is the part that makes reloads quiet.
+
+### 5. Never verifying in the Network panel
+
+Header rules fail silently when a pattern misses. Inspect the response headers and the second load transfer sizes. Proof takes two minutes. Guessing costs far more later.
+
+## Go deeper
+
+Read the [Cache-Control documentation on MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control). Read the [HTTP caching guide on MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching). Then revisit {{link:BLG-11659}} and {{link:CRS-0017}} with your Network panel open. Change one rule at a time, reload twice, and write down what the panel shows. That habit keeps header work honest.
+
+## Frequently asked questions
+
+**Why is a one year cache safe for hashed files?**
+
+The file name changes whenever the content changes. A new build produces a new name, so browsers fetch the new file. The old cached copy is simply never requested again. Long caching and fast updates work together.
+
+**What does the immutable directive add?**
+
+It tells the browser the file will not change during its freshness lifetime. The browser then skips revalidation checks, even on reload. That saves a round trip per asset. Only use it when the name truly carries a content hash.
+
+**Why keep HTML on a short cache?**
+
+HTML points at the current hashed asset names. If HTML is cached for a year, readers keep loading old asset names. Fresh HTML is what makes new deploys reach readers at once. Cache the assets hard and the HTML lightly.
+
+**What goes wrong if a file has no hash?**
+
+The name stays the same when the content changes. Browsers then serve the stale cached copy for up to a year. Readers see old code with new HTML, which breaks pages in odd ways. Never mark an unhashed file immutable.
+
+**How do you verify the header works?**
+
+Load the page twice with the Network panel open. The second load should show assets served from disk cache. Then deploy a small change and confirm the new hashed name is fetched. Both checks together prove the setup.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

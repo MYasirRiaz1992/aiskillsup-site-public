@@ -1,0 +1,216 @@
+---
+id: BLG-13329
+title: "What Is a Warmup and Cosine Schedule in Fine Tuning and Why Use Both?"
+slug: what-is-a-warmup-and-cosine-schedule-in-fine-tuning-and-why-use-both
+description: "A warmup raises the learning rate gently at the start, then a cosine curve lowers it smoothly, avoiding early instability and late bouncing in training."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+articleType: "What is"
+topics: ["warmup schedule", "cosine learning rate", "fine tuning stability", "learning rate schedule"]
+entities: ["learning rate", "cosine decay", "warmup steps", "Hugging Face"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "warmup cosine schedule fine tuning learning rate"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does learning rate warmup do?"
+    a: "Warmup raises the learning rate gradually from near zero to its peak over the first steps. Early updates stay small while gradients and optimiser statistics settle."
+  - q: "What does a cosine schedule do after warmup?"
+    a: "It lowers the learning rate along a smooth cosine curve toward zero by the end of training. Late updates become gentle, which helps the model settle into a good minimum."
+  - q: "Why not keep the learning rate constant?"
+    a: "A constant rate is often too hot at the start and too hot at the end. Warmup and decay shape the rate to match each phase of training."
+  - q: "How long should warmup last?"
+    a: "A small share of total steps is typical, often a few percent. Very short runs may need proportionally more care because every step counts."
+  - q: "What happens if the schedule ends before training does?"
+    a: "The learning rate reaches near zero and learning stalls. Match total schedule steps to your real training plan, including epochs and dataset size."
+---
+A warmup and cosine schedule shapes the learning rate across fine tuning. Warmup raises the rate gently from near zero to a peak during the first steps. A cosine curve then lowers it smoothly toward zero, so training starts stable and finishes settled.
+
+The learning rate controls step size in weight updates. Too large and training bounces or diverges. Too small and training crawls without reaching a good solution.
+
+One honest limit comes first. No model training ran in this writing environment. The schedule values below were computed exactly in Python on 2026-12-15, and framework behaviour follows official Hugging Face and PyTorch documentation checked on 2026-12-15.
+
+The course {{link:CRS-0022}} covers large language models. Fine tuning in {{link:BLG-10172}} explains the overall process. Embeddings in {{link:BLG-10169}} show one part of the model being updated.
+
+<KeyFacts facts={[
+  { label: "Warmup", value: "Learning rate rises gradually to peak" },
+  { label: "Cosine phase", value: "Rate decays smoothly toward zero" },
+  { label: "Early benefit", value: "Avoids unstable first updates" },
+  { label: "Late benefit", value: "Gentle final steps settle the model" },
+  { label: "Key settings", value: "Peak rate, warmup steps, total steps" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Why the start of training is fragile
+
+Fine tuning begins with a pretrained model meeting new data. Gradients in the first steps can be large and poorly scaled. Optimiser statistics, such as moving averages, start empty and need steps to become meaningful.
+
+A full peak learning rate applied instantly can damage good pretrained weights. Loss spikes early in training often trace back to this shock. Recovery wastes steps, and sometimes quality never fully returns.
+
+Warmup softens the landing. Small early rates let the optimiser calibrate. The model adapts to the new data distribution gradually instead of lurching.
+
+This matters most with larger peak rates and small datasets. Fine tuning runs are often short, so early damage has little time to heal. A gentle start protects the whole run.
+
+Weights in {{link:BLG-10734}} explain what updates change. Backpropagation in {{link:BLG-10521}} explains where gradients come from.
+
+## Why the end of training needs decay
+
+Late in training, the model is near a good solution. Large steps overshoot the valley floor and bounce around it. Loss plateaus with noise instead of settling lower.
+
+Decaying the learning rate shrinks those steps. The model takes careful final adjustments. Final quality often improves noticeably during the low rate tail.
+
+Cosine decay shapes that shrinkage smoothly. The rate falls slowly at first, faster in the middle, and gently near the end. That curve spends useful time at moderate rates before the quiet finish.
+
+Step decay is the older alternative. The rate drops by a factor at fixed milestones. Cosine avoids sudden cliffs and needs fewer milestone decisions.
+
+Epochs in {{link:BLG-10735}} define how many passes the schedule must cover. Retrieval versus fine tuning in {{link:BLG-10171}} frames whether this training should happen at all.
+
+## Worked example: one thousand steps of schedule
+
+Set a peak learning rate of 0.00002, warmup over 100 steps, and 1,000 total steps. During warmup the rate rises linearly. After warmup it follows half of one plus cosine of pi times progress, scaled by the peak.
+
+```python
+import math
+
+peak = 2e-5
+warmup = 100
+total = 1000
+
+def lr(step):
+    if step < warmup:
+        return peak * step / warmup
+    progress = (step - warmup) / (total - warmup)
+    return peak * 0.5 * (1 + math.cos(math.pi * progress))
+
+for step in [0, 50, 100, 325, 550, 775, 1000]:
+    print(step, f"{lr(step):.3e}")
+```
+
+Running that code in Python printed exact values. Step 0 gave 0. Step 50 gave 1.000e-05, half the peak. Step 100 reached the peak of 2.000e-05.
+
+The decay then unfolds. Step 325 gave 1.707e-05. Step 550, the midpoint of decay, gave 1.000e-05. Step 775 gave 2.929e-06, and step 1000 reached 0.
+
+Notice the symmetry of the cosine. Halfway through decay, the rate is exactly half the peak. The curve spends its early decay slowly, which keeps learning brisk while stability improves.
+
+<DataTable caption="Warmup and cosine values for a 1000 step run" columns={["Step", "Phase", "Learning rate"]} rows={[["0", "Warmup start", "0"], ["50", "Warmup middle", "1.000e-05"], ["100", "Peak reached", "2.000e-05"], ["325", "Early decay", "1.707e-05"], ["550", "Decay midpoint", "1.000e-05"], ["775", "Late decay", "2.929e-06"], ["1000", "Schedule end", "0"]]} />
+
+<Callout type="tip" title="Match the schedule to the real run">
+  Total schedule steps must equal your actual training steps. A schedule planned for three epochs but stopped at one never reaches the gentle tail where quality settles.
+</Callout>
+
+## Choosing peak rate and warmup length
+
+Peak rate depends on model size, method, and data. Full fine tuning uses smaller peaks than adapter methods such as LoRA. Published recipes for your model family are the safest starting point.
+
+Warmup length is usually a small share of total steps. A few percent is common in language model training. Very short runs still deserve some warmup, even if only a handful of steps.
+
+Batch size interacts with both choices. Larger batches give smoother gradients and tolerate higher peaks. Changing batch size without revisiting the schedule invites instability or slowness.
+
+Gradient accumulation counts as part of step maths. Schedule steps should count optimiser steps, not micro batches. Off by factor errors here silently distort the whole curve.
+
+LoRA settings in {{link:BLG-10528}} cover adapter specific rates. Data preparation in {{link:BLG-10529}} determines how many steps an epoch actually contains.
+
+## Reading training curves for schedule problems
+
+An early loss spike points at warmup or peak rate. Lengthen warmup or lower the peak, then rerun. Do not push through a spike hoping the cosine tail repairs it.
+
+A noisy late plateau suggests decay is too slow or total steps are misplanned. Check that the schedule actually reaches low rates before training ends. Verify logged learning rate values, not just config intentions.
+
+Loss that barely moves suggests a peak that is too low. Warmup cannot rescue a timid peak. Raise the peak in measured steps and compare validation results.
+
+Always log the learning rate beside loss. Schedule bugs hide in silent mismatches between planned and actual steps. The log makes those mismatches visible immediately.
+
+Improvement checks in {{link:BLG-10729}} decide whether the run actually helped. Schedule tuning serves that judgement, never replaces it.
+
+## Schedules beside cosine worth knowing
+
+Linear decay lowers the rate in a straight line to zero. It is simple and predictable, spending more time at moderate rates than cosine does early on. Many fine tuning recipes use it successfully.
+
+Constant rate with warmup suits some short runs. The rate rises, then holds steady until training stops. Without decay, the final model keeps bouncing slightly, so checkpoint selection matters more.
+
+Restarts raise the rate again in cycles. Each cycle ends low, then jumps back up for another descent. This can escape poor minima, at the cost of more tuning decisions.
+
+Budgets differ by domain, as vector database planning in {{link:BLG-10175}} also shows. Storage systems count bytes, while training counts steps. Both reward planning the total budget before starting.
+
+Whatever the shape, the principles repeat. Start gently, spend the middle at productive rates, and finish quietly. Cosine with warmup simply packages those principles in one well tested curve.
+
+How models work in {{link:BLG-10168}} and tokens in {{link:BLG-10167}} explain what each step processes. Schedule choices interact with sequence length and batch size through that step count. Plan them together, not in isolation.
+
+## Common mistakes
+
+### 1. Skipping warmup with a high peak rate
+
+Early gradients and empty optimiser statistics make the start fragile. Warmup costs a few percent of steps. Skipping it risks the whole run.
+
+### 2. Planning schedule steps for the wrong run length
+
+Epochs, dataset size, and accumulation define real steps. Mismatched totals waste the decay tail or stall learning early. Compute steps before training starts.
+
+### 3. Counting micro batches as schedule steps
+
+Accumulation divides optimiser steps. Schedule maths must use optimiser steps. Factor errors distort warmup and decay together.
+
+### 4. Copying peak rates across methods
+
+LoRA and full fine tuning tolerate different peaks. Recipes are method specific. Borrow rates only from matching setups.
+
+### 5. Never logging the actual learning rate
+
+Config intentions and executed schedules can differ. Log the rate every step. Debug from evidence, not assumptions.
+
+## Practice tasks
+
+Recompute the schedule with warmup of 50 steps and total of 500 steps. Print the rate at the peak and decay midpoint. Compare the shape with the worked example.
+
+Next, compute optimiser steps for a dataset of 8,000 examples, batch size 16, and three epochs. State how many warmup steps a three percent warmup gives. Show your arithmetic.
+
+Finally, inspect a training log you have access to. Plot or list learning rate against step. Confirm warmup, peak, and decay match the config you intended.
+
+## Resuming training without breaking the schedule
+
+Checkpoint resumes must restore schedule position too. Restarting warmup mid run wastes steps and disturbs settled weights. Jumping straight to peak rate can spike the loss.
+
+Save optimiser and scheduler state with every checkpoint. Frameworks support this, yet custom loops often forget the scheduler half. Test resume behaviour before a long run depends on it.
+
+Extending training needs a plan as well. A cosine schedule that already reached zero cannot simply continue. Decide extension length early, or restart decay from a modest rate deliberately.
+
+Document resume and extension choices in the run notes. Schedule history shapes the final model. Reproducing results requires knowing that history exactly.
+
+A last habit ties everything together. Plot learning rate and loss on the same timeline after each run. Spikes that align with schedule events teach faster than either curve alone, and the habit costs almost nothing to keep.
+
+## Go deeper
+
+Read the official Hugging Face schedule reference: [Hugging Face optimiser schedules](https://huggingface.co/docs/transformers/main_classes/optimizer_schedules)
+
+Read the official PyTorch cosine reference: [CosineAnnealingLR in PyTorch](https://docs.pytorch.org/docs/stable/generated/torch.optim.lr_scheduler.CosineAnnealingLR.html)
+
+Then revisit {{link:BLG-10172}} for fine tuning basics and {{link:CRS-0022}} for the language model course. Log your learning rate on the next run and compare it with the plan.
+
+## Frequently asked questions
+
+**What does learning rate warmup do?**
+
+Warmup raises the learning rate gradually from near zero to its peak over the first steps. Early updates stay small while gradients and optimiser statistics settle.
+
+**What does a cosine schedule do after warmup?**
+
+It lowers the learning rate along a smooth cosine curve toward zero by the end of training. Late updates become gentle, which helps the model settle into a good minimum.
+
+**Why not keep the learning rate constant?**
+
+A constant rate is often too hot at the start and too hot at the end. Warmup and decay shape the rate to match each phase of training.
+
+**How long should warmup last?**
+
+A small share of total steps is typical, often a few percent. Very short runs may need proportionally more care because every step counts.
+
+**What happens if the schedule ends before training does?**
+
+The learning rate reaches near zero and learning stalls. Match total schedule steps to your real training plan, including epochs and dataset size.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

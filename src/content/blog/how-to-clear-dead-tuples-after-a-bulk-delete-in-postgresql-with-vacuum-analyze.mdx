@@ -1,0 +1,174 @@
+---
+id: BLG-13469
+title: "How to Clear Dead Tuples After a Bulk Delete in PostgreSQL with VACUUM ANALYZE"
+slug: how-to-clear-dead-tuples-after-a-bulk-delete-in-postgresql-with-vacuum-analyze
+description: "Clear dead tuples after a bulk delete in PostgreSQL with VACUUM ANALYZE, and check row estimates and table size before and after the cleanup runs."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["postgresql vacuum", "dead tuples", "bulk delete", "analyze statistics"]
+entities: ["PostgreSQL", "VACUUM ANALYZE", "dead tuples", "sessions table", "autovacuum"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql vacuum analyze dead tuples bulk delete"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is a dead tuple in PostgreSQL?"
+    a: "It is an old row version that no transaction can see any more. Deletes and updates leave dead tuples behind until vacuum reclaims their space."
+  - q: "Does VACUUM shrink my table file on disk?"
+    a: "Usually not. Plain vacuum marks space as reusable inside the table, so new rows can fill it. The file itself rarely gets smaller without a heavier rewrite."
+  - q: "What does the ANALYZE part add?"
+    a: "It refreshes the statistics the query planner uses. After a bulk delete, fresh statistics help the planner choose sensible plans for the smaller table."
+  - q: "Will autovacuum handle this without me?"
+    a: "Often yes, given time. A manual vacuum after a known bulk delete clears the backlog at once, instead of waiting for the background process to notice."
+  - q: "Can I run VACUUM inside a transaction block?"
+    a: "No. Vacuum cannot run inside a transaction block. Run it as its own statement after the delete transaction has committed."
+---
+
+You clear dead tuples after a bulk delete in PostgreSQL by running `VACUUM ANALYZE` on the table. Vacuum reclaims the space left by deleted rows for reuse. Analyze refreshes the statistics the query planner relies on.
+
+Deleting rows does not instantly erase them. PostgreSQL keeps old row versions until it is sure no running transaction can still see them. Those invisible leftovers are dead tuples. After a bulk delete, they can outnumber the living rows.
+
+This guide deletes a large batch of expired session rows, then cleans up. You will check row estimates and table size before and after. Those two checks turn cleanup from a ritual into a verified result.
+
+SQL foundations in {{link:CRS-0032}} support this topic. The document contrast in {{link:BLG-10067}} and database choice in {{link:BLG-10065}} set the scene. Table and key basics in {{link:BLG-10066}} explain the rows being cleaned.
+
+<KeyFacts facts={[
+  { label: "Trigger", value: "Bulk delete of expired sessions" },
+  { label: "Command", value: "VACUUM ANALYZE on the table" },
+  { label: "Vacuum does", value: "Reclaims dead tuple space for reuse" },
+  { label: "Analyze does", value: "Refreshes planner statistics" },
+  { label: "Check", value: "Row estimates and size before and after" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why deleted rows linger as dead tuples
+
+PostgreSQL uses row versions to let readers and writers work at the same time. When you delete a row, the database marks it as deleted rather than erasing it on the spot. A transaction that started earlier may still need to see that row. Erasing it early would break that reader.
+
+Once no transaction can see the old version, it becomes a dead tuple. It still occupies space in the table. Scans must step over it, and indexes may still point at it. A table full of dead tuples is bigger and slower than its living data deserves.
+
+Updates create dead tuples too. Changing a row writes a new version and leaves the old one behind. Busy tables therefore accumulate dead tuples constantly, not only after deletes. Cleanup is routine maintenance, not emergency repair.
+
+Autovacuum normally handles this in the background. It watches for tables with enough dead tuples and cleans them. A bulk delete is the case where waiting feels wrong. You know a mountain of dead tuples just appeared, so clearing it now is reasonable. Delete safety in {{link:BLG-10826}} covers the removal side of this story.
+
+## What VACUUM and ANALYZE each do
+
+Vacuum scans the table for dead tuples and marks their space as reusable. New rows can then fill that space instead of growing the file. Vacuum also updates visibility information, which helps index only scans skip row checks.
+
+Plain vacuum rarely shrinks the file on disk. The space stays inside the table, ready for reuse. That surprises many beginners, who expect the file to contract. Think of vacuum as tidying shelves, not demolishing the building. A heavier rewrite exists for true shrinking, with locking costs to match.
+
+Analyze collects statistics about the table contents. It samples rows and records how values are distributed. The query planner uses those statistics to choose plans. After deleting most of a table, old statistics describe a table that no longer exists. Plans based on them can be badly wrong.
+
+Running both together after a bulk delete covers space and statistics in one pass. The combined command is the standard cleanup move. Transaction basics in {{link:BLG-10825}} matter here, because vacuum runs outside transaction blocks.
+
+## Worked example: expiring old sessions, then cleaning
+
+Here is the full sequence. First check the table state, then delete expired sessions, then vacuum and analyze, then check again. The before and after checks are part of the technique, not decoration.
+
+```sql
+-- Before: how big is the table, and how many live rows?
+SELECT pg_size_pretty(pg_total_relation_size('sessions')) AS total_size;
+
+DELETE FROM sessions
+WHERE expires_at < now() - interval '30 days';
+
+VACUUM ANALYZE sessions;
+
+-- After: same checks again
+SELECT pg_size_pretty(pg_total_relation_size('sessions')) AS total_size;
+SELECT count(*) FROM sessions;
+```
+
+Read the sequence in order. The first size check records where you started. The delete removes sessions expired more than thirty days ago. Adjust that window to your own retention rule, and make sure the rule is agreed before you delete anything.
+
+The vacuum analyze statement then cleans the table and refreshes statistics. It runs as its own statement, after the delete has committed. If you wrapped the delete in an explicit transaction, commit first, then vacuum. Vacuum inside a transaction block is rejected.
+
+The final checks close the loop. The live row count confirms what remains. The size may look similar to before, because plain vacuum keeps space for reuse. That is expected, not a failure. What changed is that the space is now reusable and the statistics are fresh. Queries after cleanup should plan against the real, smaller table.
+
+One honest limit belongs here. This article could not run a PostgreSQL server, so no captured sizes or counts are claimed. The command sequence and its effects follow the official PostgreSQL vacuum documentation checked on 2026-12-15. Your before and after checks on your own table supply the real numbers.
+
+<Callout type="warning" title="Agree the retention rule before deleting">
+  Cleanup is easy to rerun, but deleted rows are gone. Confirm how long sessions must be kept, and who agreed it. Then delete, vacuum, and record the before and after checks.
+</Callout>
+
+## Reading the before and after checks
+
+Row estimates and live counts answer different questions. A count gives the exact living rows at that moment. Estimates from statistics show what the planner believes. After analyze, the belief should match reality closely. A wide gap means statistics were stale, which is what you just fixed.
+
+Table size needs careful reading too. Total relation size includes indexes as well as the table itself. Indexes also hold entries for deleted rows until vacuum cleans them. Watching the total before and after shows the whole footprint, not just the table file.
+
+Do not panic when size barely moves. Reusable space inside the table is a good outcome for a table that keeps receiving new sessions. Tomorrow rows will fill today gaps instead of growing the file. Steady size with fresh statistics is a healthy result.
+
+If the table will never grow back, different tools exist. A full rewrite can return space to the operating system, at the cost of locking the table. That is a planned maintenance decision, not a casual cleanup step. Know which outcome you need before reaching for heavier commands. Index health in {{link:BLG-11029}} connects here, since clean tables plan better.
+
+## Keeping dead tuples from piling up again
+
+Bulk deletes are sometimes a design smell. If expired sessions pile up for months, a small regular cleanup beats a yearly mountain. Deleting in modest batches on a schedule keeps dead tuples low and vacuum work light.
+
+Watch autovacuum rather than fighting it. If a busy table never seems clean, check whether autovacuum runs often enough for its churn. Manual vacuum after known bulk operations complements the background process. It should not replace it.
+
+Long running transactions block cleanup. Vacuum cannot reclaim row versions that an old open transaction might still see. A forgotten idle transaction can hold back cleanup for the whole table. When vacuum seems ineffective, look for ancient open transactions first.
+
+These habits pair with the other table care skills. Covering indexes in {{link:BLG-13467}} rely on fresh visibility information from vacuum. Careful imports in {{link:BLG-13468}} limit the mess that cleanup must handle. Together they keep a table fast, correct and calm. SQL basics in {{link:BLG-10031}} ground the whole routine.
+
+## The cleanup sequence at a glance
+
+The table below summarises the worked example as a checklist. Use the same order every time you clean up after a bulk delete. Consistent order makes the before and after numbers comparable between runs.
+
+<DataTable caption="Bulk delete cleanup steps in order" columns={["Step", "Action", "What it proves"]} rows={[["One", "Record size and live count", "Your starting point"], ["Two", "Delete expired rows", "The bulk removal itself"], ["Three", "Run VACUUM ANALYZE", "Space reclaimed, statistics fresh"], ["Four", "Record size and live count again", "Cleanup verified with evidence"]]} />
+
+Keep the checklist with your maintenance notes. New teammates can follow it without rediscovering the order. The evidence rows also make later questions easy to answer, because the numbers sit beside the date they were taken.
+
+## Common mistakes
+
+The first mistake is expecting the file to shrink. Plain vacuum makes space reusable inside the table. Judging it by file size alone leads people to call a successful cleanup a failure. Check statistics and reuse instead.
+
+The second mistake is running vacuum inside a transaction block. PostgreSQL rejects it. Commit the delete first, then run vacuum as its own statement. Scripts that wrap everything in one transaction hit this wall often.
+
+The third mistake is deleting without an agreed retention rule. Cleanup enthusiasm is not a policy. Confirm what must be kept and for how long, especially for session or audit data. Then delete with confidence.
+
+The fourth mistake is skipping the after checks. Without them, you cannot show the cleanup worked or notice stale statistics. Two quick queries turn maintenance into evidence. Keep the numbers with your change record.
+
+## Practice ideas to lock it in
+
+On a test database, create a sessions table with sample rows and old expiry dates. Record size and count, delete the expired batch, then vacuum and analyze. Compare the checks and explain each change in one sentence.
+
+Next, update many rows instead of deleting them, then clean up again. Notice that updates also leave dead tuples. That observation explains why busy tables need routine vacuum, not only delete driven cleanup.
+
+Finally, review one real table you own for cleanup habits. Ask when it last had a bulk delete, and whether anyone vacuumed afterwards. A short, regular routine beats heroic cleanups. Start with the table that churns the most.
+
+## Go deeper
+
+The official PostgreSQL documentation explains the command in the [VACUUM reference](https://www.postgresql.org/docs/current/sql-vacuum.html). The guide to [routine vacuuming](https://www.postgresql.org/docs/current/routine-vacuuming.html) covers autovacuum and ongoing care. Read both, then schedule your next cleanup with before and after checks.
+
+Deleted rows should not haunt a table forever. Vacuum reclaims their space, analyze refreshes the planner view, and your checks prove both happened. That is tidy database housekeeping.
+
+## Frequently asked questions
+
+**What is a dead tuple in PostgreSQL?**
+
+It is an old row version that no transaction can see any more. Deletes and updates leave dead tuples behind until vacuum reclaims their space.
+
+**Does VACUUM shrink my table file on disk?**
+
+Usually not. Plain vacuum marks space as reusable inside the table, so new rows can fill it. The file itself rarely gets smaller without a heavier rewrite.
+
+**What does the ANALYZE part add?**
+
+It refreshes the statistics the query planner uses. After a bulk delete, fresh statistics help the planner choose sensible plans for the smaller table.
+
+**Will autovacuum handle this without me?**
+
+Often yes, given time. A manual vacuum after a known bulk delete clears the backlog at once, instead of waiting for the background process to notice.
+
+**Can I run VACUUM inside a transaction block?**
+
+No. Vacuum cannot run inside a transaction block. Run it as its own statement after the delete transaction has committed.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

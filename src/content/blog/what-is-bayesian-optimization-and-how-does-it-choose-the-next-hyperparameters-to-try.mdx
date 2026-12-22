@@ -1,0 +1,199 @@
+---
+id: BLG-13919
+title: "What Is Bayesian Optimization and How Does It Choose the Next Hyperparameters to Try?"
+slug: what-is-bayesian-optimization-and-how-does-it-choose-the-next-hyperparameters-to-try
+description: "Bayesian optimization tunes hyperparameters by balancing promising settings against unexplored ones, using a surrogate model to pick each next trial."
+category: "AI Concepts"
+subcategory: "Machine Learning"
+articleType: "What is"
+topics: ["Bayesian optimization", "hyperparameter tuning", "surrogate model", "expected improvement"]
+entities: ["Bayesian optimization", "Gaussian process", "Optuna"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "bayesian optimization choose next hyperparameters"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-16
+faq:
+  - q: "What is Bayesian optimization?"
+    a: "Bayesian optimization is a method for tuning settings when each trial is expensive. It builds a surrogate model of trial scores from past results. The surrogate guides where to try next. Each new result updates the surrogate, so trials get smarter over time."
+  - q: "How does it choose the next hyperparameters to try?"
+    a: "It scores every candidate setting with an acquisition rule, such as expected improvement. Candidates score well when the surrogate predicts a high result or when uncertainty is large. The best scoring candidate becomes the next trial. Promise and curiosity both count."
+  - q: "How is it different from grid search and random search?"
+    a: "Grid search tries fixed combinations in a rigid pattern, wasting trials on poor regions. Random search samples blindly and learns nothing between trials. Bayesian optimization uses every past score to aim the next trial. Fewer trials usually reach good settings."
+  - q: "What is a surrogate model in this context?"
+    a: "The surrogate is a cheap stand in for the expensive real evaluation. A Gaussian process is the classic choice because it predicts both score and uncertainty. The surrogate is refitted after every trial. Its uncertainty map drives exploration."
+  - q: "When is Bayesian optimization not worth using?"
+    a: "Skip it when trials are cheap and fast, since random search then explores plenty. Skip it with very many hyperparameters, where surrogate modelling gets hard. It shines when each trial costs minutes to hours. Match the method to trial cost."
+---
+
+Bayesian optimization chooses the next hyperparameters to try by balancing promising settings against unexplored ones. A surrogate model learns from past trial scores and predicts both expected score and uncertainty everywhere else. An acquisition rule then picks the candidate with the best blend of promise and curiosity. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Hyperparameter tuning hurts when each trial trains a model for an hour. Grid search burns that hour on rigid combinations, many in hopeless regions. Random search does better but stays blind between trials. Bayesian optimization treats every finished trial as information, so the search narrows toward good settings with far fewer evaluations.
+
+Start with {{link:CRS-0414}} for the Python for AI course behind this concept. Then read {{link:BLG-10164}}, {{link:BLG-10130}} and {{link:BLG-10104}} for machine learning foundations and study planning. Extra support sits in {{link:BLG-11934}}, {{link:BLG-10519}}, {{link:BLG-12719}}, {{link:BLG-10916}}, {{link:BLG-10516}}, {{link:BLG-11720}}, {{link:BLG-11331}} and {{link:BLG-10715}}.
+
+<KeyFacts facts={[{ label: "Goal", value: "Good settings in few trials" }, { label: "Surrogate", value: "Model of past trial scores" }, { label: "Acquisition", value: "Promise balanced with curiosity" }, { label: "Best for", value: "Expensive trial evaluations" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## The expensive trial problem
+
+Hyperparameters are settings chosen before training, such as learning rate, tree depth or regularisation strength. Each combination needs a training run to judge. When runs take minutes or hours, trial budget becomes the scarce resource. Spending it wisely is the whole game.
+
+Grid search spends budget evenly and blindly. Ten values for each of three hyperparameters means one thousand combinations. Most combinations sit in regions a few trials would have condemned. The grid cannot learn, so it cannot skip. Even a coarse grid wastes the majority of its trials.
+
+Random search spends budget blindly but unevenly, which helps in practice. It samples many distinct values of each hyperparameter. Still, trial fifty knows nothing from trials one to forty nine. Good regions get revisited only by luck. Bayesian optimization exists to remove that amnesia.
+
+The key insight is that trial scores carry spatial information. Settings near a good result are likelier to be good than settings far away. A model can capture that smoothness. Then each next trial goes where the model sees promise, uncertainty, or both. Learning between trials is the advantage.
+
+## The surrogate model and acquisition rule
+
+The surrogate is a cheap probabilistic model fitted to finished trials. A Gaussian process is the classic choice. It predicts a mean score at untried settings and an uncertainty around that mean. Near tried settings, uncertainty is small. Far away, uncertainty grows, exactly as uncertainty bands behave in sensor modelling.
+
+The acquisition rule converts mean and uncertainty into one ranking score. Expected improvement is a popular rule. It asks how much a candidate is expected to beat the current best score, averaging over the surrogate uncertainty. Candidates with high predicted mean score well. Candidates with high uncertainty also score well, because they might hide a pleasant surprise.
+
+That blend is the explore and exploit balance. Exploitation tries settings near known good results. Exploration probes unknown regions that could be better. Pure exploitation gets stuck in local peaks. Pure exploration wanders. Expected improvement trades them off mathematically at every step.
+
+The loop then repeats. Pick the best acquisition candidate, run the real trial, record the score, and refit the surrogate. Uncertainty shrinks where you sampled and stays high elsewhere. Each iteration aims better than the last. Stop when the budget ends or improvement stalls.
+
+## A one dimensional tuning example you can verify
+
+The sample here is a synthetic score function, standing in for a validation score over one hyperparameter scaled from 0 to 1. Think of it as a learning rate dial. The true best sits near 0.72 with a score near 1.0. A smaller bump sits near 0.25. The optimizer does not know this shape. It only sees scores at settings it tries.
+
+Three starting trials at 0.10, 0.40 and 0.90 score 0.021, 0.027 and 0.198. The best so far is 0.198 at 0.90. A grid search over 41 evenly spaced settings would eventually find 0.725 scoring 0.999, at the cost of 41 trials. Watch how few trials the guided search needs.
+
+The code below was run with NumPy for this article. It fits a Gaussian process surrogate after each trial and picks the next setting by expected improvement. Candidates are scanned on a fine grid, but only the chosen candidate counts as a real trial. Surrogate scanning is cheap. Real evaluations are what cost.
+
+```python
+import numpy as np
+from math import erf, sqrt, pi
+
+def score(x):
+    return float(np.exp(-(x - 0.72) ** 2 / 0.02)
+                 + 0.35 * np.exp(-(x - 0.25) ** 2 / 0.008))
+
+def phi(z):
+    return np.exp(-0.5 * z * z) / sqrt(2 * pi)
+
+def Phi(z):
+    return 0.5 * (1 + erf(z / sqrt(2)))
+
+X = [0.1, 0.4, 0.9]
+Y = [score(v) for v in X]
+candidates = np.linspace(0.02, 0.98, 97)
+for trial in range(8):
+    xa, ya = np.array(X), np.array(Y)
+    def kernel(a, b):
+        return np.exp(-0.5 * ((a[:, None] - b[None, :]) / 0.18) ** 2)
+    K = kernel(xa, xa) + 1e-6 * np.eye(len(xa))
+    K_c = kernel(candidates, xa)
+    mean = K_c @ np.linalg.solve(K, ya)
+    var = 1 - np.sum(K_c * np.linalg.solve(K, K_c.T).T, axis=1)
+    std = np.sqrt(np.maximum(var, 1e-12))
+    improve = mean - max(Y) - 0.01
+    z = improve / std
+    ei = improve * np.array([Phi(v) for v in z]) + std * np.array([phi(v) for v in z])
+    nxt = float(candidates[int(np.argmax(ei))])
+    X.append(round(nxt, 2))
+    Y.append(score(nxt))
+    print("trial", trial + 4, "x", round(nxt, 2),
+          "score", round(Y[-1], 3), "best", round(max(Y), 3))
+```
+
+Running that code prints eight guided trials. The search jumps first to 0.67, scoring 0.882, because the surrogate sees promise between the weak middle and the stronger right side. It then probes 0.60, scoring 0.487, refining the slope. Next it tries 0.73 and scores 0.995, essentially finding the peak by trial six.
+
+<DataTable caption="Guided trials on the synthetic tuning score" columns={["Trial", "Setting tried", "Score", "Best score so far"]} rows={[["1 to 3", "0.10, 0.40, 0.90", "0.021, 0.027, 0.198", "0.198"], ["4", "0.67", "0.882", "0.882"], ["5", "0.60", "0.487", "0.882"], ["6", "0.73", "0.995", "0.995"], ["7", "0.23", "0.333", "0.995"], ["10", "0.72", "1.000", "1.000"]]} />
+
+## Reading the exploration steps honestly
+
+After finding 0.995 at trial six, the search does something that looks wasteful. Trial seven probes 0.23 and scores 0.333, finding the smaller bump. Later trials probe the far edges at 0.02 and 0.98, scoring near zero. Only then does trial ten refine the peak at 0.72, scoring 1.000. Exploration continued even after a great score appeared.
+
+That behaviour is a feature with a price. The surrogate still held uncertainty about unexplored regions, and expected improvement valued resolving it. In a real project, you might stop earlier once improvement stalls. Stopping rules are part of the method, not an afterthought. Budget saved is budget returned.
+
+Compare totals fairly. Eleven guided trials, including the three starting points, reached the peak score of 1.000. The 41 point grid reached 0.999. Guided search used roughly a quarter of the evaluations. When each evaluation trains a model for an hour, that ratio is the difference between a day and a week.
+
+Also note what the search never did. It never tried the crowded middle again after learning it was weak. It never repeated a setting. Every trial either exploited a promising slope or resolved a real uncertainty. That discipline is what grid and random search lack.
+
+<Callout type="tip" title="Log every trial">Record settings, score, seed and runtime for each trial. The surrogate is only as good as the history it learns from. A lost trial is budget spent twice.</Callout>
+
+## Using it on real hyperparameters
+
+Real tuning usually spans several hyperparameters at once. Learning rate, weight decay and batch size might move together. The surrogate then models a multi dimensional space. Gaussian processes handle modest dimensions well. Beyond roughly a dozen dimensions, other surrogates or random search often serve better.
+
+Scale choices matter before the search starts. Learning rates vary multiplicatively, so searching on a log scale spreads trials sensibly. Bounds matter too. Bounds that are too wide waste exploration on absurd settings. Bounds that are too narrow can fence out the optimum. Prior knowledge should set the fence.
+
+Noise needs respect. Validation scores wobble with data splits and random seeds. A surrogate that assumes noiseless scores will chase lucky trials. Adding a noise term, and sometimes repeating top settings, keeps the search honest. Report the final setting score from a fresh evaluation, not the luckiest trial.
+
+Tools package this loop for you. Libraries such as Optuna and scikit optimize implement surrogates, acquisition rules and trial bookkeeping. Using a maintained library beats hand rolling in production. Understanding the loop, as this article builds, helps you set bounds, budgets and stopping rules wisely.
+
+## Limits and failure modes
+
+Bayesian optimization assumes scores vary smoothly with settings. Jagged score surfaces, where tiny changes flip results, mislead the surrogate. Categorical choices, such as optimiser type, need special handling. Mixed spaces are supported by modern tools, but expectations should drop as structure weakens.
+
+Parallel trials complicate the loop. The method shines sequentially, learning after each result. Running many trials at once means choosing several candidates before seeing outcomes. Batch strategies exist, usually with some efficiency loss. If you have massive parallelism and cheap trials, random search may simply win.
+
+Overfitting the validation set is a quiet risk. Dozens of guided trials adapt to validation quirks. The winning setting may shine on validation and fade on test data. Keep a final untouched test set for reporting. Tuning data and reporting data must stay separate.
+
+Finally, mind the objective definition. Optimising accuracy alone can select settings that are slow, huge or fragile. Constraints and secondary metrics belong in the search design. A fast model at slightly lower score may serve users better. The optimizer finds what you ask for, so ask carefully.
+
+## Worked example: tuning a learning rate dial
+
+Imagine the synthetic dial is a scaled learning rate for a small model. Three manual trials at low, middle and high settings score poorly, with high slightly ahead. A grid over 41 settings would find the sweet spot near 0.72, at 41 training runs. Your budget allows twelve runs. Grid search cannot finish, and random search might miss the narrow peak.
+
+Bayesian optimization fits the surrogate to the three manual trials. Expected improvement points near 0.67, where predicted score and uncertainty combine well. That trial scores 0.882, transforming the picture. The surrogate refits, probes the slope at 0.60, then lands at 0.73 scoring 0.995. Six trials in, you hold a setting near the peak.
+
+You could stop there and bank the remaining budget. Continuing exploration checks the smaller bump and the edges, confirming nothing better hides there. A final refinement at 0.72 scores 1.000. Either stopping point beats the unfinished grid. The method converted three weak trials into a map, then followed the map.
+
+Verify the arithmetic of the comparison once. Guided search used 11 evaluations to reach 1.000. The grid used 41 evaluations to reach 0.999. The saving is 30 evaluations, about 73 percent fewer. On hour long trials, that is 30 hours returned to the project. Few tuning tricks pay that well.
+
+## Common mistakes
+
+### 1. Searching on the wrong scale
+
+Learning rates spread multiplicatively, so linear bounds crowd trials at the high end. Search such settings on a log scale. Scale choices shape where exploration goes. Fix scales before blaming the optimizer.
+
+### 2. Bounds that fence out the optimum
+
+Narrow bounds can exclude the best region entirely. Wide bounds waste trials on absurd settings. Set bounds from prior knowledge and pilot trials. Widen them if winners pile up at an edge.
+
+### 3. Ignoring score noise
+
+Wobbly validation scores make lucky trials look like peaks. Model noise in the surrogate and recheck top settings. Report final scores from fresh evaluation. Chasing luck wastes the budget you saved.
+
+### 4. Tuning and reporting on the same data
+
+Guided trials adapt to validation quirks over time. Keep an untouched test set for final reporting. Separation keeps the headline score honest.
+
+### 5. Using it when trials are cheap
+
+Cheap trials favour broad random search with heavy parallelism. Bayesian optimization pays when evaluations are expensive. Match the method to trial cost and dimension count.
+
+## Go deeper
+
+Read the [scikit optimize documentation](https://scikit-optimize.github.io/stable/) for Gaussian process based tuning in Python. Read the [Optuna site](https://optuna.org/) for a widely used tuning framework. Then revisit {{link:BLG-11934}} and {{link:CRS-0414}} for hyperparameter basics and course practice.
+
+## Frequently asked questions
+
+**What is Bayesian optimization?**
+
+Bayesian optimization is a method for tuning settings when each trial is expensive. It builds a surrogate model of trial scores from past results. The surrogate guides where to try next. Each new result updates the surrogate, so trials get smarter over time.
+
+**How does it choose the next hyperparameters to try?**
+
+It scores every candidate setting with an acquisition rule, such as expected improvement. Candidates score well when the surrogate predicts a high result or when uncertainty is large. The best scoring candidate becomes the next trial. Promise and curiosity both count.
+
+**How is it different from grid search and random search?**
+
+Grid search tries fixed combinations in a rigid pattern, wasting trials on poor regions. Random search samples blindly and learns nothing between trials. Bayesian optimization uses every past score to aim the next trial. Fewer trials usually reach good settings.
+
+**What is a surrogate model in this context?**
+
+The surrogate is a cheap stand in for the expensive real evaluation. A Gaussian process is the classic choice because it predicts both score and uncertainty. The surrogate is refitted after every trial. Its uncertainty map drives exploration.
+
+**When is Bayesian optimization not worth using?**
+
+Skip it when trials are cheap and fast, since random search then explores plenty. Skip it with very many hyperparameters, where surrogate modelling gets hard. It shines when each trial costs minutes to hours. Match the method to trial cost.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

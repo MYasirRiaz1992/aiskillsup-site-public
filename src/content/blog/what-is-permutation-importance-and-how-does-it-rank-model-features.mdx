@@ -1,0 +1,268 @@
+---
+id: BLG-13319
+title: "What Is Permutation Importance and How Does It Rank Model Features?"
+slug: what-is-permutation-importance-and-how-does-it-rank-model-features
+description: "Permutation importance shuffles one feature at a time and measures the accuracy drop, revealing which inputs the model truly relies on."
+category: "AI Concepts"
+subcategory: "Machine Learning"
+articleType: "What is"
+topics: ["permutation importance", "rank model features", "shuffle feature column", "accuracy drop measure"]
+entities: ["permutation importance", "feature ranking", "held out test set", "model reliance"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "permutation importance rank model features explained"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does a large accuracy drop mean?"
+    a: "The model relies heavily on that feature. Shuffling it destroys real signal, so predictions get much worse."
+  - q: "Why shuffle instead of deleting the feature?"
+    a: "Shuffling keeps the value distribution realistic while breaking the link to the outcome. Deleting would force retraining or fake placeholder values."
+  - q: "Why repeat the shuffle several times?"
+    a: "One shuffle is partly luck. Repeating and averaging gives a steadier importance estimate with a sense of its variation."
+  - q: "Can importance be negative?"
+    a: "Yes, small negative values happen by chance when a feature carries no signal. Treat near zero or negative importance as no real reliance."
+  - q: "Does high importance mean the feature causes the outcome?"
+    a: "No. Importance measures model reliance, not causation. Correlated stand in features can look important without causing anything."
+---
+Permutation importance ranks features by shuffling them. You break one feature column at a time in test data. The accuracy drop shows how much the model relied on it.
+
+Big drops mark features the model truly uses. Near zero drops mark features it ignores. A pure noise feature should score near zero, which makes a perfect sanity check.
+
+Honest limits come first. Data here are labelled sample data generated in Python on 2026-12-15. The model is a hand built linear stand in with NumPy, because scikit-learn is not installed here.
+
+Feature background in {{link:BLG-10165}} sets the scene. The model explanation ideas in {{link:BLG-10167}} and the evaluation habits in {{link:BLG-10168}} support this method.
+
+<KeyFacts facts={[
+  { label: "Method", value: "Shuffle one feature, measure accuracy drop" },
+  { label: "Sample data", value: "600 synthetic customer records" },
+  { label: "Features tested", value: "Income, age, visits and noise" },
+  { label: "Base accuracy", value: "0.715 on held out test records" },
+  { label: "Top feature", value: "Income, mean drop 0.072" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## The shuffling idea
+
+A trained model links features to predictions. Shuffling one column severs that link for a single feature. Values stay realistic, but they now belong to the wrong people.
+
+If accuracy collapses, the feature carried real signal. If accuracy barely moves, the model never depended on it. The drop size becomes the importance score.
+
+Shuffling beats deleting for a practical reason. Models expect every feature present at prediction time. Shuffled values keep shapes and ranges plausible without retraining.
+
+Always shuffle held out test data. Training accuracy is inflated by memorisation. Importance measured there rewards features the model overfitted.
+
+Repeat each shuffle several times. Different random pairings give slightly different drops. Averaging repeats steadies the ranking and exposes uncertainty.
+
+The fundamentals course {{link:CRS-0177}} introduces models and features broadly. Permutation importance then answers the natural next question. Which inputs actually drive this trained model?
+
+## Worked example: four features ranked
+
+The sample holds 600 synthetic customers. Income, age and visit count genuinely influence the outcome in the generating process. A fourth noise feature influences nothing at all.
+
+A hand built linear model trains on 400 records. It reaches 0.715 accuracy on 200 held out records. That base score anchors every importance drop.
+
+Each feature column shuffles ten times in the test set. Mean drop and its variation get recorded per feature. The code below shows the core loop shape.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(9)
+n = 600
+income = rng.normal(50, 15, n)
+age = rng.normal(40, 12, n)
+visits = rng.poisson(3, n).astype(float)
+noise = rng.normal(0, 1, n)
+lin = -5 + 0.05 * income + 0.05 * age + 0.45 * visits
+y = (rng.random(n) < 1 / (1 + np.exp(-lin))).astype(int)
+X = np.column_stack([income, age, visits, noise])
+Z = (X - X[:400].mean(0)) / X[:400].std(0)
+A = np.column_stack([np.ones(n), Z])
+coef, *_ = np.linalg.lstsq(A[:400], y[:400], rcond=None)
+
+def accuracy(Aa):
+    return float(np.mean(((Aa[400:] @ coef) > 0.5).astype(int) == y[400:]))
+
+base = accuracy(A)
+print(round(base, 3))
+names = ["income", "age", "visits", "noise"]
+for j in range(4):
+    drops = []
+    for repeat in range(10):
+        Zp = Z.copy()
+        Zp[400:, j] = rng.permutation(Zp[400:, j])
+        drops.append(base - accuracy(np.column_stack([np.ones(n), Zp])))
+    print(names[j], round(float(np.mean(drops)), 3), round(float(np.std(drops)), 3))
+```
+
+The exact output appears below. Base accuracy is 0.715, and income shows the largest mean drop.
+
+```text
+0.715
+income 0.072 0.026
+age 0.021 0.012
+visits 0.04 0.018
+noise 0.004 0.004
+```
+
+The exact computed ranking appears in the table below. Income leads with mean drop 0.072. Visits follow at 0.040, age at 0.021, and noise trails at 0.004.
+
+Noise near zero is the sanity check passing. The method correctly finds no reliance where no signal exists. Rankings that crown noise features should never be trusted.
+
+Variation matters too. Income drop varies with standard deviation 0.026 across shuffles. Overlapping variation between features means their order is uncertain.
+
+<DataTable caption="Permutation importance on the sample model, ten shuffles each" columns={["Feature", "Mean accuracy drop", "Variation", "Reading"]} rows={[["Income", "0.072", "0.026", "Model relies on it most"], ["Visits", "0.040", "0.018", "Clear supporting signal"], ["Age", "0.021", "0.012", "Modest real contribution"], ["Noise", "0.004", "0.004", "No signal, as expected"]]} />
+
+<Callout type="tip" title="Include a noise feature on purpose">
+  Adding one random column gives a built in lie detector. Real features should beat noise clearly, or the ranking deserves suspicion.
+</Callout>
+
+## Reading the ranking responsibly
+
+Importance describes this model on this data. A different model may lean on different features. Never present the ranking as universal truth about the problem.
+
+Correlated features share and hide importance. If income and a near copy both exist, shuffling one leaves the other carrying signal. Both can look weaker than they truly are.
+
+Grouped shuffling fixes that trap. Shuffle correlated columns together as one block. The combined drop reveals their joint contribution honestly.
+
+Metric choice shapes the ranking too. Accuracy drops suit classification summaries. Regression projects should shuffle and watch error growth instead.
+
+Class imbalance needs care as well. Accuracy can hide harm to rare classes. Shuffling judged by balanced metrics tells a fairer story.
+
+Background in {{link:BLG-10169}} and {{link:BLG-10170}} covers metric choice. The correlation reading in {{link:BLG-10171}} explains the shared importance trap.
+
+## What importance cannot tell you
+
+Importance is not causation. Income may proxy for neighbourhood, habits or access. Shuffling proves model reliance, never real world cause.
+
+Importance also hides direction. A feature can raise or lower predictions as it grows. Pair rankings with plots showing how predictions move across feature values.
+
+Interactions stay partly hidden too. Two features may matter only together. Single column shuffling can understate such partnerships.
+
+Data quality problems distort rankings silently. A leaky feature that encodes the answer will top every ranking. That crown is a warning, not a discovery.
+
+Use importance to guide questions, not end them. Investigate top features for leakage, fairness and stability. The ranking starts the audit conversation.
+
+Related explanation reading in {{link:BLG-10172}} and {{link:BLG-10173}} goes deeper. The fairness notes in {{link:BLG-10174}} matter before acting on rankings.
+
+## Using the ranking in practice
+
+Drop features with near zero importance and retest. Simpler models are cheaper to run and easier to explain. Confirm test accuracy survives the removal.
+
+Prioritise data quality spending by ranking. Top features deserve careful collection and validation. Noise level features deserve no budget at all.
+
+Watch importance drift after deployment. A feature climbing the ranking may signal changing behaviour. Sudden shifts deserve investigation before silent trust.
+
+Share rankings with variation included. Mean drops alone imply false precision. Honest ranges keep stakeholders from overreading tiny gaps.
+
+Document the shuffle count, metric and test set. Importance numbers are meaningless without that context. Reproducibility separates analysis from anecdote.
+
+## Importance for regression models
+
+Regression shuffling watches error grow instead of accuracy fall. Shuffle income and measure how much prediction error rises. Larger rises mark stronger model reliance.
+
+Choose an error metric matching the project goal. Mean absolute error suits typical miss reporting. Squared error punishes the large misses that shuffling creates.
+
+Baseline error anchors interpretation again. A rise from 75 to 110 means something concrete. Bare importance numbers without baselines invite exaggeration.
+
+Noise features still set the floor. Their error rise should hover near zero. Real features must clear that floor across repeated shuffles.
+
+Grouped shuffling applies unchanged. Correlated size and room counts in housing models mask each other. Joint shuffling reveals their combined contribution.
+
+## Comparing importance across model versions
+
+Rankings can shift when models retrain on new data. Track top features across versions like a health chart. Sudden swaps deserve investigation, not silent acceptance.
+
+Keep the test set fixed for fair comparisons. Changing evaluation data and model together confounds everything. Stable benchmarks make ranking changes interpretable.
+
+Report importance with the model version attached. A ranking belongs to one trained artefact. Detached rankings floating in slides mislead everyone.
+
+Watch for leakage features climbing the ranks. A suspiciously dominant feature often encodes the answer. Importance audits catch data pipeline bugs surprisingly often.
+
+Retire features only after retesting performance. Importance suggests candidates for removal, nothing more. The retrained simpler model must prove itself on held out data.
+
+## Importance against model coefficients
+
+Linear model coefficients tempt quick interpretation. Large coefficients look important at a glance. Feature scales distort that reading unless inputs were standardised first.
+
+Permutation importance sidesteps scale debates. It measures prediction damage directly on test data. That makes rankings comparable across model families.
+
+Tree models offer built in importance scores too. Those scores reflect training split usage. They can favour high cardinality features and ignore test performance.
+
+Held out shuffling remains the honest referee. It asks what breaks on unseen cases. Trust that answer over internal model bookkeeping.
+
+Seed control makes rankings reproducible. Record the random seed beside shuffle counts and metric choice. Another analyst should recreate your exact table from those notes.
+
+Present rankings as bars with variation whiskers. Visual uncertainty prevents overreading tiny gaps. Stakeholders then focus on features that clearly separate from noise.
+
+Rankings should trigger feature reviews, not automatic deletions. Domain knowledge may justify keeping a weak but stable feature. Data and judgement decide together.
+
+Archive importance tables with each model release. Future comparisons need that history. Ranking drift then becomes measurable instead of anecdotal.
+
+Explain rankings in stakeholder language. Accuracy points lost beats abstract importance scores. Concrete units keep decisions grounded in real impact.
+
+## Common mistakes
+
+### 1. Shuffling training data
+
+Memorised patterns inflate importance there. Shuffle held out test records only. Real reliance shows up on unseen cases.
+
+### 2. Shuffling each feature once
+
+Single shuffles are partly luck. Repeat ten or more times and average. Report variation beside every mean drop.
+
+### 3. Ignoring correlated features
+
+Near duplicate columns mask each other. Shuffle correlated groups together. Joint drops reveal the true shared contribution.
+
+### 4. Reading importance as causation
+
+Reliance is not cause. Proxies and leakage also rank highly. Investigate top features before drawing real world conclusions.
+
+### 5. Forgetting the noise check
+
+Without a baseline, small drops look meaningful. A random feature sets the floor. Real signal must clear that floor clearly.
+
+## Practice tasks
+
+Regenerate the sample with a different seed. Refit the model and rerun ten shuffles per feature. Check whether income still leads the ranking.
+
+Next, duplicate the income column as a fifth feature. Shuffle each copy separately, then shuffle both together. Explain the difference in drops.
+
+Finally, write a three sentence summary for a stakeholder. Name the top feature, the noise result and one caveat. Keep causation language out completely.
+
+## Go deeper
+
+Read the official scikit-learn permutation importance guide: [Permutation feature importance](https://scikit-learn.org/stable/modules/permutation_importance.html)
+
+Read the official permutation importance function reference: [permutation_importance](https://scikit-learn.org/stable/modules/generated/sklearn.inspection.permutation_importance.html)
+
+Then revisit {{link:BLG-10165}} for feature basics and {{link:BLG-10167}} for explanation ideas. Shuffle your own model features and include a noise column.
+
+## Frequently asked questions
+
+**What does a large accuracy drop mean?**
+
+The model relies heavily on that feature. Shuffling it destroys real signal, so predictions get much worse.
+
+**Why shuffle instead of deleting the feature?**
+
+Shuffling keeps the value distribution realistic while breaking the link to the outcome. Deleting would force retraining or fake placeholder values.
+
+**Why repeat the shuffle several times?**
+
+One shuffle is partly luck. Repeating and averaging gives a steadier importance estimate with a sense of its variation.
+
+**Can importance be negative?**
+
+Yes, small negative values happen by chance when a feature carries no signal. Treat near zero or negative importance as no real reliance.
+
+**Does high importance mean the feature causes the outcome?**
+
+No. Importance measures model reliance, not causation. Correlated stand in features can look important without causing anything.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

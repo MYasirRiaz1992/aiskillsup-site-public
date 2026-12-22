@@ -1,0 +1,202 @@
+---
+id: BLG-13517
+title: "How to Build a Delivery Time Prediction Project from Order Records"
+slug: how-to-build-a-delivery-time-prediction-project-from-order-records
+description: "Build a delivery time prediction project from order records, with a hand built NumPy model, honest test errors and separate rush hour checks."
+category: "Data and Analytics"
+subcategory: "ML Projects"
+articleType: "Tutorial"
+topics: ["delivery time prediction", "regression project", "rush hour errors", "numpy model"]
+entities: ["NumPy", "ridge regression", "mean absolute error", "synthetic data"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "delivery time prediction project order records"
+level: Beginner
+readingMinutes: 12
+checkedOn: 2026-12-15
+faq:
+  - q: "What error did the sample delivery model reach?"
+    a: "The sample model reached a mean absolute error of about 3.1 minutes on 200 held out orders. A baseline that always predicts the average reached about 13.1 minutes. About 99.5 percent of test predictions landed within ten minutes."
+  - q: "Why check rush hour errors separately?"
+    a: "Rush hour orders take longer and matter more to customers. A single average error can hide weak rush hour performance. In the sample, rush hour error was about 3.1 minutes and quiet period error was about 3.2 minutes."
+  - q: "Which features predict delivery time in the sample?"
+    a: "Distance matters most, followed by rush hour status, order size and rain. Distance and rush hour also interact, so long trips slow down extra at rush hour. The model includes that interaction as its own feature."
+  - q: "Is the order data in this project real?"
+    a: "No. The orders are synthetic, generated with a fixed seed from stated rules. The project teaches workflow and error checking without claiming real courier accuracy. Real order records with the same columns can replace the sample."
+  - q: "Why build the model with NumPy instead of a library?"
+    a: "The writing environment has no scikit learn installed, so the model is a small ridge regression built with NumPy. Splitting, scaling and error checks stay the same when you move to a library later."
+---
+
+You build a delivery time prediction project by turning order records into features such as distance, order size and time of day, then training a regression model to predict delivery minutes. The proof step matters as much as the model. You test on held out orders and check rush hour errors separately from quiet periods.
+
+Customers forgive a slow delivery more easily than a wrong promise. A realistic estimate at checkout sets expectations and reduces support messages. Operations teams also use predicted times to assign riders and spot routes that keep slipping.
+
+This tutorial uses labelled synthetic orders, generated with a fixed seed from rules stated below. Scikit learn is not installed in the writing environment, so the model is a small ridge regression built by hand with NumPy. Every score quoted here came from running that code while writing.
+
+Project planning guidance in {{link:BLG-10130}} frames the steps of a first machine learning project. Python practice in {{link:CRS-0414}} supports the code in this tutorial. Data analysis basics in {{link:BLG-10116}} explain how records become features. Python for analysis in {{link:BLG-10117}} covers the table habits behind the project.
+
+<KeyFacts facts={[
+  { label: "Sample orders", value: "800 synthetic orders" },
+  { label: "Training orders", value: "600 orders" },
+  { label: "Test orders", value: "200 held out orders" },
+  { label: "Test error", value: "Mean absolute error 3.1 minutes" },
+  { label: "Baseline error", value: "Mean absolute error 13.1 minutes" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Framing the prediction task
+
+State the target in one sentence. Here the target is delivery minutes from order placement to arrival at the customer. One row describes one order, with facts known at placement time.
+
+Choose features that exist when the promise is made. Distance, item count, rush hour status and rain all qualify. Facts recorded during the trip, such as actual rider speed or handover time, would leak the answer and must stay out.
+
+Decide the error measure before training. Mean absolute error reads directly in minutes, which customers and dispatchers understand. A typical miss of 3.1 minutes supports a promise window, while a miss of thirteen minutes does not.
+
+Set a baseline before building anything clever. Predicting the average delivery time for every order gives a mean absolute error of about 13.1 minutes on the test orders. Your model must beat that number clearly to justify itself.
+
+## Generating labelled synthetic order records
+
+Real project work starts from exported order records. This tutorial generates synthetic orders instead, so every rule is visible and the project runs anywhere. Eight hundred orders give enough rows for a stable test while keeping the code short.
+
+Distance runs from 1 to 18 kilometres. Order size runs from 1 to 8 items. About thirty percent of orders fall in rush hour, and about twenty percent face rain. Delivery minutes grow with distance, item count, rush hour and rain, and long trips slow down extra at rush hour.
+
+Random noise keeps the target from being a perfect formula.
+
+That interaction between distance and rush hour is deliberate. Real traffic punishes long trips more than short ones. A model with only separate distance and rush features would miss the extra slowdown. Adding the product of the two as its own feature lets a simple linear model capture it.
+
+Label synthetic data clearly in your own projects too. Generated orders follow rules you chose, so strong scores are expected. The workflow transfers to real records, but the numbers belong to the sample alone.
+
+<DataTable caption="Synthetic delivery orders and test results" columns={["Group", "Orders", "Mean minutes", "Mean absolute error"]} rows={[["All test orders", 200, "46.6 approx", "3.1 minutes"], ["Rush hour test orders", 68, "56.7 minutes", "3.1 minutes"], ["Quiet period test orders", 132, "41.4 minutes", "3.2 minutes"], ["Baseline on test orders", 200, "46.6 approx", "13.1 minutes"]]} />
+
+## Engineering features from order records
+
+Distance enters as a plain number of kilometres. Item count enters as a plain count. Rush hour and rain enter as yes or no flags. The interaction feature multiplies distance by the rush flag, so it is active only for rush hour trips.
+
+Five features therefore describe each order. They are distance, item count, rush flag, rain flag and the distance rush product. Small feature sets are easier to explain to an operations team, and each feature maps to a real planning lever.
+
+Scale the features before fitting a ridge model. Distance values near eighteen would otherwise dominate flags near one. Compute scaling values from the training orders only, then apply them to test orders unchanged. Scaling from all orders would leak test information into training.
+
+Split the orders before any fitting. Six hundred orders train the model and two hundred orders test it. The split uses a fixed seed shuffle, which suits orders with no strong time order in this sample. Real records spanning months deserve a time based split instead, so seasonal change cannot hide.
+
+## Worked example: training and testing the model
+
+The code below shows the core of the project in compact form. It generates the orders, builds features, splits them, scales from training rows, fits ridge regression with NumPy and scores the held out orders. It also reports rush hour and quiet period errors separately.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(7)
+n = 800
+dist = rng.uniform(1, 18, n)
+items = rng.integers(1, 9, n)
+rush = (rng.random(n) < 0.3).astype(float)
+rain = (rng.random(n) < 0.2).astype(float)
+minutes = 8 + 2.6 * dist + 1.8 * items + 11 * rush + 6 * rain \
+    + 0.35 * dist * rush + rng.normal(0, 4, n)
+
+X = np.column_stack([dist, items, rush, rain, dist * rush])
+idx = rng.permutation(n)
+train_idx, test_idx = idx[:600], idx[600:]
+mu, sd = X[train_idx].mean(axis=0), X[train_idx].std(axis=0)
+Z = np.column_stack([np.ones(n), (X - mu) / sd])
+beta = np.linalg.solve(Z[train_idx].T @ Z[train_idx] + np.eye(Z.shape[1]),
+                       Z[train_idx].T @ minutes[train_idx])
+pred = Z[test_idx] @ beta
+y = minutes[test_idx]
+print("test orders", len(y))
+print("mean absolute error", round(float(np.mean(np.abs(y - pred))), 1))
+mask = rush[test_idx] == 1
+print("rush error", round(float(np.mean(np.abs(y[mask] - pred[mask]))), 1))
+print("quiet error", round(float(np.mean(np.abs(y[~mask] - pred[~mask]))), 1))
+```
+
+Running this code prints 200 test orders, a mean absolute error of 3.1 minutes, a rush error of 3.1 minutes and a quiet error of 3.2 minutes. Root mean squared error is about 3.9 minutes, and the model explains about 94 percent of delivery time variance. About 99.5 percent of test predictions land within ten minutes of the actual time.
+
+Compare those numbers with the baseline. Always predicting the average gives a mean absolute error of about 13.1 minutes. The model cuts typical error to under a quarter of the baseline. That gap proves the order features carry real signal in the sample.
+
+The rush hour slice deserves its own reading. Rush orders average 56.7 minutes against 41.4 minutes in quiet periods, a gap of about fifteen minutes. Yet prediction error stays near 3.1 minutes in both slices. The rush flag and its interaction feature are doing their job in this synthetic sample.
+
+Read the feature weights for a sanity check. On scaled features, distance carries a weight near 12.9, rush hour near 5.6, item count near 4.0, rain near 2.0 and the interaction near 1.0. Every sign matches the generating rules, so the model learned the intended story.
+
+Exploratory habits from {{link:BLG-10123}} help you plot minutes against distance before modelling. Cleaning steps in {{link:BLG-10119}} prepare real order exports. Pivot summaries in {{link:BLG-10133}} help you inspect delivery times by hour and zone before modelling. The first project guide in {{link:BLG-10130}} keeps the workflow in order.
+
+<Callout type="tip" title="Slice errors by the groups that matter">
+  Rush hour orders, rainy orders and long distance orders each deserve their own error number. A calm overall average can hide a painful slice. Report the slices beside the headline score.
+</Callout>
+
+## Turning predictions into promises
+
+A point prediction is not yet a customer promise. Promising exactly 46 minutes invites disappointment whenever the rider runs late. Promising a window, such as 40 to 55 minutes, absorbs typical error and reads honestly.
+
+Size the window from your error distribution. With mean absolute error near 3.1 minutes and almost all predictions within ten minutes in the sample, a window of plus or minus ten minutes covers nearly every order. Real data will show wider tails, so measure them rather than copying the sample.
+
+Watch the slowest orders separately. The worst misses often share a cause, such as a closed road or a large building with slow access. Those causes may become new features, or they may stay as known limits that support teams plan around.
+
+Update predictions as the trip unfolds when your system allows it. A revised estimate after pickup beats a stale checkout promise. Keep the original promise and the revisions in the record, so accuracy reporting stays honest.
+
+## Improving the project step by step
+
+Add preparation time features when real records provide them. Kitchen or warehouse delay often rivals travel time. A model that only sees distance will blame riders for delays they never caused.
+
+Add zone or neighbourhood features with care. Some areas have slow parking or gated buildings. Encode zones as flags only when each zone has enough orders, or the model will memorise noise.
+
+Try a stronger model after the baseline is solid. Gradient boosted trees capture thresholds and interactions without manual feature products. Compare them on the same held out orders, with the same error slices, before claiming progress.
+
+Move to a time based split when records span weeks or months. Train on earlier weeks and test on later weeks. That split exposes seasonal drift, new roadworks and menu changes that a shuffle hides.
+
+## Common mistakes
+
+The first mistake is leaking trip facts into features. Actual rider speed, arrival scans and handover times are unknown at promise time. Models trained on them look brilliant and fail in production. Audit every feature for availability at prediction time.
+
+The second mistake is scaling with statistics from all orders. Test information leaks into training through the mean and spread. Compute scaling from training orders only, then apply it everywhere.
+
+The third mistake is reporting one average error with no slices. Rush hour weakness hides inside a calm average. Always report rush and quiet errors, and add rain and distance slices when counts allow.
+
+The fourth mistake is reporting a score with no baseline. An error of 3.1 minutes means little until you know the baseline error of 13.1 minutes. Publish both numbers together every time.
+
+The fifth mistake is presenting synthetic results as real courier proof. Generated orders follow rules you chose, so strong scores are expected. Label the data, state the seed and rules, and repeat the project on real records before making operational claims.
+
+## Presenting the project honestly
+
+Write a short project summary with five facts. Name the target, the features, the split rule, the test error and the baseline error. Add the rush hour slice and whether the data is real or synthetic. A reader should grasp the project strength in one paragraph.
+
+Show one chart of predicted against actual minutes for test orders. Points should hug the diagonal line, with rush orders marked in a second colour. A chart exposes bias at long durations that one error number hides.
+
+State limits plainly. This sample holds eight hundred synthetic orders with no preparation delay, no zones and no rider differences. Real delivery adds all of those forces. Honest limits make the strong parts of the project believable.
+
+Keep the generating code and seed with the project. Anyone can then rebuild the exact orders and verify the scores. Reproducibility separates a portfolio project from a screenshot.
+
+## Go deeper
+
+The scikit learn guide to [model evaluation](https://scikit-learn.org/stable/modules/model_evaluation.html) documents error measures such as mean absolute error. The scikit learn reference for [train test split](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.train_test_split.html) explains held out testing. Read both, then rebuild the project and confirm the test error near 3.1 minutes.
+
+Related reading includes the project guide in {{link:BLG-10130}} and Python practice in {{link:CRS-0414}}. Analysis basics in {{link:BLG-10116}} frame the record work. Cleaning steps in {{link:BLG-10119}} prepare real order exports. Pivot summaries in {{link:BLG-10133}} help you inspect delivery times by hour and zone before modelling.
+
+This article was checked on 2026-12-15, and the model was run on synthetic orders on that date. Scikit learn was not available in the writing environment, so the ridge model is hand built with NumPy. Treat the scores as workflow proof, not as evidence about any real delivery service.
+
+## Frequently asked questions
+
+**What error did the sample delivery model reach?**
+
+The sample model reached a mean absolute error of about 3.1 minutes on 200 held out orders. A baseline that always predicts the average reached about 13.1 minutes. About 99.5 percent of test predictions landed within ten minutes.
+
+**Why check rush hour errors separately?**
+
+Rush hour orders take longer and matter more to customers. A single average error can hide weak rush hour performance. In the sample, rush hour error was about 3.1 minutes and quiet period error was about 3.2 minutes.
+
+**Which features predict delivery time in the sample?**
+
+Distance matters most, followed by rush hour status, order size and rain. Distance and rush hour also interact, so long trips slow down extra at rush hour. The model includes that interaction as its own feature.
+
+**Is the order data in this project real?**
+
+No. The orders are synthetic, generated with a fixed seed from stated rules. The project teaches workflow and error checking without claiming real courier accuracy. Real order records with the same columns can replace the sample.
+
+**Why build the model with NumPy instead of a library?**
+
+The writing environment has no scikit learn installed, so the model is a small ridge regression built with NumPy. Splitting, scaling and error checks stay the same when you move to a library later.
+
+Distance, order size, rush hour and rain turn delivery guessing into measured promises, and slice checks keep rush hour honest. Rebuild the sample, then repeat the same checks on real order records. Updated on 2026-12-15.

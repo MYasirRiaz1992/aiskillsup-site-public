@@ -1,0 +1,189 @@
+---
+id: BLG-13385
+title: "How to Rebuild a Docker Image Without the Cache After a Base Image Update"
+slug: how-to-rebuild-a-docker-image-without-the-cache-after-a-base-image-update
+description: "Rebuild a Docker image without the cache after a base image update. Pull the fresh base, rebuild every layer, and compare the build steps."
+category: "Cloud, DevOps and IT"
+subcategory: "Docker"
+articleType: "How to"
+topics: ["Docker build cache", "no cache rebuild", "base image update", "image layers"]
+entities: ["Docker", "build cache", "base image", "Dockerfile"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "rebuild docker image without cache base image update steps"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why rebuild without the cache after a base image update?"
+    a: "Cached layers can hide stale packages and old files from the previous base. A no cache rebuild forces every step to run against the fresh base image."
+  - q: "Does the no cache flag delete my old images?"
+    a: "No. It only tells the builder to ignore cached layers for this build. Existing images stay until you remove them yourself."
+  - q: "Should you pull the base image before rebuilding?"
+    a: "Yes. Pulling first, or using the pull flag on the build, makes sure the newest base is present. Otherwise the rebuild may reuse the old local copy."
+  - q: "Why is a no cache build slower?"
+    a: "Every instruction runs again, including package installs and file copies. The cache normally skips unchanged steps, so removing it trades speed for freshness."
+  - q: "How do you confirm the new image uses the updated base?"
+    a: "Check the image history or inspect output and compare creation details with the pulled base. Running the container and checking a version command also confirms the change."
+---
+You rebuild a Docker image without the cache by adding the no cache flag to the build command after pulling the updated base image. Every instruction in your Dockerfile then runs again from scratch. No layer is reused from earlier builds, so nothing stale survives into the new image.
+
+The build cache exists to save time. When an instruction and its inputs match a previous build, Docker reuses the stored layer. Most days that is a gift, because unchanged steps finish instantly.
+
+A base image update changes the ground under every layer. Security fixes and new package versions arrive inside the base. Cached layers built on the old base can quietly keep old files alive, which defeats the purpose of updating.
+
+The course {{link:CRS-0013}} covers terminal basics for build commands. Docker foundations appear in {{link:BLG-10136}}. The virtual machine comparison is in {{link:BLG-10137}}. Linux background sits in {{link:BLG-10134}}.
+
+<KeyFacts facts={[
+  { label: "Flag", value: "no-cache on the build command" },
+  { label: "Before building", value: "Pull the updated base image" },
+  { label: "Effect", value: "Every layer rebuilds fresh" },
+  { label: "Cost", value: "Slower build, full package installs" },
+  { label: "Evidence", value: "Official Docker docs, checked 2026-12-15" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## An honest note about the examples
+
+Docker is not runnable in the workspace where this article was written. No image was built here, and no build output was captured from a live run. The commands follow the official Docker documentation linked at the end, checked on 2026-12-15.
+
+Build output shown below is labelled sample output. It shows the shape of cache messages you will see, not a recorded build. Your step names, timings, and layer sizes will differ.
+
+That limit is worth stating plainly in build topics. Cache behaviour depends on your Dockerfile order and your local cache state. The method transfers, but exact output never does.
+
+Terminal fluency makes build work calmer. First commands are gathered in {{link:BLG-10142}}. A thirty day Linux plan appears in {{link:BLG-10135}}.
+
+## How the build cache decides to reuse a layer
+
+Each Dockerfile instruction produces a layer. Docker checks whether the instruction text and the files it uses match a previous build. A match means the cached layer is reused and the step reports as cached.
+
+The first changed instruction breaks the chain. That step and every step after it rebuild, even if their own text never changed. This is why Dockerfile order matters so much for build speed.
+
+Stable steps belong early and changing steps belong late. Installing system packages early lets the cache reuse them while your application code changes daily. Copying code early forces expensive reinstalls after every small edit.
+
+A base image change is a change at the very first step. In principle that invalidates everything after it. In practice, package manager caches and copied files can still carry stale content, so an explicit no cache rebuild removes all doubt.
+
+## Worked example: rebuilding a small website image
+
+Imagine a small website image built from a lightweight server base. The publisher releases a base update with security fixes. Your job is to rebuild so the site image truly contains the fixed base.
+
+First pull the fresh base explicitly:
+
+```bash
+docker pull nginx:alpine
+```
+
+Pulling first separates network problems from build problems. If the pull fails, you learn that before a long build starts. The tag here is an example, so use the exact base and tag your Dockerfile names.
+
+Then rebuild with the cache switched off and a clear tag:
+
+```bash
+docker build --no-cache -t my-static-site:latest .
+```
+
+Labelled sample output, showing the shape only, contrasts with a cached build. In a cached build, steps report that they used the cache. In this build, every step runs and shows its real command output, including package installation lines.
+
+Compare the two experiences deliberately. Run a normal build first and note which steps report cached results. Then run the no cache build and watch those same steps execute. The difference teaches exactly which layers the cache had been reusing for you.
+
+<Callout type="tip" title="Pull flag as a shortcut">
+  The build command also accepts a pull flag that fetches the newest base during the build. Combining pull with no cache gives the freshest possible rebuild in one command.
+</Callout>
+
+## Verifying the rebuilt image
+
+Tagging alone proves nothing about contents. Inspect the new image and check its creation time and layer history. A fresh build shows recent timestamps on every layer, while a cached build keeps older layer dates.
+
+Run the container and check something the base update changed. A version command for the server or a system package works well. Seeing the new version inside the running container closes the loop.
+
+Keep the old image until the new one passes your checks. Tagging the rebuild with a dated tag beside the latest tag makes rollback simple. Deleting the old image early removes your safety net.
+
+Test the website itself after the rebuild. Load the main pages and check for errors in the container logs. Base updates occasionally change defaults, and a quick smoke test catches surprises before visitors do.
+
+<DataTable caption="Cached build compared with no cache rebuild" columns={["Aspect", "Cached build", "No cache rebuild"]} rows={[["Unchanged steps", "Reused from cache", "Run again in full"], ["Build speed", "Fast, often seconds", "Slower, full installs repeat"], ["Stale package risk", "Possible in reused layers", "Removed by fresh execution"], ["Best moment", "Daily code changes", "Base updates and release builds"], ["Network use", "Low", "Higher, packages download again"]]} />
+
+## When to use no cache and when to skip it
+
+Use a no cache rebuild after base image updates, before releases, and whenever a build behaves strangely. Strange behaviour that vanishes on a fresh build usually means stale cache content, and now you know the cure.
+
+Skip it during daily development. The cache exists to keep your edit and test loop fast. Rebuilding everything after each code change wastes minutes that add up across a day.
+
+A middle path exists for package freshness. Some teams rebuild without cache on a schedule, such as weekly, and use cached builds in between. The schedule bounds how stale any layer can become.
+
+Continuous integration deserves the same thought. Fresh runners often start with empty caches anyway. Where caches persist between runs, a periodic no cache build keeps release images honest.
+
+Pipeline context connects here. Continuous integration basics appear in {{link:BLG-10138}}. Pipeline flow step by step is covered in {{link:BLG-10139}}. Image builds usually sit inside that flow.
+
+## Pruning cache and old layers
+
+Build cache grows over time. The builder prune command removes cached build data, and image prune removes dangling images. Run prune commands deliberately, because the next build after pruning pays full price for every step.
+
+Check disk usage before pruning blindly. Docker reports how much space images, containers, and build cache occupy. That report tells you whether pruning is urgent or merely tidy.
+
+Never prune on a shared build machine without telling the team. Their next builds slow down without warning. A short message turns a surprise into a planned cost.
+
+Server care habits support this housekeeping. The explainer {{link:BLG-10145}} describes server roles. Permission fixes in {{link:BLG-10144}} help when cleanup hits protected files.
+
+## Common mistakes
+
+### 1. Rebuilding without pulling the new base
+
+A no cache build on an old local base still produces an old image. Pull first, or add the pull flag. Fresh layers need a fresh foundation.
+
+### 2. Using no cache for every build
+
+Daily no cache builds waste serious time. The cache is a feature, not a trap. Reserve full rebuilds for updates, releases, and mystery behaviour.
+
+### 3. Deleting the old image before testing
+
+The previous image is your rollback path. Test the rebuilt site first. Delete old images only after the new one proves itself under real page loads.
+
+### 4. Ignoring Dockerfile order
+
+Code copied before package installs breaks the cache on every edit. Stable steps first and changing steps last keeps cached builds fast. Order is a design decision, not an accident.
+
+### 5. Assuming the tag proves freshness
+
+Tags are labels you control, not evidence. Inspect layer dates and check versions inside the container. Evidence beats labels when security fixes are the point.
+
+## Practice tasks
+
+Build a small image twice, once normally and once with no cache. Note which steps reported cached results in the first build. Time both builds and record the difference.
+
+Pull a newer tag of your base image and rebuild without cache. Inspect the layer history before and after. Confirm every layer date moved to today.
+
+Finally, reorder a practice Dockerfile so package installs come before code copying. Build, change one code file, and build again. Watch the install step stay cached this time.
+
+## Go deeper
+
+Read the official Docker guide to the build cache: [Docker build cache](https://docs.docker.com/build/cache/)
+
+Read the official build command reference for all flags: [docker buildx build reference](https://docs.docker.com/reference/cli/docker/buildx/build/)
+
+Then revisit {{link:BLG-10136}} for Docker foundations and {{link:BLG-10137}} for the virtual machine comparison. Keep cached builds for daily work and fresh builds for updates.
+
+## Frequently asked questions
+
+**Why rebuild without the cache after a base image update?**
+
+Cached layers can hide stale packages and old files from the previous base. A no cache rebuild forces every step to run against the fresh base image.
+
+**Does the no cache flag delete my old images?**
+
+No. It only tells the builder to ignore cached layers for this build. Existing images stay until you remove them yourself.
+
+**Should you pull the base image before rebuilding?**
+
+Yes. Pulling first, or using the pull flag on the build, makes sure the newest base is present. Otherwise the rebuild may reuse the old local copy.
+
+**Why is a no cache build slower?**
+
+Every instruction runs again, including package installs and file copies. The cache normally skips unchanged steps, so removing it trades speed for freshness.
+
+**How do you confirm the new image uses the updated base?**
+
+Check the image history or inspect output and compare creation details with the pulled base. Running the container and checking a version command also confirms the change.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

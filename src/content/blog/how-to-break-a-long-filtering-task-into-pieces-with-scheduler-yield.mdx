@@ -1,0 +1,219 @@
+---
+id: BLG-13670
+title: "How to Break a Long Filtering Task into Pieces with scheduler.yield()"
+slug: how-to-break-a-long-filtering-task-into-pieces-with-scheduler-yield
+description: "Break a long filtering task into small pieces with scheduler.yield() so clicks and typing stay responsive while a large product list updates."
+category: "Web Development"
+subcategory: "Performance"
+articleType: "How to"
+topics: ["scheduler yield", "long tasks", "web performance", "responsiveness"]
+entities: ["Scheduler", "JavaScript", "browser", "product list"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "scheduler yield break long task filtering responsiveness"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does scheduler.yield() actually do?"
+    a: "It pauses your async function and lets the browser handle other work. Your function continues later from the same place. Variables and loop position stay intact. Readers can click and type during the pause."
+  - q: "How large should each chunk be?"
+    a: "Start with a few hundred items per chunk. Measure on a slow device with real data. Smaller chunks respond sooner but add overhead. Larger chunks finish sooner but block longer."
+  - q: "What if the browser has no scheduler support?"
+    a: "Check for the method before calling it. Fall back to a timer based promise when it is missing. Filtering results stay the same. Only the yielding mechanism changes."
+  - q: "Does chunking make filtering faster overall?"
+    a: "No, total work stays about the same. Chunking spreads work across several turns. The page stays responsive during the task. That responsiveness is the real gain."
+  - q: "Why do results still freeze after filtering?"
+    a: "Rendering many rows can block the page by itself. Batch the rendering in chunks as well. Or show fewer rows with pagination. Treat rendering as a second task."
+---
+
+You can break a long filtering task into pieces with scheduler.yield() by checking part of the list, yielding to the browser, then checking the next part. The browser gets chances to handle clicks and typing between pieces. This article was checked on 2026-12-15.
+
+A single loop over a very large list can block the main thread. While that loop runs, the page cannot respond well to input. Buttons feel stuck and typed letters appear late. Readers blame the page, not the loop.
+
+Chunking does not make the total filtering work disappear. It spreads the same work over several turns. The win is responsiveness during the work. Results can also appear in stages, which feels faster than a frozen screen.
+
+Start with the wider picture in {{link:CRS-0001}}, then read {{link:BLG-10068}} and {{link:BLG-10069}} for slow page causes. Image weight in {{link:BLG-10070}} matters too. Async basics in {{link:BLG-10214}} and {{link:BLG-10215}} prepare you for await. Array practice in {{link:BLG-10219}} covers filter, and timer practice in {{link:BLG-10216}} explains older yielding tricks. Bundle weight in {{link:BLG-13671}} is the next performance step.
+
+<KeyFacts facts={[
+  { label: "Method", value: "scheduler.yield()" },
+  { label: "Pattern", value: "Filter in small chunks" },
+  { label: "Yield point", value: "Between chunks" },
+  { label: "Fallback", value: "Check support first" },
+  { label: "Goal", value: "Responsive clicks and typing" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why one long loop freezes the page
+
+The browser main thread handles much of your page work. It runs JavaScript, responds to input and prepares what readers see. One long task can hold that thread for too long. Other work then waits in line.
+
+Filtering ten thousand products sounds harmless. Each check may test price, category, stock and search text. Small checks add up across a large list. Rendering many result rows adds even more work.
+
+Readers notice the freeze before they notice the result. A click with no visible response feels broken. Typing that lags behind fingers feels worse. Responsiveness is part of correctness for interactive pages.
+
+Measure before you optimise. Use browser performance tools on a real device when you can. Look for long tasks during filtering. Then decide whether chunking is the right fix.
+
+## How scheduler.yield() helps
+
+The Scheduler API gives pages ways to arrange work. Its yield method returns a promise. When you await that promise, your function pauses. The browser can run other pending work before your function continues.
+
+That pause is the whole trick. Your loop keeps its place and its variables. No manual state machine is needed. Async and await syntax keeps the code readable.
+
+Yielding after every single item would be wasteful. Yielding after a sensible chunk balances overhead and responsiveness. A chunk might hold a few hundred items. Tune the size with real data and real devices.
+
+Support is not universal in every browser. Check for the method before you rely on it. Provide a fallback path for browsers without it. The fallback can yield with a timer based promise instead.
+
+<DataTable caption="Chunk choices for a filtering task" columns={["Choice", "Effect", "Watch out"]} rows={[["Small chunks", "More chances to respond", "More yield overhead"], ["Large chunks", "Less overhead", "Longer blocking periods"], ["Render at end", "One calm update", "Longer wait for results"], ["Render in batches", "Early visible progress", "Possible layout shifts"], ["Fallback yield", "Works in more browsers", "Less precise scheduling"]]} />
+
+Read the table as a design guide, not a promise. Chunk size should reflect item cost. Expensive checks need smaller chunks. Cheap checks can use larger chunks safely.
+
+## Plan the chunked filter
+
+First, decide what one chunk means. A fixed count of items is the simplest rule. Count based chunks are easy to test and explain. Time based chunks adapt better to slow devices.
+
+Second, decide when results appear. You can collect all matches and render once at the end. You can also render partial matches after each chunk. Partial rendering shows progress but may cause layout shifts.
+
+Third, handle a new search during an old search. Readers may type again before filtering ends. A simple run number can mark stale work. Old runs stop when they notice a newer run.
+
+Fourth, keep the filter rule pure and small. Pure rules are easy to test outside the page. Rendering code stays separate from matching code. Separation makes bugs easier to find.
+
+<Callout type="tip" title="Yield between chunks, not inside every check">Chunk first, then yield once per chunk. Yielding for every item adds overhead and slows the whole task. A few hundred items per chunk is a sensible starting point to measure.</Callout>
+
+## Worked example: filter products in pieces
+
+This example filters a large product list in small chunks. It yields between pieces so clicks and typing stay responsive. Results update after the full pass in this version. Partial updates are a later refinement.
+
+The code below is browser code. An honest limit applies here. Browser rendering and real input timing were not available in the writing environment, so no browser timing result is claimed. Run the code in your own browser to feel the difference.
+
+```javascript
+async function yieldToBrowser() {
+  if ("scheduler" in window && "yield" in scheduler) {
+    await scheduler.yield();
+    return;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function filterProducts(products, keep, chunkSize = 250) {
+  const matches = [];
+  for (let start = 0; start < products.length; start += chunkSize) {
+    const chunk = products.slice(start, start + chunkSize);
+    for (const product of chunk) {
+      if (keep(product)) {
+        matches.push(product);
+      }
+    }
+    if (start + chunkSize < products.length) {
+      await yieldToBrowser();
+    }
+  }
+  return matches;
+}
+```
+
+The fallback matters for older browsers. It still yields, just with older tools. Readers get responsiveness either way. Your filter logic stays identical in both paths.
+
+The matching logic was verified with a small Node model. The model used twelve sample items and chunks of four. It kept items priced at sixty or more. That logic model is labelled as a model, not a browser test.
+
+```javascript
+const products = Array.from({ length: 12 }, (_, i) => {
+  return { name: "Item " + (i + 1), price: (i + 1) * 10 };
+});
+const result = await filterInChunks(products, (p) => p.price >= 60, 4);
+console.log(result.out);
+console.log(result.yields);
+```
+
+The model printed Item 6 through Item 12 as matches. It also reported two yields between three chunks. Those outputs confirm chunk boundaries and match order. They do not prove browser responsiveness, which needs a browser.
+
+## Rendering results without a second freeze
+
+Filtering is only half the job. Building thousands of result rows can freeze the page again. Yielding during filtering will not fix slow rendering. Treat rendering as its own chunked task when needed.
+
+Show fewer rows at first when the list is huge. Pagination or a show more button keeps the page light. Readers rarely need every match at once. A count line can report the full total.
+
+Update the page in batches when you must show many rows. Build a batch, attach it, then yield again. The same chunk pattern applies. One pattern can serve both stages.
+
+Keep result updates calm for assistive technology. Announce final counts in a polite status region. Avoid announcing every partial batch. Calm updates help every reader.
+
+## Testing and checking your work
+
+Test the match rule with small known lists first. Include items at the price boundary. Include items that fail each condition. Boundary cases catch off by one errors early.
+
+Test chunk boundaries with counts that do not divide evenly. Twelve items in chunks of five leaves a short final chunk. Short final chunks often hide bugs. Your code should handle them without special cases.
+
+Then test in a real browser with a large list. Type during filtering and click buttons. Watch whether input stays responsive. Compare with the unchunked version on the same device.
+
+Also test the fallback path. Temporarily force the timer based yield in a test build. Results should match the scheduler path exactly. Only the yielding mechanism should change.
+
+Finally, test rapid repeated searches. Type, delete and type again quickly. The final results must match the final query. Stale runs must never overwrite fresh results.
+
+## Choosing chunk size with evidence
+
+Chunk size is a tuning decision, not a magic number. Start with a few hundred items and measure on a throttled device. Watch input delay while filtering runs. Then adjust the size and measure again with the same data.
+
+Item cost matters more than item count. A cheap price comparison can process many items per chunk. A check involving text searching or date parsing costs more. Expensive checks deserve smaller chunks to stay responsive.
+
+Time based chunking is the adaptive alternative. Process items until a small time budget runs out, then yield. Slow devices automatically get smaller chunks. Fast devices finish in fewer turns without extra pauses.
+
+Keep the time budget modest and consistent. Checking the clock after every item adds its own overhead. Check it every few dozen items instead. That balance keeps measurement cheap and chunks predictable.
+
+Watch memory while you tune. Collecting matches in one growing array is usually fine. Rendering partial results repeatedly can churn layout. Measure the whole interaction, not just the filter loop.
+
+Record your chosen size and the evidence behind it. A short comment near the constant helps future editors. Without context, someone will change it blindly. Evidence based constants survive refactors better.
+
+## Common mistakes
+
+### 1. Yielding after every item
+
+This adds a pause for each product. Overhead can exceed the filtering cost. The task becomes slower overall. Yield once per chunk instead.
+
+### 2. Forgetting browsers without support
+
+Calling a missing method throws an error. Filtering then stops completely. Check support first. Keep a timer based fallback ready.
+
+### 3. Letting stale searches win
+
+An old slow search may finish after a new one. Its results then replace fresh results. Mark each run with a number. Stop runs that are no longer current.
+
+### 4. Chunking the filter but not the render
+
+Thousands of new rows can still freeze the page. Readers see the same stuck feeling. Batch the rendering too. Or show fewer rows at first.
+
+### 5. Never measuring on a slow device
+
+A fast laptop hides long tasks well. Readers may use much slower phones. Test with throttling or real hardware. Tune chunk size from evidence.
+
+## Go deeper
+
+Read the official Scheduler yield reference at [MDN Scheduler yield](https://developer.mozilla.org/en-US/docs/Web/API/Scheduler/yield) for the method itself. The wider [MDN Scheduler page](https://developer.mozilla.org/en-US/docs/Web/API/Scheduler) explains the API family. Interaction timing guidance lives at [web.dev Interaction to Next Paint](https://web.dev/articles/inp).
+
+Then return to {{link:BLG-10068}} for load speed checks and {{link:BLG-13671}} for bundle weight. Async practice in {{link:BLG-10215}} will make the code feel familiar.
+
+## Frequently asked questions
+
+**What does scheduler.yield() actually do?**
+
+It pauses your async function and lets the browser handle other work. Your function continues later from the same place. Variables and loop position stay intact. Readers can click and type during the pause.
+
+**How large should each chunk be?**
+
+Start with a few hundred items per chunk. Measure on a slow device with real data. Smaller chunks respond sooner but add overhead. Larger chunks finish sooner but block longer.
+
+**What if the browser has no scheduler support?**
+
+Check for the method before calling it. Fall back to a timer based promise when it is missing. Filtering results stay the same. Only the yielding mechanism changes.
+
+**Does chunking make filtering faster overall?**
+
+No, total work stays about the same. Chunking spreads work across several turns. The page stays responsive during the task. That responsiveness is the real gain.
+
+**Why do results still freeze after filtering?**
+
+Rendering many rows can block the page by itself. Batch the rendering in chunks as well. Or show fewer rows with pagination. Treat rendering as a second task.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

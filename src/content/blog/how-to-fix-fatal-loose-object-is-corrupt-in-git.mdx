@@ -1,0 +1,194 @@
+---
+id: BLG-13876
+title: "How to Fix \"fatal: loose object is corrupt\" in Git"
+slug: how-to-fix-fatal-loose-object-is-corrupt-in-git
+category: "Troubleshooting and Fixes"
+subcategory: "Git Errors"
+articleType: "Fix an error"
+description: "Fix a corrupt loose object in Git by backing up the repository, identifying the damaged object, restoring it from a fresh clone, and running fsck."
+topics: ["Git corrupt object", "git fsck", "repository repair", "loose object"]
+entities: ["Git"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "git fatal loose object is corrupt repair repository"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "What is a loose object in Git?"
+    a: "It is a single stored piece of repository data in its own file. Commits, trees and file contents all live as objects. Loose objects sit under the objects folder before packing. Damage to one file breaks whatever references it."
+  - q: "Why back up before repairing anything?"
+    a: "Repair steps may delete damaged objects. A full copy of the folder preserves every option. You can retry from the copy if a step goes wrong. Backups turn panic into a procedure."
+  - q: "Why did a plain fetch not restore the object?"
+    a: "Git believes your repository already has that history. Fetch negotiates by commit, not by missing file contents. It sees nothing new to send. A fresh clone holds a clean copy you can restore from."
+  - q: "How do I know the repair worked?"
+    a: "Run the fsck check across the whole repository. It should finish quietly with a success exit code. Also read the restored object content directly. Both checks together prove the repair."
+  - q: "What if the object exists nowhere else?"
+    a: "Then recovery depends on other clones or backups. Ask teammates for a clone that holds the object. Check your own backups and any hosted copy. Prevention through pushing early is the real lesson."
+---
+
+Back up the whole repository folder first, identify the corrupt loose object with fsck, remove the damaged file, and restore the object from a fresh clone of the remote. Finish by running fsck until it passes cleanly. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Corruption messages sound catastrophic. Usually one object file is damaged while the rest of the repository is fine. A disk fault, a crashed write or a bad sync can flip bytes in that file. Git detects the damage because object contents must match their hash names.
+
+The repair is methodical rather than clever. Preserve evidence with a backup. Name the damaged object exactly. Replace it with a known good copy from elsewhere. Prove the result with a full integrity check.
+
+Start with {{link:CRS-0014}} for Git foundations. Then read {{link:BLG-10076}}, {{link:BLG-10077}} and {{link:BLG-10075}} for neighbouring fixes. Extra support sits in {{link:BLG-10078}}, {{link:BLG-10278}}, {{link:BLG-10435}}, {{link:BLG-10039}}, {{link:BLG-10036}} and {{link:BLG-10095}}.
+
+<KeyFacts facts={[{ label: "First step", value: "Copy the whole repository folder" }, { label: "Diagnosis", value: "git fsck names the object" }, { label: "Restore source", value: "Fresh clone of the remote" }, { label: "Proof", value: "fsck exits cleanly" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Reproduce the corruption safely
+
+This guide was tested in a temporary repository. The test committed one text file and pushed it to a bare remote. Then it flipped one byte inside the loose object file for that text. That single flipped byte stands in for real disk damage.
+
+Never experiment like this in a repository you care about. The point of the test was learning exact messages and repair steps. Your real repository deserves the backup first treatment below. Practice belongs in throwaway folders.
+
+Running fsck in the damaged test repository named the problem precisely. The exit code was 3, signalling errors found. Every line below is quoted from that real run.
+
+```bash
+git fsck --full
+```
+
+```text
+error: inflate: data stream error (incorrect data check)
+error: corrupt loose object '8b16e610aead8de908f26986108000fb92527439'
+error: unable to unpack contents of .git/objects/8b/16e610aead8de908f26986108000fb92527439
+error: 8b16e610aead8de908f26986108000fb92527439: object corrupt or missing: .git/objects/8b/16e610aead8de908f26986108000fb92527439
+missing blob 8b16e610aead8de908f26986108000fb92527439
+```
+
+Your hash and path will differ. The shape is what matters. Git names the corrupt object, its file path, and the missing blob it should have provided. A blob holds file contents, so some version of a file is unreadable.
+
+Other commands may phrase it as a fatal loose object error. The wording varies with the command that trips over the damage. The diagnosis path stays the same. Let fsck give you the full inventory.
+
+## Back up before touching anything
+
+Copy the entire repository folder somewhere safe. Include the hidden Git folder, not just your working files. The copy preserves corrupt objects, reflogs and uncommitted state. Every later step becomes reversible.
+
+```bash
+cp -r my-project my-project-backup
+```
+
+Check that the copy completed without errors. Note its location in your repair notes. Keep it until the repository passes checks and you have pushed successfully. Deleting the backup is the last step, days later.
+
+Also note any uncommitted work in the original. Copy changed files aside separately if they matter. Repair work focuses on the object store. Your newest edits deserve their own safety net.
+
+Resist running aggressive cleanup commands at this stage. Pruning and repacking can discard objects you still need. Diagnosis first, surgery second. The backup makes patience affordable.
+
+## Identify the damaged object
+
+Run fsck and save its output. The corrupt object hash is your target. Its file path follows a simple pattern. The first two hash characters name a folder, and the rest names the file inside.
+
+Confirm what the object should be. The fsck output calls it a missing blob in the test. Blobs hold file contents. Commits and trees can corrupt too, and fsck names those kinds as well.
+
+Count the damage before acting. One corrupt object is a small repair. Dozens suggest a failing disk or a broken sync tool. Fix the cause as well as the objects, or corruption will return.
+
+Check whether the object exists on the remote. If the commit was pushed, a fresh clone will contain a clean copy. If it never left your machine, look for other local clones and backups. The restore source decides your options.
+
+## Remove the damaged file and restore
+
+Delete only the corrupt object file named by fsck. In the test, that single removal changed the diagnosis from corrupt to missing. Missing is progress, because Git can accept a clean replacement. Do not delete neighbouring object files.
+
+A plain fetch will probably disappoint you here. The test ran one, and fsck still reported the missing blob. Git negotiates fetch by commit history, and your history already claims the object. Nothing new arrives to fill the hole.
+
+Clone the remote into a fresh folder instead. That clone contains a clean copy of the object. Read the object content from the clone and write it into your repository. The hash command stores it under its correct name.
+
+```bash
+git clone <remote-address> fresh-clone
+git -C fresh-clone cat-file -p <object-hash> | git hash-object -w --stdin
+```
+
+Replace the placeholders with your remote address and the hash from fsck. The command prints the hash it wrote. It should match the corrupt object hash exactly. A mismatch means you restored the wrong content.
+
+For a blob, the content flows through the pipe as file bytes. Commit and tree objects need more care, because their raw form matters. Copying the loose object file itself from the fresh clone also works when it exists there as a loose file. Match the method to the object kind fsck reported.
+
+<Callout type="warning" title="One file at a time">Delete only the object file fsck named as corrupt. Broad deletions inside the objects folder turn a small repair into a large one. Your backup is the safety net, not a licence for haste.</Callout>
+
+## Prove the repair with fsck
+
+Read the restored object directly first. In the test, reading the blob printed the original sentence about hello world. That confirms the content, not just the container. Then run the full integrity check.
+
+```bash
+git cat-file -p <object-hash>
+git fsck --full
+echo $?
+```
+
+In the test, fsck printed nothing and exited with code 0. Silence from fsck is success. The repository object store is consistent again. Your branches and files should behave normally.
+
+Continue with everyday checks. Run status, view recent log entries, and open the affected file. Make a small commit and push it. A successful push proves the remote accepts your history.
+
+Keep the backup folder until several normal work sessions pass. Then delete it deliberately. Note the cause if you found one, such as a failing drive. Replacing bad hardware prevents the sequel.
+
+<DataTable caption="Repair stages and their signals" columns={["Stage", "Command", "Healthy signal"]} rows={[["Diagnose", "git fsck --full", "Names the corrupt object"], ["Remove damage", "Delete the named object file", "Diagnosis becomes missing"], ["Restore", "Write object from fresh clone", "Printed hash matches"], ["Prove", "git fsck --full again", "Silence and exit code 0"]]} />
+
+## When several objects are corrupt
+
+Count the corrupt entries in the fsck output before acting. A handful can be restored one by one from a fresh clone. Dozens suggest the whole object store is untrustworthy. At that point, a fresh clone may become your new working copy.
+
+Preserve local only work before switching copies. Uncommitted changes and unpushed commits need rescue first. Copy changed files out, and note unpushed commit messages. Then rebuild from the clean clone with those pieces reapplied.
+
+Check the storage underneath either way. Run the disk health tools your operating system provides. Review any sync service touching the folder. Repair without prevention invites a repeat performance.
+
+## Worked example: one flipped byte
+
+Picture the tested repository as your own project. One text file is committed and pushed. A storage fault flips a byte inside its loose object. Commands touching that file start failing with corruption errors.
+
+Copy the whole folder as a backup. Run fsck and record the corrupt hash and path. Delete only that object file. Try fetch if you like, and observe the blob still missing.
+
+Clone the remote fresh and restore the object through the pipe command. Confirm the printed hash matches the fsck report. Read the object and see your original text. Run fsck and enjoy the silence.
+
+Push a small new commit to prove normal operation. Keep the backup for a few days. Investigate the storage fault that flipped the byte. The repair ends with prevention, not just recovery.
+
+## Common mistakes
+
+### 1. Repairing without a backup
+
+Deletion steps are hard to undo without a copy. Back up the whole folder first, every time. The copy costs minutes and saves options. Panic is a poor repair tool.
+
+### 2. Deleting broad parts of the object store
+
+Only the named corrupt file should go. Neighbouring objects are probably healthy. Broad deletion manufactures missing history. Precision is the whole technique here.
+
+### 3. Expecting fetch to refill the hole
+
+Fetch negotiates by history, not by missing contents. Your repository claims the object, so nothing transfers. Restore from a fresh clone instead. The test proved this the slow way.
+
+### 4. Skipping the final fsck
+
+A restored object can still leave other damage hidden. Run the full check until it exits cleanly. Read the restored content too. Proof beats hope in repair work.
+
+### 5. Ignoring the cause of corruption
+
+Flipped bytes often mean failing storage or bad syncing. Check the disk and any folder sync tools. Repeated corruption will outpace repeated repairs. Fix the source, then trust the repository.
+
+## Go deeper
+
+Read the [Git documentation for git fsck](https://git-scm.com/docs/git-fsck) for integrity check options. Read the [Git documentation for git status](https://git-scm.com/docs/git-status) for everyday state checks. Then revisit {{link:BLG-10076}} and {{link:CRS-0014}}.
+
+## Frequently asked questions
+
+**What is a loose object in Git?**
+
+It is a single stored piece of repository data in its own file. Commits, trees and file contents all live as objects. Loose objects sit under the objects folder before packing. Damage to one file breaks whatever references it.
+
+**Why back up before repairing anything?**
+
+Repair steps may delete damaged objects. A full copy of the folder preserves every option. You can retry from the copy if a step goes wrong. Backups turn panic into a procedure.
+
+**Why did a plain fetch not restore the object?**
+
+Git believes your repository already has that history. Fetch negotiates by commit, not by missing file contents. It sees nothing new to send. A fresh clone holds a clean copy you can restore from.
+
+**How do I know the repair worked?**
+
+Run the fsck check across the whole repository. It should finish quietly with a success exit code. Also read the restored object content directly. Both checks together prove the repair.
+
+**What if the object exists nowhere else?**
+
+Then recovery depends on other clones or backups. Ask teammates for a clone that holds the object. Check your own backups and any hosted copy. Prevention through pushing early is the real lesson.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

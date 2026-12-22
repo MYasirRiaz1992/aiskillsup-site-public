@@ -1,0 +1,210 @@
+---
+id: BLG-13325
+title: "What Is Sliding Window Attention and How Do Long Context Models Save Compute?"
+slug: what-is-sliding-window-attention-and-how-do-long-context-models-save-compute
+description: "Sliding window attention lets each token look back over a fixed recent window instead of the whole context, cutting attention cost for long documents."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["sliding window attention", "long context models", "attention cost", "transformer efficiency"]
+entities: ["Mistral", "attention window", "key value cache", "transformer"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sliding window attention long context compute"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What is sliding window attention?"
+    a: "Each token attends only to a fixed number of recent tokens instead of the full history. The window slides forward as generation proceeds, keeping attention cost bounded."
+  - q: "How does the model still use distant context?"
+    a: "Information travels through layers. Each layer extends the reach by one window, so stacked layers can pass signals from far earlier tokens indirectly."
+  - q: "What can sliding window attention lose?"
+    a: "Exact detail from far outside the window can fade. Tasks needing precise recall of an early passage may suffer compared with full attention."
+  - q: "Does every layer use the same window?"
+    a: "Not always. Some models mix windowed layers with occasional full attention layers. The design balances cost against long range recall."
+  - q: "How does the window affect the key value cache?"
+    a: "Cache entries older than the window can be dropped or overwritten. That bounds cache memory even as conversations grow very long."
+---
+Sliding window attention lets each token attend only to a fixed number of recent tokens. Instead of comparing every token with the entire history, the model looks back over a moving window. Long context models save compute and cache memory this way, while stacked layers still pass information from further back.
+
+Full attention has a brutal cost curve. Double the context length and attention pairs roughly quadruple. A window breaks that curve by capping how far each token can look.
+
+One honest limit comes first. No model ran in this writing environment. The attention pair counts below were computed exactly in Python on 2026-12-15, and model design details follow the Mistral paper and official Hugging Face documentation checked on 2026-12-15.
+
+The course {{link:CRS-0022}} covers large language models. Fine tuning in {{link:BLG-10171}} is compared with retrieval there. Natural language processing in {{link:BLG-10179}} gives the field background.
+
+<KeyFacts facts={[
+  { label: "Rule", value: "Each token attends to a fixed recent window" },
+  { label: "Cost growth", value: "Linear in length once the window fills" },
+  { label: "Cache effect", value: "Old entries can be dropped or overwritten" },
+  { label: "Long range path", value: "Signals hop forward through stacked layers" },
+  { label: "Risk", value: "Exact distant detail can fade" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## The quadratic problem in full attention
+
+Attention compares queries with keys. In full attention, token number ten thousand compares against ten thousand earlier positions. Every new token adds a longer row of comparisons than the one before.
+
+Total pairs therefore grow with the square of length. Short prompts never notice. Long documents, codebases, and chat histories feel the cost in both time and memory.
+
+The key value cache grows too. Every token leaves state behind for future tokens to read. A very long conversation can fill GPU memory with cache alone.
+
+Serving many users multiplies the problem. Each request carries its own growing cache. Providers need cost that scales gently with length, or long context becomes a luxury feature.
+
+Tokens in {{link:BLG-10167}} are the units filling that context. Attention in {{link:BLG-10325}} explains the comparison mechanism itself.
+
+## How the window caps the work
+
+Sliding window attention sets a maximum lookback, such as 4,096 tokens. Token positions inside the window attend normally. Positions older than the window are simply not compared.
+
+Once the sequence passes the window size, each new token does the same amount of attention work. Total cost then grows linearly with length. The quadratic term disappears.
+
+The cache benefits as well. Entries that fall out of every future window can be evicted. Implementations often reuse a rolling buffer, so cache size stays bounded no matter how long generation runs.
+
+This is the design popularised by Mistral models. Their windowed layers handle long inputs at steady cost. The paper checked on 2026-12-15 describes the mechanism and its motivation.
+
+Not every model windows every layer. Some designs alternate local window layers with global layers. Global layers restore direct long range links at intervals, at higher cost.
+
+Transformers in {{link:BLG-10324}} show where attention sits in each block. Computer vision in {{link:BLG-10180}} uses related local windows over image patches.
+
+## Worked example: counting attention pairs
+
+Count query key pairs for two context lengths. The window stays fixed at 4,096 tokens. Full attention pairs equal the sum of positions each token can see, counting itself.
+
+```python
+for n, w in [(8192, 4096), (32768, 4096)]:
+    full = n * (n + 1) // 2
+    windowed = sum(min(i + 1, w) for i in range(n))
+    print(n, full, windowed, round(windowed / full * 100, 1))
+```
+
+Running that code in Python printed exact counts. At 8,192 tokens, full attention needed 33,558,528 pairs. The windowed version needed 25,167,872 pairs, which is 75.0 percent of full.
+
+At 32,768 tokens, the gap widens sharply. Full attention needed 536,887,296 pairs. The windowed version needed 125,831,168 pairs, only 23.4 percent of full.
+
+Notice the pattern. The window helps modestly when length is twice the window. It helps enormously when length is eight times the window. Longer contexts are exactly where savings matter.
+
+These counts cover attention pairs only. Other layers still cost compute per token. The claim is narrower and stronger for it: the quadratic part is tamed.
+
+<DataTable caption="Attention pairs with a 4096 token window" columns={["Context length", "Full attention pairs", "Windowed pairs", "Windowed share"]} rows={[["8192 tokens", "33558528", "25167872", "75.0 percent"], ["32768 tokens", "536887296", "125831168", "23.4 percent"]]} />
+
+<Callout type="note" title="The window is per layer">
+  A single windowed layer sees only recent tokens directly. Stacked layers relay information forward step by step. Effective reach grows with depth, even though each layer looks back a fixed distance.
+</Callout>
+
+## How distant information still travels
+
+A token representation after one windowed layer mixes in its recent neighbours. The next layer mixes those enriched representations again. Each layer extends the information horizon by roughly one window.
+
+With enough layers, signals from far earlier can influence the current token. The influence is indirect and compressed, like a message passed along a chain. Nuance can blur along the way.
+
+That trade suits many tasks. Local grammar, nearby references, and recent instructions dominate most text. Distant detail matters less often than raw length suggests.
+
+Exact recall is the weak spot. Quoting a number from page one while answering on page fifty needs precise distant access. Windowed models may approximate where full attention would retrieve.
+
+Retrieval in {{link:BLG-10170}} attacks the same problem from outside the model. Instead of attending over everything, you fetch the relevant passage into the window. The two techniques combine well.
+
+Hallucinations in {{link:BLG-10181}} become more likely when needed detail sits outside effective reach. Knowing your model window helps you judge when to retrieve instead of trust memory.
+
+## Choosing window sizes and hybrid designs
+
+A larger window preserves more direct context. It also costs more compute and cache per token. Window size is a budget decision disguised as an architecture detail.
+
+Hybrid designs spend the budget unevenly. Most layers stay local and cheap. A few global layers provide direct long range links where they matter most.
+
+Evaluate on your real workload. Long document question answering stresses distant recall. Long chat stresses recent coherence. The right design differs between them.
+
+Also check how your serving stack handles the cache. Rolling buffers and eviction policies decide real memory use. Architecture diagrams alone do not tell you the serving bill.
+
+Embeddings in {{link:BLG-10169}} and vector databases in {{link:BLG-10175}} support the retrieval side of long context systems. Windowed attention plus retrieval is a common production pairing.
+
+## Testing long context claims on your own documents
+
+Vendor context lengths describe what fits, not what the model uses well. Test with your real documents before trusting a headline number. Put a needed fact near the start and ask about it at the end.
+
+Vary the fact position systematically. Early, middle, and late placements reveal where recall weakens. Windowed and hybrid designs show different weakness patterns, and your workload decides which pattern hurts.
+
+Use questions that need exact values, not vibes. Numbers, dates, and names expose blurred recall quickly. Summary questions can pass even when precise retrieval has already failed.
+
+Compare against retrieval as a baseline. Fetching the right passage into a short context often beats attending over everything. The cheaper system that answers correctly wins.
+
+Record latency and cost beside accuracy. Long contexts bill you on every request, cached or not. A design that trims context intelligently can match quality at a fraction of the price.
+
+Repeat tests after model updates. Window sizes and hybrid patterns change between releases. Yesterday's recall map may not describe today's model.
+
+## Common mistakes
+
+### 1. Assuming the window equals total memory
+
+Layers relay information beyond one window. Effective reach exceeds the window size. Judge recall by testing, not by the window number alone.
+
+### 2. Expecting exact distant quotation
+
+Indirect relay blurs precise detail. Retrieve the passage into context when exact wording matters. Do not ask the window to be an archive.
+
+### 3. Comparing only attention pair counts
+
+Other layers still cost compute per token. Pair counts show the quadratic saving honestly. Total latency needs full profiling.
+
+### 4. Ignoring cache behaviour in serving
+
+Bounded cache is a headline benefit. Verify your stack actually evicts or rolls old entries. Architecture support and serving support are separate questions.
+
+### 5. Picking window size without workload tests
+
+Bigger windows cost more on every token. Test recall on your documents at candidate sizes. Spend the budget where failures actually occur.
+
+## Practice tasks
+
+Extend the Python count to 65,536 tokens with the same window. Compute the windowed share of full pairs. Describe how the saving grows with length.
+
+Next, take a long document you know and mark questions needing distant detail. Separate exact recall questions from summary questions. Decide which group retrieval should handle.
+
+Finally, check the documentation of a model you use. Note its window size and whether some layers use full attention. Record what that implies for your longest inputs.
+
+## Chunking documents to respect the window
+
+When documents exceed effective reach, chunking restores control. Split text into overlapping passages sized for the window. Retrieve the passages that answer the question and place them close to it.
+
+Overlap protects facts that straddle chunk boundaries. A sentence split across chunks loses meaning in both halves. Modest overlap costs storage and buys back those boundary facts.
+
+Keep chunk metadata with each passage. Source, page, and section labels help the model cite and help you debug. Retrieval quality problems become visible when provenance travels with text.
+
+Tune chunk size against your questions. Fact lookup favours small precise chunks. Synthesis questions need larger passages with surrounding argument intact. One size rarely serves both.
+
+## Go deeper
+
+Read the Mistral paper: [Mistral 7B on arXiv](https://arxiv.org/abs/2310.06825)
+
+Read the official model documentation: [Mistral in Hugging Face Transformers](https://huggingface.co/docs/transformers/model_doc/mistral)
+
+Then revisit {{link:BLG-10325}} for attention basics and {{link:CRS-0022}} for the language model course. Count pairs for your own context length before paying for full attention everywhere.
+
+## Frequently asked questions
+
+**What is sliding window attention?**
+
+Each token attends only to a fixed number of recent tokens instead of the full history. The window slides forward as generation proceeds, keeping attention cost bounded.
+
+**How does the model still use distant context?**
+
+Information travels through layers. Each layer extends the reach by one window, so stacked layers can pass signals from far earlier tokens indirectly.
+
+**What can sliding window attention lose?**
+
+Exact detail from far outside the window can fade. Tasks needing precise recall of an early passage may suffer compared with full attention.
+
+**Does every layer use the same window?**
+
+Not always. Some models mix windowed layers with occasional full attention layers. The design balances cost against long range recall.
+
+**How does the window affect the key value cache?**
+
+Cache entries older than the window can be dropped or overwritten. That bounds cache memory even as conversations grow very long.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

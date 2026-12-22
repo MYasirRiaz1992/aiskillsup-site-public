@@ -1,0 +1,216 @@
+---
+id: BLG-14055
+title: "How to Check an Uploaded File's Real Type from Its Magic Bytes in Node.js"
+slug: how-to-check-an-uploaded-file-s-real-type-from-its-magic-bytes-in-node-js
+description: "Check an uploaded file real type from its magic bytes in Node.js, reject renamed text files, and accept only true PNG, JPEG or PDF data."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["magic bytes", "file upload validation", "nodejs buffer", "mime type checking"]
+entities: ["Node.js", "JavaScript"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "nodejs check uploaded file real type magic bytes"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-16
+faq:
+  - q: "What are magic bytes in a file?"
+    a: "Magic bytes are fixed starting bytes that identify a file format. PNG files begin with a known eight byte signature. PDF files begin with the text marker for PDF. Reading those first bytes reveals the real type."
+  - q: "Why is checking the file extension not enough?"
+    a: "Anyone can rename a file in seconds. A text file renamed to end in png is still text. Extension checks trust the uploader completely. Magic bytes inspect the content itself instead."
+  - q: "How many bytes do you need to read?"
+    a: "A small prefix covers common formats. Eight bytes identify PNG and four bytes identify PDF. Reading the first sixteen bytes gives comfortable headroom. You never need the whole file for this check."
+  - q: "Does a matching signature prove the file is safe?"
+    a: "No. A real image can still carry hostile extras or exploit a decoder bug. Signature checks prove format, not safety. Keep size limits, safe storage names and updated decoders too. Layers together provide protection."
+  - q: "What should happen when the type does not match?"
+    a: "Reject the upload with a clear message and delete the temporary file. Do not store it under a guessed type. Tell the user which formats you accept. Quiet rejection without cleanup leaves junk on disk."
+---
+
+Check an uploaded file real type from its magic bytes in Node.js by reading the first bytes of the file and matching them against known signatures for formats such as PNG and PDF, instead of trusting the file name a user can rename. A renamed text file then gets rejected while a real image upload is accepted. Guidance here is dated 2026-12-16 and was checked on 2026-12-16.
+
+Use the guides below beside your practice file. Start with {{link:CRS-0035}} as the course pillar for this topic. Then read {{link:BLG-10054}}, {{link:BLG-10056}}, {{link:BLG-10055}} for the closest sibling guides. Extra practice sits in {{link:BLG-10259}}, {{link:BLG-10657}}, {{link:BLG-10293}}, {{link:BLG-10854}}, {{link:BLG-10057}}, {{link:BLG-10655}}, {{link:BLG-10455}}. Keep one guide open while you type. Small checked steps beat long passive reading.
+
+<KeyFacts facts={[{ label: "Method", value: "Read first bytes, match signatures" }, { label: "PNG signature", value: "Eight known starting bytes" }, { label: "PDF marker", value: "Starts with percent PDF text" }, { label: "Bytes read", value: "First 16 bytes is plenty" }, { label: "Renamed text file", value: "Rejected, no signature match" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Why file names and claimed types lie
+
+Upload forms receive whatever the sender chooses. The file name is just a label the sender typed. Renaming a file takes two seconds. An extension check therefore proves nothing. It trusts the least trustworthy party.
+
+The claimed content type is equally soft. Browsers guess it from the extension. Attack tools set it to anything at all. A script can claim to be an image. Your server must verify, not believe.
+
+Stored files get served back to other users. A mislabelled file can confuse browsers and decoders. Some browsers sniff content and render active markup. That path leads to script running in your origin. Type verification closes the door early.
+
+Magic bytes inspect the content itself. Formats stamp fixed signatures at the start. Those bytes are part of the format definition. Faking them means crafting a file that begins correctly. At minimum, casual renaming stops working.
+
+<DataTable caption="Signatures for common upload formats" columns={["Format", "Starting bytes in hex", "Bytes needed"]} rows={[["PNG", "89 50 4E 47 0D 0A 1A 0A", "8"], ["JPEG", "FF D8 FF", "3"], ["PDF", "25 50 44 46", "4"], ["GIF", "47 49 46 38", "4"], ["ZIP", "50 4B 03 04", "4"]]} />
+
+## Reading only the first bytes
+
+Open the uploaded temporary file for reading. Read a small prefix into a buffer. Sixteen bytes covers the formats in the table. Close the handle promptly afterwards. Small reads keep the check nearly free.
+
+Node file handles support positioned reads. You supply the buffer, offset, length and position. Position zero means the start of the file. The result tells you how many bytes arrived. Short files return fewer bytes than requested.
+
+Handle short files as rejections. A two byte file cannot be a valid PNG. Signature matching must check length first. Reading past the buffer end invites bugs. Length guards keep comparisons honest.
+
+Delete the temporary file on rejection. Upload middleware writes it before your check runs. Rejected files left behind fill disks and linger as risk. Cleanup belongs in the same code path as rejection. A finally style structure helps.
+
+<Callout type="warning" title="A signature proves format, not safety">Matching magic bytes shows the file starts like a real image or PDF. It does not prove the rest of the file is harmless. Keep size limits, generate your own storage names, serve with correct content types, and keep image decoders updated.</Callout>
+
+## Writing the signature matcher
+
+Write one small function that takes a buffer. It returns a type name or null. Each format check compares the known starting bytes. Order checks from longest signature to shortest. The first match wins.
+
+Compare bytes as numbers, not as text. Some signature bytes are not printable characters. Text decoding would mangle them. Buffer indexing gives raw byte values. Numeric comparison stays exact.
+
+Return a closed set of type names. Your code then maps names to allowed extensions and content types. Never echo uploader supplied names into storage paths. Generated names prevent path tricks and collisions. The detected type decides the extension.
+
+Keep the allow list short and explicit. Accept only formats your feature truly needs. Every accepted format adds decoder surface. A profile photo feature needs images, not archives. Narrow lists are safer lists.
+
+## Wiring the check into an upload route
+
+Upload middleware saves the file and gives you its path. Run the signature check before any further processing. Reject with a clear status and message on mismatch. Accept only when the detected type is allowed. Then move the file to its final home.
+
+Generate the final file name yourself. A random identifier plus the detected extension works well. Original names may contain path separators or tricks. Display names can live in the database separately. Storage names should be boring and safe.
+
+Serve the file with the detected content type. Add a no sniff header so browsers respect it. That pairing stops content sniffing surprises. The type you verified is the type you declare. Consistency closes the loop.
+
+Log rejections without logging file contents. Counts and claimed types help spot abuse patterns. File bytes in logs create new risks. Record the decision, not the data. Monitoring stays useful and safe.
+
+## Worked example: a renamed text file gets rejected
+
+Start with the pure matcher in Node. Feed it byte buffers built in code. One buffer holds the PNG signature. One holds PDF text. One holds plain words pretending to be an image.
+
+```javascript
+function sniff(buffer) {
+  if (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 &&
+      buffer[2] === 0x4e && buffer[3] === 0x47) return "png";
+  if (buffer.length >= 4 && buffer[0] === 0x25 && buffer[1] === 0x50 &&
+      buffer[2] === 0x44 && buffer[3] === 0x46) return "pdf";
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 &&
+      buffer[2] === 0xff) return "jpeg";
+  return null;
+}
+console.log(sniff(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])));
+console.log(sniff(Buffer.from("%PDF-1.7")));
+console.log(sniff(Buffer.from("hello, this is text")));
+// Output:
+// png
+// pdf
+// null
+```
+
+The three lines prove the core behaviour. Real signatures match their formats. Plain text matches nothing and returns null. That null is your rejection signal. Predict each line before running.
+
+Now read a real file prefix and feed the matcher. The code below opens a path, reads sixteen bytes and closes the handle. Point it at a genuine image and at a renamed text file. The verdicts should differ exactly as the table promises.
+
+```javascript
+const fs = require("node:fs/promises");
+async function detectType(path) {
+  const handle = await fs.open(path, "r");
+  try {
+    const buffer = Buffer.alloc(16);
+    const { bytesRead } = await handle.read(buffer, 0, 16, 0);
+    return sniff(buffer.subarray(0, bytesRead));
+  } finally {
+    await handle.close();
+  }
+}
+```
+
+In the upload route, compare the detected type with your allow list. A null result or an unlisted type means rejection. Delete the temporary file and answer with a clear message. An allowed type proceeds to storage under a generated name.
+
+Honest limits apply here. The matcher was run in Node for this article with buffers built in code, and its output is quoted exactly. No real upload request was served here, so wire the check into your own route and test with a genuine image plus a renamed text file. The file reading calls follow the official Node documentation checked on 2026-12-16.
+
+## Formats that need more care
+
+Some formats share container signatures. Office documents and many app packages are ZIP files inside. A ZIP signature alone cannot tell them apart. Deeper inspection reads internal entries. Decide whether your feature needs that depth.
+
+Text formats have no magic bytes. CSV and plain text start with arbitrary content. Signature checks cannot verify them. Parse them strictly instead and limit size. Different formats need different verification.
+
+SVG deserves special suspicion. It is XML text that can carry script. Treating it as a harmless image invites trouble. Either reject SVG uploads or sanitise them thoroughly. Many teams simply exclude the format.
+
+Animated and layered formats add decoder load. Huge dimensions can exhaust memory during processing. Cap pixel dimensions as well as file size. A small file can describe a giant canvas. Limits must cover both axes of abuse.
+
+## Defence in depth around uploads
+
+Size limits come before everything. Reject oversized files during upload, not after. Streaming limits protect disk and memory. A signature check on a giant file arrives too late. Order your defences by cost.
+
+Store uploads outside the web root where possible. Serve them through a route you control. That route sets content type and disposition headers. Direct static serving skips your decisions. Controlled serving keeps promises.
+
+Scan or re-encode images when stakes are high. Re-encoding strips trailing junk and metadata. It also proves the decoder can parse the file. Failed re-encodes become rejections. The stored copy is then one you produced.
+
+Keep decoders and libraries updated. Image parsers are frequent security targets. Old versions carry known flaws. Upload features amplify parser exposure. Patching cadence is part of the feature.
+
+## Testing your checker like an attacker
+
+Rename a text file to an image extension. Upload it and expect rejection. That is the headline test from this article. If it passes, your check is decorative. Fix wiring before anything else.
+
+Truncate a real image to a few bytes. The signature may match while the file is useless. Later processing should reject it cleanly. Errors must not crash the route. Graceful failure is a feature.
+
+Append junk after a valid image. The signature still matches. Decide whether trailing data matters for your use. Re-encoding removes it if you process images. Know your answer before an attacker asks.
+
+Try uppercase extensions and double extensions. Names like photo.PNG or photo.png.txt confuse naive checks. Your detected type ignores names entirely. Storage names come from detection. Name games then achieve nothing.
+
+## A practice ladder from matcher to upload route
+
+Start with the pure matcher and built buffers. Predict each verdict before running. Add GIF and ZIP signatures from the table. Test a short two byte buffer too. Length guards should return null.
+
+Next, read prefixes from real files on disk. Use a genuine photo and a renamed text file. Confirm the verdicts match expectations. Print only the detected type, never file contents. Clean output keeps practice safe.
+
+Then wire the check into an upload route. Reject mismatches and delete temporary files. Store accepted files under generated names. Serve them with detected content types. Walk the full path as a user would.
+
+Finish with the attacker tests above. Renamed text, truncated image, appended junk, name games. Each should fail safely or be neutralised. You now own a verified upload gate. Keep the allow list narrow forever.
+
+## Common mistakes
+
+### 1. Trusting the extension or claimed content type
+
+Both values come from the uploader. Renaming defeats them in seconds. Inspect magic bytes in the content instead. Verify, never believe.
+
+### 2. Reading the whole file for the check
+
+Signatures live in the first few bytes. Reading megabytes wastes memory and time. Read a sixteen byte prefix. Small reads keep checks cheap.
+
+### 3. Forgetting length guards on short files
+
+Tiny files cannot hold a full signature. Unguarded comparisons read past the data. Check buffer length before each match. Short files should return null.
+
+### 4. Leaving rejected temporary files on disk
+
+Upload middleware writes files before your check. Rejections without cleanup fill the disk. Delete the temporary file on every rejection path. Cleanup is part of the check.
+
+### 5. Treating a signature match as proof of safety
+
+Format proof is not safety proof. Keep size limits, generated names and updated decoders. Serve with the detected content type. Layers together protect you.
+
+## Go deeper
+
+Read the [Node file system reference](https://nodejs.org/api/fs.html) for positioned reads and the [MIME types guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/MIME_types) for declared content types. Type each example yourself. Your renamed text file test decides when the topic is done.
+
+## Frequently asked questions
+
+**What are magic bytes in a file?**
+
+Magic bytes are fixed starting bytes that identify a file format. PNG files begin with a known eight byte signature. PDF files begin with the text marker for PDF. Reading those first bytes reveals the real type.
+
+**Why is checking the file extension not enough?**
+
+Anyone can rename a file in seconds. A text file renamed to end in png is still text. Extension checks trust the uploader completely. Magic bytes inspect the content itself instead.
+
+**How many bytes do you need to read?**
+
+A small prefix covers common formats. Eight bytes identify PNG and four bytes identify PDF. Reading the first sixteen bytes gives comfortable headroom. You never need the whole file for this check.
+
+**Does a matching signature prove the file is safe?**
+
+No. A real image can still carry hostile extras or exploit a decoder bug. Signature checks prove format, not safety. Keep size limits, safe storage names and updated decoders too. Layers together provide protection.
+
+**What should happen when the type does not match?**
+
+Reject the upload with a clear message and delete the temporary file. Do not store it under a guessed type. Tell the user which formats you accept. Quiet rejection without cleanup leaves junk on disk.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

@@ -1,0 +1,222 @@
+---
+id: BLG-14069
+title: "How to Create an Index on a Large PostgreSQL Table Without Locking Writes with CREATE INDEX CONCURRENTLY"
+slug: how-to-create-an-index-on-a-large-postgresql-table-without-locking-writes-with-create-index-concurrently
+description: "Build an index on a busy PostgreSQL orders table with CREATE INDEX CONCURRENTLY so inserts keep flowing, and clean up invalid indexes safely."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["concurrent index", "locking", "large table", "invalid index"]
+entities: ["PostgreSQL", "SQL", "CREATE INDEX CONCURRENTLY"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "postgresql create index concurrently large table locking writes"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "Why does a normal index build block writes?"
+    a: "A plain CREATE INDEX takes a lock that blocks writes to the table while it builds. On a small table that pause is invisible. On a large busy table it can stall orders. The concurrent option avoids that long block."
+  - q: "Can CREATE INDEX CONCURRENTLY run in a transaction?"
+    a: "No. PostgreSQL does not allow it inside a transaction block. Migration tools that wrap everything in transactions will fail. Configure the migration to run outside a transaction. Test the migration path before production."
+  - q: "What is an invalid index?"
+    a: "A failed concurrent build can leave an index marked invalid. It exists but the planner will not use it for queries. It still costs write overhead. Drop it and rebuild after fixing the cause."
+  - q: "How do I check whether the build finished well?"
+    a: "Query the pg_indexes view and check index validity in the system catalogues. Confirm the index exists and is valid. Then run an explain on a sample query. The planner should consider the new index."
+  - q: "Is the concurrent build slower?"
+    a: "Yes, it usually takes longer than a plain build. It does extra passes to stay safe beside live writes. That trade buys availability during the build. On busy tables availability wins."
+---
+
+You create an index on a large PostgreSQL table without locking writes by using CREATE INDEX CONCURRENTLY, which builds the index in stages while inserts and updates keep flowing. It cannot run inside a transaction block. A failed build can leave an invalid index that you must check for and drop before retrying. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Indexes make queries fast, but building one takes work. On a small table the build finishes in a blink. On a large orders table it can take real time. During that time, writes matter.
+
+A plain index build locks the table against writes. Orders stop inserting until it finishes. Customers see errors or spinning checkouts. The cure becomes an outage.
+
+Start with {{link:CRS-0032}} for SQL foundations. Then read {{link:BLG-10031}}, {{link:BLG-10065}} and {{link:BLG-10235}} for database basics. Extra support sits in {{link:BLG-10066}}, {{link:BLG-10067}}, {{link:CRS-0035}}, {{link:CRS-0036}}, {{link:BLG-14067}} and {{link:BLG-14068}}.
+
+<KeyFacts facts={[{ label: "Command", value: "CREATE INDEX CONCURRENTLY" }, { label: "Writes during build", value: "Keep flowing" }, { label: "Transaction block", value: "Not allowed" }, { label: "Failed build leaves", value: "Possibly an invalid index" }, { label: "Verify with", value: "pg_indexes and validity check" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## How a plain index build locks the table
+
+CREATE INDEX without options takes a share lock on the table. Reads continue during the build. Writes wait until the build completes. On a busy table, waiting writes pile up fast.
+
+Queueing writes hurt beyond the table itself. Application connection pools fill with waiting requests. Timeouts cascade into unrelated features. A maintenance task becomes a site incident.
+
+Small tables hide this risk in development. The build finishes before anyone notices. Production data volume changes everything. Habits formed on tiny tables fail at scale.
+
+Planning the build method is part of schema work. Table size and write rate decide the approach. Busy and large means concurrent. Small and quiet can use the plain form.
+
+<DataTable caption="Plain versus concurrent index builds" columns={["Aspect", "Plain build", "Concurrent build"]} rows={[["Writes during build", "Blocked", "Keep flowing"], ["Build speed", "Faster", "Slower, extra passes"], ["Inside transaction", "Allowed", "Not allowed"], ["Failure leftover", "None, rolls back", "Possible invalid index"]]} />
+
+## What CONCURRENTLY changes
+
+The concurrent build works in stages. It scans the table, waits for old transactions, then catches up on changes. Writes proceed throughout. The index becomes usable only when fully built.
+
+Extra passes explain the slower build. Safety beside live traffic costs time. That trade is deliberate. Availability usually outranks build speed.
+
+Brief locks still occur at stage boundaries. They are short compared with a full build lock. Most applications never notice them. Long running transactions can delay those stages, though.
+
+The finished index is identical in use. Queries and planner treat it like any index. Only the construction method differed. No application changes are needed afterwards.
+
+## Run the concurrent build
+
+Write the command with a clear index name. Name the table and columns as usual. Add CONCURRENTLY right after CREATE INDEX. Run it as its own statement, outside any transaction.
+
+```sql
+CREATE INDEX CONCURRENTLY orders_customer_created_idx
+ON orders (customer_id, created_at);
+```
+
+Migration frameworks need configuration for this. Many wrap migrations in transactions by default. That wrapper makes the concurrent build fail. Mark this migration as non transactional in your tool.
+
+Unique indexes can also build concurrently. Existing duplicate data then fails the build. The failure can leave an invalid index behind. Clean duplicates before building unique indexes.
+
+Watch the session while it runs. Do not cancel casually and assume rollback. Cancellation can leave the invalid leftover. Know the cleanup steps before starting.
+
+<Callout type="warning" title="Never wrap it in a transaction">CREATE INDEX CONCURRENTLY inside a transaction block raises an error. Check your migration tool settings first. A failed deploy at midnight teaches this lesson harshly.</Callout>
+
+## Worked example: orders keep inserting during the build
+
+The checking environment had no PostgreSQL server, so no live build output is claimed here. The steps follow the PostgreSQL documentation checked on 2026-12-16. Run them against a staging copy with realistic volume. Verify inserts succeed while the build runs.
+
+Open two database sessions. In the first, start the concurrent build on the orders table. In the second, insert a new order while the build runs. The insert should complete without waiting for the build.
+
+```sql
+-- Session one: start the build
+CREATE INDEX CONCURRENTLY orders_customer_created_idx
+ON orders (customer_id, created_at);
+```
+
+```sql
+-- Session two: while the build runs, this should succeed
+INSERT INTO orders (customer_id, total_cents, status)
+VALUES (42, 2599, 'paid');
+```
+
+After the build finishes, confirm the index exists. The pg_indexes view lists indexes with their definitions. Look for your index name and table. Presence alone is not enough, validity comes next.
+
+```sql
+SELECT indexname, indexdef
+FROM pg_indexes
+WHERE tablename = 'orders';
+```
+
+Check validity through the system catalogue. The pg_index view carries an indisvalid flag. True means the planner may use the index. False means cleanup and rebuild are required.
+
+```sql
+SELECT indexrelid::regclass AS index_name, indisvalid
+FROM pg_index
+WHERE indexrelid = 'orders_customer_created_idx'::regclass;
+```
+
+Finally, explain a query the index should serve. Filtering orders by customer and date fits this index. The plan may choose it when statistics favour it. Small tables may still prefer a sequential scan, and that can be correct.
+
+## Handle the invalid index leftover
+
+A failed concurrent build can leave an invalid index. Causes include duplicate data for unique indexes and cancelled builds. The index object exists but is unusable. Queries ignore it, writes still maintain it.
+
+Check indisvalid whenever a build errors. Do not assume the failure cleaned up after itself. That assumption leaves dead weight on the table. Every insert pays for an index nobody uses.
+
+Drop the invalid index before retrying. Dropping concurrently also exists for busy tables. Fix the root cause first, such as duplicate rows. Then rebuild and verify validity again.
+
+```sql
+DROP INDEX CONCURRENTLY orders_customer_created_idx;
+```
+
+Retry with the same clear name. Name reuse after dropping is fine. Document the incident in the migration notes. Future operators deserve the story.
+
+## Prepare before building on a busy table
+
+Check table size and write rate first. Confirm the concurrent method is truly needed. Small tables build plainly in moments. Unneeded complexity invites its own failures.
+
+Look for long running transactions. They can stall concurrent build stages. Coordinate with application owners about batch jobs. A quiet window still helps, even with concurrency.
+
+Ensure disk space for the new index. Indexes on large tables are large files. A full disk mid build is a bad day. Estimate from similar existing indexes.
+
+Tell the team a build is running. Monitoring graphs will show extra load. Informed teammates do not panic at the bump. Communication is part of database work.
+
+## Verify the index earns its keep
+
+An index that no query uses is pure cost. Check query plans for the target queries. Confirm the planner picks the index at production volume. Staging volume must resemble production for honest plans.
+
+Watch write performance after adding the index. Every insert now maintains one more structure. Usually the read gain wins easily. Measure instead of assuming.
+
+Review index usage over the following weeks. PostgreSQL statistics views report index scans. An unused index candidate can be dropped later. Dropping also deserves the concurrent option on busy tables.
+
+Keep index names descriptive forever. Names appear in plans, logs and errors. A name stating table and columns speeds diagnosis. Future you is a teammate too.
+
+## Practice on a staging copy
+
+Restore a realistic data volume into staging. Run the concurrent build with a second session inserting. Time both the build and the inserts. Feel the availability difference.
+
+Deliberately fail a unique concurrent build with duplicate data. Inspect the invalid leftover. Drop it concurrently and rebuild after cleaning. Rehearsed cleanup beats improvised cleanup.
+
+Test your migration tool path end to end. Confirm the non transactional setting works. Deploy the migration to staging exactly as production will run it. Surprises belong in staging.
+
+Finally, explain the target query before and after. Compare plans and timings honestly. If the index does not help, drop it. Evidence decides which indexes stay.
+
+## Monitor the build while it runs
+
+Long builds deserve watching. PostgreSQL exposes progress views for index creation. Checking them beats guessing from elapsed time. Operators can report real status to the team.
+
+Watch overall database load during the build. Scans compete with normal traffic for disk and CPU. A build during peak traffic may slow everyone. Concurrent means available, not free.
+
+Set expectations before starting. Estimate duration from table size and past builds. Tell stakeholders the estimate and the monitoring plan. Calm communication prevents mid build panic.
+
+Decide abort criteria in advance. Severe load or replication lag may justify stopping. Stopping leaves cleanup work, as covered earlier. A rehearsed abort beats a panicked one.
+
+Record actual duration after finishing. Future builds get better estimates. Index maintenance becomes routine instead of drama. Routine is the goal of operations work.
+
+## Common mistakes
+
+### 1. Building plainly on a busy large table
+
+Writes block for the whole build. Orders queue and timeouts cascade. Use the concurrent option when size and traffic demand it. Availability is the feature.
+
+### 2. Wrapping the build in a transaction
+
+PostgreSQL rejects concurrent builds inside transaction blocks. Migration defaults often add the wrapper. Configure the migration as non transactional. Test the deploy path in staging.
+
+### 3. Ignoring the invalid leftover
+
+Failed builds can leave invalid indexes behind. They cost writes and serve no queries. Check validity after every failure. Drop and rebuild after fixing the cause.
+
+### 4. Building without disk headroom
+
+Large indexes need large space. A full disk mid build endangers the database. Estimate size and check free space first. Boring preparation prevents exciting incidents.
+
+### 5. Never verifying planner use
+
+An unused index is pure overhead. Explain target queries at realistic volume. Watch usage statistics afterwards. Drop indexes that earn nothing.
+
+## Go deeper
+
+Read the [PostgreSQL CREATE INDEX reference](https://www.postgresql.org/docs/current/sql-createindex.html) for concurrent build rules. Read the [PostgreSQL pg_indexes view page](https://www.postgresql.org/docs/current/view-pg-indexes.html) for verification queries. Read the [PostgreSQL partial indexes page](https://www.postgresql.org/docs/current/indexes-partial.html) for related index design. Then revisit {{link:BLG-14068}} and {{link:CRS-0032}}.
+
+## Frequently asked questions
+
+**Why does a normal index build block writes?**
+
+A plain CREATE INDEX takes a lock that blocks writes to the table while it builds. On a small table that pause is invisible. On a large busy table it can stall orders. The concurrent option avoids that long block.
+
+**Can CREATE INDEX CONCURRENTLY run in a transaction?**
+
+No. PostgreSQL does not allow it inside a transaction block. Migration tools that wrap everything in transactions will fail. Configure the migration to run outside a transaction. Test the migration path before production.
+
+**What is an invalid index?**
+
+A failed concurrent build can leave an index marked invalid. It exists but the planner will not use it for queries. It still costs write overhead. Drop it and rebuild after fixing the cause.
+
+**How do I check whether the build finished well?**
+
+Query the pg_indexes view and check index validity in the system catalogues. Confirm the index exists and is valid. Then run an explain on a sample query. The planner should consider the new index.
+
+**Is the concurrent build slower?**
+
+Yes, it usually takes longer than a plain build. It does extra passes to stay safe beside live writes. That trade buys availability during the build. On busy tables availability wins.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

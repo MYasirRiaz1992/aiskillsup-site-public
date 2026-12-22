@@ -1,0 +1,230 @@
+---
+id: BLG-14056
+title: "How to Stream a ZIP of Several Files from Express Without Writing a Temp File"
+slug: how-to-stream-a-zip-of-several-files-from-express-without-writing-a-temp-file
+description: "Stream a ZIP of several files from Express with archiver, set download headers, handle errors, and leave no temporary archive on disk."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["express zip download", "archiver streaming", "nodejs response stream", "file bundling"]
+entities: ["Express", "Node.js", "archiver"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "express stream zip several files download archiver nodejs"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-16
+faq:
+  - q: "How do you stream a ZIP from Express without a temp file?"
+    a: "Create an archiver instance, pipe it into the Express response, append each file, then finalise the archive. Bytes flow to the browser as they are produced. No archive file is written to disk. The download starts immediately."
+  - q: "Which headers does a ZIP download need?"
+    a: "Set the content type to application zip and a content disposition attachment header with the file name. The browser then saves the response as a named download. Quote the file name in the header. Keep the name simple and safe."
+  - q: "What happens if a file is missing mid stream?"
+    a: "Headers may already be sent, so a clean error response is impossible. Check files exist before you start streaming. Listen for archive errors and destroy the response on failure. Prevention beats recovery once bytes flow."
+  - q: "Can you add generated content instead of files on disk?"
+    a: "Yes. Archiver can append strings and buffers with a chosen entry name. Reports generated in memory bundle neatly this way. Mix generated entries and disk files in one archive. Each entry just needs a name."
+  - q: "How do you verify the streamed ZIP is correct?"
+    a: "Download it and open the archive. Confirm every expected file is present with the right name. Extract and compare contents with the originals. A ZIP that opens cleanly with matching files proves the stream worked."
+---
+
+Stream a ZIP of several files from Express by piping an archiver instance straight into the response, appending each report file, and finalising the archive so bytes flow to the browser as they are produced. No temporary archive is left on disk, and the downloaded ZIP opens with all files inside under the right names. Guidance here is dated 2026-12-16 and was checked on 2026-12-16.
+
+Use the guides below beside your practice file. Start with {{link:CRS-0036}} as the course pillar for this topic. Then read {{link:BLG-10056}}, {{link:BLG-10055}}, {{link:BLG-10054}} for the closest sibling guides. Extra practice sits in {{link:BLG-10256}}, {{link:BLG-10654}}, {{link:BLG-10655}}, {{link:BLG-10455}}, {{link:BLG-10899}}, {{link:BLG-10259}}, {{link:BLG-10854}}. Keep one guide open while you type. Small checked steps beat long passive reading.
+
+<KeyFacts facts={[{ label: "Library", value: "archiver, streams ZIP bytes" }, { label: "Destination", value: "Express response, piped directly" }, { label: "Temp file", value: "None written to disk" }, { label: "Headers", value: "ZIP content type plus attachment name" }, { label: "Verify", value: "Open ZIP, check names and contents" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Why streaming beats temp files
+
+The naive route builds a ZIP file on disk first. Then it sends the file and deletes it. Cleanup code must handle every failure path. Forgotten archives fill disks quietly. Concurrent downloads need unique names too.
+
+Streaming skips the disk entirely. Archive bytes flow from generator to socket. Memory stays flat regardless of archive size. The download starts on the first byte. Users see progress immediately.
+
+Large bundles benefit most. A temp file approach waits for full compression before sending. Streaming overlaps compression with transfer. Total wait shrinks noticeably. Server disk wear disappears as a bonus.
+
+The trade is error handling discipline. Once bytes flow, headers are gone. You cannot swap in a tidy error page. Checks must happen before streaming starts. This tutorial builds that discipline in.
+
+<DataTable caption="Temp file route beside streaming route" columns={["Concern", "Temp file", "Streaming"]} rows={[["Disk use", "Full archive stored", "None"], ["First byte", "After compression", "Immediately"], ["Cleanup", "Delete after send", "Nothing to delete"], ["Errors", "Easy error page", "Check before starting"], ["Concurrency", "Unique names needed", "Naturally separate"]]} />
+
+## Setting download headers first
+
+Set headers before piping anything. The content type declares a ZIP archive. The disposition header marks an attachment with a file name. Browsers then save instead of displaying. Order matters because headers lock once bytes flow.
+
+Choose a clear download name. Reports with a date read well in download folders. Keep the name free of path separators and quotes. User supplied names need sanitising first. A generated name is safest.
+
+Express offers a helper for attachment headers. It sets disposition and can set content type from the extension. Using the helper reduces header typos. Manual headers work too when you prefer explicitness. Either way, set them before the pipe.
+
+Content length is usually unknown while streaming. Compression decides the final size as it runs. Browsers handle downloads without a length fine. Progress bars may show unknown totals. That is an acceptable trade for streaming.
+
+<Callout type="tip" title="Check every file before the first byte">Once streaming starts you cannot send a clean error response. Verify each file exists and is readable before setting headers. A missing report then becomes a normal error reply instead of a broken download.</Callout>
+
+## Appending files with the right entry names
+
+Each append call adds one entry to the archive. You pass the file path and an entry name. The entry name is what users see inside the ZIP. Keep entry names short and meaningful. Folder prefixes can organise larger bundles.
+
+Entry names must never leak server paths. Full disk paths inside a ZIP look unprofessional and reveal structure. Always supply an explicit entry name. Basenames of report files work well. Deliberate names beat accidental ones.
+
+Generated content appends the same way. Pass a string or buffer plus an entry name. A summary text file can ride beside disk reports. Users get context inside the bundle. Mixed sources, one archive.
+
+Compression level is a dial, not a virtue. Higher levels shrink text reports further. They also burn more CPU per download. The default balance suits most cases. Measure before tuning for your file mix.
+
+## Finalising and finishing cleanly
+
+Finalise tells archiver no more entries are coming. It writes the closing directory records. The response ends when the archive stream ends. Piping handles that ending for you. Do not end the response manually mid stream.
+
+Listen for archive errors throughout. A read failure mid stream must not hang the socket. Destroy the response on error so the client stops waiting. Log the failure with context. Silent hangs are the worst outcome.
+
+Client disconnects need handling too. Users cancel downloads and close tabs. The response close event signals abandonment. Stop reading files when nobody is listening. Wasted compression helps no one.
+
+Warnings from archiver deserve logging. Missing files can surface as warnings in some setups. Your pre checks should catch them earlier. Log anyway for visibility. Quiet warnings hide creeping bugs.
+
+## Worked example: three report files in one download
+
+Plan the bundle first as plain data. A list pairs disk paths with entry names. Validate that list before streaming. The planning step is testable without a server. Pure data first, sockets second.
+
+```javascript
+const reports = [
+  { path: "reports/sales.csv", name: "sales.csv" },
+  { path: "reports/stock.csv", name: "stock.csv" },
+  { path: "reports/notes.txt", name: "notes.txt" },
+];
+console.log(reports.length);
+console.log(reports.map((r) => r.name).join(", "));
+// Output:
+// 3
+// sales.csv, stock.csv, notes.txt
+```
+
+The output confirms three entries with clean names. No server paths appear in entry names. That list is the contract for the download. The route below streams exactly those entries.
+
+Install archiver from its official package, then write the route. Headers go first, then the pipe, then appends, then finalise. Error listeners guard the stream. Pre checks run before headers are set.
+
+```javascript
+const archiver = require("archiver");
+const fs = require("node:fs");
+app.get("/reports.zip", async (req, res) => {
+  const reports = [
+    { path: "reports/sales.csv", name: "sales.csv" },
+    { path: "reports/stock.csv", name: "stock.csv" },
+    { path: "reports/notes.txt", name: "notes.txt" },
+  ];
+  for (const report of reports) {
+    await fs.promises.access(report.path);
+  }
+  res.attachment("reports.zip");
+  const archive = archiver("zip", { zlib: { level: 9 } });
+  archive.on("error", (err) => {
+    console.error(err);
+    res.destroy(err);
+  });
+  archive.pipe(res);
+  for (const report of reports) {
+    archive.file(report.path, { name: report.name });
+  }
+  await archive.finalize();
+});
+```
+
+Request the route in a browser. A download named reports.zip should arrive. Open it and confirm all three files with correct names. Extract and compare contents with the originals. Matching contents prove the stream end to end.
+
+Honest limits apply here. The entry list logic was run in Node for this article and its output is quoted exactly. Express and archiver were not installed in this workspace, so no live download was captured here and none is claimed. The route follows the official archiver and Express documentation checked on 2026-12-16. Run it in your own project and open the result.
+
+## Authorisation before bundling
+
+Downloads often contain private data. Check the user may access every file in the bundle. One permitted file must not smuggle restricted neighbours. Authorise the whole list before streaming. Headers wait until permission is certain.
+
+File paths must never come raw from the request. User supplied paths invite directory traversal. Map identifiers to known files on the server. The client asks for a report, not a path. That boundary prevents whole classes of attack.
+
+Rate limit expensive bundles. Compression burns CPU on every request. Repeated giant downloads can starve the server. Limits and queues protect shared resources. Generous features need guardrails.
+
+Audit who downloaded what and when. Logs should record user, bundle and outcome. File contents never belong in logs. Metadata supports support and security reviews. Quiet accountability builds trust.
+
+## Folders inside the archive
+
+Entry names can contain folder prefixes. Reports can sit under a dated folder inside the ZIP. Users extracting get tidy structure. Prefixes are just part of the entry name. No extra API calls are needed.
+
+Keep nesting shallow. Deep folders annoy people extracting quickly. One level of grouping usually suffices. Name folders by meaning, not by server layout. The bundle is a product, design it.
+
+Duplicate entry names cause confusion. Two files with one name may overwrite on extraction. Deduplicate names during planning. Append a counter when names collide. Predictable extraction is part of correctness.
+
+Empty folders rarely need entries. ZIP tools create folders from file paths. Only add explicit folder entries when emptiness matters. Simpler archives extract more predictably. Let files imply structure.
+
+## Testing the download properly
+
+Open the archive with a fresh tool. Confirm names, count and sizes look right. Extract to a clean folder and diff contents. Byte identical files prove the stream. Visual checks alone miss truncation.
+
+Test with a missing file on purpose. Rename one report and request the bundle. You should get a clean error, not a broken ZIP. That test validates your pre checks. Restore the file afterwards.
+
+Test cancelling mid download. Start a large bundle and cancel it. The server should stop work and stay responsive. Watch logs for unhandled errors. Cancellation is normal user behaviour.
+
+Test two downloads at once. Streaming keeps them independent without temp names. Both archives should arrive complete. Concurrency bugs hide in shared state. Your design should have none to share.
+
+## A practice ladder from list to live bundle
+
+Start with the entry list and its checks. Print names and counts in Node. Add a duplicate name and deduplicate it. Planning logic is the foundation. Master it away from sockets.
+
+Next, install archiver and stream to a file instead of a response. Open the resulting ZIP and verify contents. File output is easier to inspect while learning. The append and finalise calls stay identical. Only the destination changes.
+
+Then move the stream into an Express route. Add headers, pre checks and error listeners. Download through a browser and verify again. Compare contents with the file version. Same bytes, new transport.
+
+Finish with authorisation and cancellation tests. Block an unauthorised request cleanly. Cancel a download and watch the server cope. You now own production grade bundling. No temp files were harmed.
+
+## Adding a readme entry to the bundle
+
+A short readme inside the ZIP helps recipients. It can name each file and explain its columns. Generate the text in memory at request time. Append it as a string entry beside the reports. No disk file is needed for generated text.
+
+Keep the readme factual and brief. List file names exactly as they appear in the archive. Note the date the bundle was generated. Avoid customer data beyond what reports already hold. The readme travels wherever the ZIP travels.
+
+Test that the readme extracts as readable text. Plain text with simple line breaks opens everywhere. Fancy formatting adds failure modes. A bundle that explains itself earns trust. Small courtesy, real value.
+
+## Common mistakes
+
+### 1. Writing a temp archive then forgetting cleanup
+
+Temp files leak on error paths and fill disks. Streaming removes the file entirely. Pipe archiver into the response instead. Nothing written means nothing to delete.
+
+### 2. Setting headers after piping starts
+
+Headers lock once bytes flow to the client. Late header calls throw or silently fail. Set attachment headers before the pipe. Order is part of correctness.
+
+### 3. Leaking server paths as entry names
+
+Full paths inside a ZIP reveal server structure. Always pass an explicit entry name. Basenames or tidy folder prefixes work well. Design the bundle contents deliberately.
+
+### 4. Skipping existence checks before streaming
+
+A missing file mid stream breaks the download. No clean error page is possible then. Check every file before setting headers. Prevention beats apology.
+
+### 5. Ignoring archive error events
+
+Unhandled stream errors hang sockets and crash processes. Listen for errors and destroy the response. Log with context for debugging. Failures should be loud and brief.
+
+## Go deeper
+
+Read the [archiver project page](https://github.com/archiverjs/node-archiver) for append options and the [Express API reference](https://expressjs.com/en/api/) for response helpers. Type each example yourself. Your opened ZIP decides when the topic is done.
+
+## Frequently asked questions
+
+**How do you stream a ZIP from Express without a temp file?**
+
+Create an archiver instance, pipe it into the Express response, append each file, then finalise the archive. Bytes flow to the browser as they are produced. No archive file is written to disk. The download starts immediately.
+
+**Which headers does a ZIP download need?**
+
+Set the content type to application zip and a content disposition attachment header with the file name. The browser then saves the response as a named download. Quote the file name in the header. Keep the name simple and safe.
+
+**What happens if a file is missing mid stream?**
+
+Headers may already be sent, so a clean error response is impossible. Check files exist before you start streaming. Listen for archive errors and destroy the response on failure. Prevention beats recovery once bytes flow.
+
+**Can you add generated content instead of files on disk?**
+
+Yes. Archiver can append strings and buffers with a chosen entry name. Reports generated in memory bundle neatly this way. Mix generated entries and disk files in one archive. Each entry just needs a name.
+
+**How do you verify the streamed ZIP is correct?**
+
+Download it and open the archive. Confirm every expected file is present with the right name. Extract and compare contents with the originals. A ZIP that opens cleanly with matching files proves the stream worked.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

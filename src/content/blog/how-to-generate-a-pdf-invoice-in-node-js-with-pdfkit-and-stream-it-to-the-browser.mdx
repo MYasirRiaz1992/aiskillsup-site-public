@@ -1,0 +1,226 @@
+---
+id: BLG-14058
+title: "How to Generate a PDF Invoice in Node.js with PDFKit and Stream It to the Browser"
+slug: how-to-generate-a-pdf-invoice-in-node-js-with-pdfkit-and-stream-it-to-the-browser
+description: "Generate a PDF invoice in Node.js with PDFKit, add line items and a correct total, then stream it to the browser as a named download."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["pdfkit invoice", "nodejs pdf generation", "stream pdf download", "line item totals"]
+entities: ["Node.js", "PDFKit"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "nodejs pdfkit generate pdf invoice stream browser download"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-16
+faq:
+  - q: "How do you stream a PDFKit invoice to the browser?"
+    a: "Create a PDF document, pipe it into the response, write the invoice content, then end the document. Set PDF content type and attachment headers first. Bytes flow as the document is built. No file needs to touch disk."
+  - q: "How should invoice money values be stored?"
+    a: "Store amounts as integer cents and format only for display. Floating point maths creates rounding surprises in totals. Integer arithmetic stays exact. Divide by one hundred at the final formatting step."
+  - q: "What file name should the invoice download use?"
+    a: "Use a clear name holding the invoice number, such as invoice 1042 in the file name. Keep it free of spaces and path characters. The attachment header carries the name to the browser. Users find it later in their downloads."
+  - q: "How do you verify the generated invoice?"
+    a: "Open the downloaded PDF and read every line. Check the customer name, each line item and the total against your data. Confirm the total equals the sum of the lines. A correct total in a readable layout proves the generator."
+  - q: "Can the same code save the invoice to disk instead?"
+    a: "Yes. Pipe the document into a file write stream instead of the response. The content code stays identical. Only the destination changes. Many teams generate once and both save and send."
+---
+
+Generate a PDF invoice in Node.js with PDFKit by creating a document, piping it into the browser response, writing the customer name, line items and total, then ending the document so the file streams as a download. The invoice opens with the correct total and a sensible file name, and no temporary file is needed. Guidance here is dated 2026-12-16 and was checked on 2026-12-16.
+
+Use the guides below beside your practice file. Start with {{link:CRS-0035}} as the course pillar for this topic. Then read {{link:BLG-10055}}, {{link:BLG-10056}}, {{link:BLG-10054}} for the closest sibling guides. Extra practice sits in {{link:BLG-10657}}, {{link:BLG-10854}}, {{link:BLG-10256}}, {{link:BLG-10655}}, {{link:BLG-10455}}, {{link:BLG-10057}}, {{link:BLG-10259}}. Keep one guide open while you type. Small checked steps beat long passive reading.
+
+<KeyFacts facts={[{ label: "Library", value: "PDFKit document stream" }, { label: "Destination", value: "Browser response, piped" }, { label: "Money storage", value: "Integer cents, formatted late" }, { label: "Demo total", value: "349.00 from two line items" }, { label: "File name", value: "Invoice number in attachment name" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Why invoices suit generated PDFs
+
+Invoices are structured documents. Customer, items, quantities, prices and a total. That structure maps neatly onto code. Generating them removes manual document work. Every invoice then shares one consistent layout.
+
+PDF suits invoices because layout is fixed. The document looks identical everywhere. Customers archive and forward PDFs comfortably. Printers handle them predictably. Email attachments arrive intact.
+
+Streaming suits on demand generation. The invoice builds when requested. Data is always current at click time. No stored files drift out of date. Disk stays free of document clutter.
+
+Some teams also archive generated invoices. Accounting may require stored copies. The same generator can write to storage. Generate once, save and send. Decide based on your record keeping duties.
+
+<DataTable caption="Demo invoice line items in cents" columns={["Item", "Quantity", "Unit price", "Line total"]} rows={[["Design work", "2", "150.00", "300.00"], ["Hosting setup", "1", "49.00", "49.00"], ["Total due", "", "", "349.00"]]} />
+
+## Money maths without rounding surprises
+
+Store prices as integer cents. A price of one hundred fifty units becomes fifteen thousand cents. Multiplication by quantity stays exact. Addition of lines stays exact. Integers never produce mystery decimals.
+
+Floating point money maths eventually bites. Values like point one have no exact binary form. Totals drift by a cent at the worst moment. Customers notice cent errors on invoices. Integer cents prevent the whole class.
+
+Format only at display time. Divide cents by one hundred and fix two decimals. Thousands separators help large totals read clearly. Currency symbols belong to the formatting step too. Stored values stay plain integers.
+
+Tax and discounts need explicit rules. Decide whether tax applies per line or on the subtotal. Rounding rules differ by jurisdiction and policy. Write the rule beside the calculation. Accountants will ask, and code should answer.
+
+<Callout type="tip" title="Cents in storage, decimals on paper">Keep every amount as integer cents through storage and maths. Convert to a decimal string only when drawing the invoice. Totals then match the sum of lines to the cent, every time.</Callout>
+
+## Laying out a one page invoice
+
+Start with a clear title and invoice number. Add your business name and contact details. Add the customer name below. Dates for issue and payment due belong near the top. Readers scan headers first.
+
+Line items form the body. Columns for description, quantity, unit price and line total. Align numbers to the right for easy comparison. A header row labels each column. Consistent spacing keeps rows readable.
+
+PDFKit positions text with coordinates and flow. Simple invoices can flow line by line. Column layouts need explicit x positions per cell. Track the current y position as rows advance. Page breaks need a check when rows run long.
+
+Finish with the total in a prominent spot. Bold text and a rule line above it help. Payment instructions follow the total. A short thank you note closes politely. The document should feel finished, not dumped.
+
+## Headers for a named download
+
+Set the content type to application pdf. Set content disposition to attachment with a file name. Browsers then save a named file. Inline disposition would open a viewer instead. Choose based on the user action.
+
+Build the file name from the invoice number. A name like invoice-1042.pdf is clear and safe. Avoid spaces and unusual characters. Customer names in file names can leak and break. Numbers are boring and perfect.
+
+Set headers before piping the document. Once bytes flow, headers are locked. Errors after that point cannot become tidy responses. Validate invoice data before starting. Prevention beats mid stream apology.
+
+Authorisation comes before generation. Only the owning customer or staff should fetch an invoice. Check permission before building anything. Sequential invoice numbers are guessable. Access control must not rely on obscurity.
+
+## Worked example: two line items and a streamed total
+
+Prove the money maths in Node first. Items carry quantity and price in cents. The total reduces to one integer. Formatting turns it into display text. No PDF library is needed for this check.
+
+```javascript
+const items = [
+  { name: "Design work", qty: 2, priceCents: 15000 },
+  { name: "Hosting setup", qty: 1, priceCents: 4900 },
+];
+const totalCents = items.reduce((sum, item) => sum + item.qty * item.priceCents, 0);
+console.log(totalCents, (totalCents / 100).toFixed(2));
+// Output:
+// 34900 349.00
+```
+
+The output proves the total in both forms. Thirty four thousand nine hundred cents is exact. The formatted text reads 349.00 for the invoice. That pair anchors the whole document. Every drawn number derives from cents.
+
+Install PDFKit from its official package, then build the route. Headers first, document second, pipe third. Write title, customer, items and total. End the document to finish the stream.
+
+```javascript
+const PDFDocument = require("pdfkit");
+app.get("/invoices/:id.pdf", (req, res) => {
+  const invoice = loadInvoice(req.params.id);
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", "attachment; filename=invoice-" + invoice.number + ".pdf");
+  const doc = new PDFDocument({ margin: 50 });
+  doc.pipe(res);
+  doc.fontSize(20).text("Invoice " + invoice.number);
+  doc.moveDown();
+  doc.fontSize(12).text("Billed to: " + invoice.customer);
+  doc.moveDown();
+  let totalCents = 0;
+  for (const item of invoice.items) {
+    const lineCents = item.qty * item.priceCents;
+    totalCents += lineCents;
+    doc.text(item.name + "  x" + item.qty + "  " + (lineCents / 100).toFixed(2));
+  }
+  doc.moveDown();
+  doc.fontSize(14).text("Total due: " + (totalCents / 100).toFixed(2));
+  doc.end();
+});
+```
+
+Request the route and open the download. The file name should carry the invoice number. Customer, items and total should match your data. The total should read 349.00 for the demo items. That open and read check is the acceptance test.
+
+Honest limits apply here. The money maths was run in Node for this article and its output is quoted exactly. PDFKit and Express were not installed in this workspace, so no PDF was generated or opened here and none is claimed. The document calls follow the official PDFKit documentation checked on 2026-12-16. Run the route in your project and inspect the result.
+
+## Columns, alignment and page breaks
+
+Single line text per item is a starting point. Real invoices align columns neatly. Draw each cell at a fixed x position. Right align numeric columns for comparison. Misaligned money columns look careless.
+
+Measure text width when truncating long names. Long descriptions can overflow into quantity columns. Wrap or shorten with an ellipsis. Test with your longest realistic item name. Layout must survive real data.
+
+Watch the y position as rows accumulate. When it nears the page bottom, add a page. Repeat the column header on the new page. Totals should not strand alone at a page top. Keep the total with at least one line above.
+
+Fonts affect every measurement. Built in fonts need no files and render everywhere. Custom fonts must be embedded from font files. Embedding grows file size modestly. Brand fonts are worth it for customer documents.
+
+## Saving, emailing and archiving copies
+
+Piping to a file stream saves the same document. Storage services accept streams as uploads too. Generate once and fan out to destinations. One generator, many deliveries. Consistency across copies is guaranteed.
+
+Email attachments can use a collected buffer. Buffer the document when size is modest. Invoices are small, so buffering is fine. Attach with the same clear file name. Customers receive identical documents.
+
+Archiving raises retention questions. Financial records often must be kept for years. Storage costs for PDFs are tiny. Access control matters more than space. Treat archives as sensitive financial data.
+
+Regeneration versus stored copies is a policy choice. Regenerating reflects current templates and data. Stored copies freeze history exactly. Audits usually prefer frozen history. Decide with your accountant, not by accident.
+
+## Testing invoices like an accountant
+
+Recompute every total by hand for test data. Include quantities above one and odd cent prices. A price ending in ninety nine cents stresses rounding. Integer maths should stay exact. Any drift means floats crept in.
+
+Test empty and single item invoices. Layout should hold without awkward gaps. Test many items for page breaks. Headers should repeat and totals land sensibly. Edge counts reveal layout assumptions.
+
+Test authorisation with another customer account. Their invoice request must be refused. Guessable numbers make this test essential. Refusal should reveal nothing about existence. Quiet denial protects privacy.
+
+Open the PDF in two different readers. Rendering should match in both. Print preview should show clean margins. Documents travel beyond your browser. Portability is the point of PDF.
+
+## A practice ladder from cents to customer document
+
+Start with the cents maths in Node. Predict totals for invented items before running. Add a discount and tax rule explicitly. Exact money handling is the foundation. Master it before layout work.
+
+Next, install PDFKit and write a file to disk. Open it and check layout calmly. File output is easier to inspect while learning. Iterate on spacing and alignment. The stream version reuses the same code.
+
+Then move generation into a route with headers. Download through a browser and verify the name. Compare contents with the disk version. Same generator, new destination. Authorisation checks join at this stage.
+
+Finish with columns, page breaks and archiving. Test long names and many items. Save a copy beside the download. You now own a complete invoice generator. Accountants may approve.
+
+## Numbering and dating invoices correctly
+
+Invoice numbers should be unique and sequential where your rules require it. Assign the number when the invoice is issued, not when drafted. Gaps in numbering raise questions during audits. Your database sequence should own this job. The PDF merely prints the assigned number.
+
+Issue date and due date both belong on the document. Terms such as payment within fourteen days should be explicit. Customers pay faster when expectations are printed. Ambiguous dates create support emails. Clarity on paper prevents chasing later.
+
+Corrections need new documents, not silent edits. A credit note or revised invoice keeps history honest. Regenerating a changed invoice under the same number confuses records. Financial documents are history, treat them that way. Your generator should print what the records say.
+
+## Common mistakes
+
+### 1. Doing money maths in floating point
+
+Decimal fractions drift in binary floating point. Totals end up a cent wrong. Store integer cents and format late. Exact maths keeps invoices trustworthy.
+
+### 2. Setting headers after piping the document
+
+Headers lock once bytes flow. Late calls fail or throw. Set content type and disposition first. Validate data before streaming too.
+
+### 3. Putting customer names in file names
+
+Names leak and contain awkward characters. Use the invoice number instead. Clear, safe and easy to find later. Boring file names serve everyone.
+
+### 4. Skipping authorisation on invoice routes
+
+Sequential numbers are easy to guess. Anyone could fetch other invoices. Check ownership before generating. Obscurity is not access control.
+
+### 5. Forgetting to end the document
+
+Without ending, the stream never finishes. Browsers wait and downloads hang. Always end the document after writing. The pipe then closes the response.
+
+## Go deeper
+
+Read the [PDFKit getting started guide](https://pdfkit.org/docs/getting_started.html) for document basics and the [Node stream reference](https://nodejs.org/api/stream.html) for piping behaviour. Type each example yourself. Your opened invoice decides when the topic is done.
+
+## Frequently asked questions
+
+**How do you stream a PDFKit invoice to the browser?**
+
+Create a PDF document, pipe it into the response, write the invoice content, then end the document. Set PDF content type and attachment headers first. Bytes flow as the document is built. No file needs to touch disk.
+
+**How should invoice money values be stored?**
+
+Store amounts as integer cents and format only for display. Floating point maths creates rounding surprises in totals. Integer arithmetic stays exact. Divide by one hundred at the final formatting step.
+
+**What file name should the invoice download use?**
+
+Use a clear name holding the invoice number, such as invoice 1042 in the file name. Keep it free of spaces and path characters. The attachment header carries the name to the browser. Users find it later in their downloads.
+
+**How do you verify the generated invoice?**
+
+Open the downloaded PDF and read every line. Check the customer name, each line item and the total against your data. Confirm the total equals the sum of the lines. A correct total in a readable layout proves the generator.
+
+**Can the same code save the invoice to disk instead?**
+
+Yes. Pipe the document into a file write stream instead of the response. The content code stays identical. Only the destination changes. Many teams generate once and both save and send.
+
+Checked on 2026-12-16. Updated on 2026-12-16.
