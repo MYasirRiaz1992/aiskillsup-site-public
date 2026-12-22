@@ -1,0 +1,229 @@
+---
+id: BLG-12096
+title: "Why Your Async forEach Finishes Before the Requests Inside It Complete"
+slug: why-your-async-foreach-finishes-before-the-requests-inside-it-complete
+description: "An async forEach reports done before its requests finish because forEach ignores returned promises. Use for of or Promise.all, with tested timings."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+topics: ["async", "forEach", "Promise.all", "for of loop"]
+entities: ["JavaScript", "forEach", "Promise.all", "async await"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Explainer"
+mainPhrase: "async foreach finishes before requests complete"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Why does async forEach finish too early?"
+    a: "forEach calls your async function but ignores the promise it returns. The loop ends immediately while the requests keep running in the background."
+  - q: "What should I use instead of async forEach?"
+    a: "Use a for of loop with await for one by one work. Use map with Promise.all when the requests can run at the same time."
+  - q: "Does await inside forEach pause the loop?"
+    a: "No. The await pauses only that one callback call. forEach has already moved on and returned before the callback resumes."
+  - q: "When is forEach still fine to use?"
+    a: "forEach suits simple synchronous work on each item. The moment the callback becomes async, switch to a loop that respects promises."
+  - q: "How do errors behave in async forEach?"
+    a: "Errors inside the callback become unhandled rejections. Your surrounding try and catch never sees them, which hides failures."
+---
+Your async forEach finishes early because forEach ignores the promises your callback returns. The loop starts each request and immediately moves on. Code after the loop runs while uploads are still in flight.
+
+This bug produces a very specific symptom. Your log says done, then the individual items report completion afterwards. A success message appears before the work succeeds. Sometimes the page moves on and the requests never matter.
+
+The course {{link:CRS-0010}} teaches asynchronous JavaScript from the event loop upward. The article {{link:BLG-10085}} covers a JavaScript mistake in this family. The article {{link:BLG-10087}} explains another quiet async trap. The article {{link:BLG-10096}} covers a related timing surprise.
+
+<KeyFacts facts={[
+  { label: "Root cause", value: "forEach ignores returned promises" },
+  { label: "Symptom", value: "Done message prints before items finish" },
+  { label: "Sequential fix", value: "for of loop with await inside" },
+  { label: "Parallel fix", value: "map plus Promise.all" },
+  { label: "Error trap", value: "Callback errors escape try and catch" },
+  { label: "Tested here", value: "Timings reproduced in Node.js" },
+]} />
+
+## What forEach actually does with your callback
+
+forEach was designed for synchronous callbacks. It calls your function once per item, in order. It does not look at what the function returns. Return values are simply discarded.
+
+An async function always returns a promise. When you pass one to forEach, each call returns a promise immediately. forEach discards every one of those promises. Nobody waits for them, and nobody watches them for errors.
+
+The await inside your callback still works locally. It pauses that single callback until its request finishes. But forEach already finished its whole loop by then. Pausing a callback cannot pause a loop that already ended.
+
+This was reproduced here in Node.js with timed delays. Three items waited 30, 10 and 20 milliseconds. The message after the loop printed first. Then items finished in delay order, not list order.
+
+```javascript
+items.forEach(async (item) => {
+  await upload(item);
+  console.log("done item", item);
+});
+console.log("after forEach call");
+```
+
+In the test, the after message printed before every done message. That ordering is the bug in miniature. Any code trusting the after position trusts a lie.
+
+## Fix one: a for of loop for one by one work
+
+A for of loop respects await in the normal way. Each iteration pauses until its request completes. The next item starts only after the previous one finishes. Code after the loop truly runs last.
+
+```javascript
+for (const item of items) {
+  await upload(item);
+  console.log("done item", item);
+}
+console.log("after for of loop");
+```
+
+In the Node.js test, items finished in list order. The after message printed last, as expected. Total time equalled the sum of the delays. Sequential work trades speed for order and simplicity.
+
+Choose this form when order matters. Choose it when each step depends on the previous result. Choose it when the server prefers gentle, one at a time traffic. Uploads to a small server often fit this pattern.
+
+Errors also behave properly here. A failed request throws into your surrounding try and catch. You decide whether to stop or continue. That control is part of the fix, not a bonus.
+
+## Fix two: map with Promise.all for parallel work
+
+When items are independent, run them together. Map each item to a promise, then wait for the whole group. Promise.all resolves when every promise resolves. Code after the await runs after all items finish.
+
+```javascript
+await Promise.all(items.map(async (item) => {
+  await upload(item);
+  console.log("done item", item);
+}));
+console.log("after Promise.all");
+```
+
+In the test, items finished in delay order again. The shortest delay finished first. But the after message waited for the slowest item. That waiting is the entire difference from forEach.
+
+Parallel work is faster but heavier. Fifty simultaneous uploads may overwhelm a server or a browser. Consider batching when the list is long. Small groups balance speed against load.
+
+Error handling needs one decision here. Promise.all rejects at the first failure. Other requests may still complete in the background. If you need every result regardless, look at the settled variant in the MDN docs.
+
+<Callout type="warning" title="Await inside forEach pauses nothing outside it">
+  The await pauses only that callback. forEach returns immediately and your next lines run early. Switch to for of or Promise.all whenever the callback is async.
+</Callout>
+
+## Worked example: uploads that reported success early
+
+Imagine a form uploading three photos, then showing a success banner. The code loops with async forEach and shows the banner after the loop. Visitors see success while photos still upload. Closing the tab at that moment loses the photos.
+
+The fix starts by choosing an order. Photos are independent, so parallel upload fits. Map the files to upload promises and wait with Promise.all. Show the banner only after that await resolves.
+
+```javascript
+await Promise.all(files.map((file) => uploadPhoto(file)));
+showBanner("All photos uploaded");
+```
+
+Now the banner means what it says. A failed upload rejects and lands in catch. The error message can name the problem honestly. The article {{link:BLG-12095}} covers the matching fetch status check for those uploads.
+
+Notice how small the change is. The upload function did not change at all. Only the loop shape changed. Most async bugs yield to small structural fixes like this.
+
+Test the fix with artificial delays, as done here. Log before, during and after the loop. The ordering of those logs proves the behaviour. Timing bugs deserve timing evidence.
+
+## The hidden error problem
+
+Async forEach hides errors as well as timing. A rejected promise inside the callback has no handler. The runtime reports an unhandled rejection. Your try and catch around the loop sees nothing.
+
+That means failures vanish from your user interface. The banner shows success over a failed upload. Support reports become impossible to reproduce. The code looks correct while lying quietly.
+
+Both fixes restore error visibility. The for of loop throws into catch directly. Promise.all rejects into catch as a group. Either way, your error handling finally participates.
+
+The article {{link:BLG-10085}} covers an empty array crash with a similar hidden edge. The article {{link:BLG-10087}} explores another silent failure mode. Loud errors beat quiet wrong answers every time.
+
+## Choosing between sequential and parallel
+
+Ask three questions about the work. Must items finish in order? Does each step need the previous result? Can the server handle simultaneous requests? The answers pick the loop for you.
+
+Order or dependence means for of. Independence plus a sturdy server means Promise.all. Long lists mean batches of parallel work. Write the choice in a comment so reviewers see the reasoning.
+
+Rate limits deserve respect in parallel code. An API may allow only a few requests per second. Firing hundreds at once earns rejections. Sequential or batched code stays inside the limit.
+
+Progress reporting differs too. Sequential loops report steady progress per item. Parallel work reports completions in finishing order. Either can drive a progress bar with a simple counter.
+
+<DataTable
+  caption="Loop choices for async work over a list"
+  columns={["Approach", "Waits properly", "Best for"]}
+  rows={[
+    ["async forEach", "No, returns immediately", "Nothing, avoid for async work"],
+    ["for of with await", "Yes, one item at a time", "Ordered or dependent steps"],
+    ["map with Promise.all", "Yes, waits for the slowest", "Independent parallel requests"],
+    ["Batched Promise.all", "Yes, group by group", "Long lists with rate limits"],
+    ["Plain forEach", "Not relevant, synchronous", "Simple sync work per item"],
+  ]}
+  source="MDN forEach and Promise.all documentation"
+/>
+
+## Spotting this bug in existing code
+
+Search your project for forEach with an async callback. That pairing is the smell. Each match deserves a loop replacement. The change is mechanical and low risk.
+
+Also search for done messages that print suspiciously early. Logs out of order are timing evidence. Reproduce with delays before and after your fix. The article {{link:BLG-12097}} applies the same reproduce first habit to regex.
+
+Linters can guard the future. Rules exist that flag async callbacks in forEach. Enable one if your setup supports it. Automation catches the relapse that memory misses.
+
+Teach the pattern in code review. One explained example prevents many repeats. The course {{link:CRS-0010}} builds the mental model behind it. Promises only help when something actually waits for them.
+
+## A quick audit for your existing project
+
+Search your codebase for forEach with an async callback. Each match is a candidate bug. Read the code after each loop and ask what it assumes. Success messages and navigation after the loop are red flags.
+
+Fix one occurrence at a time and test it. Choose for of for ordered work and Promise.all for parallel work. Watch the log ordering before and after. Evidence confirms each repair.
+
+Some matches may be harmless fire and forget work. Even then, errors vanish without a handler. Add explicit error handling or convert the loop anyway. Silent failure is rarely the intended design.
+
+Finish the audit with a lint rule if your tooling supports one. The rule guards new code while you sleep. The article {{link:BLG-12095}} covers the fetch status check that belongs inside many of these loops.
+
+## Common mistakes
+
+### 1. Adding await and expecting forEach to pause
+
+The await pauses the callback only. forEach has already returned by then.
+
+### 2. Wrapping the loop in try and catch
+
+Callback errors escape that catch entirely. They surface as unhandled rejections instead.
+
+### 3. Firing unlimited parallel requests
+
+Promise.all on a huge list can overwhelm servers. Batch long lists into groups.
+
+### 4. Showing success right after the loop
+
+With forEach, that message prints before the work ends. Wait properly, then celebrate.
+
+### 5. Keeping forEach for async work out of habit
+
+Habit is the root cause here. Reach for for of whenever the callback is async.
+
+One final habit ties this whole topic together. Reproduce the failure in the smallest form you can, change one thing, and confirm the result. That loop turns a confusing tool message into a known cause with a known fix. It also leaves evidence you can share with teammates, instead of a story about random changes that happened to work once. Small tests, honest limits and ordered checks will serve you in every tool you meet next.
+
+## Go deeper
+
+The MDN page for [forEach](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/forEach) notes that it does not wait for promises. The MDN page for [Promise.all](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all) documents parallel waiting and rejection behaviour.
+
+On this site, continue with the course {{link:CRS-0010}} for async foundations. The article {{link:BLG-12095}} covers the fetch status check. The article {{link:BLG-10085}} and {{link:BLG-10096}} keep the same timing theme.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**Why does async forEach finish too early?**
+
+forEach calls your async function but ignores the promise it returns. The loop ends immediately while the requests keep running in the background.
+
+**What should I use instead of async forEach?**
+
+Use a for of loop with await for one by one work. Use map with Promise.all when the requests can run at the same time.
+
+**Does await inside forEach pause the loop?**
+
+No. The await pauses only that one callback call. forEach has already moved on and returned before the callback resumes.
+
+**When is forEach still fine to use?**
+
+forEach suits simple synchronous work on each item. The moment the callback becomes async, switch to a loop that respects promises.
+
+**How do errors behave in async forEach?**
+
+Errors inside the callback become unhandled rejections. Your surrounding try and catch never sees them, which hides failures.

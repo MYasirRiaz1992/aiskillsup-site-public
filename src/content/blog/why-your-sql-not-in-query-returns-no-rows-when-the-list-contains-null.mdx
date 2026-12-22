@@ -1,0 +1,215 @@
+---
+id: BLG-12295
+title: "Why Your SQL NOT IN Query Returns No Rows When the List Contains NULL"
+slug: why-your-sql-not-in-query-returns-no-rows-when-the-list-contains-null
+description: "Your SQL NOT IN query returns no rows because one value in the list is NULL. See the three value logic at work and rewrite it with NOT EXISTS."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+topics: ["SQL NOT IN", "NULL values", "NOT EXISTS", "three value logic"]
+entities: ["SQL", "SQLite", "NULL"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Mistakes to avoid"
+mainPhrase: "sql not in null returns no rows"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "Why does NOT IN return no rows when the list contains NULL?"
+    a: "Because comparing with NULL gives unknown, not true or false. No row can prove it is outside the list, so every row is filtered out."
+  - q: "What is the safest replacement for NOT IN with a subquery?"
+    a: "Use NOT EXISTS with a matching condition. It checks for a matching row directly and is not disturbed by NULL values in the other table."
+  - q: "Does filtering NULL out of the subquery fix NOT IN?"
+    a: "Yes. Adding a condition that the subquery value is not null removes the poison value. NOT EXISTS is still the clearer long term habit."
+  - q: "Does the same trap affect a plain IN query?"
+    a: "IN still returns matching rows, because a true match wins. The trap bites NOT IN, where every comparison must come out false for a row to pass."
+  - q: "How can I check whether my list contains NULL?"
+    a: "Run the subquery on its own and look for an empty value. You can also count rows where the column is null before trusting NOT IN."
+---
+Your SQL NOT IN query returns no rows because one value in the list is NULL, and comparisons with NULL produce unknown instead of true or false. No row can prove it is outside the list, so the filter removes every row. Rewriting the query with NOT EXISTS brings the matching rows back.
+
+This guide runs the trap for real in SQLite. The course {{link:CRS-0032}} teaches SQL from the start on this site. The article {{link:BLG-10065}} helps you choose a database for a web app. The article {{link:BLG-10066}} explains relational databases, tables and keys. The article {{link:BLG-10067}} explains MongoDB and how it works.
+
+<KeyFacts facts={[
+  { label: "The trap", value: "One NULL in the list empties NOT IN results" },
+  { label: "Why", value: "Comparisons with NULL give unknown" },
+  { label: "Safe rewrite", value: "NOT EXISTS with a matching condition" },
+  { label: "Quick patch", value: "Filter NULL out of the subquery" },
+  { label: "Tested here", value: "Real SQLite run with exact output" },
+]} />
+
+## NULL means unknown, not zero and not empty
+
+NULL in SQL marks a missing or unknown value. It is not zero. It is not an empty text value. It means the database does not know. That meaning changes how comparisons behave. Asking whether a value equals NULL never answers true, because unknown could be anything. SQL gives a third answer beside true and false. That third answer is unknown.
+
+This three value logic surprises almost every beginner. In daily life, a list either contains your name or it does not. In SQL, a list containing an unknown entry cannot promise your name is absent. The unknown entry might be you. So the honest answer to "am I outside this list" is unknown, and a WHERE clause keeps only rows where the answer is true. Unknown rows are dropped, just like false rows.
+
+Hold on to that picture and the NOT IN trap explains itself. NOT IN asks whether a value differs from every entry in the list. One NULL entry makes one of those comparisons unknown. The overall answer can then never be true. Every row fails the filter, even rows that clearly should pass.
+
+The article {{link:BLG-11229}} explains SQL NULL values and missing data. The article {{link:BLG-10906}} finds missing values with IS NULL step by step. The lesson {{link:CRS-003204}} covers filtering rows with WHERE.
+
+<Callout type="warning" title="Empty result, check for NULL first">
+  When an exclusion query returns no rows and you expected some, look for NULL in the excluded list before you change anything else. It is the most common cause by far.
+</Callout>
+
+## The setup: customers and a blocked list
+
+The sample data is invented and small. A customers table holds four people. A blocked table holds customer ids to exclude. One blocked row has a real id, and one blocked row has NULL, perhaps from an import that missed a value.
+
+```sql
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT);
+CREATE TABLE blocked (customer_id INTEGER);
+INSERT INTO customers VALUES (1, 'Ayesha'), (2, 'Bilal'), (3, 'Chen'), (4, 'Dana');
+INSERT INTO blocked VALUES (2), (NULL);
+```
+
+The goal is simple. List every customer who is not blocked. The expected answer is Ayesha, Chen and Dana. Bilal is blocked, and the NULL row blocks nobody in real life. Watch what SQL does instead.
+
+## Worked example: the empty result and the NOT EXISTS fix
+
+The natural first attempt uses NOT IN with a subquery. Every SQL statement in this guide was run in SQLite for real, and the output shown is exact.
+
+```sql
+SELECT id, name FROM customers
+WHERE id NOT IN (SELECT customer_id FROM blocked);
+```
+
+The exact result was no rows at all. Not three rows. Zero rows. The query looks correct, the data looks harmless, and the answer is empty. This is the moment beginners suspect the table, the join, or their own sanity. The real culprit is the single NULL in the blocked list.
+
+To see the logic per row, the guide also selected the NOT IN value itself for each customer. The exact output was:
+
+```text
+id  not_in_value
+--  ------------
+1
+2   0
+3
+4
+```
+
+Bilal gets 0, meaning false, because his id matches a blocked entry. The other three get an empty value, which is NULL, meaning unknown. Their ids differ from 2, but the comparison against the NULL entry stays unknown. WHERE keeps only true rows, and none of these rows is true. So the result is empty.
+
+Now the fix. NOT EXISTS asks a different question. It asks whether a matching blocked row exists for this customer. A NULL blocked row matches nobody, because the matching condition compares ids and unknown is not a match. So the NULL row becomes harmless.
+
+```sql
+SELECT id, name FROM customers c
+WHERE NOT EXISTS (
+  SELECT 1 FROM blocked b WHERE b.customer_id = c.id
+);
+```
+
+The exact output was:
+
+```text
+id  name
+--  ----
+1   Ayesha
+3   Chen
+4   Dana
+```
+
+That is the expected answer. A quick patch also works. Filter the NULL out of the subquery, and NOT IN behaves again:
+
+```sql
+SELECT id, name FROM customers
+WHERE id NOT IN (
+  SELECT customer_id FROM blocked WHERE customer_id IS NOT NULL
+);
+```
+
+That query returned the same three customers in the tested run. The patch is fine when you control the subquery. Still, NOT EXISTS is the better habit, because it stays correct even when the data later gains another NULL.
+
+The article {{link:BLG-11620}} compares IN and EXISTS in subqueries. The article {{link:BLG-10234}} explains SQL subqueries with tested examples. The article {{link:BLG-10098}} covers other reasons a query returns no rows when data exists.
+
+## Why IN survives but NOT IN does not
+
+A fair question follows. If NULL poisons NOT IN, why does plain IN still work? Because the logic runs the other way. IN asks whether a value matches any entry. One true match settles the question, whatever the other entries are. The unknown comparison cannot undo a true one.
+
+NOT IN asks whether a value differs from every entry. One unknown comparison leaves the whole question open. There is no single comparison that can settle it as true. That asymmetry is the whole trap, and it is why experienced SQL writers treat NOT IN with a subquery as a warning sign during code review.
+
+The table below sums up the behaviour with the sample data. Keep it in mind whenever an exclusion query returns a suspicious empty result.
+
+<DataTable
+  caption="How NULL in the list changes IN and NOT IN results"
+  columns={["Query shape", "List contains NULL", "Result with sample data"]}
+  rows={[
+    ["id IN subquery", "Yes", "Matching rows still return"],
+    ["id NOT IN subquery", "Yes", "No rows return at all"],
+    ["id NOT IN filtered subquery", "NULL removed first", "Ayesha, Chen and Dana return"],
+    ["NOT EXISTS matching row", "Yes, harmless", "Ayesha, Chen and Dana return"],
+  ]}
+  source="SQLite tested run in this guide and SQLite expression documentation"
+/>
+
+## Where the NULL usually comes from
+
+Real NULL values sneak in through ordinary doors. A column allows NULL and an insert skips it. An outer join produces NULL for unmatched rows, and that result feeds a subquery. An import file has a blank field that becomes NULL. A deleted parent leaves a child row pointing at nothing.
+
+So the defence is not only fixing one query. Ask whether the column should allow NULL at all. A blocked list with no customer id means nothing, so that column deserves a NOT NULL rule. Constraints stop bad data at the door, while query rewrites only cope with it. Use both. Make the column required where the meaning demands it, and write exclusion queries with NOT EXISTS so old data cannot bite.
+
+When an exclusion query returns empty, debug in a fixed order. Run the subquery alone and look for empty values. Count NULL rows in the source column. Then rewrite with NOT EXISTS and compare results. That order finds the cause in minutes instead of hours.
+
+## Testing exclusion queries so the trap stays caught
+
+A query that works on clean data can still carry this trap. The defence is test data that includes the awkward cases. For every exclusion query, keep a small fixture with a NULL in the excluded column, an empty excluded table, and a row that should survive. Run the query against that fixture whenever you change it. The expected survivors are known in advance, so a silent empty result fails loudly in testing instead of quietly in production.
+
+The empty table case deserves its own thought. When the blocked table holds no rows, NOT IN returns every customer, and NOT EXISTS does the same. Both behave. The difference appears only when NULL joins the list. That is why the trap survives casual testing. Developers test with a few real ids, see correct results, and ship. The first NULL arrives weeks later through an import, and the report goes empty for reasons nobody connects to that import.
+
+Code review can catch the pattern earlier. Treat NOT IN with a subquery as a prompt for one question. Can that column hold NULL, now or after a future import? If the answer is yes or even maybe, ask for NOT EXISTS. The rewrite costs a minute. The debugging session it prevents costs an afternoon, usually during a reporting deadline.
+
+The same care applies to hand written lists. A NOT IN list typed in the query cannot contain NULL unless someone writes it there. Parameter lists built by application code are different. If the application can pass a NULL among the values, the trap returns through the side door. Filter null values in the application, or move the exclusion into a subquery with NOT EXISTS where the database handles it.
+
+## Common mistakes
+
+### 1. Trusting NOT IN with a subquery over a nullable column
+
+One NULL anywhere in that column empties your result. Use NOT EXISTS, or filter NULL out of the subquery every time.
+
+### 2. Comparing with equals NULL to find missing values
+
+Equality with NULL gives unknown, never true. Use IS NULL to test for missing values, and IS NOT NULL to exclude them.
+
+### 3. Assuming an empty result means no matching data
+
+An empty exclusion result often means the logic broke, not that everyone is blocked. Check the list for NULL before you believe it.
+
+### 4. Fixing the query but leaving the column nullable
+
+The next import can add another NULL and break a different query. Add a NOT NULL rule when the column must always hold a value.
+
+### 5. Testing only with clean sample data
+
+The trap needs a NULL to appear. Include a NULL row in your test data for every exclusion query you write.
+
+## Frequently asked questions
+
+**Why does NOT IN return no rows when the list contains NULL?**
+
+Because comparing with NULL gives unknown, not true or false. No row can prove it is outside the list, so every row is filtered out.
+
+**What is the safest replacement for NOT IN with a subquery?**
+
+Use NOT EXISTS with a matching condition. It checks for a matching row directly and is not disturbed by NULL values in the other table.
+
+**Does filtering NULL out of the subquery fix NOT IN?**
+
+Yes. Adding a condition that the subquery value is not null removes the poison value. NOT EXISTS is still the clearer long term habit.
+
+**Does the same trap affect a plain IN query?**
+
+IN still returns matching rows, because a true match wins. The trap bites NOT IN, where every comparison must come out false for a row to pass.
+
+**How can I check whether my list contains NULL?**
+
+Run the subquery on its own and look for an empty value. You can also count rows where the column is null before trusting NOT IN.
+
+## Go deeper
+
+The official SQLite documentation for [expressions](https://www.sqlite.org/lang_expr.html), checked on `2026-12-14`, explains IN, EXISTS and NULL comparison behaviour. The SQLite [SELECT documentation](https://www.sqlite.org/lang_select.html), checked on `2026-12-14`, covers subqueries in WHERE clauses.
+
+On this site, continue with the course {{link:CRS-0032}} for the full SQL path. The article {{link:BLG-11620}} compares IN and EXISTS. The article {{link:BLG-11229}} goes deeper on NULL values and missing data.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

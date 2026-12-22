@@ -1,0 +1,301 @@
+---
+id: BLG-12070
+title: "How to Break Up a Long JavaScript Task So Clicks Stay Responsive During a Big Import"
+slug: how-to-break-up-a-long-javascript-task-so-clicks-stay-responsive-during-a-big-import
+description: "Break a long JavaScript import loop into small chunks that yield between batches, so buttons and clicks stay responsive while rows process."
+category: "Web Development"
+subcategory: "Performance"
+topics: ["long tasks", "chunking", "yielding", "responsive clicks", "big import"]
+entities: ["JavaScript", "setTimeout", "scheduler.yield", "main thread", "MDN"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "break up long javascript task responsive clicks"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Why do clicks stop working during a big import?"
+    a: "One long loop holds the main thread, so the browser cannot handle clicks or paint updates. The page looks frozen until the loop finally ends."
+  - q: "How many rows should each chunk process?"
+    a: "Start with a small batch and measure on a slow device. Many imports work well with a few hundred simple rows per chunk."
+  - q: "Is setTimeout with zero delay enough to yield?"
+    a: "Yes, it lets the browser run other queued work between chunks. A newer scheduler yield method exists in some browsers, so keep a fallback."
+  - q: "When should I use a Web Worker instead?"
+    a: "Use a worker when the processing itself is heavy and needs no page access. Chunking suits lighter work that updates the page as it goes."
+  - q: "How do I show import progress to the user?"
+    a: "Update a progress label after each chunk finishes. Because you yield between chunks, the browser can paint that new label right away."
+---
+To break up a long JavaScript task, split one big loop into small chunks and yield to the browser between chunks. Process a batch of rows, pause briefly, then process the next batch. Clicks, typing and painting get their turn during each pause, so the page stays responsive during a big import.
+
+A single loop over ten thousand rows feels simple to write. The trouble is that JavaScript and the browser interface share one main thread. While your loop runs, button clicks wait in a queue. The progress bar cannot repaint either, so users think the page has crashed.
+
+The course {{link:CRS-0010}} teaches asynchronous JavaScript from promises to scheduling. The article {{link:BLG-10068}} lists checks that make a website load faster. The article {{link:BLG-10069}} explains why a website feels slow and how to find the cause. The article {{link:BLG-10070}} covers image work that often sits beside import work.
+
+<KeyFacts facts={[
+  { label: "Core idea", value: "Process rows in small chunks" },
+  { label: "Between chunks", value: "Yield so clicks and painting run" },
+  { label: "Simple yield", value: "A promise resolved by setTimeout" },
+  { label: "Newer yield", value: "scheduler.yield where supported" },
+  { label: "Progress", value: "Update the label after each chunk" },
+  { label: "Heavy work", value: "Move it to a Web Worker" },
+]} />
+
+## Why one long loop freezes the page
+
+Browsers run your JavaScript, handle clicks and paint pixels on the same main thread. These jobs take turns. A job that runs for two seconds blocks every job behind it for two seconds.
+
+Import code often does more than it first appears. Each row may be validated, cleaned, matched against existing records and written into a table on the page. Ten thousand rows turn small per row costs into one long block.
+
+Users feel this as a frozen page. The cancel button does nothing. The spinner stops spinning because animation also needs the main thread. Some users click again and again, which queues extra work for later.
+
+The fix is not to make each row faster only. Faster rows help, but a big enough file still creates a long block. The fix is to give the browser regular chances to breathe. The article {{link:BLG-10069}} helps you confirm that a long task is really your problem before you change code.
+
+## The chunk and yield pattern
+
+The pattern has three parts. First, keep an index of the next row to process. Second, process a fixed number of rows. Third, yield, then repeat until no rows remain.
+
+A yield means your function pauses and lets queued browser work run. The simplest yield wraps setTimeout in a promise. Awaiting that promise hands control back to the browser for a moment.
+
+```javascript
+function yieldToBrowser() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function importRows(rows, chunkSize = 200) {
+  let done = 0;
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const chunk = rows.slice(i, i + chunkSize);
+    for (const row of chunk) {
+      saveRow(row);
+      done++;
+    }
+    showProgress(done, rows.length);
+    if (done < rows.length) {
+      await yieldToBrowser();
+    }
+  }
+  return done;
+}
+```
+
+Notice that progress updates inside the loop, before the yield. The browser paints the new progress text during the pause. Without the pause, those updates would pile up unseen until the end.
+
+The saveRow and showProgress functions stand in for your own code. Your version might validate fields, build table rows or send small batches to a server. Keep each chunk focused on a slice of the same job.
+
+## Worked example: importing 25 rows in chunks of 10
+
+This example was run in Node.js with the same chunking logic. Node has no buttons to click, so a timer stands in for a click handler. The timer is scheduled before the import starts, and it should run during a yield.
+
+```javascript
+const rows = Array.from({ length: 25 }, (_, i) => ({ id: i + 1 }));
+
+function yieldToBrowser() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function importRows(rows, chunkSize = 10) {
+  let done = 0;
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const chunk = rows.slice(i, i + chunkSize);
+    for (const row of chunk) {
+      done++;
+    }
+    console.log("processed " + done + " of " + rows.length);
+    if (done < rows.length) await yieldToBrowser();
+  }
+  return done;
+}
+
+setTimeout(() => console.log("click handled"), 0);
+console.log("done=" + (await importRows(rows, 10)));
+```
+
+The tested output was:
+
+```text
+processed 10 of 25
+click handled
+processed 20 of 25
+processed 25 of 25
+done=25
+```
+
+Read the order carefully. The click message appears after the first chunk, not after the whole import. That is the whole point of yielding. In a browser, that gap is where a real click, a key press or a repaint runs.
+
+One honest limit belongs here. This workspace cannot click a real browser button during an import, so the click was simulated with a timer in Node. The scheduling idea is the same one browsers use for queued tasks. Test the final feel in your own browser with a real file.
+
+## Choosing a chunk size that feels smooth
+
+Chunk size is a balance. Tiny chunks yield very often, so the total import takes longer. Huge chunks yield rarely, so clicks still wait too long between pauses.
+
+Start with a few hundred simple rows per chunk. Then test on the slowest device your users realistically use. A chunk that feels instant on your laptop may block a cheap phone.
+
+You can also chunk by time instead of by count. Process rows until about ten milliseconds have passed, then yield. Time based chunking adapts when some rows cost more than others.
+
+```javascript
+async function importByTime(rows) {
+  let i = 0;
+  while (i < rows.length) {
+    const start = performance.now();
+    while (i < rows.length && performance.now() - start < 10) {
+      saveRow(rows[i]);
+      i++;
+    }
+    showProgress(i, rows.length);
+    if (i < rows.length) await yieldToBrowser();
+  }
+}
+```
+
+The inner loop checks the clock as it goes. When the time budget runs out, the outer loop yields. Rows with heavy validation simply fit fewer per chunk. The course {{link:CRS-0007}} covers the JavaScript basics behind loops like these.
+
+<DataTable
+  caption="Ways to keep a big import responsive"
+  columns={["Approach", "How it helps", "Best for"]}
+  rows={[
+    ["Count based chunks", "Yields after a fixed number of rows", "Uniform simple rows"],
+    ["Time based chunks", "Yields after a short time budget", "Rows with uneven cost"],
+    ["Web Worker", "Moves processing off the main thread", "Heavy parsing or maths"],
+    ["Server side import", "Uploads the file and processes remotely", "Very large or shared data"],
+    ["One long loop", "No yields at all", "Tiny lists only"],
+  ]}
+  source="MDN and web.dev long task guidance"
+/>
+
+## Using scheduler.yield with a safe fallback
+
+Newer browsers offer a scheduler yield method built for this job. It pauses your task and resumes it with better priority than a plain timer. Support is not universal yet, so feature check before you call it.
+
+```javascript
+async function yieldToBrowser() {
+  if (globalThis.scheduler && scheduler.yield) {
+    await scheduler.yield();
+  } else {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+```
+
+The fallback keeps older browsers working. Both paths pause long enough for queued input and painting. Your chunking code stays the same either way.
+
+Do not hide the yield inside row processing. Keep yields at chunk boundaries where progress updates happen. That structure stays easy to read and easy to tune. The article {{link:BLG-10068}} puts this fix among other speed checks worth running.
+
+<Callout type="tip" title="Yield before you update, paint after">
+  Update the progress label, then yield. The browser uses the pause to paint the new label and to handle any click that arrived during the chunk.
+</Callout>
+
+## Adding cancel and error handling
+
+A responsive import should also be cancellable. Keep a flag that the cancel button sets. Check the flag at each chunk boundary, where your code already pauses.
+
+```javascript
+let cancelled = false;
+cancelButton.addEventListener("click", () => {
+  cancelled = true;
+});
+
+async function importRows(rows) {
+  for (let i = 0; i < rows.length; i += 200) {
+    if (cancelled) {
+      showMessage("Import cancelled at row " + i);
+      return i;
+    }
+    processChunk(rows.slice(i, i + 200));
+    showProgress(Math.min(i + 200, rows.length), rows.length);
+    await yieldToBrowser();
+  }
+  return rows.length;
+}
+```
+
+The cancel click can only run because the loop yields. That is a good test of your fix. If cancel still feels dead, your chunks are too big.
+
+Errors need the same care. Wrap chunk processing so one bad row does not kill the whole import. Collect failed row numbers and report them at the end. Users can then fix those rows and import again. The article {{link:BLG-10062}} explains the Astro site model, which keeps heavy work off the page in a different way.
+
+## When chunking is not enough
+
+Chunking keeps the page responsive, but the work still runs on the main thread. Very heavy parsing or number crunching belongs in a Web Worker. The worker runs on its own thread and posts results back.
+
+Workers cannot touch the page directly. That limit suits pure processing, such as parsing a file or checking thousands of records. Your page code then renders the results in chunks.
+
+Server side import is the third option. The user uploads the file, the server processes it, and the page polls for status. That suits shared data and very large files. The article {{link:BLG-10063}} builds a fast blog, and {{link:BLG-10074}} explains Cloudflare, a common home for such endpoints.
+
+Choose by asking where the cost sits. Light row work with page updates suits chunking. Heavy pure processing suits a worker. Data that many people share suits the server.
+
+## Measuring whether your fix worked
+
+Test with the biggest file you expect, not a tiny sample. Click buttons during the import and watch the progress label. Both should respond right away.
+
+Browser developer tools can record long tasks during the import. Look for tasks that run far beyond a frame. After chunking, you should see many short tasks instead of one long block.
+
+Also measure total time. Yielding adds a small overhead, so total import time may grow slightly. That trade is worth it when the page stays usable. The article {{link:BLG-10071}} covers technical checks of a similar careful kind for search.
+
+Keep the chunk size in one named constant. Future tuning then takes one edit. Note the device you tested on, so the next person knows what the number means.
+
+## Yielding during rendering work too
+
+Imports often end with rendering. Building thousands of table rows in one go can freeze the page after parsing already finished. Chunk the rendering the same way you chunked the processing.
+
+Append rows in batches and yield between batches. The first screenful appears quickly, which tells users the import worked. Later rows arrive while the page stays usable.
+
+Document fragments help inside each batch. Build the batch away from the live page, then attach it in one step. The browser then lays out once per batch instead of once per row.
+
+Ask whether every row needs rendering at all. A summary plus a searchable preview often serves users better than a giant table. The article {{link:BLG-10071}} applies the same restraint to technical page weight, and {{link:BLG-10072}} covers the page head basics that keep first paint honest.
+
+Measure the whole journey, not one phase. Parsing, validating, saving and rendering each add main thread time. Yielding at every phase boundary keeps the full import feeling calm.
+
+## Common mistakes
+
+### 1. Yielding after every single row
+
+Pausing per row makes the import crawl. Yield after a chunk, not after each row.
+
+### 2. Making chunks so big that clicks still wait
+
+A chunk of five thousand heavy rows still freezes the page. Shrink the chunk until clicks feel instant.
+
+### 3. Updating progress without ever yielding
+
+Progress text changes in memory but never paints. The yield is what lets the browser show it.
+
+### 4. Forgetting the cancel path
+
+Users need a way out of a wrong file import. Check a cancel flag at every chunk boundary.
+
+### 5. Chunking work that belongs in a worker
+
+Heavy parsing on the main thread stays heavy. Move pure processing to a worker when chunks are not enough.
+
+## Go deeper
+
+The web.dev guide on [optimising long tasks](https://web.dev/articles/optimize-long-tasks) explains why long tasks hurt responsiveness and how yielding helps. The MDN page for [setTimeout](https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout) documents the timer behind the simple yield. The MDN page for [scheduler.yield](https://developer.mozilla.org/en-US/docs/Web/API/Scheduler/yield) covers the newer method and its support.
+
+On this site, continue with the course {{link:CRS-0010}} for asynchronous JavaScript in full. The article {{link:BLG-10068}} lists wider speed checks, and {{link:BLG-10069}} helps you diagnose a slow page. The article {{link:BLG-10070}} covers image weight, another common cause of slowness.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**Why do clicks stop working during a big import?**
+
+One long loop holds the main thread, so the browser cannot handle clicks or paint updates. The page looks frozen until the loop finally ends.
+
+**How many rows should each chunk process?**
+
+Start with a small batch and measure on a slow device. Many imports work well with a few hundred simple rows per chunk.
+
+**Is setTimeout with zero delay enough to yield?**
+
+Yes, it lets the browser run other queued work between chunks. A newer scheduler yield method exists in some browsers, so keep a fallback.
+
+**When should I use a Web Worker instead?**
+
+Use a worker when the processing itself is heavy and needs no page access. Chunking suits lighter work that updates the page as it goes.
+
+**How do I show import progress to the user?**
+
+Update a progress label after each chunk finishes. Because you yield between chunks, the browser can paint that new label right away.

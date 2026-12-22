@@ -1,0 +1,186 @@
+---
+id: BLG-12469
+title: "How to Refresh a Daily Sales Summary with a PostgreSQL Materialized View"
+slug: how-to-refresh-a-daily-sales-summary-with-a-postgresql-materialized-view
+description: "Refresh a daily sales summary in PostgreSQL with a materialized view, adding the unique index that concurrent refresh needs to avoid blocking readers."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["PostgreSQL materialized view", "daily sales summary", "concurrent refresh"]
+entities: ["PostgreSQL", "SQL", "materialized view"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql materialized view refresh daily sales"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is a materialized view in PostgreSQL?"
+    a: "It is a query result stored as a table. Readers query the stored summary quickly, and the data updates only when you refresh the view."
+  - q: "How is it different from a normal view?"
+    a: "A normal view runs its query on every read, so it is always fresh and sometimes slow. A materialized view stores the answer, so reads are fast and freshness is your choice."
+  - q: "What does concurrent refresh need?"
+    a: "It needs a unique index on the materialized view. With that index, refresh can update the summary without blocking readers who are querying it."
+  - q: "How fresh is the daily summary?"
+    a: "It is as fresh as the last refresh. If you refresh every hour, the summary can lag new sales by up to an hour, so label the page with the refresh time."
+  - q: "Can readers query the view during a plain refresh?"
+    a: "A plain refresh locks the view against reads until it finishes. Concurrent refresh avoids that lock, which is why the unique index is worth adding."
+---
+To refresh a daily sales summary in PostgreSQL, store the summary query as a materialized view, add a unique index on the day column, and refresh it concurrently on a schedule. Readers then query the stored summary in milliseconds instead of grouping the whole sales table on every page load. The unique index is what lets refresh update the data without blocking those readers.
+
+The honest limit is freshness. A materialized view shows the data as of the last refresh, not as of this second. That trade suits daily reporting, where an hour of lag changes no decision. It does not suit a payment confirmation screen. Choose the refresh rhythm to match the decision the page supports, and show the refresh time on the page.
+
+Grouping rows is covered in {{link:BLG-10232}}, and aggregate functions in {{link:BLG-10233}}. Table design basics live in {{link:BLG-10066}}, and the course {{link:CRS-0032}} covers SQL in order. Counting and grouping together are practised in {{link:BLG-10305}}.
+
+<KeyFacts facts={[
+  { label: "Stored answer", value: "One row per day with totals" },
+  { label: "Refresh style", value: "Concurrent, so readers keep reading" },
+  { label: "Concurrent needs", value: "A unique index on the view" },
+  { label: "Freshness", value: "As of the last refresh" },
+  { label: "Summary logic tested in", value: "SQLite view as a stand in, 2026-12-15" },
+]} />
+
+## Why the summary query gets slow
+
+A daily sales summary groups every sale by day and sums the amounts. On a small table that query is instant, so teams run it on every dashboard load. As sales history grows to years of rows, the grouping reads more and more data to produce a page that changes only when new sales arrive. Readers wait for arithmetic they have already seen.
+
+A normal view does not fix the wait. It saves the query text, not the answer, so every read pays the grouping cost again. Subqueries and saved query shapes, covered in {{link:BLG-10234}}, share that trait. They organise the question without storing the result.
+
+A materialized view stores the result as rows you can query like a table. The expensive grouping runs once per refresh, on your schedule, instead of once per reader. Dashboard reads become plain selects over a small summary. That exchange, scheduled work for fast reads, is the whole idea. Database choice context is weighed in {{link:BLG-10065}} and {{link:BLG-11669}}.
+
+## Create the view and its unique index
+
+The view query groups sales by day, counts orders and sums revenue in cents. Money in whole cents keeps the sums exact, following the line total habit in {{link:BLG-12467}}. After creating the view, add a unique index on the day column. Each day appears once in the summary, so the index is honest, and it unlocks concurrent refresh.
+
+```sql
+CREATE MATERIALIZED VIEW daily_sales AS
+SELECT
+  day,
+  COUNT(*) AS orders_count,
+  SUM(total_cents) AS revenue_cents
+FROM sales
+GROUP BY day;
+
+CREATE UNIQUE INDEX idx_daily_sales_day
+  ON daily_sales (day);
+```
+
+PostgreSQL was not available to run for this article, so the summary logic was tested in SQLite as a stand in. SQLite has no materialized views, and asking it for one returns a syntax error, which the test confirmed. A normal SQLite view ran the same grouping query instead, purely to prove the summary maths. That stand in proves the aggregation, not PostgreSQL refresh behaviour, locking or timing. Those come from the official PostgreSQL docs linked below and must be verified on your own database.
+
+The test sales held two rows on the first day and one row on the second. The grouping query returned this exact output in SQLite:
+
+```text
+day         orders_count  revenue_cents
+----------  ------------  -------------
+2026-12-14  2             7500
+2026-12-15  1             7000
+```
+
+Check the maths by hand. Five thousand plus two thousand five hundred is seven thousand five hundred cents across two orders. The second day holds one order of seven thousand cents. When the same query backs a materialized view in PostgreSQL, those rows are stored and served until the next refresh. Aggregate habits behind the query are covered in {{link:BLG-10233}}.
+
+## Refresh without blocking readers
+
+A plain refresh rebuilds the stored rows and locks the view against reads while it works. On a small summary that pause is brief, but a dashboard that errors or stalls during refresh teaches readers to distrust the page. Concurrent refresh avoids the lock. It builds the new data alongside the old and swaps it in, so readers keep querying throughout.
+
+```sql
+REFRESH MATERIALIZED VIEW CONCURRENTLY daily_sales;
+```
+
+The unique index from the previous step is the price of admission. Without it, PostgreSQL refuses the concurrent form, because it needs a reliable way to match old rows with new rows. With the index on day, each summary row has a stable identity and the swap can proceed row by row. This is the detail beginners miss, because the view works without the index right up until the first concurrent refresh fails.
+
+Schedule the refresh to match the reporting rhythm. An hourly refresh suits a dashboard that staff glance at through the day. A nightly refresh suits a morning report. Either way, record and display the refresh time beside the numbers. A summary that hides its age invites decisions on stale data. Backup habits for the database behind the view are covered in {{link:BLG-11466}}, and SQL basics for new readers in {{link:BLG-10031}}.
+
+## Decide what the summary should hold
+
+Keep the stored summary at the grain readers actually use. One row per day serves daily charts, weekly rollups and monthly totals, because those are sums over daily rows. Storing one row per hour would grow the view and serve nobody if no page reads hourly data. Grain decisions are hard to reverse once pages depend on them, so choose from real questions.
+
+Include the counts beside the sums. Revenue without order count hides whether a good day came from many small orders or one large one. Both numbers cost almost nothing during refresh and answer different questions on the page. The cheat sheet in {{link:BLG-10035}} keeps the grouping shapes handy while you design the query.
+
+Resist turning the summary into a second copy of the sales table. If readers need line level detail, they should query the sales table with the partial index habits from {{link:BLG-12468}}. The materialized view earns its keep by being small, stable and boring. Every extra column should justify itself with a page that reads it.
+
+## Worked example: a dashboard that loads instantly
+
+Imagine a shop dashboard showing revenue by day for the last month. At first the page groups the sales table on every load, and it slows as history grows. The team moves the grouping into a materialized view with a unique index on day, then refreshes it concurrently every hour. The dashboard now selects thirty stored rows and renders at once.
+
+Staff see a small line under the chart stating when the summary was refreshed. When a large sale lands, nobody panics that the chart ignores it for a few minutes, because the age of the data is printed beside it. At the next refresh the sale appears, and readers were never blocked while it loaded.
+
+That calm is the real product. Fast reads, honest freshness and no locking surprises. The pattern repeats for weekly signups, daily tickets and monthly revenue. Each summary is a stored answer to a repeated question, refreshed on a rhythm the team chose. Grouping practice for designing those questions lives in {{link:BLG-10232}}.
+
+<DataTable
+  caption="Normal view and materialized view for a daily summary"
+  columns={["Choice", "Read cost", "Freshness"]}
+  rows={[
+    ["Normal view", "Grouping runs on every read", "Always current"],
+    ["Materialized view", "Stored rows are selected", "As of the last refresh"],
+    ["Plain refresh", "Reads locked during refresh", "Current after refresh"],
+    ["Concurrent refresh", "Readers keep reading", "Current after refresh"],
+  ]}
+  source="Behaviour from the official PostgreSQL materialized view docs, checked on 2026-12-15"
+/>
+
+<Callout type="warning" title="Add the unique index before you need it">
+  Concurrent refresh refuses to run without a unique index on the view. Create the index when you create the view, so the first scheduled refresh does not fail at a busy moment.
+</Callout>
+
+## Handle corrections and late sales honestly
+
+Sales data is not always final on the day it lands. Refunds arrive later, a mispriced order gets corrected, and a batch of offline sales syncs a day late. A materialized view handles all of that in the simplest possible way. The next refresh recomputes the summary from the current sales table, so corrected history flows into the summary without special code. Yesterday can change, and the summary admits it at the next refresh.
+
+That behaviour needs a team agreement. If finance closes a month and expects its numbers to freeze, a living summary that restates history will cause arguments. Decide which pages show living numbers and which show closed numbers, and label each page accordingly. The view serves living reporting well. Closed periods may need their own stored snapshot taken at close time, kept apart from the refreshing view.
+
+Late data also argues for refreshing a generous window of history rather than only today. A full refresh recomputes every day, which is simple and correct while the sales table is modest. As the table grows, refresh cost grows with it, and the schedule may need to move to quiet hours. Measure refresh duration as part of the job, and alert when it climbs. A summary that silently stops refreshing is worse than a slow one, because readers trust stale numbers that look fresh. The backup habits in {{link:BLG-11466}} protect the underlying data while you tune the schedule.
+
+## Common mistakes
+
+### 1. Forgetting the unique index
+
+The view works until the first concurrent refresh, which then fails. Create the unique index on day at the same time as the view.
+
+### 2. Hiding the age of the data
+
+A summary with no refresh time looks live when it is not. Print the last refresh time beside the numbers on every page that reads the view.
+
+### 3. Refreshing on every page load
+
+That rebuilds the expensive grouping per reader and defeats the purpose. Refresh on a schedule matched to the decisions the page supports.
+
+### 4. Storing detail nobody reads
+
+Hourly rows and unused columns grow the view without helping readers. Store the grain and columns that real pages query, per {{link:BLG-10305}}.
+
+### 5. Using the summary for payment decisions
+
+Stale data must never confirm money movement. Keep payment checks on the live tables, and let the summary serve reporting only.
+
+## Go deeper
+
+The official [PostgreSQL materialized views documentation](https://www.postgresql.org/docs/current/rules-materializedviews.html), checked on `2026-12-15`, explains stored results and refresh behaviour. The official [CREATE MATERIALIZED VIEW reference](https://www.postgresql.org/docs/current/sql-creatematerializedview.html), checked on `2026-12-15`, gives the creation syntax. The official [REFRESH MATERIALIZED VIEW reference](https://www.postgresql.org/docs/current/sql-refreshmaterializedview.html), checked on `2026-12-15`, states the unique index requirement for concurrent refresh.
+
+On this site, continue with {{link:BLG-10232}} for grouping and {{link:BLG-10233}} for aggregates. The course {{link:CRS-0032}} covers SQL in order, and {{link:BLG-12468}} keeps the live unpaid list fast beside this summary.
+
+## Frequently asked questions
+
+**What is a materialized view in PostgreSQL?**
+
+It is a query result stored as a table. Readers query the stored summary quickly, and the data updates only when you refresh the view.
+
+**How is it different from a normal view?**
+
+A normal view runs its query on every read, so it is always fresh and sometimes slow. A materialized view stores the answer, so reads are fast and freshness is your choice.
+
+**What does concurrent refresh need?**
+
+It needs a unique index on the materialized view. With that index, refresh can update the summary without blocking readers who are querying it.
+
+**How fresh is the daily summary?**
+
+It is as fresh as the last refresh. If you refresh every hour, the summary can lag new sales by up to an hour, so label the page with the refresh time.
+
+**Can readers query the view during a plain refresh?**
+
+A plain refresh locks the view against reads until it finishes. Concurrent refresh avoids that lock, which is why the unique index is worth adding.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

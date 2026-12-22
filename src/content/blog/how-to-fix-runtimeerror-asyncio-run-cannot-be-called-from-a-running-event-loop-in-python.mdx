@@ -1,0 +1,221 @@
+---
+id: BLG-12280
+title: "How to Fix \"RuntimeError: asyncio.run() cannot be called from a running event loop\" in Python"
+slug: how-to-fix-runtimeerror-asyncio-run-cannot-be-called-from-a-running-event-loop-in-python
+description: "Fix the asyncio.run running event loop error by replacing the nested call with await, so your coroutine runs on the loop that is already active."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+topics: ["asyncio run error", "python event loop", "runtimeerror python", "async python"]
+entities: ["Python", "asyncio"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "asyncio run cannot be called running event loop python"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "Why does asyncio.run fail inside a notebook?"
+    a: "The notebook already runs an event loop for you. A second call to asyncio.run tries to start another loop, and Python refuses that."
+  - q: "What should I write instead of asyncio.run inside async code?"
+    a: "Write await before the coroutine call. The coroutine then runs on the loop that is already active and returns its result to you."
+  - q: "How many times should asyncio.run appear in a program?"
+    a: "Usually once, at the top level of your script. That single call starts the loop, runs your main coroutine, and closes the loop at the end."
+  - q: "How can I check whether a loop is already running?"
+    a: "Call asyncio.get_running_loop inside a try block. It returns the loop when one is running and raises RuntimeError when none is running."
+  - q: "Does nest_asyncio fix this error safely?"
+    a: "It patches the loop so nested calls work, which can help in notebooks. Plain await is still the cleaner fix, because it needs no patch."
+---
+
+You fix this error by removing the inner `asyncio.run()` call and using `await` instead. The event loop is already running, so your coroutine can run on that loop directly. One `asyncio.run()` at the top level of the program is enough.
+
+This error surprises many learners because the same code works in a plain script and fails in a notebook. The difference is who starts the loop. A script starts with no loop, so `asyncio.run()` is welcome. A notebook, a web framework or another coroutine already has a loop running, so a second start is refused. The course {{link:CRS-0029}} teaches Python in order. The article {{link:BLG-10080}} fixes a syntax error. The article {{link:BLG-10082}} fixes a name error. The article {{link:BLG-10084}} fixes an index error.
+
+<KeyFacts facts={[
+  { label: "Error", value: "RuntimeError from asyncio.run" },
+  { label: "Cause", value: "A loop is already running" },
+  { label: "Fix", value: "Replace the inner call with await" },
+  { label: "Rule", value: "One asyncio.run at the top level" },
+  { label: "Checked", value: "2026-12-14" },
+]} />
+
+## What the event loop is doing
+
+An event loop is the engine that runs async code. It keeps a list of tasks, runs each task until it waits, then moves to the next one. A coroutine is a function defined with `async def`. Calling it does not run it at once. It creates a coroutine object that the loop must schedule.
+
+The function `asyncio.run()` does three jobs. It creates a fresh loop, runs one coroutine to the end, then closes the loop. That design suits a script entry point. It does not suit code that already lives inside a loop, because the current loop is busy running your code right now. Starting a second loop inside the first would tangle the task lists.
+
+Think of the loop as one driver for one car. The driver is already driving. Asking for a second driver in the same seat makes no sense. You simply tell the current driver where to go next, and in code that instruction is `await`.
+
+## Reproducing the error
+
+Here is a small program that triggers the error on purpose. The outer `asyncio.run()` starts the loop. Inside, `main_broken` tries to start another loop, and Python refuses.
+
+```python
+import asyncio
+
+async def fetch_name():
+    await asyncio.sleep(0.1)
+    return "Sara"
+
+async def main_broken():
+    result = asyncio.run(fetch_name())
+    print(result)
+
+asyncio.run(main_broken())
+```
+
+We ran this code with Python 3.12.3. It stopped with this error, shown here without the file lines:
+
+```text
+RuntimeError: asyncio.run() cannot be called from a running event loop
+```
+
+Python also printed a warning that the coroutine was never awaited. That warning matters. The call `fetch_name()` created a coroutine object, but no loop ever ran it. When you see that warning beside this error, it confirms the same root cause. Your coroutine was created and then abandoned.
+
+The same thing happens in a Jupyter notebook cell. The notebook kernel runs a loop so it can handle your cells. When your cell calls `asyncio.run()`, that loop is already running. The error text is identical, even though you never wrote an outer call yourself.
+
+## The fix: await on the running loop
+
+Inside async code, you never need `asyncio.run()`. You await the coroutine and the current loop runs it. Here is the repaired program.
+
+```python
+import asyncio
+
+async def fetch_name():
+    await asyncio.sleep(0.1)
+    return "Sara"
+
+async def main():
+    result = await fetch_name()
+    print(result)
+
+asyncio.run(main())
+```
+
+Our run printed:
+
+```text
+Sara
+```
+
+Only one change was needed. The inner `asyncio.run(fetch_name())` became `await fetch_name()`. The single outer call stays at the top level, where no loop is running yet. In a notebook cell, you would write just the await line, because the notebook supplies the loop for you.
+
+The official docs state this rule clearly. Read the [Python asyncio tasks reference](https://docs.python.org/3/library/asyncio-task.html) for how coroutines and tasks run. Read the [Python event loop reference](https://docs.python.org/3/library/asyncio-eventloop.html) for what the loop itself offers.
+
+<DataTable
+  caption="Where asyncio.run belongs and where await belongs"
+  columns={["Situation", "Loop running?", "Write this"]}
+  rows={[
+    ["Top level of a script", "No", "asyncio.run(main())"],
+    ["Inside an async def function", "Yes", "await fetch_name()"],
+    ["Inside a notebook cell", "Yes", "await fetch_name()"],
+    ["Inside a web framework handler", "Yes", "await fetch_name()"],
+  ]}
+  source="Python documentation checked on 2026-12-14"
+/>
+
+## Checking whether a loop is running
+
+Sometimes you write helper code and you are not sure of the context. Python gives you a direct test. The function `asyncio.get_running_loop()` returns the loop when one is running. It raises `RuntimeError` when none is running.
+
+```python
+import asyncio
+
+async def main():
+    try:
+        loop = asyncio.get_running_loop()
+        print("loop running:", loop.is_running())
+    except RuntimeError as error:
+        print("no running loop:", error)
+
+asyncio.run(main())
+try:
+    asyncio.get_running_loop()
+except RuntimeError as error:
+    print("outside:", error)
+```
+
+Our run printed:
+
+```text
+loop running: True
+outside: no running event loop
+```
+
+Use this check while debugging, not as a permanent switch in production code. Code that branches on the context is hard to reason about. A cleaner design keeps async functions async all the way up, with one `asyncio.run()` at the edge. The article {{link:BLG-10215}} explains async and await in JavaScript, where the same one loop idea applies. The article {{link:BLG-10417}} explains the JavaScript event loop in plain words.
+
+<Callout type="tip" title="Count your asyncio.run calls">
+  Search your project for asyncio.run. In most programs there should be exactly one result, at the entry point. Every extra result is a likely bug.
+</Callout>
+
+## Worked example: from notebook error to working cell
+
+Imagine you are exploring an API in a notebook. You write a coroutine that fetches a name, then you call `asyncio.run()` in the cell to run it. The cell fails with this exact error, because the notebook loop is already active.
+
+The repair takes seconds. Delete the `asyncio.run()` wrapper and put `await` before the call. The cell becomes one line that awaits the coroutine. The notebook loop schedules it, waits for the sleep or the network call, and prints the result when it lands.
+
+The same repair works in a script that grew by copying notebook code. Keep the outer `asyncio.run(main())` at the bottom of the file. Inside `main`, await every coroutine you call. If a helper function needs to call a coroutine, mark the helper with `async def` too, and await it from its caller. The async colour spreads upward until it reaches the one entry point. That spread is normal and correct.
+
+Test the fix in both homes. Run the script from the terminal and confirm it prints the result. Paste the await line into a notebook cell and confirm it also works. One mental model now covers both places. A loop is either running, and you await, or it is not, and you start it once. The article {{link:BLG-10081}} fixes an indentation error, which often appears while you edit async blocks. The article {{link:BLG-10083}} fixes a missing module error, which can hide behind async imports.
+
+## Practising the one loop habit
+
+Build the habit with a tiny exercise. Write two coroutines that each sleep for a different time and print their name when they wake. Await them one after the other inside `main`, and watch the total time add up. Then schedule them together and watch the total time shrink to the longer sleep. Both versions use one `asyncio.run()` at the bottom and await everywhere else.
+
+Next, deliberately break the program. Add an inner `asyncio.run()` call and read the full traceback slowly. Notice how the frames show the loop already running your code when the second start was attempted. Reading tracebacks this way turns a scary wall of text into a story with a clear villain.
+
+Finally, move the same coroutines into a notebook cell. Delete the entry point call and await directly. The contrast fixes the mental model in place. Scripts start the loop. Notebooks and frameworks provide it. Your coroutines never start it themselves.
+
+That model scales to real programs. A web handler, a chat bot and a data pipeline all share the shape. One entry point starts the loop, and every layer below it awaits. When a new library function returns a coroutine, you already know the move. Await it, and let the running loop do the scheduling.
+
+## Common mistakes
+
+The first mistake is wrapping every coroutine call in `asyncio.run()`. Only the entry point needs it. Inner calls should use `await`.
+
+The second mistake is ignoring the warning about a coroutine that was never awaited. That warning means your code created work and dropped it. Fix the await and the warning goes away.
+
+The third mistake is reaching for a patching library at once. Such tools have a place in notebooks, but they hide the simple rule. Learn the await fix first.
+
+The fourth mistake is calling `asyncio.run()` inside a callback that the loop runs, such as a button handler in an async app. The loop is running there too, so the same error appears.
+
+The fifth mistake is mixing threads and loops without a plan. Each thread needs its own loop, started in that thread. Sharing one loop across threads causes errors that look unrelated.
+
+## A short checklist before you move on
+
+When this error appears, run a calm checklist. First, find every `asyncio.run()` call in the file. Second, keep only the one at the entry point. Third, replace each inner call with `await`, and mark the calling function with `async def` if it is not async yet.
+
+Fourth, run the code again and watch for the never awaited warning. Its absence tells you every coroutine reached the loop. Fifth, if you are in a notebook, remember the loop is provided for you, so plain await lines are the whole solution.
+
+Finally, keep the design simple as the program grows. Async functions call other async functions with await. Sync code stays at the edges. One call starts the loop, and everything else rides on it. That shape prevents this error for good.
+
+## Frequently asked questions
+
+**Why does asyncio.run fail inside a notebook?**
+
+The notebook already runs an event loop for you. A second call to asyncio.run tries to start another loop, and Python refuses that.
+
+**What should I write instead of asyncio.run inside async code?**
+
+Write await before the coroutine call. The coroutine then runs on the loop that is already active and returns its result to you.
+
+**How many times should asyncio.run appear in a program?**
+
+Usually once, at the top level of your script. That single call starts the loop, runs your main coroutine, and closes the loop at the end.
+
+**How can I check whether a loop is already running?**
+
+Call asyncio.get_running_loop inside a try block. It returns the loop when one is running and raises RuntimeError when none is running.
+
+**Does nest_asyncio fix this error safely?**
+
+It patches the loop so nested calls work, which can help in notebooks. Plain await is still the cleaner fix, because it needs no patch.
+
+## Go deeper
+
+You now know the rule behind this error. One loop, started once, and await everywhere inside it. That single idea removes a whole family of async confusion.
+
+Keep learning with the course {{link:CRS-0029}} for the full Python path. Read {{link:BLG-10080}} for syntax errors. Read {{link:BLG-10082}} for name errors. Read {{link:BLG-10084}} for index errors. Read {{link:BLG-10081}} for indentation errors. Read {{link:BLG-10215}} for async and await in JavaScript.

@@ -1,0 +1,241 @@
+---
+id: BLG-12095
+title: "Why Your Fetch Request Does Not Throw an Error on a 404 Response"
+slug: why-your-fetch-request-does-not-throw-an-error-on-a-404-response
+description: "Fetch resolves on a 404 response instead of throwing. Check response ok and status before trusting the JSON body, with tested local server code."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+topics: ["fetch", "404", "response ok", "error handling"]
+entities: ["Fetch API", "Response", "HTTP status", "JavaScript"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Mistakes to avoid"
+mainPhrase: "fetch does not throw error 404 response ok"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Does fetch throw an error on a 404 response?"
+    a: "No. Fetch resolves normally for HTTP error statuses like 404 and 500. It only rejects when the request itself fails, such as a network problem."
+  - q: "How do I detect a failed response with fetch?"
+    a: "Check the ok property on the response. It is true for statuses from 200 to 299, and false for error statuses like 404."
+  - q: "When does the fetch promise actually reject?"
+    a: "It rejects on network failures, blocked requests, or aborted requests. A server answering with an error status still counts as a completed request."
+  - q: "Should I read the body before checking the status?"
+    a: "Check the status first, then read the body. Error responses may hold an error message instead of the data shape your code expects."
+  - q: "What status codes make response ok true?"
+    a: "Statuses from 200 through 299 make ok true. Redirects are usually followed automatically, and error statuses make ok false."
+---
+Your fetch request does not throw on a 404 response because fetch only rejects when the request itself fails. A server answering with an error status still completed the request. Check the response ok property before you trust the body.
+
+This behaviour surprises almost every beginner. The code has a try and catch block, so errors feel handled. Then a missing product renders as empty data instead of an error message. The catch block never runs, because nothing threw.
+
+The course {{link:CRS-0011}} teaches AJAX and the Fetch API in order. The article {{link:BLG-10088}} covers a JavaScript mistake in this family. The article {{link:BLG-10089}} explains another browser side surprise. The article {{link:BLG-10098}} covers a related data handling mistake.
+
+<KeyFacts facts={[
+  { label: "Fetch rejects on", value: "Network failure or aborted request" },
+  { label: "Fetch resolves on", value: "Any HTTP status, including 404 and 500" },
+  { label: "Your check", value: "The ok property on the response" },
+  { label: "Ok means", value: "Status from 200 to 299" },
+  { label: "Tested here", value: "Local server returned a real 404" },
+  { label: "Rule", value: "Check status before reading data" },
+]} />
+
+## The request succeeded, the answer was no
+
+Think of fetch as a courier. The courier promise rejects when the trip itself fails. A blocked road or a wrong city ends the trip. But if the courier reaches the building, the trip succeeded.
+
+A 404 response is the building answering politely. It says the product does not exist here. That answer arrived correctly over the network. Fetch reports a completed trip, and your code must read the answer.
+
+HTTP status codes carry the meaning. Success codes sit in the 200 range. Client errors sit in the 400 range, including 404. Server errors sit in the 500 range. Fetch leaves judging those codes to you.
+
+This design is deliberate. Sometimes a 404 body holds useful information. Sometimes your code wants to handle a 401 by refreshing a login. Automatic throwing would hide those choices. The ok property gives you a simple judge instead.
+
+## Proof from a local server test
+
+This behaviour was tested here against a local server. The server returned a JSON error body with status 404. Fetch resolved, the ok property was false, and the body parsed normally. No exception appeared anywhere.
+
+```javascript
+const response = await fetch("https://shop.test/api/products/999");
+console.log(response.status); // 404
+console.log(response.ok); // false
+const body = await response.json();
+console.log(body); // the error object from the server
+```
+
+The comments show the values observed in the local test. Status was 404 and ok was false. The JSON body held the error message from the server. Code that skips the ok check would treat that error object as product data.
+
+That is exactly how the bug reaches users. The page tries to render a product name from an error object. Fields come out empty or undefined. The page looks broken instead of showing a clear not found message.
+
+The article {{link:BLG-12096}} covers a sibling async mistake with loops. Both bugs share a theme. Async code did what it promised, and the promise meant less than the author assumed.
+
+## The fix: check ok, then read the body
+
+Add a status check right after the fetch call. If ok is false, throw your own error with the status included. Your existing catch block then works as you originally expected.
+
+```javascript
+async function loadProduct(id) {
+  const response = await fetch("https://shop.test/api/products/" + id);
+  if (!response.ok) {
+    throw new Error("Request failed with status " + response.status);
+  }
+  return response.json();
+}
+```
+
+In the local test, this pattern caught the 404 cleanly. The thrown message carried the status number. A caller can show that message or map it to friendly text. Either way, error data never reaches the rendering code.
+
+Include the status in your error message. A bare failure message helps nobody during debugging. The status separates missing data from server trouble. It also helps support teams reproduce the problem.
+
+For richer handling, read the error body before throwing. Many APIs return a message field explaining the failure. Pass that message into your error. Keep a fallback message for bodies that are not JSON.
+
+## Worked example: a product page that lied
+
+Imagine a shop page loading one product by its address. A visitor follows an old link to a deleted product. The API answers 404 with an error object. The page code reads the body and renders it as a product.
+
+The title area shows nothing. The price area shows an undefined value. The visitor assumes the shop is broken. Nobody sees a not found message, and nobody reports the dead link.
+
+Now add the ok check after the fetch. The 404 throws with its status. The catch block shows a clear message and a link back to the catalogue. The visitor understands, and the shop looks cared for.
+
+```javascript
+try {
+  const product = await loadProduct(id);
+  renderProduct(product);
+} catch (error) {
+  showMessage("That product could not be loaded. " + error.message);
+}
+```
+
+The rendering code stays clean because errors never reach it. One check at the boundary protects everything downstream. That boundary habit matters in every data loading function you write. The article {{link:BLG-10085}} covers another boundary check for empty arrays.
+
+<Callout type="warning" title="A catch block alone does not handle HTTP errors">
+  Fetch resolves for 404 and 500 responses, so catch never runs for them. Check response ok after every fetch and throw your own error for bad statuses.
+</Callout>
+
+## Handling different statuses differently
+
+Not every error status deserves the same response. A 404 may mean show a not found view. A 401 may mean send the visitor to login. A 500 may mean show a retry message. Branching on status gives each case its own path.
+
+```javascript
+if (response.status === 404) {
+  showNotFound();
+} else if (!response.ok) {
+  throw new Error("Request failed with status " + response.status);
+}
+```
+
+Keep the branches few and clear. Handle the statuses your app truly distinguishes. Let the rest fall into one general error path. A long status ladder becomes its own maintenance problem.
+
+Redirect statuses rarely reach your code. Fetch follows redirects by default. The final response carries the final status. You judge that final answer with the same ok check.
+
+Network failures still reject the promise. Offline devices and blocked requests land in catch directly. Your catch block therefore handles two families. Thrown status errors and true request failures both arrive there.
+
+## A reusable helper for every request
+
+Repeating the ok check everywhere invites forgetting it somewhere. Wrap fetch in one small helper for your project. Every caller then gets status checking for free. New code inherits the safe behaviour by default.
+
+```javascript
+async function fetchJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error("Request failed with status " + response.status);
+  }
+  return response.json();
+}
+```
+
+Name the helper so its contract is obvious. Callers should know it throws on error statuses. A short comment above the helper states that promise. Clear contracts prevent the next surprise.
+
+The article {{link:BLG-12097}} shows a regex quietly matching too much text. Quiet wrong answers are the theme of this whole series. Loud errors are kinder than silent wrong data.
+
+Test your helper against a missing address on purpose. Confirm the error message shows the status. That one manual test proves the boundary works. Repeat it whenever the helper changes.
+
+<DataTable
+  caption="Fetch outcomes and what your code receives"
+  columns={["Outcome", "Promise result", "What to do"]}
+  rows={[
+    ["Status 200 with data", "Resolves, ok is true", "Read and use the body"],
+    ["Status 404 not found", "Resolves, ok is false", "Throw or show not found view"],
+    ["Status 500 server error", "Resolves, ok is false", "Throw with status, offer retry"],
+    ["Network failure", "Rejects", "Catch and show offline message"],
+    ["Request aborted", "Rejects", "Ignore if the abort was intended"],
+  ]}
+  source="MDN fetch and Response ok documentation"
+/>
+
+## Why this mistake keeps happening
+
+Many tutorials show fetch with only a catch block. Learners copy the shape and trust it completely. The missing ok check stays invisible until real data goes missing. By then the pattern sits in many files.
+
+Other libraries behave differently, which adds confusion. Some HTTP clients throw on error statuses by default. Moving between libraries carries old assumptions into new code. Always check the contract of the tool in front of you.
+
+The fix is small enough to apply everywhere today. Search your project for fetch calls. Add the ok check or route them through a helper. Then test one missing address per screen.
+
+The course {{link:CRS-0011}} practices these loading states properly. The article {{link:BLG-10098}} and {{link:BLG-10089}} cover neighbouring data mistakes. Small boundary checks prevent a large share of user visible bugs.
+
+## Testing your error handling on purpose
+
+Do not wait for real users to test your error paths. Request a product that does not exist and watch the page. It should show a clear message, not empty fields. Repeat the test for a list page and a detail page.
+
+Also test a server error when you can trigger one safely. A test endpoint or a stopped local server works. Network failure deserves a test too. Turn off connectivity in your browser tools and reload.
+
+Each failure family should produce its own honest message. Not found, server trouble and offline are different stories. Visitors act differently on each one. Clear messages turn failures into recoverable moments.
+
+Write these checks into your manual test list. Run them whenever data loading code changes. The article {{link:BLG-12096}} covers the async loop bug that often hides beside this one in loading code.
+
+## Common mistakes
+
+### 1. Relying on catch for HTTP errors
+
+Fetch resolves for error statuses. Catch only sees network failures and your own thrown errors.
+
+### 2. Reading the body before checking status
+
+Error bodies have a different shape than data. Check ok first, then parse.
+
+### 3. Throwing an error without the status
+
+A bare message hides the cause. Include the status number for debugging.
+
+### 4. Checking status in some calls but not others
+
+Inconsistent checks leave holes. Use one helper for every request.
+
+### 5. Treating every error status the same
+
+A 404 and a 500 deserve different messages. Branch on the statuses that matter.
+
+One final habit ties this whole topic together. Reproduce the failure in the smallest form you can, change one thing, and confirm the result. That loop turns a confusing tool message into a known cause with a known fix. It also leaves evidence you can share with teammates, instead of a story about random changes that happened to work once. Small tests, honest limits and ordered checks will serve you in every tool you meet next.
+
+## Go deeper
+
+The MDN page for [fetch](https://developer.mozilla.org/en-US/docs/Web/API/Window/fetch) explains when the promise rejects. The MDN page for [Response ok](https://developer.mozilla.org/en-US/docs/Web/API/Response/ok) defines the success range, and [Response status](https://developer.mozilla.org/en-US/docs/Web/API/Response/status) covers the codes.
+
+On this site, continue with the course {{link:CRS-0011}} for the full Fetch API path. The article {{link:BLG-12096}} covers the async loop mistake. The article {{link:BLG-10088}} and {{link:BLG-10098}} keep the same careful theme.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**Does fetch throw an error on a 404 response?**
+
+No. Fetch resolves normally for HTTP error statuses like 404 and 500. It only rejects when the request itself fails, such as a network problem.
+
+**How do I detect a failed response with fetch?**
+
+Check the ok property on the response. It is true for statuses from 200 to 299, and false for error statuses like 404.
+
+**When does the fetch promise actually reject?**
+
+It rejects on network failures, blocked requests, or aborted requests. A server answering with an error status still counts as a completed request.
+
+**Should I read the body before checking the status?**
+
+Check the status first, then read the body. Error responses may hold an error message instead of the data shape your code expects.
+
+**What status codes make response ok true?**
+
+Statuses from 200 through 299 make ok true. Redirects are usually followed automatically, and error statuses make ok false.

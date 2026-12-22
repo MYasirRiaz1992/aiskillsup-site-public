@@ -1,0 +1,186 @@
+---
+id: BLG-11871
+title: "What Is a Service Worker Cache and How Does It Make Repeat Visits Feel Instant?"
+slug: what-is-a-service-worker-cache-and-how-does-it-make-repeat-visits-feel-instant
+description: "A service worker cache stores your app shell on the first visit and serves it at once on the next, while fresh files update quietly in the background."
+category: "Web Development"
+subcategory: "Performance"
+topics: ["service worker cache", "repeat visits", "app shell", "offline web"]
+entities: ["service worker", "Cache API", "app shell", "JavaScript"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Explainer"
+mainPhrase: "service worker cache repeat visits"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is an app shell?"
+    a: "The app shell is the smallest set of files that draws your interface frame, usually the page, one stylesheet, and the main script. Caching the shell lets the frame appear instantly while page data loads from the network."
+  - q: "Does a service worker work on every site?"
+    a: "It needs a secure context, which means HTTPS or localhost, and it only controls pages on its own origin. Support is broad in modern browsers, so most readers get the benefit without doing anything."
+  - q: "How do cached files ever update?"
+    a: "You version the cache name. When the worker script changes, the browser installs the new worker, fills a new cache, and deletes the old one on activation. Readers get fresh files without a hard refresh."
+  - q: "Can a service worker cache make a site feel broken?"
+    a: "Yes, if old files are served after a deploy and the version never changes. Readers then run yesterday code against today data. Careful versioning and a clear update path prevent that trap."
+  - q: "Is this the same as the normal browser cache?"
+    a: "No. The normal cache follows server headers and browser rules. A service worker cache follows your script, so you decide what is stored, when it is served, and when it is refreshed."
+---
+
+A service worker cache is storage that your own script controls, sitting between the page and the network. On the first visit the worker saves the app shell, meaning the page frame, styles, and scripts. On the next visit it hands those files back instantly, before the network even answers.
+That is why repeat visits to well built web apps feel instant. The frame paints from local storage while fresh data loads behind it. The reader sees a working screen instead of a blank wait, even on a weak connection or with no connection at all.
+The course {{link:CRS-0001}} explains how websites and browsers talk to each other. The article {{link:BLG-10069}} shows how to find why a site feels slow. The article {{link:BLG-10068}} lists speed checks that work. The article {{link:BLG-10070}} covers image weight, which caching alone cannot fix.
+
+<KeyFacts facts={[
+  { label: "First visit", value: "Worker installs, shell is cached" },
+  { label: "Repeat visit", value: "Shell served from cache at once" },
+  { label: "Scope", value: "Same origin, secure context" },
+  { label: "Updates", value: "New worker waits, then activates" },
+  { label: "Risk", value: "Stale files if versions slip" },
+  { label: "Browser test", value: "Not run here, stated plainly" },
+]} />
+
+## The worker sits between page and network
+
+A service worker is a script the browser runs in the background, separate from any open page. Once registered, it can listen for fetch events, which fire whenever a controlled page asks for a file. For each request, the worker chooses: answer from cache, go to the network, or try one and fall back to the other.
+
+That choice is the whole idea. The normal browser cache makes similar choices, but the rules belong to headers and browser heuristics. Here the rules belong to you. You can promise that the shell always comes from cache, while account data always comes from the network, and the browser will honour that split on every visit.
+
+The worker only controls pages under its scope, which is the folder it was served from and below. It also needs a secure context, so HTTPS in production. The course {{link:CRS-0001}} covers origins and secure contexts if those words are new. Those limits are safety rails, since a worker that could intercept other sites would be a serious risk.
+
+
+## First visit installs, second visit flies
+
+On the first visit there is no worker yet, so the page loads the normal way. During that load the page registers the worker. The worker installs, opens a named cache, and stores the shell files you listed. The reader notices nothing, except perhaps that the page finished loading as usual.
+
+On the second visit the worker is already in charge. The browser asks for the page, the worker answers from cache at once, and the frame paints while the network is still waking up. Styles and scripts come from the same cache, so the whole shell appears as one instant step instead of a chain of requests.
+
+This is the repeat visit magic in the title. Nothing about the server got faster. The files simply never travelled. A reader on a train with patchy signal still gets the frame, the navigation, and often the last seen content, which turns a dead wait into a usable app.
+
+<Callout type="note" title="Cache the shell, fetch the data">
+A good split is simple to state. Interface files come from cache for speed. Personal or fast changing data comes from the network for truth. Mixing the two without a plan is where stale screens come from.
+</Callout>
+
+
+## Worked example: caching a small shell
+
+The worker below caches three files on install, then answers requests from cache first and falls back to the network. It is deliberately small so every line earns its place. Real apps add versioning and cleanup, which the next section covers.
+
+```js
+const CACHE = 'shell-v1';
+const FILES = ['/', '/styles.css', '/app.js'];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE).then((cache) => cache.addAll(FILES))
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  event.respondWith(
+    caches.match(event.request).then((hit) => hit || fetch(event.request))
+  );
+});
+```
+
+Read the install handler first. It opens a cache named with a version and adds every shell file. The waitUntil call tells the browser to keep the worker alive until that storing finishes. If any file fails to download, the whole install fails, which protects readers from a half cached shell.
+
+The fetch handler is the serving rule. It looks in the cache, returns the match if one exists, and otherwise goes to the network. That cache first rule suits shell files that only change when you deploy. It would be wrong for prices or messages, which must be fresh, so real workers check the request address and apply different rules per kind of file.
+
+I could not run this in a browser in this writing setup, so treat the code as a pattern to test in your own developer tools. The application panel there shows the registered worker, its cache contents, and a handy offline switch for proving the repeat visit behaviour.
+
+
+## Strategies: cache first, network first, and friends
+
+Cache first is fastest and stalest. It suits versioned files whose names change when content changes, such as a stylesheet with a hash in its name. Network first is freshest and slowest, with cache as a safety net when the network fails. It suits pages whose content changes often but should still open offline.
+
+A third pattern serves cache at once and refreshes it in the background, often called stale while revalidate. The reader gets instant paint from the old copy, and the next visit gets the refreshed one. Images and avatars suit this pattern well, since a slightly old picture rarely harms anyone.
+
+<DataTable
+  caption="Caching strategies and where each fits"
+  columns={["Strategy", "Reader sees", "Best for"]}
+  rows={[
+    ["Cache first", "Instant, possibly old", "Versioned shell files"],
+    ["Network first", "Fresh, slower start", "Pages that change often"],
+    ["Stale while revalidate", "Instant, then refreshed", "Images and avatars"],
+    ["Cache only", "Instant, never updates", "Files that never change"],
+    ["Network only", "Always fresh", "Payments and private data"],
+  ]}
+/>
+
+The article {{link:BLG-11659}} compares the headers that control the normal browser cache. Those headers still matter, because the worker itself is fetched through that cache. If the worker file is cached too hard by headers, updates arrive late. Serve the worker script with headers that force a fresh check, and let the worker manage everything else.
+
+
+## Updates without trapping readers on old code
+
+The update dance has three steps. The browser notices the worker script changed and installs the new worker in the background. The new worker usually waits while old pages are still open, so nobody gets a mix of old page and new files. When the last old page closes, the new worker activates and can delete old caches.
+
+Versioned cache names make this safe. Each deploy fills a fresh cache under a new name, and activation deletes every cache that is not current. Readers move from one complete shell to the next, never a blend. Skipping the cleanup leaves old caches piling up and can serve files you thought were gone.
+
+Sometimes you want the update sooner, such as after fixing a serious bug. The worker can ask to activate at once and take control of open pages. Use that sparingly, because swapping files under a running page can break it in strange ways. A gentle prompt telling the reader a new version is ready is usually kinder.
+
+
+## What to cache and what to leave alone
+
+Cache the shell, the fonts, and the images that define the frame. Leave payments, private account data, and anything with a short truth life to the network. A useful test is asking how bad a day old copy would be. A day old stylesheet is fine. A day old balance is not.
+
+Storage is not endless, and browsers can evict caches under pressure, especially on devices short of space. Treat the cache as a speed layer, never as the only home of important data. If the cache vanishes, the site should simply load from the network like a first visit, not break.
+
+The article {{link:BLG-10068}} places caching among wider speed checks, which is the right order of thinking. Small files first, fewer requests next, then a worker to make repeat visits instant. A worker caching a bloated shell only makes the bloat arrive sooner.
+
+
+## Common mistakes
+
+### 1. Caching everything cache first
+
+Pages, data, and shell all served from cache means readers see stale content and you cannot fix it quickly. Split rules by file kind. Shell from cache, data from network, images refreshed in the background.
+
+### 2. Forgetting to version the cache name
+
+Deploy new files into the same cache name and old copies may win. Readers keep yesterday interface. Bump the version on every deploy and delete old caches on activation.
+
+### 3. Serving the worker script with hard caching
+
+If headers cache the worker file itself for a long time, the browser checks for updates late and your fixes sit waiting. Let the worker file revalidate often. It is small, so the cost is tiny.
+
+### 4. Listing a shell file that returns an error
+
+One bad address fails the whole install, so no caching happens at all and the site stays slow for repeat visits. Check every listed file loads cleanly, and test the install in developer tools.
+
+### 5. Treating cache as permanent storage
+
+Browsers may clear caches when storage runs low. Anything precious must also live on the server or in proper storage. Design so an empty cache means a normal first visit, not data loss.
+
+
+## Go deeper
+
+The service worker guide at [MDN](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API/Using_Service_Workers), checked on `2026-12-14`, walks through registration, install, and activation. The Cache interface reference at [MDN](https://developer.mozilla.org/en-US/docs/Web/API/Cache), also checked on `2026-12-14`, lists the storage methods used above. The service workers lesson at [web.dev](https://web.dev/learn/pwa/service-workers), checked on `2026-12-14`, covers strategies with worked patterns.
+
+On this site, continue with the course {{link:CRS-0001}} for browser basics. The article {{link:BLG-10069}} helps diagnose slow first visits. The article {{link:BLG-10070}} shrinks the images your shell may carry, and {{link:BLG-11659}} explains the header driven cache that sits beside this one.
+
+## Frequently asked questions
+
+**What is an app shell?**
+
+The app shell is the smallest set of files that draws your interface frame, usually the page, one stylesheet, and the main script. Caching the shell lets the frame appear instantly while page data loads from the network.
+
+**Does a service worker work on every site?**
+
+It needs a secure context, which means HTTPS or localhost, and it only controls pages on its own origin. Support is broad in modern browsers, so most readers get the benefit without doing anything.
+
+**How do cached files ever update?**
+
+You version the cache name. When the worker script changes, the browser installs the new worker, fills a new cache, and deletes the old one on activation. Readers get fresh files without a hard refresh.
+
+**Can a service worker cache make a site feel broken?**
+
+Yes, if old files are served after a deploy and the version never changes. Readers then run yesterday code against today data. Careful versioning and a clear update path prevent that trap.
+
+**Is this the same as the normal browser cache?**
+
+No. The normal cache follows server headers and browser rules. A service worker cache follows your script, so you decide what is stored, when it is served, and when it is refreshed.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

@@ -1,0 +1,237 @@
+---
+id: BLG-11869
+title: "How to Store Dates and Times in a Database Without Time Zone Bugs"
+slug: how-to-store-dates-and-times-in-a-database-without-time-zone-bugs
+description: "Store dates and times in a database without time zone bugs: save moments in UTC, convert for each reader, and avoid the off by one day trap."
+category: "Web Development"
+subcategory: "Databases"
+topics: ["database dates", "UTC storage", "time zones", "booking times"]
+entities: ["UTC", "SQLite", "Python zoneinfo", "Intl.DateTimeFormat"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "store dates times database timezone"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "Should I store times in UTC or local time?"
+    a: "Store moments in UTC. Convert to each reader local time zone only when displaying. One stored value then stays correct for readers everywhere."
+  - q: "What about dates with no time, like a birthday?"
+    a: "Store those as plain dates with no time zone conversion. A birthday is a calendar date, not a moment, so shifting it by zone creates bugs."
+  - q: "Why did my stored date shift by one day?"
+    a: "A local time near midnight converts to a different UTC date. Reading only the UTC date part then shows the wrong day for the local reader."
+  - q: "Do I need to store the time zone as well?"
+    a: "Store the zone when the original local meaning matters, such as a recurring class at nine in one city. The UTC moment alone cannot rebuild future local times across daylight saving changes."
+  - q: "How should I format times for readers in the browser?"
+    a: "Use Intl.DateTimeFormat with the reader time zone. It formats the stored UTC moment correctly for each reader without manual offset maths."
+---
+
+Store dates and times in a database as UTC moments, then convert to each reader time zone when you display them. UTC is the one shared reference that every zone can convert from. Local storage breaks as soon as readers, servers or daylight saving rules differ.
+
+The bugs are quiet and nasty. A booking shows on the wrong day. A reminder fires an hour late after a clock change. Reports split one evening across two dates. All of these come from storing a local reading instead of a true moment.
+
+The course {{link:CRS-0032}} teaches SQL from the start. The article {{link:BLG-10066}} explains relational databases and keys. The article {{link:BLG-10067}} explains MongoDB. The article {{link:BLG-10065}} helps you choose a database for a web app.
+
+<KeyFacts facts={[
+  { label: "Store moments as", value: "UTC" },
+  { label: "Convert", value: "At display time, per reader" },
+  { label: "Plain dates", value: "No zone conversion" },
+  { label: "Recurring local events", value: "Store the zone too" },
+  { label: "Tested in", value: "Python and SQLite" },
+]} />
+
+## Moments, plain dates and local schedules
+
+Three different things hide behind the word time. A moment is one instant, such as when a payment happened. A plain date is a calendar square, such as a birthday or a due date. A local schedule is a wall clock rule, such as a class every Monday at nine in one city.
+
+Moments belong in UTC. Plain dates belong in a date column with no conversion at all. Local schedules need the zone stored beside the rule, because nine in the morning means different UTC moments across the year.
+
+Mixing these up causes most bugs. Converting a birthday by zone can move it a day. Storing a payment in server local time makes ordering across regions meaningless. Name columns clearly, such as `starts_at_utc`, so the meaning travels with the data.
+
+SQL basics are covered in {{link:BLG-10031}}. Safe inserts and updates are covered in {{link:BLG-10235}}. Filtering rows by conditions, including dates, is covered in {{link:BLG-10032}}.
+
+The conversions below ran for real in Python and SQLite in this environment. The quoted output is actual output. Browser formatting follows the MDN documentation, checked today.
+
+## Worked example: one booking, three readers
+
+A tutoring session is booked for nine in the morning in Karachi. We convert that local time to UTC for storage, then convert back out for readers in London and New York.
+
+```python
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+local = datetime(2026, 12, 20, 9, 0, tzinfo=ZoneInfo("Asia/Karachi"))
+utc = local.astimezone(timezone.utc)
+print("Karachi:", local.isoformat())
+print("Stored UTC:", utc.isoformat())
+print("London reader:", utc.astimezone(ZoneInfo("Europe/London")).isoformat())
+print("New York reader:", utc.astimezone(ZoneInfo("America/New_York")).isoformat())
+```
+
+The real output shows one moment wearing three local readings.
+
+```text
+Karachi: 2026-12-20T09:00:00+05:00
+Stored UTC: 2026-12-20T04:00:00+00:00
+London reader: 2026-12-20T04:00:00+00:00
+New York reader: 2026-12-19T23:00:00-05:00
+```
+
+The New York reader sees the previous evening. That is correct, not a bug. The session truly happens late on their nineteenth while Karachi enjoys the morning of the twentieth. Storing UTC keeps that truth intact for everyone.
+
+In SQLite, the same stored value converts with a modifier for a fixed offset zone.
+
+```sql
+CREATE TABLE bookings (
+  id INTEGER PRIMARY KEY,
+  title TEXT,
+  starts_at_utc TEXT
+);
+
+INSERT INTO bookings VALUES (1, 'Tutoring session', '2026-12-20T04:00:00Z');
+
+SELECT starts_at_utc,
+       datetime(starts_at_utc, '+5 hours') AS karachi_time
+FROM bookings;
+```
+
+The real output matched the Python result.
+
+```text
+2026-12-20T04:00:00Z|2026-12-20 09:00:00
+```
+
+Fixed offsets suit zones without daylight saving. For zones with clock changes, convert in application code with a real zone database, such as Python `zoneinfo` or the browser formatter.
+
+<DataTable
+  caption="What to store for each kind of time"
+  columns={["Kind", "Store", "Convert on display"]}
+  rows={[
+    ["Moment, such as a payment", "UTC timestamp", "Yes, per reader zone"],
+    ["Plain date, such as a birthday", "Date only", "Never"],
+    ["Local schedule, such as a class", "Wall time plus zone name", "Rebuild each occurrence"],
+    ["Deadline with a zone", "UTC plus original zone", "Show both if needed"],
+  ]}
+  source="Python zoneinfo and SQLite date documentation, checked on 2026-12-14"
+/>
+
+## The off by one day bug
+
+Midnight is where dates break. A session at half past midnight in Karachi is still the previous evening in UTC. If code stores that UTC moment but later reads only the date part for a Karachi reader, the booking appears a day early.
+
+We ran exactly that case in Python and SQLite.
+
+```text
+00:30 Karachi in UTC: 2026-12-19T19:30:00+00:00 -> UTC date is the 19th
+2026-12-20|2026-12-19
+```
+
+The SQLite query returned the Karachi date first and the UTC date second. They differ, and both are correct answers to different questions. Bugs appear when code asks the UTC question but shows the answer as a local date.
+
+The fix is discipline. Always convert the full moment into the reader zone first, then take the date. Never slice a date out of a UTC string for display. Grouping reports by day needs the same care, and grouping is covered in {{link:BLG-10232}}.
+
+<Callout type="warning" title="Convert first, then take the date">
+  A UTC date part is not a local date. Convert the moment into the reader zone before reading any date or time fields from it.
+</Callout>
+
+## Daylight saving changes the offset
+
+Many zones move clocks twice a year. New York is five hours behind UTC in winter and four hours behind in summer. A stored fixed offset cannot capture that, which is why zone names beat offset numbers.
+
+We checked both seasons in Python. The summer offset and winter offset differed by one hour, as expected for that zone.
+
+```text
+NY summer offset: -1 day, 20:00:00 winter offset: -1 day, 19:00:00
+```
+
+Those values are Python timedelta readings for minus four and minus five hours. The lesson stands: let a zone database compute offsets. Hand written offset tables rot quietly.
+
+Recurring events feel this most. A weekly class at nine in New York stays at nine local time all year, so its UTC moment shifts when clocks change. Store the wall time and zone, then generate each occurrence. Storing only the first UTC moment and adding seven days drifts the class by an hour after a clock change.
+
+## Displaying times in the browser
+
+The browser knows the reader zone. `Intl.DateTimeFormat` formats a UTC moment for that zone with correct rules and local conventions. Send the stored UTC value to the page and format there, instead of formatting on the server in server time.
+
+When the event has a home zone, show that too. A class page can show the class city time first and the reader local time second. Clear labels prevent the classic mix up where readers join an hour late.
+
+JavaScript basics behind this are covered in {{link:BLG-10010}}. Date handling mistakes resemble other silent data bugs, such as duplicate rows from joins in {{link:BLG-10298}}.
+
+## A testing routine for time handling
+
+Pick test moments near midnight in several zones and run them through storage and display. A booking just after midnight in your home zone is the classic trap. Confirm every reader view shows the correct local date and time.
+
+Test across a daylight saving change for zones your readers use. Create a recurring event before the change and check occurrences after it. Local wall time should stay steady while the UTC moment shifts by an hour.
+
+Test ordering as well. Insert events from different zones in mixed order and list them by stored UTC value. The list should read in true chronological order, because UTC values compare cleanly.
+
+Check reports that group by day. Decide whose day the report means, usually the business zone or the reader zone, and convert before grouping. Grouping by the UTC date silently splits local evenings across two report days.
+
+Finally, test with the server clock in a different zone than your readers. Nothing in storage or display should change. If it does, some code path is using server local time and needs fixing before it bites in production.
+
+## Naming and documenting time columns
+
+Column names should confess their meaning. A name ending in utc tells every future developer how to read the value. A plain date column name should say date, not time. Schedule columns should sit beside a zone column with an obvious name.
+
+Document the rule where the schema lives. One short note, store moments in UTC and convert on display, prevents well meaning local time inserts. New team members copy existing patterns, so make the correct pattern the visible one.
+
+Review imports and integrations with the same lens. Data arriving from partners may carry offsets or zone names. Convert at the boundary into your stored form, and keep the original value if disputes are possible.
+
+Backups and exports preserve whatever meaning you stored. Clear naming protects that meaning years later, when the original authors have moved on and only the schema remains to explain itself.
+
+One last habit: display the zone when the stakes are high. A booking confirmation that states the time with its city or zone name removes doubt for travellers. Readers screenshot confirmations and share them across zones. An explicit label travels with the screenshot, while a bare local time invites exactly the confusion this guide set out to prevent.
+
+## Common mistakes
+
+### 1. Storing server local time
+
+Server location is an accident of hosting. Moving servers then shifts every stored meaning. Store UTC and convert for display.
+
+### 2. Slicing dates from UTC strings
+
+The date part of a UTC moment is not the local date near midnight. Convert into the reader zone first, every time.
+
+### 3. Converting plain dates by zone
+
+Birthdays and due dates are calendar squares. Zone conversion can move them a day for no reason. Store and show them as dates.
+
+### 4. Saving offsets instead of zone names
+
+Offsets change with daylight saving. Save the zone name for schedules so future occurrences compute correctly.
+
+### 5. Formatting on the server in server time
+
+Readers do not live in your server zone. Format with the reader zone in the browser, or store each reader zone preference.
+
+## Go deeper
+
+The MDN page for [Intl.DateTimeFormat](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat), checked on `2026-12-14`, documents browser formatting with time zones. The SQLite page on [date and time functions](https://www.sqlite.org/lang_datefunc.html), checked on `2026-12-14`, covers modifiers like the one used here. The Python documentation for [zoneinfo](https://docs.python.org/3/library/zoneinfo.html), checked on `2026-12-14`, explains zone aware datetimes.
+
+On this site, continue with the course {{link:CRS-0032}} for SQL basics. The article {{link:BLG-10066}} covers relational databases, and {{link:BLG-10235}} covers safe inserts and updates.
+
+## Frequently asked questions
+
+**Should I store times in UTC or local time?**
+
+Store moments in UTC. Convert to each reader local time zone only when displaying. One stored value then stays correct for readers everywhere.
+
+**What about dates with no time, like a birthday?**
+
+Store those as plain dates with no time zone conversion. A birthday is a calendar date, not a moment, so shifting it by zone creates bugs.
+
+**Why did my stored date shift by one day?**
+
+A local time near midnight converts to a different UTC date. Reading only the UTC date part then shows the wrong day for the local reader.
+
+**Do I need to store the time zone as well?**
+
+Store the zone when the original local meaning matters, such as a recurring class at nine in one city. The UTC moment alone cannot rebuild future local times across daylight saving changes.
+
+**How should I format times for readers in the browser?**
+
+Use Intl.DateTimeFormat with the reader time zone. It formats the stored UTC moment correctly for each reader without manual offset maths.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

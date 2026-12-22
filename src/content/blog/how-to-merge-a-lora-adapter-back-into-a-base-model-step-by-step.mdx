@@ -1,0 +1,256 @@
+---
+id: BLG-12129
+title: "How to merge a LoRA adapter back into a base model step by step"
+slug: how-to-merge-a-lora-adapter-back-into-a-base-model-step-by-step
+description: "Merge a LoRA adapter into its base model, save one combined model, and verify with test prompts that answers match the unmerged setup."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+topics: ["lora merge", "adapter", "base model", "peft", "merge and unload"]
+entities: ["LoRA", "PEFT", "Hugging Face", "merge_and_unload"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "merge lora adapter into base model steps"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "What does merging a LoRA adapter do?"
+    a: "It folds the adapter update into the base weights permanently. The result is one standalone model that needs no adapter at inference time."
+  - q: "Why merge instead of loading the adapter each time?"
+    a: "A merged model loads like any normal model and runs without adapter overhead. It also simplifies serving tools that expect a single model folder."
+  - q: "Can you unmerge after saving?"
+    a: "Not from the merged file alone. Keep the original adapter and base model safe, and you can always rebuild or merge again."
+  - q: "How do you verify a merge worked?"
+    a: "Run the same test prompts before and after merging with fixed settings. Outputs should match closely, and any large drift signals a problem."
+  - q: "What breaks a merge most often?"
+    a: "Mismatched base models, wrong precision during the merge, and missing tokenizer files. Check all three before you save the result."
+---
+Merging a LoRA adapter folds its learned update into the base model weights for good. You load the base model with its adapter, call the merge step, and save one combined model. Afterwards the model runs standalone, with no adapter to attach.
+
+This tutorial walks the full path. You will check the pairing, merge, save, and verify with test prompts. A small teaching version runs here with numpy, because this workspace has no GPU and no deep learning library. The production code follows the official PEFT documentation.
+
+The course {{link:CRS-0022}} covers large language models in depth. The article {{link:BLG-10171}} compares RAG with fine tuning. The article {{link:BLG-10172}} explains fine tuning and when to use it. The article {{link:BLG-10170}} explains RAG for beginners.
+
+<KeyFacts facts={[
+  { label: "Goal", value: "One standalone merged model" },
+  { label: "Key call", value: "merge_and_unload in PEFT" },
+  { label: "Inputs", value: "Exact base model plus its adapter" },
+  { label: "Verification", value: "Same prompts before and after" },
+  { label: "Teaching check", value: "10 prompts, difference near zero" },
+  { label: "Safety rule", value: "Keep originals, never overwrite them" },
+]} />
+
+## Before you merge: three checks
+
+First, confirm the pairing. An adapter only fits the exact base model it trained on. Same family is not enough. A different size or revision can load with warnings and produce nonsense. Check the adapter config for the recorded base name.
+
+Second, decide the precision. Merging in half precision can round small updates away. Many teams merge in full precision, then save in the serving precision. That order protects the adapter contribution. The article {{link:BLG-10528}} explains LoRA settings, including the scaling factor that shapes update size.
+
+Third, plan the output folder. Never overwrite the base model or the adapter. Save the merged model somewhere new. If anything goes wrong, your originals remain untouched and you can retry.
+
+Also gather your verification prompts now. Pick ten prompts that cover the adapter task well. Include edge cases and a couple of general prompts. You will run them before and after the merge. The article {{link:BLG-10729}} explains judging whether fine tuning actually helped.
+
+## Step 1: record answers before merging
+
+Load the base model with the adapter attached, exactly as you serve it today. Run your ten prompts with fixed settings. Use greedy decoding or a fixed seed so results repeat. Save the outputs to a file.
+
+This baseline is your proof. Without it, a merged model that answers oddly leaves you guessing. With it, any drift shows up as a clear diff. Keep the prompts and settings identical for the after run.
+
+Note the model configuration too. Record the base name, adapter path, precision and library versions. Merges are easy to redo and hard to debug from memory. A short note beside the output folder saves future you real time.
+
+## Step 2: load base and adapter together
+
+The production flow uses the transformers and PEFT libraries. Load the base model first. Then wrap it with the adapter. The code below follows the official PEFT documentation pattern. It was not run in this workspace, which has no GPU or deep learning library. Treat it as the recipe to run on your training machine.
+
+```python
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from peft import PeftModel
+
+base_id = "your-org/your-base-model"
+adapter_path = "path/to/your-adapter"
+
+base = AutoModelForCausalLM.from_pretrained(
+    base_id, torch_dtype=torch.float32)
+model = PeftModel.from_pretrained(base, adapter_path)
+tokenizer = AutoTokenizer.from_pretrained(base_id)
+```
+
+Loading in float32 gives the merge full precision room. Memory use rises, so plan hardware accordingly. For very large models, merge on the same machine class you trained on. The article {{link:BLG-11928}} explains QLoRA, where the base loads in compressed form during training.
+
+Watch the load messages closely. Warnings about missing or unexpected weights mean a pairing problem. Stop and fix the pairing before merging. A merge built on a mismatched load bakes the mistake in permanently.
+
+## Step 3: merge and unload
+
+One call does the maths. It adds each adapter update into its target weight matrix, scaled by the adapter settings. Then it removes the adapter structure. What remains is a plain model with modified weights.
+
+```python
+merged = model.merge_and_unload()
+merged.save_pretrained("path/to/merged-model")
+tokenizer.save_pretrained("path/to/merged-model")
+```
+
+Saving the tokenizer beside the model matters. Serving tools expect both in one folder. Missing tokenizer files are a classic reason a merged model fails to load elsewhere. Save config files the same way, which the save call handles for the model itself.
+
+Keep the adapter folder and the base model untouched. The merged folder is a new artefact. Version it clearly, with the date and source names in your notes. The article {{link:BLG-10529}} explains preparing training data, useful when you later retrain and remerge.
+
+<Callout type="warning" title="Merge once, from clean originals">
+  Never merge an already merged model with the same adapter again. The update would apply twice. Always start from the pristine base plus adapter pair.
+</Callout>
+
+## Worked example: the merge maths on 10 test prompts
+
+Here is the same idea at teaching scale with numpy. One weight matrix stands in for a model layer. Two thin matrices form the adapter. Ten random vectors stand in for test prompt representations. Outputs before and after merging must match.
+
+```python
+import numpy as np
+import os
+
+rng = np.random.default_rng(9)
+d, r = 64, 8
+alpha = 16
+W = rng.normal(0, 0.05, (d, d))
+A = rng.normal(0, 0.05, (r, d))
+B = rng.normal(0, 0.05, (d, r))
+prompts = rng.normal(0, 1, (10, d))
+
+before = prompts @ W.T + (alpha / r) * (prompts @ A.T) @ B.T
+Wmerged = W + (alpha / r) * (B @ A)
+after = prompts @ Wmerged.T
+
+print("max abs difference over 10 prompts",
+      float(np.abs(before - after).max()))
+print("adapter params", A.size + B.size, "base params", W.size)
+np.savez("/tmp/merged_teaching_model.npz", W=Wmerged)
+np.savez("/tmp/adapter_teaching.npz", A=A, B=B)
+print("merged file bytes",
+      os.path.getsize("/tmp/merged_teaching_model.npz"),
+      "adapter file bytes",
+      os.path.getsize("/tmp/adapter_teaching.npz"))
+print("first prompt first 4 outputs before",
+      np.round(before[0, :4], 6).tolist())
+print("first prompt first 4 outputs after ",
+      np.round(after[0, :4], 6).tolist())
+```
+
+Here is the exact output from running that code, with file paths under the workspace temp area in the original run.
+
+```text
+max abs difference over 10 prompts 8.881784197001252e-16
+adapter params 1024 base params 4096
+merged file bytes 33024 adapter file bytes 8682
+first prompt first 4 outputs before [-0.098933, 0.51566, 0.378198, -0.145868]
+first prompt first 4 outputs after  [-0.098933, 0.51566, 0.378198, -0.145868]
+```
+
+The largest difference across all ten prompts is about 8.9e-16. That is floating point dust, not a real change. The first prompt outputs match to six decimal places. The merge preserved behaviour exactly, as the maths promises.
+
+File sizes tell the serving story. The merged file holds the full matrix at 33,024 bytes. The adapter alone is 8,682 bytes. Merging trades storage for simplicity. You gain a standalone model and lose the tiny swap in file. The article {{link:BLG-10728}} compares full fine tuning with LoRA costs.
+
+<DataTable
+  caption="Adapter serving against merged serving"
+  columns={["Aspect", "Base plus adapter", "Merged model"]}
+  rows={[
+    ["Files to deploy", "Base model and adapter", "One model folder"],
+    ["Task switching", "Swap small adapters", "Load a different full model"],
+    ["Inference overhead", "Small adapter maths", "None beyond the base"],
+    ["Rollback", "Drop the adapter", "Restore the previous folder"],
+    ["Best for", "Many tasks, one base", "One task, simple serving"],
+  ]}
+/>
+
+## Step 4: verify the merged model
+
+Load the merged folder as a plain model, with no adapter code involved. Run the same ten prompts with the same settings. Compare outputs against your baseline file. Greedy decoding should match exactly or nearly so.
+
+Small differences can appear from precision changes. If you merged in float32 and saved in half precision, tiny rounding is normal. Large wording changes are not normal. They point at pairing, precision or saving mistakes.
+
+Test loading in your serving tool too. A model that loads in a notebook but fails in the server helps nobody. Check the tokenizer files, config and generation settings travelled with the folder. The article {{link:BLG-10166}} explains large language models in plain words, handy when briefing teammates.
+
+Finally, write the merge note. Record base, adapter, precision, date and verification result. Future debugging starts from that note. Teams that skip it end up merging twice or serving mystery folders.
+
+## Serving the merged model with confidence
+
+Treat the merged folder as a release artefact. Give it a clear name with the task and date. Store it where other model releases live. Record the merge note beside it, not in a chat thread.
+
+Load tests come before traffic. Confirm the serving tool reads the config and tokenizer. Run a handful of prompts through the real serving path. Notebook success does not guarantee server success. Generation settings often differ between the two.
+
+Shadow traffic is a gentle next step. Send a copy of live requests to the merged model. Compare its answers with the current setup. Nobody sees the shadow answers. Differences reveal problems without user impact.
+
+Roll out gradually after shadow checks pass. A small share of traffic first. Watch quality signals and error rates. Keep the previous setup ready for instant rollback. The adapter form makes rollback especially easy, since the base never changed.
+
+Document the decision to merge. Note why standalone serving beat adapter swapping. Future teams may need the opposite choice. A short rationale prevents cargo cult copying of your setup. The article {{link:BLG-10728}} compares full training and LoRA economics behind such choices.
+
+## When you should not merge
+
+Keep adapters separate when many tasks share one base. Merging each task creates many full models. Storage and loading costs multiply. Adapter swapping exists for exactly that fleet shape.
+
+Skip merging when the adapter still changes often. Weekly retraining plus weekly merging invites mistakes. Serve the adapter directly until the task stabilises. Merge the stable version for long term deployment.
+
+Avoid merging when licensing or provenance needs care. Some base models restrict redistribution of modified weights. An adapter file may travel where a merged model cannot. Check the base licence before publishing merged weights anywhere.
+
+Also pause when verification fails. Drift between baseline and merged outputs means something is wrong. Merging harder will not fix it. Debug pairing, precision and saving first. The article {{link:BLG-10729}} explains verifying fine tuning gains with held out tests.
+
+The merge itself is one call. The discipline around it is the real skill. Pairing checks, baselines, clean folders and verification turn a risky step into a routine one.
+
+## A merge checklist to copy
+
+Confirm the base recorded in the adapter config. Record baseline answers for ten fixed prompts. Load base and adapter with no warnings. Merge in full precision. Save model and tokenizer to a fresh folder. Reload the folder as a plain model. Rerun the ten prompts and diff the answers. Test loading in the serving tool. Write the merge note with dates and versions.
+
+Keep that checklist with your release process. Merges happen rarely enough that memory fades between them. The checklist carries the discipline so people do not have to.
+
+## Common mistakes
+
+### 1. Merging into the wrong base
+
+Similar model names hide different weights. Always confirm the base recorded in the adapter config before loading.
+
+### 2. Merging in low precision
+
+Half precision rounding can erase small adapter updates. Merge in full precision, then cast for serving if needed.
+
+### 3. Overwriting the originals
+
+Saving over the base or adapter destroys your retry path. Always write the merged model to a fresh folder.
+
+### 4. Forgetting tokenizer files
+
+A merged folder without tokenizer files fails in most serving tools. Save the tokenizer beside the model every time.
+
+### 5. Skipping before and after tests
+
+Without a baseline, drift goes unnoticed. Ten fixed prompts, run both ways, catch nearly every merge mistake.
+
+## Go deeper
+
+The PEFT [LoRA package reference](https://huggingface.co/docs/peft/package_reference/lora) documents the merge methods and their options. The [LoRA conceptual guide](https://huggingface.co/docs/peft/conceptual_guides/lora) explains scaling and target modules behind the update.
+
+On this site, continue with the course {{link:CRS-0022}} for the full language model path. The article {{link:BLG-10172}} covers fine tuning, and {{link:BLG-10528}} covers LoRA settings. The article {{link:BLG-10729}} covers verifying fine tuning gains.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What does merging a LoRA adapter do?**
+
+It folds the adapter update into the base weights permanently. The result is one standalone model that needs no adapter at inference time.
+
+**Why merge instead of loading the adapter each time?**
+
+A merged model loads like any normal model and runs without adapter overhead. It also simplifies serving tools that expect a single model folder.
+
+**Can you unmerge after saving?**
+
+Not from the merged file alone. Keep the original adapter and base model safe, and you can always rebuild or merge again.
+
+**How do you verify a merge worked?**
+
+Run the same test prompts before and after merging with fixed settings. Outputs should match closely, and any large drift signals a problem.
+
+**What breaks a merge most often?**
+
+Mismatched base models, wrong precision during the merge, and missing tokenizer files. Check all three before you save the result.

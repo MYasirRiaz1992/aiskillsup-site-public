@@ -1,0 +1,196 @@
+---
+id: BLG-11727
+title: "What is reciprocal rank fusion in RAG search?"
+slug: what-is-reciprocal-rank-fusion-in-rag-search
+description: "Reciprocal rank fusion merges keyword and vector rankings into one list using rank positions only. See eight documents scored rank by rank for real."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+topics: ["reciprocal rank fusion", "hybrid search", "rag retrieval", "ranking"]
+entities: ["RRF", "Elasticsearch", "Azure AI Search", "RAG"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Explainer"
+mainPhrase: "reciprocal rank fusion rag explained"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "What problem does reciprocal rank fusion solve?"
+    a: "It merges ranked lists whose scores cannot be compared directly. Keyword scores and vector similarities live on different scales. RRF ignores the raw scores and uses only rank positions, which every list provides."
+  - q: "What does the constant k do in the formula?"
+    a: "The constant softens the gap between top ranks and lower ranks. A larger k makes rank one and rank ten score more alike. The common value of 60 comes from the original research and works well as a starting point."
+  - q: "Does RRF need the same documents in both lists?"
+    a: "No. A document missing from one list simply earns no points from that list. Documents ranked well by both methods rise to the top. Documents found by only one method can still place if that rank is high."
+  - q: "Is RRF better than normalising and adding scores?"
+    a: "It is simpler and more robust, because it needs no score calibration. Normalised score fusion can work when you understand both score distributions. RRF is the safer default when you do not."
+  - q: "Where does RRF sit in a RAG pipeline?"
+    a: "It sits after retrieval and before the language model. Keyword search and vector search each return a ranked list. RRF merges them, and the top merged chunks go into the prompt as context."
+---
+
+Reciprocal rank fusion, or RRF, merges several ranked lists into one. Each document earns points from each list based only on its rank position. Documents that rank well in more than one list rise to the top of the merged list.
+
+It exists because search scores do not compare fairly. A keyword score of 12.4 and a vector similarity of 0.83 mean different things. Adding them directly lets whichever scale is bigger dominate. Ranks, by contrast, are always comparable.
+
+This guide merges a keyword ranking and a vector ranking for eight documents. Every score is worked out rank by rank. The arithmetic was run in Python, so you can check each figure.
+
+The course {{link:CRS-0024}} teaches working with AI APIs on this site. The article {{link:BLG-10170}} explains retrieval augmented generation. The article {{link:BLG-10169}} explains embeddings behind vector search. The article {{link:BLG-10175}} explains vector databases.
+
+<KeyFacts facts={[
+  { label: "Formula", value: "Sum of 1 divided by k plus rank" },
+  { label: "Common k", value: "60" },
+  { label: "Uses", value: "Rank positions only, not raw scores" },
+  { label: "Rewards", value: "Documents ranked well by both methods" },
+  { label: "Place in RAG", value: "After retrieval, before the prompt" },
+]} />
+
+## Why hybrid search needs a merger
+
+Keyword search matches exact words. It excels at names, codes, and rare terms. It fails when the question uses different words from the document, such as asking about pay while the document says salary.
+
+Vector search matches meaning through embeddings. It handles synonyms and paraphrases well. It can miss exact strings, such as a product code, where one character changes everything. The article {{link:BLG-11726}} covers the embedding size choice behind this half.
+
+Hybrid search runs both and merges the results. The merger is the tricky part. Keyword scores grow with term frequency and document length. Cosine similarities sit between minus 1 and 1. Any direct addition is arbitrary.
+
+RRF sidesteps the scales entirely. It asks only where each document ranked. Rank one in either list earns the same points. That fairness is the whole idea, and it needs no tuning per collection.
+
+## The formula in plain words
+
+For each list, a document at rank r earns 1 divided by the quantity k plus r. Add the earnings across all lists. Sort documents by total, highest first. That is the complete method.
+
+The constant k is usually 60. With k equal to 60, rank one earns 1 divided by 61, about 0.016393. Rank two earns 1 divided by 62, about 0.016129. Rank eight earns 1 divided by 68, about 0.014706. The gaps are deliberately gentle.
+
+Why gentle? With k equal to 0, rank one earns 1.0 and rank ten earns 0.1, a tenfold gap. One list would shout over the other. With k equal to 60, rank one earns about 0.0164 and rank ten about 0.0143. Agreement between lists then matters more than a single top rank.
+
+That design rewards consensus. A document ranked second and third beats a document ranked first and twentieth. In retrieval, consensus is a strong signal that a chunk truly answers the question.
+
+## Worked example: eight documents, two rankings
+
+The code below defines two rankings of documents A to H. Keyword search puts A first. Vector search puts C first. RRF with k equal to 60 merges them. I ran this code before writing the output.
+
+Watch document H. Keyword search ranks it last, eighth. Vector search ranks it third. Its merged position shows how one strong ranking can rescue a document the other method buried.
+
+```python
+keyword = ["A", "B", "C", "D", "E", "F", "G", "H"]
+vector = ["C", "A", "H", "B", "F", "D", "G", "E"]
+k = 60
+scores = {}
+for ranking in (keyword, vector):
+    for rank, doc in enumerate(ranking, start=1):
+        scores[doc] = scores.get(doc, 0) + 1 / (k + rank)
+for doc, score in sorted(scores.items(), key=lambda item: -item[1]):
+    print(doc, round(score, 6),
+          "keyword rank", keyword.index(doc) + 1,
+          "vector rank", vector.index(doc) + 1)
+```
+
+The real output is the merged ranking with each total score.
+
+```text
+A 0.032522 keyword rank 1 vector rank 2
+C 0.032266 keyword rank 3 vector rank 1
+B 0.031754 keyword rank 2 vector rank 4
+D 0.030777 keyword rank 4 vector rank 6
+H 0.030579 keyword rank 8 vector rank 3
+F 0.030536 keyword rank 6 vector rank 5
+E 0.03009 keyword rank 5 vector rank 8
+G 0.029851 keyword rank 7 vector rank 7
+```
+
+Document A wins with 0.032522. It ranked first for keywords and second for vectors, earning about 0.016393 plus 0.016129. Document C follows at 0.032266, from ranks three and one. Neither list alone produced this order. The merger created it.
+
+Document H lands fifth, ahead of F and E. Its keyword rank of eight earned only about 0.014706. Its vector rank of three earned about 0.015873. The sum, 0.030579, edges past F at 0.030536. One method saw value the other missed, and RRF kept it visible.
+
+Document G ranks seventh in both lists and finishes last. Consistent mediocrity earns no rescue. The spread from first to last is small, 0.032522 down to 0.029851, because k equal to 60 keeps every contribution in a narrow band. Order is what matters, not the absolute totals.
+
+<Callout type="tip" title="Feed RRF longer lists than you need">
+Retrieve more candidates from each method than the final count you want. A document ranked fifteenth by both methods can deserve a top five merged place. Short input lists hide that consensus.
+</Callout>
+
+## RRF inside a RAG pipeline
+
+A typical flow runs in four steps. First, embed the question and run vector search for the top fifty chunks. Second, run keyword search for the top fifty. Third, merge with RRF. Fourth, send the top five merged chunks to the language model as context.
+
+The merged top five then compete for prompt space. The article {{link:BLG-11724}} shows how context budgets work. Better retrieval means fewer wasted tokens on irrelevant chunks, which also lowers cost.
+
+Some teams add a reranker after RRF. A reranker model reads the question and each candidate chunk together, then scores them more carefully. RRF is the cheap, robust first merger. Reranking is the slower, sharper second pass. They combine well.
+
+Elasticsearch and Azure AI Search both document RRF for hybrid queries, linked below. That tells you the method is production standard, not a research curiosity. The article {{link:BLG-10171}} helps decide when retrieval is the right tool at all.
+
+<DataTable caption="What each rank earns with k equal to 60" columns={["Rank", "Points from one list", "Reading"]} rows={[["1", "0.016393", "Top of one list"], ["2", "0.016129", "Nearly as much as rank one"], ["3", "0.015873", "Still close behind"], ["8", "0.014706", "Last in our example lists"], ["20", "0.012500", "Consensus can still lift it"]]} />
+
+The article {{link:BLG-10178}} defines surrounding terms. The article {{link:BLG-10176}} gives a routine for checking the final answers. The article {{link:BLG-10184}} supports the probability intuition behind ranking.
+
+## Tuning the merger with evidence
+
+RRF has few knobs, which is part of its charm. The main ones are the constant k, the candidate count from each method, and the final number of chunks sent to the model. Each deserves a measured choice rather than a copied default.
+
+Candidate count usually matters most. Retrieving fifty from each method gives consensus room to surface. Retrieving five starves the merger. The cost is a little more computation, which RRF itself makes trivial.
+
+The final chunk count trades context quality against prompt cost. Five chunks is a common starting point. More chunks raise the chance the answer is present, and also raise the chance of distracting noise. Test both directions with known questions.
+
+Weighting is possible when one method clearly outperforms the other. Some implementations multiply each list contribution by a weight. That reintroduces tuning, so only add weights when measurements show one method deserves more trust on your data.
+
+Evaluate the whole pipeline, not just the ranking. The merged list feeds a language model, and answer quality is the real goal. A ranking that looks tidy can still produce poor answers if chunks are cut badly. Measure end to end before declaring the merger tuned.
+
+## A note on ties and missing documents
+
+Ties happen when two documents earn identical totals. Symmetric ranks produce them, such as ranks two and five against five and two. Break ties with a stable rule, such as the better vector rank, so results stay repeatable.
+
+Missing documents are normal. A chunk found only by keyword search earns points from that list alone. If its rank is high, it can still enter the merged top five. That rescue path is exactly why hybrid search exists.
+
+Duplicates need handling before fusion. The same chunk returned twice by one method should count once, at its best rank. Deduplicate by chunk identity first, then fuse.
+
+## Common mistakes
+
+### 1. Adding raw scores instead of ranks
+
+Keyword scores and similarities live on unrelated scales. Adding them lets one method dominate by accident. Use ranks, or calibrate scores carefully with measured distributions.
+
+### 2. Retrieving too few candidates per method
+
+Merging two lists of five can only return those ten documents. Consensus candidates ranked lower in both lists never appear. Retrieve generously, then merge and cut.
+
+### 3. Treating k as a magic quality knob
+
+Changing k reshapes rank gaps, but it rarely transforms results. The value 60 is a sound default. Spend tuning effort on chunking and candidate counts first, and measure before adjusting.
+
+### 4. Expecting RRF to fix bad retrieval
+
+If neither method ranks the right chunk anywhere, RRF cannot invent it. Fusion merges evidence. It does not create evidence. Fix indexing and chunking when recall is poor.
+
+### 5. Skipping evaluation of the merged list
+
+Hybrid search feels principled, so teams skip measuring it. Build questions with known good chunks. Compare keyword only, vector only, and merged top five results before declaring victory.
+
+## Go deeper
+
+Elastic documents reciprocal rank fusion in its search reference, [reciprocal rank fusion](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reciprocal-rank-fusion), checked on `2026-12-14`. Microsoft documents hybrid search ranking with RRF in Azure AI Search, [hybrid search ranking](https://learn.microsoft.com/en-us/azure/search/hybrid-search-ranking), checked on `2026-12-14`.
+
+Then revisit {{link:CRS-0024}} for API practice, {{link:BLG-10170}} for the RAG pipeline, and {{link:BLG-11726}} for embedding choices. The article {{link:BLG-10175}} covers where the vectors live.
+
+## Frequently asked questions
+
+**What problem does reciprocal rank fusion solve?**
+
+It merges ranked lists whose scores cannot be compared directly. Keyword scores and vector similarities live on different scales. RRF ignores the raw scores and uses only rank positions, which every list provides.
+
+**What does the constant k do in the formula?**
+
+The constant softens the gap between top ranks and lower ranks. A larger k makes rank one and rank ten score more alike. The common value of 60 comes from the original research and works well as a starting point.
+
+**Does RRF need the same documents in both lists?**
+
+No. A document missing from one list simply earns no points from that list. Documents ranked well by both methods rise to the top. Documents found by only one method can still place if that rank is high.
+
+**Is RRF better than normalising and adding scores?**
+
+It is simpler and more robust, because it needs no score calibration. Normalised score fusion can work when you understand both score distributions. RRF is the safer default when you do not.
+
+**Where does RRF sit in a RAG pipeline?**
+
+It sits after retrieval and before the language model. Keyword search and vector search each return a ranked list. RRF merges them, and the top merged chunks go into the prompt as context.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

@@ -1,0 +1,225 @@
+---
+id: BLG-11703
+title: "How to calculate month over month growth in SQL with LAG"
+slug: how-to-calculate-month-over-month-growth-in-sql-with-lag
+description: "Calculate month over month growth in SQL with the LAG window function, using twelve months of revenue and handling the first month null correctly."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+topics: ["SQL LAG function", "month over month growth", "window functions", "revenue analysis"]
+entities: ["SQL", "LAG", "SQLite", "window function"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "sql month over month growth lag"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "What does LAG do in SQL?"
+    a: "LAG returns a value from a previous row in the ordered result. With months ordered in time, LAG of revenue gives last month revenue on the current row. That makes change and growth calculations simple."
+  - q: "Why is growth null for the first month?"
+    a: "The first month has no previous month, so LAG returns null. Arithmetic with null gives null, which is the honest answer. Showing zero percent would falsely claim flat growth."
+  - q: "How is growth percent calculated?"
+    a: "Subtract last month revenue from this month revenue. Divide the change by last month revenue. Multiply by one hundred to express the result as a percent."
+  - q: "Why multiply by 100.0 instead of 100?"
+    a: "In many databases, dividing two integers gives an integer, which truncates the fraction. Using 100.0 forces decimal arithmetic. The growth percent then keeps its decimal places."
+  - q: "What if a month is missing from the table?"
+    a: "LAG then compares against the last present month, silently skipping the gap. Check that months form a complete sequence first. A calendar table joined to your data exposes missing months as null revenue."
+---
+
+You calculate month over month growth in SQL with the `LAG` window function, which places last month revenue beside this month revenue on the same row. Growth percent is then the change divided by last month revenue, multiplied by 100. This guide runs the query on twelve months of revenue in SQLite, including the first month where growth is correctly null.
+
+Monthly revenue alone hides momentum. A month at 150,000 sounds strong until you learn the month before reached 141,000 and growth was 6.38 percent. Managers ask for the change and the percent, not just the level.
+
+Older SQL forced awkward self joins for this job. Window functions changed that. LAG looks back one row in an ordered list, which is exactly what month over month means.
+
+The course {{link:CRS-0032}} teaches SQL on this site. The article {{link:BLG-10118}} explains SQL for data analysis for beginners. The article {{link:BLG-10125}} compares SQL with Excel for data jobs. The article {{link:BLG-10131}} lists free datasets for practising queries like this one.
+
+<KeyFacts facts={[
+  { label: "Function", value: "LAG window function" },
+  { label: "Months in example", value: "12" },
+  { label: "First month growth", value: "Null, no previous month" },
+  { label: "Best month growth", value: "11.9 percent in April" },
+  { label: "Year growth", value: "65 percent, January to December" },
+]} />
+
+## What a window function actually does
+
+A window function computes across rows related to the current row, without collapsing them. Grouping with GROUP BY merges rows into summaries. A window function keeps every row and adds information from neighbours.
+
+The OVER clause defines the window. Inside it, ORDER BY month lines the rows up in time order. LAG then reaches one step back in that order and returns the revenue it finds there.
+
+Think of standing in a queue of months. Each month can see the month directly ahead of it. LAG reports that neighbour revenue. The first month sees nobody, so it reports null.
+
+The article {{link:BLG-10118}} builds the SELECT and ordering skills this query assumes. If window functions are new to you, LAG is the friendliest first example, because the picture is so concrete.
+
+## The example revenue table
+
+Our table holds one row per month for a single year. Months are stored as text in year month form, such as 2025-01. That format sorts correctly as plain text, which keeps ordering simple.
+
+Revenue starts at 120,000 in January and ends at 198,000 in December. The path is not smooth. March dips, June dips, and September dips, which gives the growth column negative values to show. A growth query tested only on rising data hides sign mistakes.
+
+In real work this table usually comes from grouping orders by month first. The growth query then runs on that monthly summary. Keeping the two steps separate, often with a common table expression, makes each step easy to check.
+
+## Worked example: LAG growth for twelve months
+
+The query below ran in SQLite for this guide, and the output is the real output. The inner query adds previous revenue with LAG. The outer query computes change and growth percent from the two revenue columns.
+
+```sql
+WITH with_prev AS (
+  SELECT
+    month,
+    revenue,
+    LAG(revenue) OVER (ORDER BY month) AS prev_revenue
+  FROM monthly_revenue
+)
+SELECT
+  month,
+  revenue,
+  prev_revenue,
+  revenue - prev_revenue AS change,
+  ROUND(100.0 * (revenue - prev_revenue) / prev_revenue, 2) AS growth_pct
+FROM with_prev
+ORDER BY month;
+```
+
+```text
+2025-01  120000  NULL    NULL    NULL
+2025-02  132000  120000  12000   10.0
+2025-03  126000  132000  -6000   -4.55
+2025-04  141000  126000  15000   11.9
+2025-05  150000  141000  9000    6.38
+2025-06  147000  150000  -3000   -2.0
+2025-07  162000  147000  15000   10.2
+2025-08  171000  162000  9000    5.56
+2025-09  165000  171000  -6000   -3.51
+2025-10  180000  165000  15000   9.09
+2025-11  189000  180000  9000    5.0
+2025-12  198000  189000  9000    4.76
+```
+
+Check February by hand. Revenue rose from 120,000 to 132,000, a change of 12,000. Dividing 12,000 by 120,000 gives 0.1, which is 10 percent. The query agrees.
+
+Check March next. Revenue fell from 132,000 to 126,000, a change of minus 6,000. Dividing minus 6,000 by 132,000 gives about minus 0.0455, which is minus 4.55 percent. The sign survives correctly.
+
+April shows the strongest growth at 11.9 percent. December growth is 4.76 percent, smaller in percent terms even though the change of 9,000 matches May and November. A growing base makes the same money change worth fewer percent points. That is why percent and money change belong side by side.
+
+Across the whole year, revenue grew from 120,000 to 198,000. That is a rise of 78,000 on a base of 120,000, or 65 percent. Month over month percents do not simply add to that figure, because each month uses a new base.
+
+## Why the first month must stay null
+
+January has no previous month in the table. LAG returns null, and every calculation using null returns null. Change and growth for January are therefore null, shown as blank or NULL depending on your tool.
+
+Resist replacing that null with zero. Zero percent claims revenue was flat against December of the prior year, which you do not know. Null says unknown, which is the truth. Reports built on honest nulls stay trustworthy.
+
+If you do hold the prior December, include it in the table even when the report starts in January. LAG then finds a real previous value, and January growth becomes meaningful. Filtering for display after computing growth, rather than before, is the clean pattern.
+
+## Details that keep the percent honest
+
+Multiply by 100.0, not 100. In several databases, integer division truncates. The change divided by previous revenue would collapse to zero for most months, and growth would print as zero everywhere. The decimal point forces decimal arithmetic.
+
+Round for display, not for storage. Rounding growth to two decimals suits a report. If another calculation consumes the growth value, keep full precision and round only at the final step.
+
+Order inside OVER decides everything. Ordering by month text works here because the format sorts chronologically. If months are stored as dates, order by the date column. Ordering by revenue by mistake would compare each month with the next smaller month, producing nonsense that still looks numeric.
+
+<DataTable
+  caption="Growth highlights from the twelve month query"
+  columns={["Month", "Revenue", "Change", "Growth percent"]}
+  rows={[
+    ["2025-01", "120000", "Null", "Null"],
+    ["2025-02", "132000", "12000", "10.0"],
+    ["2025-03", "126000", "-6000", "-4.55"],
+    ["2025-04", "141000", "15000", "11.9"],
+    ["2025-12", "198000", "9000", "4.76"],
+  ]}
+  source="SQLite run for this guide, checked on 2026-12-14"
+/>
+
+## Missing months and other traps
+
+LAG compares against the previous row present, not the previous calendar month. If August is missing, September growth quietly compares against July. The percent then spans two months while wearing a one month label.
+
+Guard with a completeness check. Count distinct months and confirm the sequence has no gaps. For production reports, join your monthly summary to a calendar table of months. Missing months then appear with null revenue, and growth after a gap becomes null instead of misleading.
+
+Multiple series need one more clause. If the table holds revenue per region per month, add PARTITION BY region inside OVER. LAG then looks back within each region only. Without partitioning, the first month of one region compares against the last month of another, which is meaningless.
+
+The article {{link:BLG-10131}} offers practice datasets where you can try partitioning safely. The article {{link:BLG-10125}} shows how this same growth table is often built in Excel, which helps when you must explain the SQL to spreadsheet users.
+
+## Reading growth like an analyst
+
+A single strong month proves little. Look at the pattern: three dips of a few percent inside a rising year reads as healthy wobble. Growth that shrinks every month while revenue still rises can signal a maturing product.
+
+Seasonality deserves respect too. Retail revenue jumps in December and falls in January in many businesses. Month over month growth will dramatise both moves. Comparing against the same month last year, using LAG with an offset of twelve, calms that seasonal swing.
+
+LAG accepts that offset as a second argument. LAG with offset twelve returns revenue from twelve rows back. The growth formula stays identical. One function therefore serves both monthly momentum and yearly comparison.
+
+Present change and percent together, with revenue itself. Percent alone hides scale, and change alone hides pace. The three columns together let a reader judge whether growth is large, fast, or merely loud. The article {{link:BLG-10118}} reinforces this reporting discipline for beginners.
+
+<Callout type="warning" title="LAG skips missing months silently">
+  LAG compares with the previous row present, not the previous calendar month. Check month completeness before trusting growth percents.
+</Callout>
+
+## Building the monthly table first
+
+Most real databases store orders, not monthly revenue. The growth query then needs a first step that groups orders into months. Extract the year and month from each order date, sum the amounts, and order the result. That monthly summary becomes the input to the LAG query.
+
+Keeping the steps separate pays off in checking. Verify the monthly summary against finance totals before computing growth. If a month total is wrong, growth percents on both sides of it will also be wrong, and the error will look like a trend.
+
+A common table expression chain expresses this cleanly. The first block builds monthly revenue. The second block adds previous revenue with LAG. The final select computes change and percent. Each block can be run alone while debugging, which shortens the hunt for mistakes.
+
+Refunds and cancellations need a policy in the first step. Decide whether revenue means gross orders, net of refunds, or cash received. Growth computed on shifting definitions manufactures movement. State the definition in a comment at the top of the query, where the next reader will see it.
+
+## Common mistakes
+
+### 1. Forgetting ORDER BY inside OVER
+
+Without ordering, previous row has no meaning. The database may return rows in any order. Always order the window by the time column.
+
+### 2. Using integer division
+
+Dividing integers can truncate growth to zero. Multiply by 100.0 to force decimal arithmetic. Check a known month by hand to confirm.
+
+### 3. Replacing the first null with zero
+
+Zero percent claims flat growth you cannot prove. Leave the first month null, or include the prior month in the data. Honest nulls protect the report.
+
+### 4. Ignoring missing months
+
+A gap makes growth span two months under a one month label. Verify the month sequence is complete. Join to a calendar table for production work.
+
+### 5. Forgetting PARTITION BY for grouped series
+
+With several regions in one table, LAG crosses region borders without partitioning. Add PARTITION BY region so each series looks back within itself.
+
+## Go deeper
+
+The window functions guide at [sqlite.org](https://www.sqlite.org/windowfunctions.html), checked on `2026-12-14`, documents LAG, ordering, and partitioning. The PostgreSQL window functions reference at [postgresql.org](https://www.postgresql.org/docs/current/functions-window.html), checked on `2026-12-14`, shows the same functions in a server database.
+
+On this site, continue with the course {{link:CRS-0032}}, the article {{link:BLG-10118}} on SQL for data analysis, and the article {{link:BLG-10131}} on practice datasets. The article {{link:BLG-10125}} compares SQL with Excel, and {{link:BLG-10116}} sets growth reporting inside wider analysis.
+
+## Frequently asked questions
+
+**What does LAG do in SQL?**
+
+LAG returns a value from a previous row in the ordered result. With months ordered in time, LAG of revenue gives last month revenue on the current row. That makes change and growth calculations simple.
+
+**Why is growth null for the first month?**
+
+The first month has no previous month, so LAG returns null. Arithmetic with null gives null, which is the honest answer. Showing zero percent would falsely claim flat growth.
+
+**How is growth percent calculated?**
+
+Subtract last month revenue from this month revenue. Divide the change by last month revenue. Multiply by one hundred to express the result as a percent.
+
+**Why multiply by 100.0 instead of 100?**
+
+In many databases, dividing two integers gives an integer, which truncates the fraction. Using 100.0 forces decimal arithmetic. The growth percent then keeps its decimal places.
+
+**What if a month is missing from the table?**
+
+LAG then compares against the last present month, silently skipping the gap. Check that months form a complete sequence first. A calendar table joined to your data exposes missing months as null revenue.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

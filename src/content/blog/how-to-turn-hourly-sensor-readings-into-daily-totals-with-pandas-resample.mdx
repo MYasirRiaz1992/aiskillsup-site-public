@@ -1,0 +1,230 @@
+---
+id: BLG-12101
+title: "How to turn hourly sensor readings into daily totals with Pandas resample"
+slug: how-to-turn-hourly-sensor-readings-into-daily-totals-with-pandas-resample
+description: "Turn hourly sensor readings into daily totals and averages with Pandas resample, and flag the days where missing hours make the result shaky."
+category: "Data and Analytics"
+subcategory: "Python for Data"
+topics: ["pandas resample", "hourly sensor readings", "daily totals", "time series"]
+entities: ["Pandas", "Python", "resample"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "pandas resample hourly readings daily totals"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does resample do in Pandas?"
+    a: "It groups time stamped rows into time buckets, such as one bucket per day. You then apply a summary such as mean, sum or count to each bucket."
+  - q: "Should I use sum or mean for daily sensor values?"
+    a: "Use sum for amounts that add up, such as rainfall or energy. Use mean for levels, such as temperature, where a total has no meaning."
+  - q: "How do I spot days with missing hours?"
+    a: "Resample the count as well as the value. A full day of hourly readings has a count of 24, so lower counts mark incomplete days."
+  - q: "Why does resample need a datetime index?"
+    a: "Resample groups by time, so Pandas must know which column holds the time. Convert the column to datetime and set it as the index first."
+  - q: "What happens to missing values in a daily mean?"
+    a: "Pandas skips missing values when it calculates the mean. The result uses the hours that exist, which is why the count check matters."
+---
+Pandas resample groups hourly sensor readings into daily buckets in one step. You set the timestamp as the index, call resample with a daily rule, and choose sum or mean. The same call can count readings per day, which exposes days with missing hours.
+
+This tutorial uses synthetic temperature readings for November 2026. There are 720 hourly slots across 30 days, and 8 of those hours have no value. The course {{link:CRS-0414}} gives the wider Python path behind this work. New readers can start with {{link:BLG-10117}} for the library basics. Missing values need honest handling, so {{link:BLG-10119}} is a useful companion. The pipeline guide {{link:BLG-10132}} shows where this step sits in a bigger data flow.
+
+<KeyFacts facts={[
+  { label: "Hourly slots", value: "720 across 30 days" },
+  { label: "Missing hours", value: "8 hours on 2 days" },
+  { label: "Main method", value: "resample with daily rule" },
+  { label: "Daily summary", value: "Mean, count, min and max" },
+  { label: "Warmest daily mean", value: "16.16 degrees on 8 November" },
+  { label: "Tested with", value: "Pandas 2.1.4 in this workspace" },
+]} />
+
+## Why hourly data needs daily summaries
+
+Sensors report far more often than people read. A month of hourly readings holds 720 rows, which is too many for a weekly meeting. Daily summaries shrink that to 30 rows that a person can scan. Patterns across days become visible, and odd days stand out.
+
+The right summary depends on what the sensor measures. Rainfall adds up, so a daily total makes sense. Energy use adds up too. Temperature is a level, not an amount, so a daily average makes sense. Adding temperatures across hours gives a number with no plain meaning. Decide this before you write code, because resample will happily compute either one.
+
+## Build the sample sensor data
+
+Real sensor files arrive with a timestamp column and a value column. We build the same shape in code so you can run every step. The values follow a daily wave, warmer in the afternoon and cooler at night. A small random part keeps the data from looking perfect.
+
+```python
+import numpy as np
+import pandas as pd
+
+index = pd.date_range("2026-11-01", periods=720, freq="h")
+rng = np.random.default_rng(7)
+hour = np.array([t.hour for t in index])
+day = np.array([t.day for t in index])
+temp = 14 + 4 * np.sin((hour - 9) / 24 * 2 * np.pi)
+temp = temp + (day % 5) * 0.4 + rng.normal(0, 0.5, 720)
+readings = pd.Series(temp, index=index, name="temperature_c")
+```
+
+Now remove some values to imitate sensor gaps. On 8 November the early morning hours are missing. On 19 November three afternoon hours are missing. The timestamps stay, but the values become empty. That shape is common when a sensor drops out and later returns.
+
+```python
+mask = ((index.day == 8) & (index.hour >= 2) & (index.hour <= 6)) | (
+    (index.day == 19) & (index.hour >= 14) & (index.hour <= 16)
+)
+readings[mask] = np.nan
+print(len(readings), int(readings.isna().sum()))
+```
+
+With a real file, you would read the CSV and convert the time column with the to datetime function. Then you would set that column as the index. Resample only works when Pandas knows where the time lives. The counting tutorial {{link:BLG-12100}} shows the same prepare then summarise rhythm for survey data.
+
+## Resample into daily averages
+
+Call resample with the daily rule, then aggregate. Asking for several summaries at once saves repeat calls. Mean gives the daily average. Count gives the number of real readings. Min and max show the daily range.
+
+```python
+daily = readings.resample("D").agg(["mean", "count", "min", "max"])
+print(daily.head(3).round(2))
+```
+
+```text
+            mean  count    min    max
+2026-11-01 14.20     24   9.95  18.75
+2026-11-02 14.66     24   9.68  18.74
+2026-11-03 15.20     24   10.60  19.13
+```
+
+Each row is one day, labelled by its starting date. The first day averaged 14.20 degrees across 24 readings. Its coldest hour was 9.95 degrees and its warmest was 18.75 degrees. Thirty rows replace 720, and nothing important is hidden. The overall mean across the month was 14.75 degrees in our run.
+
+## Daily totals for amounts that add up
+
+Some sensors measure amounts, and amounts need totals. Rainfall, energy use and water flow all behave this way. For those, replace mean with sum. The bucket logic stays identical, because only the summary changes.
+
+```python
+daily_total = readings.resample("D").sum()
+```
+
+Be careful with totals when hours are missing. A sum over 19 hours will look smaller than a sum over 24 hours. The day did not use less energy. The sensor simply reported less often. That is why the count column matters even more for totals than for averages. A mean over 19 hours can still be fair. A total over 19 hours almost never is.
+
+<Callout type="warning" title="Totals punish missing hours">
+  A daily sum with missing hours understates the day. Always print the count beside the total, and mark incomplete days before anyone compares them.
+</Callout>
+
+## Worked example: finding the incomplete days
+
+Filter the daily frame to days where the count falls below 24. Those are the days you must treat with care. In our data exactly two days appear, which matches the gaps we planted.
+
+```python
+print(daily[daily["count"] < 24].round(2))
+```
+
+```text
+            mean  count    min    max
+2026-11-08 16.16     19  11.77  19.38
+2026-11-19 14.93     21  10.96  19.36
+```
+
+Here is the trap. The 8 November mean of 16.16 degrees is the warmest daily mean in the month. But five cold early morning hours are missing from that day. Removing cold hours pushes the average up. The warmest day title may belong to the gap, not the weather. Honest reporting names that doubt in the same sentence as the result.
+
+The 19 November gap removes warm afternoon hours instead. Its mean of 14.93 degrees is probably a little low. Same method, opposite bias. The direction of the bias depends on which hours went missing. That is a fact worth teaching every analyst who touches sensor data. The statistics guide {{link:BLG-10129}} covers this kind of careful reading in plain words.
+
+<DataTable
+  caption="Daily temperature summary for selected November days"
+  columns={["Day", "Mean degrees", "Readings", "Min", "Max"]}
+  rows={[
+    ["2026-11-01", 14.20, 24, 9.95, 18.75],
+    ["2026-11-02", 14.66, 24, 9.68, 18.74],
+    ["2026-11-03", 15.20, 24, 10.60, 19.13],
+    ["2026-11-08", 16.16, 19, 11.77, 19.38],
+    ["2026-11-19", 14.93, 21, 10.96, 19.36],
+    ["2026-11-20", 13.78, 24, "not shown", "not shown"],
+  ]}
+  source="Synthetic hourly readings generated and resampled in this workspace"
+/>
+
+## Choosing the time rule
+
+The daily rule is one of many. Weekly, monthly and hourly rules follow the same pattern. Pick the bucket that matches the question being asked. A facilities team may want daily totals for energy. A climate summary may want monthly means. Finer buckets keep detail but grow the table. Coarser buckets shrink the table but hide short events.
+
+Watch the bucket labels as you change rules. Pandas labels each bucket by its start by default. A weekly bucket labelled Monday covers Monday to Sunday. Readers who assume the label is the middle will misread your chart. State the convention in the caption, every time. The chart guide {{link:BLG-10122}} lists labelling slips like this among common beginner mistakes.
+
+## Time zones and daylight saving
+
+Sensor clocks cause quiet trouble. A sensor may record in UTC while the building runs on local time. Daily buckets then split local days at the wrong hour. Daylight saving adds a second trap, because one local day has 23 hours and another has 25. Your count check would flag both days, even though the sensor worked perfectly.
+
+Decide which clock the report uses, and convert before you resample. Write that choice beside the results. Our synthetic data uses plain naive timestamps, so no conversion was needed here. Real deployments rarely enjoy that simplicity. The ETL guide {{link:BLG-10132}} explains why this decision belongs early in a pipeline.
+
+## Checking your daily table
+
+Run three checks before sharing. First, the number of daily rows should match the number of days covered. Second, the counts should sum to the number of real readings. Third, incomplete days should be listed, not buried.
+
+In our run, 30 daily rows came from 720 hourly slots. The counts sum to 712, because 8 values were missing. That arithmetic closes the loop. If your counts sum to more than your readings, something duplicated rows. If they sum to less, something dropped rows. Either way, stop and find the cause. The file guide {{link:BLG-12102}} shows how to store the daily table with its types intact.
+
+## Saving and sharing the result
+
+Save the daily frame with its dates and counts together. A CSV file is fine for sharing, but dates return as text when you read it back. For repeated analysis, a typed format keeps the dates as dates. Either way, include the count column in the saved file. Future readers need it to judge incomplete days.
+
+Add a short note with the file. Name the sensor, the time zone choice and the summary used. Three lines of notes prevent most arguments later. The dashboard guide {{link:BLG-10128}} shows how such notes help readers trust a chart.
+
+## From daily values to a weekly view
+
+Once daily values exist, weekly summaries are one more resample away. You can resample the hourly data straight to weeks. You can also summarise the daily frame, which is faster to read and check. Either route should give the same weekly mean when every day is complete.
+
+Incomplete days complicate the weekly step. A weekly mean built from daily means gives each day equal weight. A weekly mean built from hourly values gives complete days more weight. Neither choice is wrong, but they answer slightly different questions. Pick one, write it down, and stay consistent across reports. The exploration guide {{link:BLG-10123}} shows how such choices shape early findings.
+
+## Handling duplicate timestamps
+
+Sensors sometimes send the same hour twice. Retries after a network drop cause most duplicates. Resample will average or sum both copies without complaint. For totals, duplicates inflate the day. For means, they weight one hour double.
+
+Check for duplicated timestamps before resampling. Decide a rule: keep the last copy, keep the first, or average copies deliberately. Write the rule beside the results. Silent duplicates are a data quality issue, not a rounding issue. The cleaning guide {{link:BLG-10119}} covers duplicate handling in depth.
+
+## Common mistakes
+
+### 1. Averaging amounts that should be totalled
+
+Rainfall averaged across hours answers the wrong question. Match the summary to the meaning of the measurement.
+
+### 2. Ignoring the count column
+
+A daily value built from 19 hours is not equal to one built from 24. Print counts and flag short days.
+
+### 3. Resampling before setting the time index
+
+Pandas needs timestamps as the index, or a named time column. Text dates must be converted first.
+
+### 4. Mixing clocks without saying so
+
+UTC buckets and local days disagree at the edges. Convert first, then state the clock you used.
+
+### 5. Trusting the warmest day at face value
+
+Missing cold hours inflate a mean. Check the count before you crown any day the warmest or coldest.
+
+## Go deeper
+
+The Pandas reference for [DataFrame resample](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.resample.html) lists the rules and options. The Pandas guide to [time series data](https://pandas.pydata.org/docs/user_guide/timeseries.html) covers date ranges, frequencies and time zone handling.
+
+On this site, continue with the course {{link:CRS-0414}} for the full Python path. The cohort tutorial {{link:BLG-12103}} groups people by month in SQL. The violin plot guide {{link:BLG-12109}} compares distributions once daily values exist.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What does resample do in Pandas?**
+
+It groups time stamped rows into time buckets, such as one bucket per day. You then apply a summary such as mean, sum or count to each bucket.
+
+**Should I use sum or mean for daily sensor values?**
+
+Use sum for amounts that add up, such as rainfall or energy. Use mean for levels, such as temperature, where a total has no meaning.
+
+**How do I spot days with missing hours?**
+
+Resample the count as well as the value. A full day of hourly readings has a count of 24, so lower counts mark incomplete days.
+
+**Why does resample need a datetime index?**
+
+Resample groups by time, so Pandas must know which column holds the time. Convert the column to datetime and set it as the index first.
+
+**What happens to missing values in a daily mean?**
+
+Pandas skips missing values when it calculates the mean. The result uses the hours that exist, which is why the count check matters.

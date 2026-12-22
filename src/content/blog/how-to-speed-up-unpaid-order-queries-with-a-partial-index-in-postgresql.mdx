@@ -1,0 +1,181 @@
+---
+id: BLG-12468
+title: "How to Speed Up Unpaid Order Queries with a Partial Index in PostgreSQL"
+slug: how-to-speed-up-unpaid-order-queries-with-a-partial-index-in-postgresql
+description: "Speed up unpaid order queries in PostgreSQL with a partial index that covers only unpaid rows, and compare the query plan before and after."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["PostgreSQL partial index", "unpaid orders", "query plan"]
+entities: ["PostgreSQL", "SQL", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql partial index unpaid orders postgresql"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is a partial index in PostgreSQL?"
+    a: "It is an index that covers only rows matching a condition in its WHERE clause. Rows outside the condition are left out, so the index stays small."
+  - q: "Why index only unpaid orders?"
+    a: "Most orders are paid and rarely queried by status, while unpaid orders are checked often. Indexing the small active set keeps the useful part fast and cheap."
+  - q: "Must the query repeat the index condition?"
+    a: "The query condition must imply the index condition for PostgreSQL to use the index. A query for unpaid orders matches an index built for unpaid orders."
+  - q: "What happens when an order becomes paid?"
+    a: "The row leaves the partial index as part of the update. New unpaid orders enter the index on insert, with no extra work from your code."
+  - q: "How do you prove the index helps?"
+    a: "Compare the query plan before and after with EXPLAIN. The plan should switch from scanning the table to using the partial index for the unpaid query."
+---
+To speed up unpaid order queries in PostgreSQL, create a partial index that covers only rows whose status is unpaid. The index stays small because paid orders, which are usually the great majority, are left out of it. Your unpaid query then reads the small index instead of scanning the whole orders table.
+
+The honest limit is that a partial index serves one known question very well and other questions not at all. A query for paid orders cannot use an index that excludes paid rows. That focus is the point, so name the question first and build the index for exactly that question. Guessing at future queries produces indexes that cost writes and help nobody.
+
+Index basics are covered in {{link:BLG-10267}} and {{link:BLG-10665}}. Filtering rows is taught in {{link:BLG-10032}}, table design in {{link:BLG-10066}}, and the course {{link:CRS-0032}} covers SQL in order. Choosing a database for the app is weighed in {{link:BLG-10065}}.
+
+<KeyFacts facts={[
+  { label: "Index covers", value: "Only rows with unpaid status" },
+  { label: "Paid rows", value: "Left out of the index" },
+  { label: "Query must", value: "Imply the index condition" },
+  { label: "Proof", value: "Query plan before and after" },
+  { label: "Plan tested in", value: "SQLite as a stand in, 2026-12-15" },
+]} />
+
+## Why the unpaid set deserves its own index
+
+Order tables have a lopsided shape. Paid orders accumulate forever and are mostly read by id for receipts and support. Unpaid orders are the active work list. Staff check them daily, reminders chase them, and dashboards count them. In a healthy shop the unpaid set is a small slice of the table, yet queries against it run constantly.
+
+A plain index on the status column covers every row, paid and unpaid alike. It helps the query, but it stores an entry for every historical order and must be maintained on every insert. A partial index stores entries only for the slice you query. It is smaller to read, cheaper to maintain, and easier to keep in memory. The general index habit is taught in {{link:BLG-11029}}, and this article sharpens it for lopsided data.
+
+The same shape appears in many tables. Open tickets among closed ones, unpublished posts among published ones, and active sessions among expired ones all invite partial indexes. The pattern to recognise is a small hot subset inside a large cold table, queried by the very condition that defines the subset. When you see that shape, a partial index is usually the right tool. Composite indexes for wider questions are covered in {{link:BLG-11867}}.
+
+## Create the partial index
+
+The statement is an ordinary index creation with one extra clause. The condition after the column list decides which rows enter the index. Here the index holds order ids for unpaid rows only, which serves the daily work list query that asks for unpaid orders.
+
+```sql
+CREATE INDEX idx_orders_unpaid
+  ON orders (id)
+  WHERE status = 'unpaid';
+```
+
+PostgreSQL was not available to run for this article, so the plan comparison below was run in SQLite as a stand in. SQLite supports partial indexes with the same declaration shape, which makes it a fair stand in for the concept and the plan change. It is not a stand in for PostgreSQL performance numbers, planner choices at scale, or exact plan wording. Those must be checked on your own PostgreSQL database with your own data.
+
+Choose the indexed columns from the query, not from habit. If the work list shows customer and total, an index that also carries those columns can answer from the index alone. Start with the columns the query reads, then measure. Every extra column makes the index larger, so add columns for proven queries rather than imagined ones. The line totals feeding such lists can come from the generated column pattern in {{link:BLG-12467}}.
+
+## Compare the plan before and after
+
+Proof beats hope, so look at the query plan. The test table held one thousand orders, with twenty unpaid and the rest paid. That ratio mirrors the lopsided shape described above. The query asked for the id and total of unpaid orders, first with no index and then with the partial index in place.
+
+```sql
+EXPLAIN QUERY PLAN
+SELECT id, total_cents FROM orders WHERE status = 'unpaid';
+```
+
+Before the index, SQLite reported this exact plan line:
+
+```text
+`--SCAN orders
+```
+
+A scan reads the whole table to find twenty rows among a thousand. After creating the partial index, the same query reported this exact plan line:
+
+```text
+`--SCAN orders USING INDEX idx_orders_unpaid
+```
+
+The plan now walks the small index instead of the table. The count check confirmed the query still found all twenty unpaid orders, so the faster path did not change the answer. On PostgreSQL the plan wording differs, and you would use its explain output to look for the index name in the plan for the unpaid query. The habit is identical even though the text is not. When a query returns nothing at all, {{link:BLG-10098}} helps you debug the filter before blaming the index.
+
+## Keep the query and the condition in step
+
+A partial index only helps queries whose condition implies the index condition. A query asking for unpaid orders matches an index built for unpaid orders, so the planner can use it. A query asking for orders with any status cannot, because the index holds no paid rows to answer from. That refusal is correct behaviour, not a planner failure.
+
+Watch for near misses that break the match. If the index condition uses one spelling of the status and the query uses another, the planner sees different conditions. If the status arrives as a parameter whose value is unknown at plan time, the planner may be unable to prove the match. Keep status values consistent, ideally from a small fixed set enforced by the schema. Safe writes that maintain those values follow {{link:BLG-10235}}.
+
+Updates maintain the index for you. When an unpaid order is paid, its entry leaves the index as part of the update. When a new unpaid order arrives, its entry joins. Your code writes normal inserts and updates, and the index tracks the boundary. That automatic housekeeping is why the pattern stays correct under daily use. The SQLite and PostgreSQL comparison in {{link:BLG-11669}} notes where such features line up between the two databases.
+
+## Worked example: the morning unpaid list
+
+Imagine a shop where staff open an unpaid orders page every morning. The orders table holds years of paid history, and the page was getting slower as history grew. The query itself never changed. It always asked for the small unpaid set, but the database read the whole table to find it.
+
+The team adds the partial index during a quiet hour. The morning page now reads the small index, and its speed stops depending on how much paid history exists. Paid order lookups by id keep using the primary key, untouched by the change. Each query uses the structure built for its question.
+
+Months later the unpaid set grows during a busy season, and the index grows with it, still holding only unpaid rows. When the season ends and orders are paid, the index shrinks back. That breathing with the workload is the quiet virtue of the pattern. Daily summaries over the same orders are handled by the materialized view in {{link:BLG-12469}}.
+
+<DataTable
+  caption="Partial index behaviour for the unpaid orders query"
+  columns={["Situation", "Index holds", "Query result"]}
+  rows={[
+    ["Before the index", "Nothing", "Whole table scanned"],
+    ["After the index", "Unpaid rows only", "Small index read"],
+    ["Order becomes paid", "Entry removed on update", "List stays correct"],
+    ["Query asks for paid rows", "No paid entries exist", "Index cannot be used"],
+  ]}
+  source="Plan lines from SQLite on 2026-12-15 with one thousand orders, twenty of them unpaid"
+/>
+
+<Callout type="warning" title="Match the condition exactly">
+  The planner must be able to prove that your query implies the index condition. Keep status spellings identical everywhere, or the index will sit unused while queries scan.
+</Callout>
+
+## Watch the index as the business changes
+
+A partial index rests on an assumption about shape. Unpaid orders are few, paid orders are many, and the unpaid list is queried often. Businesses change shape. A new payment plan could leave half of all orders unpaid for months, and the small index becomes a large one. That is not a failure, but it deserves a fresh look at whether the partial index still beats a plain one.
+
+Review the assumption on a schedule. Count rows by status, check the size of the index, and confirm the morning query still uses it. Those three numbers tell you whether the pattern still fits. The counting habits in {{link:BLG-10233}} and the grouping in {{link:BLG-10232}} produce the status counts in one query. Put the review beside other database housekeeping so it actually happens.
+
+Also watch for new questions arriving beside the old one. A report asking for unpaid orders older than a month may want the order date inside the index. A collections page may ask for unpaid orders by customer. Each new question is a candidate for its own partial index, and each index adds write cost. Add them one at a time, prove each with a plan comparison, and remove any that fall out of use. Indexes are tools with rent, and the rent is paid on every write.
+
+## Common mistakes
+
+### 1. Indexing the whole status column instead
+
+A full status index stores every historical order. When the hot set is small and known, the partial index is smaller and cheaper to maintain.
+
+### 2. Writing a query the index cannot answer
+
+Queries for paid orders or all orders cannot use an unpaid only index. Build the index for the question you actually ask, per {{link:BLG-11029}}.
+
+### 3. Letting status spellings drift
+
+Unpaid, Unpaid and pending are three different conditions to the planner. Enforce a small fixed set of status values in the schema.
+
+### 4. Skipping the plan comparison
+
+An index that the planner ignores is pure cost. Compare plans before and after, and confirm the index name appears for your query.
+
+### 5. Adding columns without a proven query
+
+Every extra indexed column grows the index and slows writes. Add columns only when a measured query reads them.
+
+## Go deeper
+
+The official [PostgreSQL partial indexes documentation](https://www.postgresql.org/docs/current/indexes-partial.html), checked on `2026-12-15`, explains the condition matching rule and the lopsided table case. The official [PostgreSQL CREATE INDEX reference](https://www.postgresql.org/docs/current/sql-createindex.html), checked on `2026-12-15`, gives the full statement syntax. The official [SQLite partial index documentation](https://www.sqlite.org/partialindex.html), checked on `2026-12-15`, documents the stand in used for the plan test here.
+
+On this site, continue with {{link:BLG-10267}} for index basics and {{link:BLG-11867}} for composite indexes. The course {{link:CRS-0032}} covers SQL in order, and {{link:BLG-12469}} summarises the same orders by day.
+
+## Frequently asked questions
+
+**What is a partial index in PostgreSQL?**
+
+It is an index that covers only rows matching a condition in its WHERE clause. Rows outside the condition are left out, so the index stays small.
+
+**Why index only unpaid orders?**
+
+Most orders are paid and rarely queried by status, while unpaid orders are checked often. Indexing the small active set keeps the useful part fast and cheap.
+
+**Must the query repeat the index condition?**
+
+The query condition must imply the index condition for PostgreSQL to use the index. A query for unpaid orders matches an index built for unpaid orders.
+
+**What happens when an order becomes paid?**
+
+The row leaves the partial index as part of the update. New unpaid orders enter the index on insert, with no extra work from your code.
+
+**How do you prove the index helps?**
+
+Compare the query plan before and after with EXPLAIN. The plan should switch from scanning the table to using the partial index for the unpaid query.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

@@ -1,0 +1,222 @@
+---
+id: BLG-12057
+title: "How to Add Refresh Token Rotation So a Reused Token Revokes the Session"
+slug: how-to-add-refresh-token-rotation-so-a-reused-token-revokes-the-session
+description: "Add refresh token rotation in Node: swap the token on every use, store its hash, and revoke the session when an old token reappears."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["refresh token rotation", "session security", "token reuse detection", "node auth"]
+entities: ["Node.js", "refresh tokens", "OAuth", "SHA-256"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "refresh token rotation revoke session nodejs"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is refresh token rotation?"
+    a: "Every time a refresh token is used, the server issues a new one and invalidates the old one. A stolen token then works at most once."
+  - q: "What happens when an old token appears again?"
+    a: "Reuse means the token was copied, so the server revokes the whole session family. Both the thief and the real user must sign in again."
+  - q: "Why store a hash of the refresh token?"
+    a: "A leaked database then holds no usable tokens. The server hashes each presented token and compares it with the stored hash."
+  - q: "Where should the refresh token live in the browser?"
+    a: "In an httpOnly cookie, so page scripts cannot read it. That limits the damage if a script injection bug appears."
+  - q: "Does rotation replace short lived access tokens?"
+    a: "No, they work together. Access tokens stay short lived, and rotation protects the longer lived refresh path that mints new ones."
+---
+You add refresh token rotation by swapping the refresh token on every use and storing a hash of the current one. If an old token ever appears again, someone copied it, so you revoke the whole session family at once. The thief loses access, and the real user signs in again.
+
+Long lived refresh tokens are convenient and dangerous. One stolen token can mint access tokens for weeks. Rotation shrinks that window to a single use and turns reuse into a loud alarm.
+
+The course {{link:CRS-0037}} teaches REST API design, including authentication. The article {{link:BLG-10054}} explains backend development. The article {{link:BLG-10056}} builds a REST API with Express that saves data. The article {{link:BLG-10057}} connects Node.js to a database step by step.
+
+<KeyFacts facts={[
+  { label: "On every use", value: "Issue a new token, retire the old" },
+  { label: "Stored form", value: "Hash of the current token only" },
+  { label: "Reuse signal", value: "An old token presented again" },
+  { label: "Response", value: "Revoke the whole session family" },
+  { label: "Browser storage", value: "httpOnly cookie" },
+  { label: "Tested here", value: "Rotation and reuse run in Node" },
+]} />
+
+## The problem rotation solves
+
+A typical login returns two tokens. The access token lives for minutes and authorises API calls. The refresh token lives for days or weeks and mints new access tokens quietly. That quiet power is exactly what attackers want.
+
+Without rotation, a copied refresh token works until it expires. The real user notices nothing. The attacker refreshes on their own schedule. Revocation only happens if someone spots the abuse.
+
+Rotation changes the maths. Each refresh retires the token that was used. If the attacker refreshes first, the real user token becomes the stale one. When the real user next refreshes, the server sees reuse and kills the family. Either way, the theft surfaces fast.
+
+## Families: the unit of revocation
+
+Group tokens into a family per login session. A phone login is one family. A laptop login is another. Revoking a family ends that session without touching the other devices of the user.
+
+The server stores one row per family. The row holds the user id, the hash of the current token, a creation time and a revoked flag. The raw token lives only in the client cookie.
+
+Storing hashes matters here just as it does for API keys. A leaked table gives attackers nothing they can present. The server hashes each presented token and compares hashes. The lesson {{link:CRS-003707}} covers authentication, validation and errors in API design.
+
+## Worked example: rotate, then catch reuse
+
+The core logic is small. Starting a session creates a token and stores its hash. Rotating checks the presented token against the stored hash. A match issues a fresh token. A mismatch means reuse, so the family dies.
+
+```js
+const crypto = require("node:crypto");
+
+function hashToken(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+function newToken() {
+  return crypto.randomBytes(32).toString("base64url");
+}
+
+function rotate(family, presented) {
+  if (!family || family.revoked) {
+    return { ok: false, reason: "revoked" };
+  }
+  const presentedHash = Buffer.from(hashToken(presented), "hex");
+  const currentHash = Buffer.from(family.currentHash, "hex");
+  const matches =
+    presentedHash.length === currentHash.length &&
+    crypto.timingSafeEqual(presentedHash, currentHash);
+  if (!matches) {
+    family.revoked = true;
+    return { ok: false, reason: "reuse detected, family revoked" };
+  }
+  const next = newToken();
+  family.currentHash = hashToken(next);
+  return { ok: true, token: next };
+}
+```
+
+This logic ran for real in Node while preparing this guide. The first rotation succeeded and returned a new token. Presenting the original token again triggered reuse detection and revoked the family. After that, even the newest token was refused, which is the safe outcome.
+
+Read the mismatch branch carefully. Any token that is not the current one revokes the family. That includes tokens from two rotations ago. An attacker replaying any captured token burns the session for everyone, including themselves.
+
+In a real app, the family row lives in your database. The cookie carries a family identifier plus the token, or the token itself is looked up by hash. Either shape works. Keep the lookup indexed and the comparison constant time.
+
+<DataTable
+  caption="Refresh attempts and server responses"
+  columns={["Presented token", "Meaning", "Response"]}
+  rows={[
+    ["Current token", "Normal refresh", "New access and refresh tokens"],
+    ["Previous token", "Copied token replayed", "Revoke the whole family"],
+    ["Token after revocation", "Session already burned", "Refuse, require sign in"],
+    ["Unknown token", "Forged or from another app", "Refuse with a vague error"],
+    ["Expired family", "Session too old", "Refuse, require sign in"],
+  ]}
+  source="Rotation logic tested in Node for this guide"
+/>
+
+## Setting the cookie safely
+
+The refresh token belongs in an httpOnly cookie. Page scripts cannot read httpOnly cookies, which blunts script injection attacks. Add the Secure flag so the cookie only travels over HTTPS. Add a SameSite setting that fits your app flow.
+
+Scope the cookie path to the refresh endpoint. The browser then sends it only where needed, not on every request. Smaller exposure means fewer logs and proxies ever see the token.
+
+The access token can live in memory in your frontend code. It expires quickly, so theft has a short payoff. Avoid storing either token in local storage, where any injected script can read them at leisure.
+
+## Race conditions and honest trade offs
+
+Two tabs can refresh at nearly the same moment. One wins and rotates the token. The other presents the now old token and looks like an attacker. Strict reuse detection would log the user out for using two tabs.
+
+Real systems soften this edge. A short grace window accepts the previous token for a few seconds. Or the client coordinates refreshes across tabs so only one request flies. Choose a policy consciously instead of discovering the problem in support tickets.
+
+The grace window slightly weakens theft detection. That trade is usually worth it. A window of a few seconds still catches replay attacks, which rarely happen within seconds of the real refresh. Document the choice where the next engineer will find it.
+
+Absolute session lifetime still matters. Rotation can continue forever if nobody sets a cap. Force a fresh sign in after a set number of days regardless of activity. Banks do this. Your app probably should too.
+
+## Logging and user experience
+
+Log reuse events with the family id, user id and time. Never log the token itself. A reuse alert is a security signal worth a dashboard, because it means a token escaped somewhere.
+
+Tell the user plainly when their session is revoked. A message such as "You were signed out for security, please sign in again" beats a silent bounce to the login page. Calm wording prevents panic while still prompting a password change if needed.
+
+Offer a sign out everywhere button. It revokes every family for the user. After a lost phone or a reuse alarm, that button is the recovery path. The article {{link:BLG-10055}} builds a simple Node server that returns JSON, a base for these endpoints.
+
+<Callout type="warning" title="Reuse means burn the family">
+  When an old refresh token reappears, do not just reject that request. Revoke the whole session family, because either the thief or the real user is holding a copy.
+</Callout>
+
+## A worked timeline of a theft
+
+On Monday, a user signs in on a laptop. The server creates a family and sets the first refresh token cookie. The user works normally, and each refresh quietly rotates the token.
+
+On Tuesday, malware copies the current cookie. The attacker refreshes from another city and receives the next token. The laptop still holds the previous one. Nobody notices yet, because both sides believe they are current.
+
+On Wednesday, the laptop refreshes with its now old token. The server sees a token that is not current and revokes the family. The attacker next refresh fails. The user signs in again, changes their password, and the stolen copy is worthless.
+
+Without rotation, the attacker would refresh happily for weeks. With rotation, the theft had a one day window and announced itself. That timeline is why security guidance recommends this pattern. The article {{link:BLG-10055}} builds a simple Node server for the auth endpoints. The lesson {{link:CRS-003704}} covers HTTP methods and status codes for refresh responses.
+
+## Migrating existing sessions
+
+Apps with long lived refresh tokens can adopt rotation gradually. Issue rotating tokens at the next sign in. Let old sessions expire naturally or force a sign in after a set date. A flag day logout annoys users, so prefer the gentle path unless a breach forces speed.
+
+Client code must handle the new cookie every refresh. Browsers store the updated cookie automatically when the response sets it. Mobile apps must persist the newest token after each refresh and discard the old one. A client that keeps presenting the first token will trip reuse detection.
+
+Test that client behaviour before enforcing revocation. Log reuse events without revoking for a short period. Fix clients that replay old tokens. Then turn enforcement on with confidence. The article {{link:BLG-10054}} explains backend development, where session policy decisions belong.
+
+## Refresh endpoints need their own defences
+
+The refresh endpoint is an authentication endpoint, so protect it like one. Rate limit attempts per family and per address. A flood of guessed tokens should slow down fast, even though guessing a long random token is hopeless.
+
+Return one vague error for every failure. Expired, revoked and reused cases look identical to the caller. Detail helps attackers probe your session state. Your logs keep the precise reason for investigators. The lesson {{link:CRS-003705}} covers request and response bodies for the refresh call. The article {{link:BLG-10066}} explains the database tables that hold session families.
+
+Require HTTPS everywhere the cookie travels. The Secure flag enforces it in browsers. Server side, refuse refresh attempts that arrive over plain HTTP in production. A token sent in clear text is a token given away.
+
+## Common mistakes
+
+### 1. Storing raw refresh tokens
+
+A leaked table then hands out live sessions. Store only the hash of the current token per family.
+
+### 2. Rejecting reuse without revoking
+
+The attacker keeps the newest token and carries on. Revoke the entire family the moment reuse appears.
+
+### 3. Keeping tokens in local storage
+
+Any injected script can read them. Use an httpOnly cookie for the refresh token and memory for the access token.
+
+### 4. Ignoring the two tab race
+
+Parallel refreshes look like theft under strict rules. Add a short grace window or coordinate refreshes across tabs.
+
+### 5. Letting sessions rotate forever
+
+Endless rotation means endless access. Cap the absolute session lifetime and require a fresh sign in after it.
+
+## Go deeper
+
+The OAuth security best practice document, [RFC 9700](https://datatracker.ietf.org/doc/html/rfc9700), recommends refresh token rotation and reuse detection. The Node documentation for the [crypto module](https://nodejs.org/api/crypto.html) covers random tokens, hashing and constant time comparison.
+
+On this site, continue with the course {{link:CRS-0037}} for API design depth. The article {{link:BLG-10056}} builds the Express API these endpoints live in. The article {{link:BLG-10057}} covers the database connection behind the family table.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What is refresh token rotation?**
+
+Every time a refresh token is used, the server issues a new one and invalidates the old one. A stolen token then works at most once.
+
+**What happens when an old token appears again?**
+
+Reuse means the token was copied, so the server revokes the whole session family. Both the thief and the real user must sign in again.
+
+**Why store a hash of the refresh token?**
+
+A leaked database then holds no usable tokens. The server hashes each presented token and compares it with the stored hash.
+
+**Where should the refresh token live in the browser?**
+
+In an httpOnly cookie, so page scripts cannot read it. That limits the damage if a script injection bug appears.
+
+**Does rotation replace short lived access tokens?**
+
+No, they work together. Access tokens stay short lived, and rotation protects the longer lived refresh path that mints new ones.

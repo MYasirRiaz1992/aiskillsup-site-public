@@ -1,0 +1,209 @@
+---
+id: BLG-12287
+title: "How to Fix \"TypeError: Do not know how to serialize a BigInt\" in JavaScript"
+slug: how-to-fix-typeerror-do-not-know-how-to-serialize-a-bigint-in-javascript
+description: "Fix the BigInt serialize TypeError by converting BigInt values to strings in a JSON replacer, so payloads send safely and parse back without lost digits."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+topics: ["serialize bigint json", "bigint typeerror", "json stringify replacer", "javascript bigint"]
+entities: ["JavaScript", "BigInt"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "serialize bigint json javascript typeerror"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "Why does JSON.stringify reject BigInt values?"
+    a: "The JSON format has no BigInt type, only regular numbers. Rather than lose digits silently, stringify stops with a TypeError."
+  - q: "Why not convert the BigInt to a Number?"
+    a: "Numbers lose precision beyond about sixteen digits. A large identifier converted to a Number can change value, which corrupts the data."
+  - q: "How does a replacer function help?"
+    a: "The replacer runs for every value during stringify. It can spot BigInt values and return their string form, so the JSON stays valid."
+  - q: "How do I get the BigInt back after parsing?"
+    a: "Parse the JSON as usual, then pass the string field to the BigInt function. The digits survived the trip because they travelled as text."
+  - q: "Where do BigInt values usually come from?"
+    a: "Databases with large integer keys, precise counters and some API clients produce them. They appear wherever regular numbers are not exact enough."
+---
+
+You fix this error by converting each BigInt to a string inside a JSON replacer function. The JSON format has no BigInt type, so `JSON.stringify` refuses rather than lose digits. A string carries every digit safely, and the receiver can rebuild the BigInt from it.
+
+BigInt is the JavaScript type for whole numbers beyond the safe range of the regular number type. Database keys, precise counters and some API values arrive as BigInt. The trouble starts when you try to send one as JSON, because JSON numbers are regular numbers with limited precision. The course {{link:CRS-0007}} teaches JavaScript in order. The article {{link:BLG-10086}} fixes a syntax error. The article {{link:BLG-10085}} fixes a common type error. The article {{link:BLG-10089}} fixes a failed fetch error.
+
+<KeyFacts facts={[
+  { label: "Error", value: "TypeError on JSON.stringify" },
+  { label: "Cause", value: "JSON has no BigInt type" },
+  { label: "Fix", value: "Replacer converts to string" },
+  { label: "Avoid", value: "Converting to Number" },
+  { label: "Checked", value: "2026-12-14" },
+]} />
+
+## Why stringify refuses
+
+A regular JavaScript number holds integers exactly up to a limit near nine quadrillion. Beyond that limit, neighbouring integers blur together. BigInt exists to keep every digit exact at any size.
+
+JSON was designed before BigInt, and its number type matches the regular number. If stringify quietly converted a BigInt to a JSON number, the receiving side would parse a rounded value. Identifiers would point at the wrong record. Money counters would drift. So the language stops with a clear TypeError and leaves the choice to you.
+
+Your honest choices are a string or a custom encoding. A string is the simple, standard answer. Every JSON parser can read it, and the digits survive untouched.
+
+## Reproducing the error
+
+Here is a payload with a large account identifier as a BigInt. Stringifying it fails at once.
+
+```js
+const payload = { accountId: 9007199254740993n, name: "Sara" };
+try {
+  console.log(JSON.stringify(payload));
+} catch (error) {
+  console.log(error.name + ": " + error.message);
+}
+```
+
+We ran this code with Node v24. It printed:
+
+```text
+TypeError: Do not know how to serialize a BigInt
+```
+
+The trailing letter n marks a BigInt literal. The value sits just past the safe integer limit, which is exactly the territory where BigInt earns its keep. One BigInt anywhere in the object, however deeply nested, stops the whole stringify call.
+
+## The fix: a replacer that returns strings
+
+The second argument to `JSON.stringify` is a replacer function. It runs for every key and value, and whatever it returns goes into the JSON. Spot BigInt values by their type and return the string form.
+
+```js
+const payload = { accountId: 9007199254740993n, name: "Sara" };
+const text = JSON.stringify(payload, (key, value) =>
+  typeof value === "bigint" ? value.toString() : value
+);
+console.log(text);
+const parsed = JSON.parse(text);
+console.log(parsed.accountId, typeof parsed.accountId);
+console.log(BigInt(parsed.accountId) === payload.accountId);
+```
+
+Our run printed:
+
+```text
+{"accountId":"9007199254740993","name":"Sara"}
+9007199254740993 string
+true
+```
+
+The identifier travelled as a string with every digit intact. After parsing, passing that string to the `BigInt` function rebuilt the exact original value, and the comparison printed true. That round trip is the proof your fix is lossless.
+
+The official docs cover both halves. Read the [MDN BigInt reference](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt) for the type itself. Read the [MDN JSON.stringify reference](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/stringify) for the replacer argument.
+
+<DataTable
+  caption="Ways to send a BigInt as JSON"
+  columns={["Approach", "Digits safe?", "Notes"]}
+  rows={[
+    ["Replacer to string", "Yes", "Standard fix, receiver rebuilds"],
+    ["Convert to Number", "No", "Rounds beyond the safe limit"],
+    ["Leave the BigInt in place", "No output", "Stringify throws the TypeError"],
+    ["Custom tagged object", "Yes", "More code, needs matching parser"],
+  ]}
+  source="MDN documentation checked on 2026-12-14"
+/>
+
+## Why Number conversion is a trap
+
+The tempting shortcut converts the BigInt with the `Number` function. It silences the error and corrupts the value. We tested that path in the same Node session.
+
+```js
+console.log(Number(9007199254740993n));
+console.log(9007199254740993n.toString());
+```
+
+Our run printed:
+
+```text
+9007199254740992
+9007199254740993
+```
+
+The last digit changed from 3 to 2. An account identifier ending in 992 is a different account. This silent change is worse than the loud TypeError, because nothing warns you. Whenever a value was BigInt for precision, a Number conversion throws that precision away.
+
+Agree the format with whoever receives the payload. A string field is a contract. Document which fields carry BigInt strings, so the other side rebuilds them instead of treating them as plain text.
+
+<Callout type="tip" title="Write the replacer once, reuse it">
+  Put the replacer in a small helper and use it for every payload. One forgotten call site brings the TypeError back.
+</Callout>
+
+## Worked example: sending an account payload
+
+Imagine your app sends an account update to an API. The account identifier comes from the database as a BigInt. The first send crashes in stringify, before any network call happens, with the serialize error.
+
+You add the replacer helper and stringify again. The payload text shows the identifier in quotes, with all sixteen digits present. The API receives a string field, stores it, and returns it in later responses. Your client parses the response and rebuilds the BigInt for comparisons.
+
+You test the round trip with the largest identifier you can find, not a small one. Small values survive even the Number shortcut, so they prove nothing. The value past the safe limit is the honest test, and it passes with the string form.
+
+That testing habit generalises. Precision bugs hide at the edges, so test at the edges. The article {{link:BLG-10809}} shows JSON parse and stringify step by step. The article {{link:BLG-10290}} fixes a JSON parse error. The article {{link:BLG-10246}} explains what JSON is and how it works.
+
+## Where BigInt values sneak in
+
+BigInt rarely arrives by invitation. A database driver returns large integer keys as BigInt to protect precision. A finance library counts minor currency units as BigInt. A precise timer or counter crosses the safe limit after months of running. Your code meets the type at a boundary, and the first stringify call after that boundary is where this error fires.
+
+That is why the crash often appears in logging or caching code rather than the main request path. The payload sends fine through a library that handles BigInt, then an error report tries to stringify the same object and throws. The secondary crash hides the original problem you were trying to log.
+
+A defensive helper solves the family at once. Wrap stringify with the replacer in one shared function, and use that function everywhere objects become text. Requests, logs, cache entries and debug output all inherit the protection. New BigInt fields then travel safely without anyone remembering this article.
+
+The receiving side deserves the same care. Decide which fields are BigInt strings, rebuild them at the boundary, and keep the rest of the program working with real BigInt values. Boundaries convert. Inner code computes. That separation keeps type surprises at the edges, where they are cheap to handle.
+
+One more boundary hides in comparisons. A string identifier and a BigInt identifier with the same digits are not equal with strict equality. Rebuilding at the boundary prevents a whole class of lookup misses that look like missing data. When a record seems to vanish, check the types on both sides of the comparison before doubting the database.
+
+Arithmetic is the other place types collide. BigInt values only combine with other BigInt values, so adding a regular number to one throws a different TypeError. Convert at the boundary, compute inside with matching types, and the two errors stay away together. When a calculation mixes counts from JSON with identifiers from a database, decide the type of each value before the first operation, not after the first crash.
+
+Storage has the same boundary. Browser storage and many cache layers hold text, so a BigInt must become a string before it goes in and a BigInt again when it comes out. The replacer pattern covers the trip in, and the rebuild step covers the trip back. Skipping either half produces either this TypeError or a string where maths expected a number. Naming the stored field clearly, with a suffix that signals the string form, helps the next developer honour the contract without rediscovering it through a crash.
+
+## Common mistakes
+
+The first mistake is converting the BigInt to a Number. The error stops and the digits change in silence.
+
+The second mistake is fixing one call site and missing others. Logs, caches and error reports stringify objects too, and each one can throw.
+
+The third mistake is forgetting the receiver. A string identifier needs a matching rebuild step, or comparisons against BigInt values will fail.
+
+The fourth mistake is mixing types for the same field. Sometimes a number, sometimes a string, breaks strict parsers and confuses every consumer.
+
+The fifth mistake is testing with small identifiers only. Precision loss appears past the safe limit, so edge values belong in your tests.
+
+## A short checklist before you move on
+
+When this error appears, run a calm checklist. First, find which field holds the BigInt. Second, add the replacer that converts BigInt values to strings. Third, confirm the JSON text shows the full digits in quotes.
+
+Fourth, rebuild the BigInt after parsing and compare it with the original. Fifth, agree the string format with the receiving side and write it down. Sixth, search for other stringify calls that may meet the same object.
+
+Finally, keep the helper in one place. A shared replacer means the next BigInt field is handled before it can crash a request at midnight.
+
+## Frequently asked questions
+
+**Why does JSON.stringify reject BigInt values?**
+
+The JSON format has no BigInt type, only regular numbers. Rather than lose digits silently, stringify stops with a TypeError.
+
+**Why not convert the BigInt to a Number?**
+
+Numbers lose precision beyond about sixteen digits. A large identifier converted to a Number can change value, which corrupts the data.
+
+**How does a replacer function help?**
+
+The replacer runs for every value during stringify. It can spot BigInt values and return their string form, so the JSON stays valid.
+
+**How do I get the BigInt back after parsing?**
+
+Parse the JSON as usual, then pass the string field to the BigInt function. The digits survived the trip because they travelled as text.
+
+**Where do BigInt values usually come from?**
+
+Databases with large integer keys, precise counters and some API clients produce them. They appear wherever regular numbers are not exact enough.
+
+## Go deeper
+
+You now know why JSON refuses BigInt values and how a replacer sends them safely as strings. Keep every digit, agree the format, and test past the safe limit.
+
+Keep learning with the course {{link:CRS-0007}} for the full JavaScript path. Read {{link:BLG-10809}} for JSON parse and stringify. Read {{link:BLG-10290}} for JSON parse errors. Read {{link:BLG-10246}} for JSON basics. Read {{link:BLG-10086}} for syntax errors. Read {{link:BLG-10089}} for failed fetch errors.

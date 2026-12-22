@@ -1,0 +1,209 @@
+---
+id: BLG-12288
+title: "How to Fix \"ResizeObserver loop completed with undelivered notifications\" in JavaScript"
+slug: how-to-fix-resizeobserver-loop-completed-with-undelivered-notifications-in-javascript
+description: "Fix the ResizeObserver loop warning by deferring resize work inside the callback to the next animation frame, so the container stops retriggering itself."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+topics: ["resizeobserver loop", "undelivered notifications", "resize observer javascript", "requestanimationframe"]
+entities: ["JavaScript", "ResizeObserver"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "resizeobserver loop completed undelivered notifications javascript"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "Is the ResizeObserver loop message an error?"
+    a: "It is a warning delivered as an error event in some browsers. The page keeps working, but the message means resize work is feeding back into itself."
+  - q: "What triggers the loop warning?"
+    a: "Changing the size of an observed element inside the observer callback triggers it. The change creates a new notification before the current round finishes."
+  - q: "How does requestAnimationFrame help?"
+    a: "It moves your resize work out of the callback to the next frame. The observer finishes its round first, so no notification is left undelivered."
+  - q: "Should I just ignore the warning?"
+    a: "Ignoring it hides real layout feedback and can flood error tracking tools. Deferring the work is a small change that removes the cause."
+  - q: "Can a library cause this warning?"
+    a: "Yes. Chart and editor libraries observe their containers. Your code may only need to update the library or wrap its resize call in a frame."
+---
+
+You fix this warning by deferring the resize work inside the observer callback to the next animation frame. Changing an observed element size during the callback creates a new notification before the current round ends. The browser reports the loop instead of spinning forever.
+
+`ResizeObserver` watches elements and calls your code when their size changes. It is the right tool for charts, editors and responsive components. The warning appears when your callback itself changes a size that the observer is watching. The course {{link:CRS-0008}} teaches JavaScript DOM and events. The article {{link:BLG-10087}} fixes a not a function error. The article {{link:BLG-10085}} fixes a common type error. The article {{link:BLG-10086}} fixes a syntax error.
+
+<KeyFacts facts={[
+  { label: "Message", value: "ResizeObserver loop warning" },
+  { label: "Cause", value: "Resize inside the callback" },
+  { label: "Fix", value: "Defer work to next frame" },
+  { label: "Tool", value: "requestAnimationFrame" },
+  { label: "Checked", value: "2026-12-14" },
+]} />
+
+## How the loop forms
+
+The observer delivers size notifications in rounds, tied to the rendering cycle. Your callback runs during a round. If the callback resizes an observed element, that change wants a notification in the same round. The browser refuses to loop within one frame, so it postpones the extra notification and reports that the loop completed with undelivered notifications.
+
+A chart is the classic setup. The observer watches the chart container. The callback tells the chart to redraw at the new size. The redraw adds a scrollbar or a label, which changes the container size again. Each round feeds the next, and the warning repeats.
+
+The page usually still works, which tempts people to ignore the message. Two costs argue against ignoring it. The feedback can cause visible flicker or wasted layout work. The warning also lands in error tracking tools, where it buries real errors under noise.
+
+## A logic test you can run in Node
+
+A browser cannot run in our test environment, so we claim no captured browser console output here. What we can run is the deferral logic itself in Node. A simple queue stands in for the animation frame, and the test proves the resize happens after the callback, not during it.
+
+```js
+const frameQueue = [];
+function requestFrame(callback) { frameQueue.push(callback); }
+function runFrame() { while (frameQueue.length) frameQueue.shift()(); }
+
+let width = 300;
+let notifications = 0;
+function onResize(newWidth) {
+  notifications += 1;
+  requestFrame(() => { width = newWidth; console.log("applied width:", width); });
+}
+onResize(320);
+console.log("width during callback:", width);
+runFrame();
+console.log("width after frame:", width);
+console.log("notifications:", notifications);
+```
+
+We ran this logic test with Node v24. It printed:
+
+```text
+width during callback: 300
+applied width: 320
+width after frame: 320
+notifications: 1
+```
+
+During the callback the width is still the old value, because the work was scheduled rather than done. After the frame runs, the new width applies. One notification, no feedback inside the round. That ordering is exactly what the browser wants.
+
+## The fix: wrap the work in requestAnimationFrame
+
+In real browser code, `requestAnimationFrame` provides the deferral. Wrap the body of your observer callback, or at least the part that changes sizes, inside it.
+
+```js
+const container = document.querySelector("#chart-box");
+let frameId = null;
+
+const observer = new ResizeObserver((entries) => {
+  const entry = entries[0];
+  const width = entry.contentRect.width;
+  if (frameId !== null) {
+    cancelAnimationFrame(frameId);
+  }
+  frameId = requestAnimationFrame(() => {
+    frameId = null;
+    drawChart(width);
+  });
+});
+observer.observe(container);
+```
+
+This browser code follows the official MDN guidance. We did not run it here, because `ResizeObserver` and animation frames need a real browser. The deferral ordering is the logic tested in Node above.
+
+Cancelling the pending frame before scheduling a new one keeps fast resize drags cheap. Only the latest width gets drawn. The observer round always finishes before your drawing changes any sizes, so the loop warning stops.
+
+The official docs explain both tools. Read the [MDN ResizeObserver reference](https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserver) for the observer itself. Read the [MDN requestAnimationFrame reference](https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame) for frame timing.
+
+<DataTable
+  caption="Callback patterns and their effect"
+  columns={["Pattern", "Size change timing", "Warning?"]}
+  rows={[
+    ["Resize directly in callback", "During the round", "Yes, loop warning"],
+    ["Wrap work in a frame", "Next frame", "No"],
+    ["Read sizes only in callback", "No change", "No"],
+    ["Resize a different element", "During the round", "Sometimes, if observed"],
+    ["Ignore the message", "During the round", "Yes, plus noise"],
+  ]}
+  source="MDN documentation checked on 2026-12-14"
+/>
+
+## When the warning comes from a library
+
+Charts, maps and rich text editors observe their containers internally. The warning may name no file of yours, because the callback lives inside the library. You still have options.
+
+First, update the library. Maintainers have fixed this feedback in many releases by deferring their own work. Second, check your container styling. A container whose size depends on its content invites feedback, while a container with a firm height breaks the cycle. Third, if you call a library resize method from your own observer, wrap that call in a frame as shown above.
+
+What you should not do is silence the message globally in your error tracker without understanding it. Filtering one known benign warning is a team decision. Hiding every observer message can mask a layout bug that readers feel as flicker.
+
+<Callout type="tip" title="Separate reading from writing">
+  Read sizes in the callback and write sizes in the next frame. That split keeps observer rounds clean and layouts calm.
+</Callout>
+
+## Worked example: a chart that stops warning
+
+Imagine a dashboard chart inside a resizable panel. Dragging the panel edge floods the console with the loop warning. The chart redraws on every notification, and its legend wrapping changes the container height, which notifies again.
+
+You wrap the redraw call in `requestAnimationFrame` and cancel any pending frame first. Now a drag produces many notifications but one draw per frame, always after the observer round ends. The warning stops, and the chart feels smoother because stale widths never draw.
+
+You also give the panel a firm minimum height, so the legend cannot push the container around. Two small changes, one in timing and one in layout, remove the feedback completely.
+
+Test by dragging the panel edge slowly and quickly. The console should stay quiet in both cases, and the chart should track the panel without flicker. The article {{link:BLG-10452}} explains the DOM these elements live in. The article {{link:BLG-10217}} explains event listeners, the older cousin of observers. The article {{link:BLG-10417}} explains the event loop that schedules frames.
+
+## Sizing containers to avoid feedback
+
+Timing fixes half the problem. Layout design fixes the other half. Feedback needs a container whose size depends on the content your callback draws. Break that dependency and the loop cannot form, even before timing enters the picture.
+
+Give the container a firm size from its parent, using grid or flex rules, and let the chart fill that space. Reserve room for legends and labels inside the chart area instead of letting them push the container taller. Watch scrollbars too. Content that grows by a few pixels can summon a scrollbar, which shrinks the width, which redraws the content, which dismisses the scrollbar. That cycle flickers and warns in equal measure.
+
+Minimum and maximum sizes help as guard rails. A panel that cannot shrink below a floor stops the tightest feedback loops. Aspect ratio rules suit media and charts whose height should follow their width in a predictable way.
+
+Test the layout at awkward sizes, not just comfortable ones. Drag slowly through the range where labels wrap and scrollbars appear. Those boundary widths are where feedback lives. A component that stays quiet and stable there will behave everywhere.
+
+Combine both defences for components you ship to others. Firm container sizing removes the feedback path. Frame deferral removes the timing path. Either one alone usually silences the warning. Together they make the component robust against the layouts your readers invent.
+
+Disconnect observers you no longer need. A component that leaves the page should stop observing, or its callback keeps firing for a detached element and wastes work. Framework cleanup hooks exist for this moment. Pair every observe call with a disconnect in the cleanup path, and cancel any pending frame at the same time. Tidy teardown prevents a class of warnings that appear after navigation, when the chart is gone but its observer lives on.
+
+## Common mistakes
+
+The first mistake is resizing the observed element directly in the callback. That is the feedback the warning describes.
+
+The second mistake is deferring with a long timer instead of a frame. The warning stops, but the component lags behind the reader drag.
+
+The third mistake is scheduling a frame for every notification without cancelling. Fast drags then queue stale work that draws old sizes.
+
+The fourth mistake is blaming your code when a library callback is responsible. Check the stack and the library version before rewriting your component.
+
+The fifth mistake is filtering the message out of error tracking with no investigation. Noise control is fine after you know the cause, not before.
+
+## A short checklist before you move on
+
+When this warning appears, run a calm checklist. First, find the observer callback that changes sizes. Second, wrap that work in `requestAnimationFrame`. Third, cancel a pending frame before scheduling the next one.
+
+Fourth, check the container styling for content driven sizing that feeds back. Fifth, update any library that owns the callback. Sixth, drag the container edges and confirm a quiet console.
+
+Finally, remember the ordering rule. Observe in the round, act in the next frame. Components built on that rule resize smoothly and warn never.
+
+## Frequently asked questions
+
+**Is the ResizeObserver loop message an error?**
+
+It is a warning delivered as an error event in some browsers. The page keeps working, but the message means resize work is feeding back into itself.
+
+**What triggers the loop warning?**
+
+Changing the size of an observed element inside the observer callback triggers it. The change creates a new notification before the current round finishes.
+
+**How does requestAnimationFrame help?**
+
+It moves your resize work out of the callback to the next frame. The observer finishes its round first, so no notification is left undelivered.
+
+**Should I just ignore the warning?**
+
+Ignoring it hides real layout feedback and can flood error tracking tools. Deferring the work is a small change that removes the cause.
+
+**Can a library cause this warning?**
+
+Yes. Chart and editor libraries observe their containers. Your code may only need to update the library or wrap its resize call in a frame.
+
+## Go deeper
+
+You now know why the observer complains and how one frame of patience fixes it. Read sizes in the callback, write sizes in the next frame, and the loop never forms.
+
+Keep learning with the course {{link:CRS-0008}} for DOM and events. Read {{link:BLG-10452}} for DOM basics. Read {{link:BLG-10217}} for event listeners. Read {{link:BLG-10087}} for not a function errors. Read {{link:BLG-10085}} for a common type error. Read {{link:BLG-10086}} for syntax errors.

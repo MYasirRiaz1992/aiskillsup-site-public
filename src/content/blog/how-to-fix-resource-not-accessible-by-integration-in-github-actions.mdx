@@ -1,0 +1,202 @@
+---
+id: BLG-12292
+title: "How to Fix \"Resource not accessible by integration\" in GitHub Actions"
+slug: how-to-fix-resource-not-accessible-by-integration-in-github-actions
+description: "Fix Resource not accessible by integration in GitHub Actions: grant the workflow token only the contents write permission the release step needs."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+topics: ["GitHub Actions permissions", "GITHUB_TOKEN", "workflow token", "release workflow"]
+entities: ["GitHub Actions", "GitHub", "YAML"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "github actions resource not accessible by integration"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does resource not accessible by integration mean?"
+    a: "It means the workflow token was not allowed to do that action. The token permissions for the job are too small for the step that failed."
+  - q: "Which permission does creating a release need?"
+    a: "Creating a release or a tag needs contents write permission. Grant that one permission in the workflow instead of opening every permission."
+  - q: "Where do I put the permissions block in the workflow?"
+    a: "Put it at the top level of the workflow file, or inside one job. A job level block applies only to that job, which is the safer choice."
+  - q: "Why did my workflow work before and fail now?"
+    a: "Repository and organization settings for the default token permission can change. A stricter default makes old workflows fail until they declare permissions."
+  - q: "Should I set permissions to write all to fix it fast?"
+    a: "No. Write all gives the token far more power than the job needs. Grant only the permission named by the failing action, such as contents write."
+---
+The GitHub Actions error "Resource not accessible by integration" means the automatic workflow token was not allowed to do what a step asked. The fix is to grant that token the one permission the step needs, such as contents write for creating a release, in a permissions block in your workflow file. Then run the job again.
+
+This guide follows a release workflow that fails while creating a tag. The course {{link:CRS-0015}} teaches GitHub from the start on this site. The article {{link:BLG-10138}} explains what CI and CD mean. The article {{link:BLG-10139}} walks through a pipeline step by step. The article {{link:BLG-10079}} fixes a permission denied error when you push to GitHub from your own computer.
+
+<KeyFacts facts={[
+  { label: "Error meaning", value: "The workflow token lacks a needed permission" },
+  { label: "Release fix", value: "Grant contents write permission" },
+  { label: "Where", value: "A permissions block in the workflow file" },
+  { label: "Safety rule", value: "Grant the smallest permission that works" },
+  { label: "Honest limit", value: "Workflows cannot run in the writing workspace" },
+]} />
+
+## The token behind the error
+
+Every GitHub Actions run receives an automatic token. Steps use this token when they talk to GitHub, for example to create a release, comment on a pull request, or push a tag. The token has a set of permissions. Each permission covers one area, such as contents, issues, or pull requests. Each area can be read only, write, or none.
+
+The error appears when a step tries an action outside the token permissions. The wording is unhelpful, because it never names the missing permission. It only says the resource is not accessible by integration. Integration here means the GitHub Actions app acting through the token. So translate the message in your head: the token needs more permission for this action.
+
+Why would the token lack permission by default? Repository settings control the default permissions for new runs. Many repositories now default to read only for contents. That is a safe default. A workflow that only builds and tests code works fine. A workflow that creates releases or pushes commits then fails with exactly this error, until it declares what it needs.
+
+One honest limit belongs here. GitHub Actions workflows cannot run in the workspace where this guide was written. So this guide claims no workflow run output. The workflow file below was checked by parsing its YAML with Python, and the permissions guidance follows the official GitHub documentation.
+
+The lesson {{link:CRS-001507}} covers issues, GitHub Pages and Actions. The article {{link:BLG-10374}} explains what GitHub Actions is and how it automates work.
+
+## Step one: name the action that failed
+
+Open the failed run and find the step that printed the error. Read what that step was trying to do. Creating a release, creating a tag, pushing a commit, and uploading release files all write to repository contents. Commenting on a pull request writes to pull requests. Labelling an issue writes to issues. The action tells you which permission area to grant.
+
+In the case this guide follows, the failing step creates a GitHub release for a new version tag. That is a contents write action. So the missing permission is contents with write access. Naming the action first keeps you from granting broad power just to make the red cross go away.
+
+Also confirm the step uses the automatic token. Some steps use a personal access token stored as a secret instead. For those steps, this error can mean the personal token lacks scope or the account lacks access to the repository. The permissions block only controls the automatic token. It cannot widen a personal token.
+
+The article {{link:BLG-10375}} sets up a simple CI pipeline with GitHub Actions. The article {{link:BLG-10586}} automates tests with GitHub Actions for beginners.
+
+## Step two: add the smallest permissions block
+
+Add a permissions block to the workflow file. You can place it at the top level, where it applies to every job. Or you can place it inside one job, where it applies only there. Prefer the job level when only one job needs write access. The build and test jobs keep read only access, and only the release job can write.
+
+Here is the shape for the release case. The block grants contents write and nothing else:
+
+```yaml
+permissions:
+  contents: write
+```
+
+Two details matter. First, once you declare a permissions block, every permission you do not list becomes none. That is why the block is also a safety tool. Second, some steps still need read access to contents to check out code. If your release job also checks out the repository, contents write already includes reading. For a job that comments on pull requests, you would grant pull requests write and keep contents read for checkout.
+
+<Callout type="warning" title="Never fix this with write all">
+  Setting every permission to write makes the error vanish and the token dangerous. A compromised step could then change far more than releases. Grant the one permission the failing action needs.
+</Callout>
+
+The table below maps common failing actions to the permission they need. Match your step to a row before you edit the file.
+
+<DataTable
+  caption="Workflow actions and the token permission they need"
+  columns={["Failing action", "Permission to grant", "Notes"]}
+  rows={[
+    ["Create a release or tag", "contents write", "Also covers uploading release files"],
+    ["Push a commit from a step", "contents write", "The checkout step must keep credentials"],
+    ["Comment on a pull request", "pull requests write", "Keep contents read for checkout"],
+    ["Label or close an issue", "issues write", "Keep contents read for checkout"],
+    ["Publish a package", "packages write", "Needed for GitHub Packages uploads"],
+  ]}
+  source="GitHub official documentation on automatic token authentication, checked for this guide"
+/>
+
+## Worked example: a release workflow with the fix applied
+
+Here is the complete workflow for the case in this guide. It runs when a version tag is pushed. The single job creates a release with generated notes, using the automatic token.
+
+```yaml
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes
+```
+
+Without the permissions block, this workflow is the one that fails with resource not accessible by integration on a repository with read only defaults. With the block, the token may write contents, so creating the release is allowed. The checkout step still works, because write access includes reading.
+
+Workflows cannot run in the writing workspace, so no run output is claimed here. What was checked for real is that the file is valid YAML with the expected structure. A short Python script parsed the file, and the exact output was:
+
+```text
+YAML parsed OK
+permissions: {'contents': 'write'}
+jobs: ['release']
+```
+
+That parse check catches indentation slips, which are the most common YAML mistake in workflow files. It does not prove GitHub will accept every key. For that, the official workflow syntax reference is linked in the Go deeper section. After you push the fixed file, run the workflow again from the Actions tab, or push a new test tag. The release step should now complete, and the release should appear on the repository releases page.
+
+Notice what the fix did not do. It did not change repository settings. It did not create a personal token. It did not grant write access to issues, packages, or anything else. The change is three lines in one file, reviewed like any other code change. That is the professional shape of this fix.
+
+The article {{link:BLG-10147}} compares GitHub Actions and GitLab CI. The lesson {{link:CRS-001508}} builds a complete GitHub workflow.
+
+## When the permissions block is not enough
+
+Sometimes you add the block and the error stays. Check these causes in order. First, confirm the block sits in the workflow file that actually ran. Repositories often hold several workflow files, and editing the wrong one changes nothing. The run page names the workflow file for each run.
+
+Second, check whether the run came from a fork. Workflows triggered by pull requests from forks receive a read only token on purpose, and a permissions block cannot raise it. That protection stops strangers from writing to your repository. For release work, trigger from tags or branches in the main repository instead.
+
+Third, check organization or repository settings that cap token permissions. An administrator can restrict what workflows may grant themselves. If the settings cap the token at read only, your block cannot exceed the cap. Ask an admin to allow the permission, and show them the exact block you want to add.
+
+Fourth, confirm the step really uses the automatic token. A step configured with a personal token secret follows that token scopes instead. Fix the secret token, or switch the step to the automatic token with a permissions block.
+
+## Reviewing permissions like code
+
+Treat every permissions change as a security change, because it is one. In review, ask what the job does and whether each granted permission matches a step. A contents write grant on a job that only runs tests deserves a question. A pull requests write grant on a release job deserves one too. The block is short, so reviewing it costs almost nothing.
+
+It also helps to write the block even when the defaults already work. An explicit block documents what the job needs. It protects the workflow if repository defaults tighten later, which is exactly how many teams met this error. And it shows future readers that the access was chosen, not inherited by accident. Declare the smallest block that lets the job do its work, and let the error message tell you if you missed one.
+
+## Common mistakes
+
+### 1. Granting write all to silence the error
+
+The run goes green and the token becomes far too powerful. Grant only the permission area the failing action needs, such as contents write.
+
+### 2. Editing the wrong workflow file
+
+Several workflow files can share similar names. Open the failed run, note the exact file, and edit that one.
+
+### 3. Expecting the block to widen a personal token
+
+The permissions block controls only the automatic token. A personal token secret keeps its own scopes no matter what the block says.
+
+### 4. Forgetting that unlisted permissions become none
+
+Once you declare a block, unlisted areas get no access. A job that also comments on pull requests must list that permission too.
+
+### 5. Testing with a fork pull request
+
+Fork runs receive a read only token by design. Test release permissions from a tag or branch in the main repository.
+
+## Frequently asked questions
+
+**What does resource not accessible by integration mean?**
+
+It means the workflow token was not allowed to do that action. The token permissions for the job are too small for the step that failed.
+
+**Which permission does creating a release need?**
+
+Creating a release or a tag needs contents write permission. Grant that one permission in the workflow instead of opening every permission.
+
+**Where do I put the permissions block in the workflow?**
+
+Put it at the top level of the workflow file, or inside one job. A job level block applies only to that job, which is the safer choice.
+
+**Why did my workflow work before and fail now?**
+
+Repository and organization settings for the default token permission can change. A stricter default makes old workflows fail until they declare permissions.
+
+**Should I set permissions to write all to fix it fast?**
+
+No. Write all gives the token far more power than the job needs. Grant only the permission named by the failing action, such as contents write.
+
+## Go deeper
+
+The official GitHub guide to [automatic token authentication](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token), checked on `2026-12-14`, documents token permissions and the permissions block. The workflow syntax reference at [docs.github.com](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax), checked on `2026-12-14`, documents where the block may sit in the file.
+
+On this site, continue with the course {{link:CRS-0015}} for the full GitHub path. The article {{link:BLG-10374}} explains GitHub Actions automation. The article {{link:BLG-10079}} helps when the permission error happens on your own computer instead.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

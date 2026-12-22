@@ -1,0 +1,224 @@
+---
+id: BLG-12105
+title: "How to split customers into spending quartiles in SQL with NTILE"
+slug: how-to-split-customers-into-spending-quartiles-in-sql-with-ntile
+description: "Split customers into spending quartiles in SQL with NTILE, giving four equal groups of 100, then compare spend ranges and revenue share per group."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+topics: ["sql ntile", "spending quartiles", "customer groups", "window functions"]
+entities: ["SQL", "SQLite", "NTILE"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "sql ntile customers spending quartiles"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does NTILE 4 do in SQL?"
+    a: "It splits ordered rows into four groups as equal in size as possible. With 400 customers, each quartile group holds exactly 100 people."
+  - q: "Which quartile holds the top spenders?"
+    a: "That depends on your sort direction. Sorting spend from high to low puts top spenders in quartile 1, as this article does."
+  - q: "What happens when rows do not divide evenly?"
+    a: "NTILE gives the extra rows to the earliest groups. Group sizes then differ by at most one row, which keeps groups near equal."
+  - q: "How are tied spend values handled?"
+    a: "Ties can land in different quartiles, because NTILE splits by row position. Add a stable second sort key so results stay repeatable."
+  - q: "Is NTILE the same as percentile cut points?"
+    a: "Not quite. NTILE groups people into equal counts. Percentile functions return spend values at chosen points in the distribution."
+---
+NTILE splits customers into spending quartiles in one window function call. Order customers by yearly spend, ask NTILE for four groups, and SQL labels each customer with a quartile number. Four hundred customers become four groups of exactly 100.
+
+This guide uses synthetic spend data for 400 customers. We ran every query in SQLite in this workspace. The course {{link:CRS-0032}} teaches the SQL path behind this work. The comparison {{link:BLG-10125}} helps you choose between SQL and spreadsheets. Beginners can start with {{link:BLG-10118}} for the core ideas. Practice datasets are listed in {{link:BLG-10131}}.
+
+<KeyFacts facts={[
+  { label: "Customers", value: "400 synthetic customers" },
+  { label: "Quartile size", value: "100 customers each" },
+  { label: "Top quartile range", value: "747 to 989 pounds" },
+  { label: "Top quartile share", value: "43.4 percent of spend" },
+  { label: "Total spend", value: "201,020 pounds" },
+  { label: "Tested with", value: "SQLite 3.45 in this workspace" },
+]} />
+
+## Why equal groups help
+
+Averages hide the shape of customer spend. One mean value cannot tell you whether spend is even or concentrated. Quartiles split customers into four equal crowds. Comparing those crowds shows where the money really sits.
+
+Equal group sizes make the comparison fair. Each quartile holds the same number of people. Differences in total spend then reflect behaviour, not headcount. That fairness is the whole reason to use NTILE here. The dashboard guide {{link:BLG-10128}} shows how to present grouped results clearly.
+
+## Shape the customers table
+
+You need one row per customer with a yearly spend value. Real data would sum orders over the year first. Our synthetic table stores the finished yearly figure directly. Spend values run from 21 pounds to 989 pounds.
+
+```sql
+CREATE TABLE customers (
+  customer_id INTEGER,
+  yearly_spend REAL
+);
+```
+
+One row per customer is essential. If a customer appears twice, NTILE treats them as two people. Aggregate orders to one row per customer before ranking. The cohort tutorial {{link:BLG-12103}} meets the same one row discipline with users.
+
+## Label each customer with NTILE
+
+The window function needs an ordering. Sorting spend from high to low puts the biggest spenders first. NTILE then deals customers into four groups in that order. Quartile 1 holds the top spenders in this article.
+
+```sql
+SELECT customer_id, yearly_spend,
+  NTILE(4) OVER (ORDER BY yearly_spend DESC) AS quartile
+FROM customers
+ORDER BY yearly_spend DESC;
+```
+
+State your sort direction whenever you share results. Some teams sort low to high, making quartile 4 the top group. Both conventions work, but mixing them in one report causes chaos. Pick one, label it in the table heading, and stay consistent. The funnel tutorial {{link:BLG-12104}} uses window functions for step rates.
+
+<Callout type="tip" title="Name the top group in plain words">
+  Quartile numbers confuse readers when conventions differ. Add words such as top spenders beside the number, so nobody has to guess.
+</Callout>
+
+## Summarise each quartile
+
+Wrap the labelled rows in a common table expression. Then group by quartile and summarise count, range, average and total. That summary is the table most readers actually need.
+
+```sql
+WITH ranked AS (
+  SELECT customer_id, yearly_spend,
+    NTILE(4) OVER (ORDER BY yearly_spend DESC) AS quartile
+  FROM customers
+)
+SELECT quartile,
+  COUNT(*) AS customers,
+  MIN(yearly_spend) AS lowest,
+  MAX(yearly_spend) AS highest,
+  ROUND(AVG(yearly_spend), 1) AS average_spend,
+  SUM(yearly_spend) AS total_spend
+FROM ranked
+GROUP BY quartile
+ORDER BY quartile;
+```
+
+Our run gave four groups of 100 customers each. The top group spans 747 to 989 pounds, averaging 872.0 pounds. The bottom group spans 21 to 249 pounds, averaging 134.1 pounds. Total spend across all customers was 201,020 pounds. The gap between top and bottom averages is more than sixfold.
+
+## Worked example: where the money sits
+
+Divide the top quartile total by the overall total. The top 100 customers spent 87,196 pounds of the 201,020 pound total. That is 43.4 percent of all spend from a quarter of the customers. The bottom 100 customers spent 13,410 pounds, under 7 percent of the total.
+
+That concentration shapes sensible strategy. Keeping top customers happy protects a large revenue share. Moving bottom customers up one quartile adds modest amounts per person. Neither fact argues for ignoring anyone. Together they tell you where effort pays fastest. The statistics guide {{link:BLG-10129}} helps you read such concentration without exaggerating it.
+
+<DataTable
+  caption="Customer spending quartiles, top spenders first"
+  columns={["Quartile", "Customers", "Spend range pounds", "Average pounds", "Total pounds"]}
+  rows={[
+    ["1 top spenders", 100, "747 to 989", 872.0, 87196],
+    ["2", 100, "504 to 746", 625.3, 62533],
+    ["3", 100, "261 to 503", 378.8, 37881],
+    ["4 lowest spenders", 100, "21 to 249", 134.1, 13410],
+  ]}
+  source="Synthetic customer spend queried in SQLite in this workspace"
+/>
+
+## Ties and uneven row counts
+
+NTILE splits by row position, not by value. Two customers with identical spend can land in different quartiles. That feels unfair at the boundary, and readers may challenge it. Add customer identifier as a second sort key for stable results. Stability does not remove the boundary issue, but it makes runs repeatable.
+
+Uneven totals are gentler. With 401 customers, NTILE makes groups of 101, 100, 100 and 100. The extra row goes to the first group. Group sizes never differ by more than one. Mention that detail when a stakeholder counts heads and finds a mismatch. The exploration guide {{link:BLG-10123}} shows how such checks build trust in results.
+
+## Quartiles of people versus spend cut points
+
+NTILE answers a people question: which quarter of customers is this person in? Percentile functions answer a value question: what spend marks the top quarter boundary? The boundary value here sits near 747 pounds. Both views are useful, and they are not interchangeable.
+
+Choose NTILE when groups must hold equal headcounts, such as campaign audiences. Choose cut points when a threshold will be reused, such as a loyalty tier rule. A reused threshold should stay fixed while membership changes. NTILE boundaries drift as data changes. The crosstab tutorial {{link:BLG-12100}} groups survey answers by category instead of rank.
+
+## Using quartiles over time
+
+Recompute quartiles each period and watch customers move between groups. Movement tells a richer story than one snapshot. A customer rising from quartile 3 to quartile 2 is warming up. A top customer sliding down deserves a check in.
+
+Keep the period definition fixed while you compare. Yearly spend this year against yearly spend last year is fair. Yearly against quarterly is not. Store the quartile label with its period, so history survives later recomputation. The sensor tutorial {{link:BLG-12101}} applies the same period discipline to daily values.
+
+## Checking the result before you share it
+
+Run three checks. First, group sizes should be equal or differ by one. Second, quartile totals should sum to the overall total. Ours sum to 201,020 pounds exactly. Third, ranges should not overlap between neighbouring quartiles, apart from possible ties.
+
+That third check catches sort mistakes. If quartile 1 holds lower values than quartile 2, your direction flipped. Fix the sort and rerun before anyone sees the table. Small checks, done every time, prevent confident nonsense. The cleaning guide {{link:BLG-10119}} covers source checks that belong before ranking.
+
+## Choosing how many groups to use
+
+Four groups suit a first look. Ten groups, called deciles, reveal the top tail in finer detail. The top decile often holds a striking share of spend. NTILE handles any group count with the same pattern. Change the number inside the function and rerun.
+
+More groups mean fewer customers per group. Small groups swing more between periods. Match group count to customer count and decision needs. A campaign team may want four audiences. A pricing team may want ten bands. Neither choice is more correct in general.
+
+Report the group count beside every result. A top group share means little without knowing whether the group holds a quarter or a tenth of customers. That one label prevents most cross report confusion.
+
+## From quartiles to action lists
+
+Quartile labels become useful when they drive different treatment. Top quartile customers might receive early access or dedicated support. Bottom quartile customers might receive simpler offers and lower cost contact. Middle groups might receive growth nudges aimed at the next band.
+
+Keep treatment rules written beside the query. Future readers must know why a customer received an offer. Store the label, the period and the rule version together. Without that record, campaign results cannot be explained later. The funnel tutorial {{link:BLG-12104}} applies the same record keeping to signup steps.
+
+Review the lists before sending anything. A data error can place a loyal customer in the bottom group. Spot checks of known customers catch such slips cheaply. Trust grows when the first list is visibly correct.
+
+## Quartiles for churn risk work
+
+Spend quartiles sharpen churn analysis. Losing a top quartile customer hurts far more than losing a bottom one. Report churn counts and churn revenue by quartile together. Teams then see both the people story and the money story.
+
+Watch movement before churn happens. Customers sliding down quartiles over two periods signal cooling interest. Early outreach to sliding top customers beats late rescue attempts. The cohort tutorial {{link:BLG-12103}} tracks group survival over time.
+
+## Presenting quartiles to stakeholders
+
+Lead with the top group share of spend. Then show the full quartile table with ranges and averages. State the sort direction in the heading. Close with the action each group will receive, so the analysis ends in decisions.
+
+That closing step turns a ranking exercise into a plan with owners and dates.
+
+## Common mistakes
+
+### 1. Forgetting to state the sort direction
+
+Quartile 1 means top in one report and bottom in another. Label the convention in plain words.
+
+### 2. Ranking duplicate customer rows
+
+Two rows for one customer distort every group. Aggregate to one row per customer first.
+
+### 3. Treating boundaries as fixed thresholds
+
+NTILE cut points move as data changes. Use fixed thresholds for loyalty rules instead.
+
+### 4. Ignoring ties at the boundary
+
+Equal spenders can split across groups. Add a stable second sort key and explain the split.
+
+### 5. Reporting group totals without headcounts
+
+Equal headcounts are the point of quartiles. Show them so readers can verify fairness.
+
+## Go deeper
+
+The PostgreSQL documentation on [window functions](https://www.postgresql.org/docs/current/functions-window.html) describes NTILE and its relatives. The SQLite documentation on [window functions](https://www.sqlite.org/windowfunctions.html) covers the database we tested here.
+
+On this site, continue with the course {{link:CRS-0032}} for the full SQL path. The Parquet guide {{link:BLG-12102}} stores ranked tables with types intact. The violin plot guide {{link:BLG-12109}} shows distribution shape beyond quartiles.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What does NTILE 4 do in SQL?**
+
+It splits ordered rows into four groups as equal in size as possible. With 400 customers, each quartile group holds exactly 100 people.
+
+**Which quartile holds the top spenders?**
+
+That depends on your sort direction. Sorting spend from high to low puts top spenders in quartile 1, as this article does.
+
+**What happens when rows do not divide evenly?**
+
+NTILE gives the extra rows to the earliest groups. Group sizes then differ by at most one row, which keeps groups near equal.
+
+**How are tied spend values handled?**
+
+Ties can land in different quartiles, because NTILE splits by row position. Add a stable second sort key so results stay repeatable.
+
+**Is NTILE the same as percentile cut points?**
+
+Not quite. NTILE groups people into equal counts. Percentile functions return spend values at chosen points in the distribution.

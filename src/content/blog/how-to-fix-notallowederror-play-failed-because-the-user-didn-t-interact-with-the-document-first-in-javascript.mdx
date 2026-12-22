@@ -1,0 +1,213 @@
+---
+id: BLG-12286
+title: "How to Fix \"NotAllowedError: play() failed because the user didn't interact with the document first\" in JavaScript"
+slug: how-to-fix-notallowederror-play-failed-because-the-user-didn-t-interact-with-the-document-first-in-javascript
+description: "Fix the NotAllowedError play failure by catching the rejected promise, starting muted for autoplay, and unmuting only after the reader interacts."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+topics: ["notallowederror play", "video autoplay javascript", "play promise catch", "media autoplay policy"]
+entities: ["JavaScript", "HTMLMediaElement"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "notallowederror play failed user did not interact javascript"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "Why does the browser block play with sound?"
+    a: "Browsers protect readers from surprise audio. Media with sound needs a user gesture first, such as a click or a tap on the page."
+  - q: "Does muted autoplay work without a gesture?"
+    a: "Yes, in the major browsers. A muted video, or one with no audio track, may start on its own because it cannot surprise the reader with sound."
+  - q: "What does the play method return?"
+    a: "It returns a promise. The promise resolves when playback begins and rejects with NotAllowedError when the browser blocks the attempt."
+  - q: "How do I unmute after autoplay starts?"
+    a: "Show a sound button. When the reader clicks it, set the muted property to false inside that click handler, where the gesture allows sound."
+  - q: "Why did my catch block not run?"
+    a: "The promise may have been ignored, so the rejection had no handler. Always attach a catch, or await the call inside a try block."
+---
+
+You fix this error by catching the promise that `play()` returns, starting the video muted for autoplay, and unmuting only after the reader clicks. The browser blocks sound before any interaction. That block is a policy, not a bug in your code.
+
+Modern browsers refuse to play media with sound until the reader has interacted with the document. The call to `play()` returns a promise, and that promise rejects with `NotAllowedError` when the policy blocks it. If nobody catches the rejection, the console shows an uncaught error and your page may sit in a broken state. The course {{link:CRS-0007}} teaches JavaScript in order. The article {{link:BLG-10085}} fixes a common type error. The article {{link:BLG-10086}} fixes a syntax error. The article {{link:BLG-10087}} fixes a not a function error.
+
+<KeyFacts facts={[
+  { label: "Error", value: "NotAllowedError from play" },
+  { label: "Cause", value: "No user gesture before sound" },
+  { label: "Fix", value: "Catch the promise, start muted" },
+  { label: "Unmute", value: "Inside a click handler" },
+  { label: "Checked", value: "2026-12-14" },
+]} />
+
+## The autoplay policy in plain words
+
+Autoplay with sound annoyed readers for years, so browsers changed the rules. A video may start on its own only when it is muted or has no audio track. The moment sound is involved, the browser wants proof of intent. A click, a tap or a key press on the document counts as that proof.
+
+This policy explains a confusing pattern. The same code works after the reader clicks anywhere, and fails on a fresh page load. Nothing in your code changed. The gesture unlocked sound for the document.
+
+The `play()` method reports its result through a promise. Success resolves the promise. A policy block rejects it with `NotAllowedError`. Other failures exist too, such as a missing file or an unsupported format, and they reject with different error names. Reading the error name tells you which problem you have.
+
+## A pattern test you can run in Node
+
+A browser cannot run in our test environment, so we claim no captured browser console output here. What we can run is the promise handling pattern itself in Node. A stand in function rejects the way a blocked `play()` call rejects, and the handler catches it.
+
+```js
+function fakePlay(allowed) {
+  if (!allowed) {
+    const error = new Error("play() failed because the user didn't interact with the document first");
+    error.name = "NotAllowedError";
+    return Promise.reject(error);
+  }
+  return Promise.resolve("playing");
+}
+async function startVideo(allowed) {
+  try {
+    const state = await fakePlay(allowed);
+    console.log("state:", state);
+  } catch (error) {
+    console.log("caught:", error.name);
+    console.log("fallback: show a play button");
+  }
+}
+(async () => { await startVideo(false); await startVideo(true); })();
+```
+
+We ran this pattern test with Node v24. It printed:
+
+```text
+caught: NotAllowedError
+fallback: show a play button
+state: playing
+```
+
+The shape is what matters. The rejection is caught, the error name is read, and a fallback runs instead of an uncaught error. In a real page the fallback shows a play button or keeps the muted video running with a sound button beside it.
+
+## The fix: muted autoplay, sound on click
+
+For a hero video, the friendly pattern starts muted and offers sound as a choice. Set the muted property before calling `play()`, catch the promise, and unmute inside a click handler.
+
+```js
+const video = document.querySelector("#hero-video");
+const soundButton = document.querySelector("#sound-button");
+
+video.muted = true;
+video.playsInline = true;
+const attempt = video.play();
+if (attempt !== undefined) {
+  attempt.catch((error) => {
+    console.log("autoplay blocked:", error.name);
+    soundButton.textContent = "Play with sound";
+  });
+}
+
+soundButton.addEventListener("click", () => {
+  video.muted = false;
+  video.play().catch((error) => {
+    console.log("play failed:", error.name);
+  });
+});
+```
+
+This browser code follows the official MDN guidance. We did not run it here, because media playback needs a real browser. The promise handling half is the pattern tested in Node above.
+
+Two details matter. First, set muted through the property, not only through markup, because some browsers read the property when deciding. Second, the click handler is where sound becomes legal, so the unmute and the second `play()` call belong inside it.
+
+The official docs explain the policy and the method. Read the [MDN play method reference](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/play) for the promise behaviour. Read the [MDN autoplay guide](https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Autoplay) for the policy rules.
+
+<DataTable
+  caption="Autoplay situations and browser behaviour"
+  columns={["Situation", "Gesture yet?", "Result"]}
+  rows={[
+    ["Muted video on load", "No", "Plays on its own"],
+    ["Video with sound on load", "No", "Promise rejects, NotAllowedError"],
+    ["Video with sound after click", "Yes", "Plays with sound"],
+    ["Unmute inside click handler", "Yes", "Sound turns on"],
+    ["Unmute from a timer", "No", "Sound stays blocked"],
+  ]}
+  source="MDN documentation checked on 2026-12-14"
+/>
+
+## Handling the rejection well
+
+Catching the promise is only half the job. The catch block should leave the page in a good state. Show a clear play button. Keep the poster image visible. Log the error name while you develop, so you can tell a policy block from a missing file.
+
+Also guard the older browsers where `play()` returns nothing instead of a promise. Checking that the return value is not undefined before attaching a catch keeps the code safe everywhere. The fix above includes that guard.
+
+Do not retry in a loop hoping the policy changes its mind. It will not. Wait for a gesture, then play. A loop of rejected promises only fills the console and wastes battery.
+
+<Callout type="tip" title="Design for the muted start">
+  Treat muted autoplay as the normal first state, with sound as a reader choice. Pages designed that way never fight the policy.
+</Callout>
+
+## Worked example: a hero video that behaves
+
+Imagine a landing page with a hero video that should move at once and offer sound. The first version calls `play()` with sound on load. Fresh visitors see a frozen poster and the console shows the NotAllowedError. After any click, a retry works, which makes the bug look random during testing.
+
+You apply the pattern from the fix. The video starts muted and inline, so motion begins on load with no error. A sound button sits in the corner. When a reader clicks it, the handler unmutes and calls `play()` again, and sound starts at once because the gesture allows it.
+
+If autoplay is blocked entirely, perhaps by a data saving setting, the catch block changes the button label to invite a manual play. The page still looks intentional. Every path ends in a state you designed, instead of a state the policy imposed.
+
+That is the whole repair. Respect the gesture rule, catch every promise, and give the reader the sound choice. The article {{link:BLG-10214}} explains JavaScript promises for beginners. The article {{link:BLG-10217}} explains event listeners, including the click handler used here. The article {{link:BLG-10452}} explains the DOM that the video element lives in.
+
+## Designing media states readers understand
+
+Good media pages plan four states. The poster state shows a still image and a clear play invitation. The muted playing state adds motion with a sound button. The sound playing state is the full experience after a click. The blocked state explains, in one short line, that a tap starts the video.
+
+Each state needs a visible control. Readers should never wonder whether the video is broken or waiting. A button that says play with sound sets the right expectation before the click. After the click, the same button can offer mute, so control stays in one place.
+
+Captions belong in this plan too. A muted autoplay video without captions tells sighted readers nothing and excludes deaf readers entirely. Short burned in captions or a caption track turn muted motion into actual communication. Sound then becomes an enhancement, not a requirement.
+
+Test the states in order on a fresh load. Confirm the poster or muted motion appears with a quiet console. Click for sound and confirm it starts at once. Reload with autoplay blocked in browser settings and confirm the invitation state still looks designed. Passing those three visits means the policy and your page agree.
+
+Audio elements follow the same policy. A podcast player, a pronunciation button or a game sound all need a gesture before the first sound. Design those controls so the click that asks for sound is the click that allows it. Preloading the audio file is fine without a gesture. Only playback waits for permission. Keeping that distinction clear prevents a round of debugging where the file loads perfectly and the sound still refuses to start.
+
+## Common mistakes
+
+The first mistake is ignoring the promise that `play()` returns. The rejection then surfaces as an uncaught error with no fallback.
+
+The second mistake is setting muted only in markup. Some browsers decide from the property, so set both to be safe.
+
+The third mistake is unmuting from a timer or a scroll handler with no gesture. Sound stays blocked and the error returns.
+
+The fourth mistake is retrying play in a loop. The policy does not soften with repetition. Wait for interaction instead.
+
+The fifth mistake is assuming every rejection is the policy. A missing file rejects too, with a different name. Read the error name before fixing.
+
+## A short checklist before you move on
+
+When this error appears, run a calm checklist. First, confirm the rejection name is `NotAllowedError`. Second, check whether the video is muted before the first `play()` call. Third, attach a catch to every `play()` promise.
+
+Fourth, move unmuting into a click handler with a visible sound button. Fifth, design the blocked state, with a poster and a play invitation, so the page looks right even when autoplay is refused.
+
+Finally, test on a fresh page load with no clicks, then again after a click. Both visits should behave as designed, with a quiet console. That pair of tests proves the policy and your code are finally in agreement.
+
+## Frequently asked questions
+
+**Why does the browser block play with sound?**
+
+Browsers protect readers from surprise audio. Media with sound needs a user gesture first, such as a click or a tap on the page.
+
+**Does muted autoplay work without a gesture?**
+
+Yes, in the major browsers. A muted video, or one with no audio track, may start on its own because it cannot surprise the reader with sound.
+
+**What does the play method return?**
+
+It returns a promise. The promise resolves when playback begins and rejects with NotAllowedError when the browser blocks the attempt.
+
+**How do I unmute after autoplay starts?**
+
+Show a sound button. When the reader clicks it, set the muted property to false inside that click handler, where the gesture allows sound.
+
+**Why did my catch block not run?**
+
+The promise may have been ignored, so the rejection had no handler. Always attach a catch, or await the call inside a try block.
+
+## Go deeper
+
+You now know the gesture rule behind this error. Start muted, catch the promise, and let the reader choose sound with a click.
+
+Keep learning with the course {{link:CRS-0007}} for the full JavaScript path. Read {{link:BLG-10214}} for promises. Read {{link:BLG-10217}} for event listeners. Read {{link:BLG-10085}} for a common type error. Read {{link:BLG-10086}} for syntax errors. Read {{link:BLG-10087}} for not a function errors.

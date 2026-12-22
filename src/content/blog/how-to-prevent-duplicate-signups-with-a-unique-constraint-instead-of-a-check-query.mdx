@@ -1,0 +1,227 @@
+---
+id: BLG-12067
+title: "How to Prevent Duplicate Signups with a Unique Constraint Instead of a Check Query"
+slug: how-to-prevent-duplicate-signups-with-a-unique-constraint-instead-of-a-check-query
+description: "Prevent duplicate signups with a unique constraint instead of a check query, handle the conflict error, and normalise email case safely."
+category: "Web Development"
+subcategory: "Databases"
+topics: ["unique constraint", "duplicate signups", "race condition"]
+entities: ["SQL", "unique constraint", "PostgreSQL", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "unique constraint prevent duplicate signups sql"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Why is check then insert unsafe for signups?"
+    a: "Two simultaneous requests can both pass the check before either inserts. Both then create accounts, so one email ends up registered twice."
+  - q: "What should my code do on a conflict error?"
+    a: "Catch the database error and show a friendly message that the email is already registered. Offer a sign in link so the reader can continue."
+  - q: "Do capital letters create duplicate accounts?"
+    a: "They can, because constraints compare exact values. Trim and lowercase the email before storing it, and apply the same rule at login."
+  - q: "How do I add uniqueness to an existing table?"
+    a: "Find and merge duplicate rows first, then add a unique index. Test the change on a copy of your data before deploying it."
+  - q: "Where else do unique constraints help?"
+    a: "Usernames, slugs, and one vote per user rules all fit. Any value that must exist once belongs in a database constraint."
+---
+To prevent duplicate signups, put a unique constraint on the email column and insert directly, handling the conflict error when the email already exists. Do not check first and insert second. Two simultaneous signups can both pass the check, but only one can pass the constraint.
+
+The check then insert pattern feels logical and fails under real traffic. The constraint moves the rule into the database, where it holds for every writer at the same moment. Your code then has one job, which is turning the conflict into a friendly message.
+
+The course {{link:CRS-0032}} teaches SQL from tables to joins. The article {{link:BLG-10066}} explains relational databases and keys, and {{link:BLG-10065}} helps you choose a database. The article {{link:BLG-10236}} explains primary and foreign keys.
+
+<KeyFacts facts={[
+  { label: "The rule", value: "Unique constraint on email" },
+  { label: "The pattern", value: "Insert first, handle conflict" },
+  { label: "The race", value: "Two checks can both pass" },
+  { label: "The error", value: "Turn it into a clear message" },
+  { label: "Email case", value: "Normalise before storing" },
+  { label: "Tested here", value: "SQLite examples run for real" },
+]} />
+
+## Why check then insert fails
+
+The pattern looks safe in a single test. You query for the email, find nothing, and insert the row. A second signup with the same email finds the row and stops. Everything seems correct.
+
+Real traffic breaks the timing. Two requests arrive together, both query before either inserts, and both see an empty result. Both insert, and now one email owns two accounts. This gap between checking and writing is a race condition.
+
+You cannot fix the race with faster code. The gap always exists. Only the database can decide atomically which insert wins. The article {{link:BLG-10267}} explains indexes, which sit behind unique constraints.
+
+## Worked example: constraint plus conflict handling
+
+Create the users table with a unique email column. Then insert signups directly. When the database rejects a duplicate, catch the error and tell the reader the email is already registered.
+
+```sql
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL
+);
+
+INSERT INTO users (email, name) VALUES ('amina@site.test', 'Amina');
+```
+
+Running that insert a second time with the same email fails in SQLite with a unique constraint message naming the users email column. The table still holds exactly one row. That behaviour was run and confirmed in SQLite for this guide.
+
+Your application code wraps the insert and translates the error. In Python with sqlite3, the duplicate raises an integrity error you can catch. Other languages and databases expose the same idea with their own error types.
+
+```python
+from sqlite3 import connect, IntegrityError
+
+conn = connect('app.db')
+try:
+    conn.execute(
+        'INSERT INTO users (email, name) VALUES (?, ?)',
+        ('amina@site.test', 'Amina'),
+    )
+    conn.commit()
+    print('Account created')
+except IntegrityError:
+    print('That email is already registered. Try signing in.')
+```
+
+Notice what disappeared. There is no preliminary select query at all. One insert, one possible error, one clear message. The article {{link:BLG-10235}} explains inserting and updating rows safely.
+
+## Normalising email before it reaches the table
+
+A unique constraint compares exact values. In SQLite, an address with a capital first letter is a different value from the lowercase form, and both rows can exist. That was confirmed in the test run for this guide.
+
+Decide your rule and apply it before storing. Most products trim spaces and lowercase the whole address for the stored login email. Then the constraint compares one canonical form and duplicates collide as intended.
+
+Apply the same normalisation at login. If signup stores lowercase and login compares raw input, readers with capital letters in their typing get locked out. One shared normalise function prevents that split. The article {{link:BLG-10308}} explains finding duplicate rows when cleaning old data.
+
+<DataTable
+  caption="Check then insert compared with a constraint"
+  columns={["Approach", "Two simultaneous signups", "Result"]}
+  rows={[["Check then insert", "Both checks pass", "Duplicate accounts created"], ["Unique constraint", "One insert wins", "One account, one clear error"], ["App check only", "Scripts bypass the check", "Duplicates from other writers"], ["Constraint plus normalising", "Case variants collide", "One canonical account"], ["Raw error shown", "Reader sees table details", "Confusion and leaked detail"]]}
+  source="PostgreSQL and SQLite constraint documentation"
+/>
+
+## Adding the constraint to an existing table
+
+Existing tables need a unique index added after cleanup. First find duplicate emails and decide which account survives. Merging accounts needs care, because orders and posts may point at either row.
+
+Once duplicates are resolved, add the unique index. From that moment the database guards the rule for every writer, including scripts and admin tools. Application checks alone never cover those paths.
+
+Test the migration on a copy of real shaped data. A constraint that fails halfway through deployment is a bad surprise. The article {{link:BLG-10067}} explains MongoDB, where unique indexes play the same role.
+
+## Friendly messages without leaking information
+
+Tell the reader enough to act. A message that the email is already registered, with a sign in link, resolves most cases. It also matches what the reader expects when they forgot an earlier signup.
+
+Some products hide whether an email exists, to slow account probing. That choice trades usability for privacy and needs a matching password reset flow. Decide deliberately rather than copying either approach blindly.
+
+Never show the raw database error. Constraint names and table details help attackers and confuse readers. Log the detail server side and show a calm sentence.
+
+<Callout type="tip" title="Insert first, then handle the conflict">
+  Remove the preliminary check query. The constraint decides atomically, and your code only translates the conflict into a friendly message.
+</Callout>
+
+## Unique constraints beyond email
+
+The same pattern guards usernames, slugs, and order numbers. Any value that must exist once belongs in a unique constraint. Application checks can still give early feedback, but the constraint is the authority.
+
+Composite uniqueness covers pairs, such as one vote per user per post. A unique constraint across both columns stops double voting even under simultaneous clicks. That is the signup lesson in a new costume.
+
+Remember that null values behave specially in many databases. Multiple rows can often hold null in a unique column. Design optional unique fields with that rule in mind. The article {{link:BLG-10033}} explains joins for reading the data back.
+
+## Testing the race on purpose
+
+Write a small test that fires two signups with the same email at once. Exactly one should succeed, and the other should receive the friendly message. The table should hold one row afterwards.
+
+Also test case variants and padded spaces. Each should collide with the stored normalised address. These are the duplicates real readers create by accident.
+
+Finally, test the login path with the same variants. Signup and login must agree on normalisation. The course {{link:CRS-0032}} practices these database habits in order.
+
+## What the database error codes tell you
+
+Each database reports uniqueness conflicts with its own error code. PostgreSQL uses a specific SQL state for unique violations. SQLite raises an integrity error with a message naming the column.
+
+Catch the specific conflict, not every database error. A connection failure deserves a different message and an alert to your team. Treating all errors as duplicate email hides outages.
+
+Log the full error privately with a timestamp. When a reader reports a strange signup failure, the log tells you whether it was a conflict or something worse.
+
+## Signups through social providers
+
+Social sign in creates accounts without a password form. The same email can arrive from two providers, or match an existing password account. Your unique constraint still decides what one account per email means.
+
+Decide the linking policy before launch. Some products merge accounts with verified matching emails. Others ask the reader to sign in and link manually. Either policy needs the constraint as its foundation.
+
+Test the second provider path early. It is the signup flow most teams forget until a real reader hits it. The constraint error there needs the same friendly handling.
+
+## Rate limits and abuse around signup
+
+A unique constraint stops duplicates, not abuse. Attackers can still flood signup with fresh addresses. Rate limiting by address and network slows that flood without harming normal readers.
+
+Email verification completes the picture. An account that never verifies its address should hold limited power. Verification also proves the reader owns the inbox they registered.
+
+These layers work together. The constraint guarantees one account per email, limits slow abuse, and verification proves ownership. Skipping any layer leaves a known gap.
+
+## Cleaning duplicates that already exist
+
+If duplicates slipped in before the constraint, find them with a grouping query. Count rows per normalised email and list groups above one. That list is your cleanup queue.
+
+Decide the surviving account by activity, not age alone. The account with orders, posts, or recent logins usually matters most. Move related records before deleting the spare account.
+
+Notify affected readers when accounts merge. A short email explaining the change prevents support tickets. Then add the constraint so the problem cannot return.
+
+## A short checklist before you ship
+
+Before you ship, run through a short checklist. The email column carries a unique constraint, signup inserts directly without a preliminary check, and conflict errors become friendly messages. Addresses are trimmed and lowercased before storage and before login lookup. Simultaneous signups produce exactly one account, case variants collide, and raw database errors never reach readers. Rate limits and email verification sit beside the constraint, because uniqueness alone does not stop abuse or prove ownership. One account per email, enforced by the database itself, is a foundation every later account feature can safely build upon.
+
+## Common mistakes
+
+### 1. Checking before inserting
+
+Two requests can both pass the check. Insert directly and let the unique constraint decide.
+
+### 2. Skipping email normalisation
+
+Case variants become separate accounts. Trim and lowercase before storing and before login lookup.
+
+### 3. Showing the raw database error
+
+Constraint names confuse readers and leak detail. Log it privately and show a calm sentence.
+
+### 4. Adding a constraint over dirty data
+
+Existing duplicates block the index. Find and merge duplicates before adding the constraint.
+
+### 5. Guarding only in application code
+
+Scripts and admin tools bypass app checks. The database constraint guards every writer.
+
+## Go deeper
+
+The PostgreSQL page on [constraints](https://www.postgresql.org/docs/current/ddl-constraints.html) explains unique constraints and their behaviour. The SQLite page on [CREATE TABLE](https://www.sqlite.org/lang_createtable.html) documents column constraints including UNIQUE.
+
+On this site, continue with the course {{link:CRS-0032}} for SQL foundations. The article {{link:BLG-10066}} explains keys and tables, {{link:BLG-10236}} covers primary keys, and {{link:BLG-10308}} finds duplicate rows.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**Why is check then insert unsafe for signups?**
+
+Two simultaneous requests can both pass the check before either inserts. Both then create accounts, so one email ends up registered twice.
+
+**What should my code do on a conflict error?**
+
+Catch the database error and show a friendly message that the email is already registered. Offer a sign in link so the reader can continue.
+
+**Do capital letters create duplicate accounts?**
+
+They can, because constraints compare exact values. Trim and lowercase the email before storing it, and apply the same rule at login.
+
+**How do I add uniqueness to an existing table?**
+
+Find and merge duplicate rows first, then add a unique index. Test the change on a copy of your data before deploying it.
+
+**Where else do unique constraints help?**
+
+Usernames, slugs, and one vote per user rules all fit. Any value that must exist once belongs in a database constraint.

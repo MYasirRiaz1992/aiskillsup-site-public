@@ -1,0 +1,206 @@
+---
+id: BLG-12265
+title: "How to Protect Astro Admin Pages with Middleware and a Session Cookie Check"
+slug: how-to-protect-astro-admin-pages-with-middleware-and-a-session-cookie-check
+description: "Protect Astro admin pages with middleware: check the session cookie for admin paths only and redirect signed out visitors to the login page."
+category: "Web Development"
+subcategory: "Astro"
+topics: ["Astro middleware", "admin pages", "session cookie", "redirect"]
+entities: ["Astro", "middleware"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "astro middleware protect admin pages session cookie"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does Astro middleware do?"
+    a: "Middleware is code that runs before a page renders. It can inspect the request, redirect the visitor, or let the request continue to the page."
+  - q: "Which paths should the session check cover?"
+    a: "Cover admin paths only, such as paths starting with the admin segment. Public pages and the login page must stay reachable for signed out visitors."
+  - q: "Is checking that a cookie exists enough protection?"
+    a: "No, existence alone is not enough. Verify the session value on the server against your session store or a signed token before you allow access."
+  - q: "Where should signed out visitors be sent?"
+    a: "Send them to the login page with a redirect response. After a successful login, you can return them to the admin page they first asked for."
+  - q: "Does middleware replace checks inside admin actions?"
+    a: "No, actions and API routes that change data need their own session checks. Middleware guards pages, and each data changing endpoint must guard itself too."
+---
+Protect Astro admin pages with middleware that checks the session cookie before the page renders. Apply the check to admin paths only. Redirect signed out visitors to the login page, and let public pages load normally for everyone.
+
+This guide guards a small admin area. The course {{link:CRS-0001}} explains how websites work. The article {{link:BLG-10062}} explains what Astro is and how it works. The article {{link:BLG-10063}} builds a fast blog with Astro step by step. The article {{link:BLG-10064}} compares Astro and Next.js for a content site.
+
+<KeyFacts facts={[
+  { label: "Guard place", value: "Middleware, before page render" },
+  { label: "Guarded paths", value: "Admin paths only" },
+  { label: "Proof checked", value: "Session cookie, verified server side" },
+  { label: "Signed out result", value: "Redirect to the login page" },
+  { label: "Public pages", value: "Untouched, load for everyone" },
+]} />
+
+## Why middleware is the right guard post
+
+An admin area usually holds several pages. Orders, posts, settings and users each get their own page. Adding a session check to every page invites the one page somebody forgets. A forgotten check on a settings page is an open door with a welcome mat.
+
+Middleware solves the repetition. One function runs before matching requests reach their pages. The check lives in one place, reads the same way for every admin page, and covers new admin pages the day they are created. Consistency is a security feature, not just a style choice.
+
+Astro builds do not run in the writing workspace used for this guide, so no build output is claimed here. The code follows the official Astro documentation. The redirect decision logic was tested in Node, and that exact output appears in the worked example. The article {{link:BLG-10265}} adds a blog to an Astro site. The lesson {{link:CRS-000107}} covers staying safe online.
+
+## The middleware check step by step
+
+The middleware receives a context object and a next function. Read the request path from the context. If the path is not an admin path, call next at once and do nothing else. If the path is an admin path, read the session cookie. Verify it on the server. When verification fails, return a redirect to the login page. When it passes, call next and let the page render.
+
+```ts
+ import { defineMiddleware } from "astro:middleware";
+
+export const onRequest = defineMiddleware(async (context, next) => {
+  const path = context.url.pathname;
+  const isAdmin = path.startsWith("/admin");
+  if (!isAdmin) {
+    return next();
+  }
+  const session = context.cookies.get("session")?.value;
+  const user = session ? await verifySession(session) : null;
+  if (!user) {
+    return context.redirect("/login");
+  }
+  context.locals.user = user;
+  return next();
+});
+```
+
+Read the early return first. Public traffic pays almost nothing for this guard, because the function exits before any session work. That matters on a content site where most visitors read public pages. The guard should be strict on admin paths and invisible everywhere else.
+
+Storing the verified user on locals is a small kindness to every admin page. Pages can greet the user and show the right menu without verifying the session again. One verification, many readers, no repeated database trips. The article {{link:BLG-10461}} adds a contact form to an Astro site. The article {{link:BLG-10661}} shares one page design with layouts.
+
+## Verifying the session, not just seeing a cookie
+
+A cookie existing proves nothing. Anyone can invent a cookie with any value in seconds. The value must be verified on the server. Two common designs do this well. A random session id can be looked up in a server side store. A signed token can be checked with a secret key that never leaves the server.
+
+Pick the design your login system already uses, and verify in middleware exactly as the login code issues. Expiry matters too. A session that never expires turns a stolen cookie into a permanent key. Set a sane lifetime, renew it on activity if your design allows, and clear it fully at logout.
+
+Cookie settings carry their own duties. Mark the session cookie http only so client scripts cannot read it. Mark it secure so it travels only over encrypted connections. Set a same site policy that fits your login flow. These flags are small text with large consequences, so set them deliberately at login time. The lesson {{link:CRS-000105}} covers servers, hosting and the cloud.
+
+<DataTable
+  caption="Middleware decision by path and session state"
+  columns={["Path", "Session state", "Decision"]}
+  rows={[
+    ["Admin page", "Missing or invalid", "Redirect to login"],
+    ["Admin page", "Valid and verified", "Render the page"],
+    ["Public page", "Any state", "Render the page"],
+    ["Login page", "Signed out", "Render the page"],
+  ]}
+  source="Astro official documentation checked for this guide"
+/>
+
+## The login redirect and the return trip
+
+A redirect to the login page is only half the journey. After login, send the user back to the admin page they first asked for. Carry that destination through the login form in a safe way. Accept only local paths as destinations. An open redirect that accepts any external address becomes a phishing tool wearing your domain.
+
+Validate the return path on the server. It should start with a single slash, name a page on your site, and never point at the login page itself. When validation fails, fall back to the admin home page. Boring fallbacks are good security.
+
+Also handle the already signed in visitor who opens the login page. Send them to the admin home instead of showing a pointless form. Small courtesies like this make an admin area feel finished, and they cost a few lines in the same middleware or the login page itself.
+
+<Callout type="warning" title="Guard data endpoints too">
+  Middleware guards pages. Actions and API routes that change data must check the session themselves, because attackers call endpoints directly and skip pages.
+</Callout>
+
+## Worked example: redirect logic tested in Node
+
+An Astro build does not run in this workspace, and this guide claims no captured build output. The path and session decision is plain logic, so that part was run for real in Node. The test covered an admin path with and without a cookie, a public path and the login page.
+
+```js
+function decide(path, cookie) {
+  const isAdmin = path.startsWith("/admin");
+  if (isAdmin && !cookie) return "redirect /login";
+  return "allow " + path;
+}
+console.log(decide("/admin/orders", null));
+console.log(decide("/admin/orders", "session=abc"));
+console.log(decide("/blog/hello", null));
+console.log(decide("/login", null));
+```
+
+The exact output captured from that Node logic test was:
+
+```text
+redirect /login
+allow /admin/orders
+allow /blog/hello
+allow /login
+```
+
+Read the output as a logic test, not as an Astro run. It proves the decision table behaves as intended for the four key cases. In the real project, the cookie value must also pass server verification before the allow branch runs. The test uses a stand in value to exercise the branching only.
+
+Test the finished guard in your own project next. Sign out and open an admin page directly. You should land on the login page. Sign in and confirm you return to the admin page. Open a public page while signed out and confirm it loads at once. Finally, invent a fake session cookie in your browser tools and confirm the admin page still refuses you.
+
+## What middleware cannot do alone
+
+Middleware guards page requests. It does not automatically guard every action or API route that changes data. An attacker does not need your pages at all. They can post straight to an endpoint that deletes posts or changes prices. Each data changing endpoint needs its own session check, even when the pages that link to it are guarded.
+
+Authorization is a second layer beyond authentication. Knowing who the user is does not say what they may do. An editor may write posts but not change billing settings. Check roles inside the sensitive pages and endpoints, not only identity at the gate. The gate keeps strangers out. Role checks keep honest users inside their lane.
+
+Logging helps when something looks wrong. Record failed admin access attempts with time and path, without recording session values. A sudden burst of failures is a signal worth seeing. Quiet, well kept logs turn a scare into a short investigation.
+
+## Rolling the guard out without locking yourself out
+
+Introduce middleware with care, because a mistake can lock every admin out at once. Test first in a preview or staging environment with a real login. Confirm public pages still load, the login page still loads, and admin pages redirect when signed out. Only then ship it to production, ideally while someone who can revert is watching.
+
+Keep a recovery path. Know how to disable the middleware quickly if login breaks, and know who holds the keys to do it. Recovery plans feel pessimistic until the day they save the launch. Write the steps where the team can find them under stress, not only in the memory of one person.
+
+After launch, watch failed access logs for a few days. A trickle of failures from curious visitors is normal. A flood aimed at admin paths deserves attention, rate limits and possibly stronger login protection. The guard gives you the signal. Acting on the signal is the rest of the job.
+
+## Common mistakes
+
+### 1. Checking only that a cookie exists
+
+Anyone can invent a cookie. Verify the value on the server against your session store or a signed token.
+
+### 2. Guarding every path including login
+
+Signed out visitors then cannot reach the login page at all. Guard admin paths only and let login stay reachable.
+
+### 3. Forgetting data changing endpoints
+
+Attackers call actions and API routes directly. Give each one its own session check, not only the pages.
+
+### 4. Accepting any return address after login
+
+Open redirects aid phishing. Accept local paths only and fall back to the admin home when validation fails.
+
+### 5. Sessions that never expire
+
+A stolen cookie becomes a permanent key. Set a sane lifetime and clear the cookie fully at logout.
+
+## Frequently asked questions
+
+**What does Astro middleware do?**
+
+Middleware is code that runs before a page renders. It can inspect the request, redirect the visitor, or let the request continue to the page.
+
+**Which paths should the session check cover?**
+
+Cover admin paths only, such as paths starting with the admin segment. Public pages and the login page must stay reachable for signed out visitors.
+
+**Is checking that a cookie exists enough protection?**
+
+No, existence alone is not enough. Verify the session value on the server against your session store or a signed token before you allow access.
+
+**Where should signed out visitors be sent?**
+
+Send them to the login page with a redirect response. After a successful login, you can return them to the admin page they first asked for.
+
+**Does middleware replace checks inside admin actions?**
+
+No, actions and API routes that change data need their own session checks. Middleware guards pages, and each data changing endpoint must guard itself too.
+
+## Go deeper
+
+The official Astro guide to [middleware](https://docs.astro.build/en/guides/middleware/), checked on `2026-12-14`, documents the request context, locals and redirects. The MDN guide to [cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies), checked on `2026-12-14`, explains cookie flags such as http only and secure.
+
+On this site, continue with the course {{link:CRS-0001}} for how websites work. The article {{link:BLG-10062}} explains what Astro is. The article {{link:BLG-10461}} adds a contact form without a backend.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

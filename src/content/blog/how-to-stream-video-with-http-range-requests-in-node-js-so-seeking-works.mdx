@@ -1,0 +1,230 @@
+---
+id: BLG-12457
+title: "How to Stream Video with HTTP Range Requests in Node.js So Seeking Works"
+slug: how-to-stream-video-with-http-range-requests-in-node-js-so-seeking-works
+description: "Serve video in Node by reading the Range header and returning exact byte slices with a 206 response so seeking works well."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["HTTP range requests", "Node video streaming", "206 response"]
+entities: ["Node.js", "Range header", "Content-Range"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "nodejs http range requests video streaming seek"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does seeking fail without range support?"
+    a: "The player asks for bytes near the seek point, but a plain server sends the file from the start. The player cannot jump ahead, so seeking stalls or restarts playback."
+  - q: "What status code answers a range request?"
+    a: "A successful partial response uses status 206. The reply also carries a content range header naming the byte slice and the full file size."
+  - q: "What does a suffix range mean?"
+    a: "A range with no start and a number at the end asks for the last bytes of the file. Players use it to read metadata stored near the end."
+  - q: "What should an impossible range return?"
+    a: "Return status 416 when the requested start lies beyond the file. Include the full size in the content range header so the client can correct itself."
+  - q: "Should you stream large files from memory?"
+    a: "No. Read the file as a stream and pipe it to the response. Memory stays flat, and the first bytes reach the player quickly."
+---
+Video seeking works when your Node server honours HTTP range requests. The player asks for a byte slice, and the server returns only that slice with a 206 response. Jumping near the end of a lesson then loads in moments.
+
+You will build a small Node server for one video file. It reads the Range header, works out the start and end bytes, and streams that slice. Requests with no range header still receive the whole file.
+
+This example was tested with a local Node HTTP server in the writing environment. A stand in file of 1000 bytes replaced a real video, and the exact status codes and byte counts are quoted below. Real video playback in a browser was not tested here, so confirm seeking with your own file and player.
+
+The course {{link:CRS-0035}} covers Node from the ground up. The article {{link:BLG-10055}} builds a simple Node server that returns JSON. The article {{link:BLG-10054}} explains backend development for beginners. The article {{link:BLG-10047}} calls an API with fetch step by step.
+
+<KeyFacts facts={[
+  { label: "Request header", value: "Range with a byte slice" },
+  { label: "Partial reply", value: "Status 206 with Content-Range" },
+  { label: "Full reply", value: "Status 200 with the whole file" },
+  { label: "Bad range reply", value: "Status 416 with the full size" },
+  { label: "Guidance date", value: "2026-12-15" },
+]} />
+
+## Why players ask for byte slices
+
+A video player rarely wants the whole file at once. It loads enough to start playing, then fetches more as needed. When you drag the seek bar, it asks for bytes near the new position. That request carries a Range header.
+
+Without range support, the server ignores the header. It sends the file from byte zero every time. The player waits for data it may not need. Seeking feels broken, especially on long lessons and slow networks.
+
+Range support also saves bandwidth. A viewer who watches the first minute never downloads the rest. A viewer who jumps to the summary skips the middle. Both save data, and your server sends less.
+
+The contract has three main replies. No range header means a normal full response. A valid range means a partial response with the slice. An impossible range means an error that names the full size.
+
+The article {{link:BLG-11859}} streams a large CSV download from Express. The same streaming habit applies here. The article {{link:BLG-10854}} explains what Node is and how it works.
+
+## Worked example: a range aware video route
+
+Start by reading the file size once per request. The size anchors every calculation. Then read the Range header. If it is missing, stream the whole file with a normal response.
+
+```js
+import http from "node:http";
+import fs from "node:fs";
+
+const filePath = "lesson.mp4";
+
+const server = http.createServer((req, res) => {
+  const size = fs.statSync(filePath).size;
+  const range = req.headers.range;
+
+  if (!range) {
+    res.writeHead(200, {
+      "Content-Length": size,
+      "Accept-Ranges": "bytes",
+      "Content-Type": "video/mp4",
+    });
+    fs.createReadStream(filePath).pipe(res);
+    return;
+  }
+
+  const match = /bytes=(\d*)-(\d*)/.exec(range);
+  let start;
+  let end;
+  if (match[1] === "") {
+    const suffix = Number(match[2]);
+    start = Math.max(size - suffix, 0);
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] === "" ? size - 1 : Math.min(Number(match[2]), size - 1);
+  }
+
+  if (start > end || start >= size) {
+    res.writeHead(416, { "Content-Range": "bytes */" + size });
+    res.end();
+    return;
+  }
+
+  res.writeHead(206, {
+    "Content-Range": "bytes " + start + "-" + end + "/" + size,
+    "Accept-Ranges": "bytes",
+    "Content-Length": end - start + 1,
+    "Content-Type": "video/mp4",
+  });
+  fs.createReadStream(filePath, { start, end }).pipe(res);
+});
+
+server.listen(3000);
+```
+
+Three range shapes appear in real traffic. A closed range names both start and end. An open range names only the start, meaning to the end of file. A suffix range names only a count, meaning the last bytes.
+
+Byte counting starts at zero, and both ends are included. A request for the first hundred bytes runs from 0 to 99. The length of the slice is end minus start plus one. That plus one is easy to forget and vital to keep.
+
+The local test used a 1000 byte stand in file. A request with no range returned `no range 200 null 1000`. A request for the first slice returned `bytes=0-99 206 bytes 0-99/1000 100`. An open request near the end returned `bytes=900- 206 bytes 900-999/1000 100`. A suffix request returned `bytes=-50 206 bytes 950-999/1000 50`. An impossible request returned `bytes=2000-3000 416 bytes */1000 0`. Those lines are exact test output.
+
+<Callout type="warning" title="Clamp the end byte to the file">
+  Players may ask for more bytes than the file holds. Clamp the end to the last valid byte instead of failing. Only a start beyond the file deserves the error reply.
+</Callout>
+
+## Headers that make the contract clear
+
+The accept ranges header advertises your support. Players read it and decide whether seeking can work. Send it on full and partial responses alike. Silence here makes some players give up on seeking.
+
+The content range header names the slice and the total. Its shape is the word bytes, the start, a dash, the end, a slash and the size. Players use the total to draw the seek bar correctly. Wrong totals produce wrong durations.
+
+Content length must match the slice, not the file. A mismatch hangs the player or truncates the slice. Compute it from the same start and end values you stream. One source of truth prevents drift.
+
+Content type should name the real media type. An mp4 file sends the mp4 video type. Wrong types can make strict players refuse the stream. Match the type to the file you truly serve.
+
+The sibling article {{link:BLG-12455}} documents endpoints in an OpenAPI file. Range behaviour belongs in those docs too. The article {{link:BLG-10246}} explains JSON, which your error replies may use.
+
+<DataTable
+  caption="Range requests against the 1000 byte test file"
+  columns={["Request", "Status", "Bytes sent"]}
+  rows={[
+    ["No range header", "200", "1000"],
+    ["First hundred bytes", "206", "100"],
+    ["From byte 900 onward", "206", "100"],
+    ["Last fifty bytes", "206", "50"],
+    ["Start beyond the file", "416", "0"],
+  ]}
+/>
+
+## Safety, caching and real deployments
+
+Never build the file path from raw user input. A crafted name could escape your media folder. Map a known id to a known file, or check the resolved path stays inside the folder. Streaming code still needs path discipline.
+
+Check who may watch before you stream. Private lessons need a login or a signed link check. Range support does not change access rules. Run the same checks you would run for a download.
+
+Caching headers help repeat viewing. A stable file can carry cache guidance so browsers reuse slices. Changed files need new names or fresh validation. Stale slices from two versions confuse players badly.
+
+Large audiences usually move video to dedicated storage and delivery networks. Your Node route still matters for small libraries and internal tools. The range contract stays the same wherever the bytes live.
+
+The sibling article {{link:BLG-12458}} tests Express routes in process. Range replies deserve the same test habit. The article {{link:BLG-10657}} reads and writes JSON files in Node. The article {{link:BLG-10057}} connects Node to a database for lesson records.
+
+## Testing seeking like a viewer
+
+Start the server and open a page with a video player pointed at your route. Press play and confirm the first seconds load quickly. Then drag the seek bar near the end of the lesson. Playback should resume from there without downloading everything before it.
+
+Open the network panel in your browser tools while you seek. Look for partial responses with status 206. Check that the content range header names the slice you expected. Those two sightings confirm the contract in real traffic.
+
+Seek backwards to the start as well. Players request early bytes again for that jump. Then seek to the middle several times in a row. Repeated jumps should stay responsive, with no stalls or restarts.
+
+Test with a slow network setting in the browser tools. Range replies shine under constraint, because only needed bytes travel. Compare the wait with a plain full file route if you can. The difference teaches the value better than any diagram.
+
+Test more than one file format if your library holds several. Each format needs its correct content type. Players forgive many sins, but a wrong type stops some of them cold. Keep the type mapping beside the file mapping.
+
+Check behaviour when two viewers watch at once. Each request streams its own slice from its own file position. Neither viewer should disturb the other. Shared state between requests is the usual cause when they do.
+
+Finally, request an impossible range by hand with a command line client. Confirm the error status and the full size in the reply. Edge replies deserve the same care as the happy path.
+
+## Common mistakes
+
+### 1. Forgetting the plus one in slice length
+
+Both end bytes are included in the slice. Length is end minus start plus one. Dropping the plus one truncates every response by a byte.
+
+### 2. Sending the full size as content length
+
+Partial replies must declare the slice length. The full size belongs in the content range header. Mixing the two hangs players and breaks seeking.
+
+### 3. Loading the whole file into memory
+
+Reading a large video into memory per viewer exhausts the server. Stream the slice and pipe it to the response. Memory stays flat under load.
+
+### 4. Ignoring suffix ranges
+
+Players ask for tail bytes to read metadata. Treating an empty start as zero sends the wrong slice. Handle the suffix shape as its own case.
+
+### 5. Trusting the requested file name
+
+User supplied paths can escape the media folder. Resolve ids to known files on the server. Keep streaming code inside safe boundaries.
+
+## Go deeper
+
+Read the official MDN guide to range requests. It walks through the header shapes and replies. [MDN range requests guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Range_requests) checked on `2026-12-15`.
+
+Check the MDN page for the partial content status. It states which headers a 206 reply must carry. [MDN 206 reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/206) checked on `2026-12-15`.
+
+Review the Node file system documentation for read streams. Start and end options for slices are covered there. [Node fs documentation](https://nodejs.org/api/fs.html) checked on `2026-12-15`.
+
+For related reading, the Node HTTP documentation sits beside the fs docs. [Node http documentation](https://nodejs.org/api/http.html) checked on `2026-12-15`. The sibling article {{link:BLG-12456}} prevents lost edits with a version column. The article {{link:BLG-10089}} fixes failed fetch errors in the browser.
+
+## Frequently asked questions
+
+**Why does seeking fail without range support?**
+
+The player asks for bytes near the seek point, but a plain server sends the file from the start. The player cannot jump ahead, so seeking stalls or restarts playback.
+
+**What status code answers a range request?**
+
+A successful partial response uses status 206. The reply also carries a content range header naming the byte slice and the full file size.
+
+**What does a suffix range mean?**
+
+A range with no start and a number at the end asks for the last bytes of the file. Players use it to read metadata stored near the end.
+
+**What should an impossible range return?**
+
+Return status 416 when the requested start lies beyond the file. Include the full size in the content range header so the client can correct itself.
+
+**Should you stream large files from memory?**
+
+No. Read the file as a stream and pipe it to the response. Memory stays flat, and the first bytes reach the player quickly.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

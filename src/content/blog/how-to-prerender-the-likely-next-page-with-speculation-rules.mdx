@@ -1,0 +1,204 @@
+---
+id: BLG-12471
+title: "How to Prerender the Likely Next Page with Speculation Rules"
+slug: how-to-prerender-the-likely-next-page-with-speculation-rules
+description: "Use speculation rules to prerender the likely next page on hover, exclude checkout and logout links, and measure the gain before you widen the rule."
+category: "Web Development"
+subcategory: "Performance"
+articleType: "How to"
+topics: ["speculation rules", "prerender", "prefetch", "web performance"]
+entities: ["Chrome", "Speculation Rules API", "HTML"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "speculation rules prerender next page chrome"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is the difference between prefetch and prerender?"
+    a: "Prefetch downloads the page resources early. Prerender goes further and builds the full page in the background, so the click feels instant."
+  - q: "Which pages should never be prerendered?"
+    a: "Never prerender logout, checkout or any page that changes state when it loads. Those pages must run only after a real click from the visitor."
+  - q: "Does speculation rules work in every browser?"
+    a: "No. Support is strongest in Chromium based browsers. Other browsers ignore the rules, and normal navigation still works for their visitors."
+  - q: "Can prerendering waste bandwidth?"
+    a: "Yes. A prerendered page that nobody opens still costs data and server work. Use a hover based eagerness level so most wasted loads never start."
+  - q: "How do I check that a prerender happened?"
+    a: "Open the application panel in Chrome developer tools and look at the speculation rules section. It lists each rule and whether the prerender succeeded."
+---
+Speculation rules let you tell the browser which page a visitor will probably open next. The browser then prerenders that page quietly in the background. When the visitor clicks, the finished page appears almost at once. You add the rules as a small JSON block inside a script element in your page.
+
+State the limit plainly at the start. Prerendering spends real bandwidth and real server work on a guess. A wrong guess wastes both, and a careless rule can run pages that must never run early. This guide therefore starts narrow. It prerenders product pages on hover, and it excludes checkout and logout links by name.
+
+The course {{link:CRS-0001}} explains how browsers fetch and build pages, which is the foundation for this topic. The article {{link:BLG-10068}} lists wider speed checks for the current page. The article {{link:BLG-10069}} helps you find why a site is slow, and {{link:BLG-10053}} shows how to inspect a page with browser tools. Make the current page fast first, then prepare the next one.
+
+<KeyFacts facts={[
+  { label: "Mechanism", value: "Speculation rules JSON" },
+  { label: "Strongest action", value: "Prerender" },
+  { label: "Lighter action", value: "Prefetch" },
+  { label: "Hover eagerness", value: "moderate" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Choose between prefetch and prerender
+
+Prefetch and prerender solve the same problem at different strengths. Prefetch downloads the next page and its resources early, then waits. When the click comes, the browser still has to build and paint the page. Prerender does that building work in advance as well. The page sits ready in a hidden tab, fully laid out.
+
+That extra work is why prerender feels instant and also why it costs more. A prerendered page runs its scripts, loads its images and may call your server. Treat it like a real visit that happens early. If the page would send an analytics event, reserve stock or start a session, prerendering triggers that behaviour before the click. Design your rules with that fact in mind.
+
+A sensible pattern mixes both actions. Prefetch a wider set of likely pages, because prefetch is cheaper. Prerender only the single most likely destination, and only after a clear signal of intent. Hovering over a product card is such a signal. So is pressing a pointer down on a link, which is even stronger and later.
+
+## Write your first speculation rule
+
+The rules live in a script element with the type speculationrules. Inside it sits JSON with two possible keys, one for prerender and one for prefetch. Each rule names a source. A document source rule matches links already on the page by their address pattern. A list source rule names exact addresses that you supply yourself.
+
+```html
+<script type="speculationrules">
+{
+  "prerender": [
+    {
+      "source": "document",
+      "where": { "href_matches": "/products/*" },
+      "eagerness": "moderate"
+    }
+  ]
+}
+</script>
+```
+
+Read the rule from top to bottom. It applies to links in the document whose address starts with the products path. The eagerness value moderate means the browser waits for a hover before it starts. That pause filters out visitors who merely sweep the pointer across the page. The JSON shape above was parsed and validated locally while writing this guide. No live browser rendered the rule here, so treat the sample as checked markup, not as a measured result.
+
+Eagerness has four levels, from cautious to bold. Conservative waits for the pointer to press down on the link. Moderate waits for a hover. Eager starts sooner, and immediate starts as soon as the rule is seen. Start with moderate for prerendering. It balances a real head start against wasted work, and you can tighten or loosen it after you measure.
+
+## Exclude checkout, logout and other unsafe links
+
+Some pages must never run before a real click. A logout link ends the session when it loads. A checkout page may reserve items, start a payment flow or record a funnel step. Account pages can expose private data in a hidden tab. Any address that changes state on load belongs on the exclusion list.
+
+Exclusions use the same matching language as inclusions. Wrap the conditions in an and block, and add not conditions for the unsafe patterns. You can also exclude links by a CSS class, which lets your templates mark dangerous links directly. A class based exclusion is easy for a whole team to remember and audit.
+
+```html
+<script type="speculationrules">
+{
+  "prerender": [
+    {
+      "source": "document",
+      "where": {
+        "and": [
+          { "href_matches": "/products/*" },
+          { "not": { "href_matches": "/checkout/*" } },
+          { "not": { "href_matches": "/logout" } },
+          { "not": { "selector_matches": ".no-prerender" } }
+        ]
+      },
+      "eagerness": "moderate"
+    }
+  ],
+  "prefetch": [
+    {
+      "source": "list",
+      "urls": ["/about/", "/delivery/"],
+      "eagerness": "conservative"
+    }
+  ]
+}
+</script>
+```
+
+This fuller sample was also validated as JSON locally, with both rule groups parsed without error. Notice the shape of the safety net. The include pattern is narrow, and three separate exclusions guard the dangerous cases. If a new checkout address appears later, the class exclusion still protects any link your template marks. Defence in depth matters here, because the cost of a mistake is a logged out customer.
+
+<DataTable
+  caption="Eagerness levels and when to use them"
+  columns={["Eagerness", "Trigger", "Good use"]}
+  rows={[
+    ["conservative", "Pointer presses the link", "Prefetch for many possible pages"],
+    ["moderate", "Pointer hovers the link", "Prerender one likely product page"],
+    ["eager", "Link nears the viewport", "Prefetch strong candidates only"],
+    ["immediate", "Rule is parsed", "One certain next step in a flow"],
+  ]}
+  source="Author guidance based on Chrome prerender documentation, checked on 2026-12-15"
+/>
+
+## Measure before you widen the rule
+
+Open the application panel in Chrome developer tools after adding a rule. The speculation rules section lists every rule the browser found. It also reports whether each prerender started, succeeded or failed, and why. Hover a product card and watch the entry change. Then click and feel how fast the page appears.
+
+Watch your server logs too. Prerender requests arrive before the click, and some never turn into visits. Compare the count of prerenders with the count of real navigations to those pages. A healthy rule converts most prerenders into clicks. A wasteful rule loads ten pages for every one visit, and it should be narrowed or dropped to prefetch.
+
+The article {{link:BLG-10668}} shows how to find slow spots with browser tools, which helps you prove the gain. The article {{link:BLG-10467}} explains the Core Web Vitals measures that visitors feel. Keep the current page fast as well. The sibling article {{link:BLG-12470}} prioritises the hero image, and {{link:BLG-11870}} covers preloading that image. A fast first page plus a ready second page is the full journey.
+
+<Callout type="warning" title="A prerender is a real page load">
+  Scripts run, analytics fire and sessions can change inside a prerendered page. Exclude any address that must only run after a genuine click.
+</Callout>
+
+## Worked example: a shop category page
+
+Picture a small shop with a category page full of product cards. Each card links to a product page under the products path. The header holds account, checkout and logout links. Shoppers usually hover a card for a moment while they read the price, then click the one they like.
+
+The rule from this guide fits that page exactly. Hovering a card starts a prerender of that product page at moderate eagerness. The checkout and logout addresses are excluded by pattern, and the account link carries the no prerender class in the template. The about and delivery pages are prefetched only on pointer press, because they are possible but unlikely next steps.
+
+When the shopper clicks the card, the product page is already built. Images are loaded, layout is done, and the page swaps in at once. If the shopper instead moves to another card, the first prerender is discarded and the new hover starts a fresh one. The cost is one wasted page load now and then. The gain is a product page that feels instant for most clicks.
+
+Support the product page itself as well. The article {{link:BLG-10070}} covers image optimisation for the product photos. The article {{link:BLG-10869}} helps the main product image load faster. The article {{link:BLG-10468}} explains lazy loading for the gallery below the fold. The article {{link:BLG-12473}} shows how to cache public HTML at the edge, which makes every prerender cheaper to serve.
+
+## Know the limits of speculation
+
+Browser support is the first limit. Speculation rules are a Chromium feature today, and other browsers simply ignore the JSON block. That makes the technique safe to ship, because nobody gets a broken page. It also means a share of your visitors gains nothing, so keep normal performance work in place.
+
+Personalisation is the second limit. A page that shows account details, prices for one customer or a live basket count can go stale inside a prerender. The hidden page was built seconds before the click, so small changes may not show. Keep such pages out of the rule, or refresh the sensitive parts after the page becomes visible.
+
+The third limit is honesty about analytics. A prerendered page may record a view that never became a visit. Check how your analytics tool treats prerendered loads before you report conversion changes. Otherwise you may celebrate traffic that was only your own speculation. Measure real clicks, real orders and real timings, and let those numbers decide whether the rule stays.
+
+## Common mistakes
+
+### 1. Prerendering every link on the page
+
+A rule that matches all links wastes bandwidth and server work. Match one narrow path pattern instead.
+
+### 2. Forgetting checkout and logout exclusions
+
+Those pages change state when they load. Exclude them by address pattern and by a template class.
+
+### 3. Using immediate eagerness everywhere
+
+Starting at once removes the intent signal. Hover based moderate eagerness filters out most waste.
+
+### 4. Prerendering personalised account pages
+
+Private or fast changing content can go stale or leak into a hidden tab. Keep account pages out.
+
+### 5. Never checking the developer tools panel
+
+The speculation rules section tells you if rules fired or failed. Guessing wastes the whole experiment.
+
+## Go deeper
+
+The official [Chrome guide to prerendering pages](https://developer.chrome.com/docs/web-platform/prerender-pages), checked on `2026-12-15`, explains eagerness levels and safe exclusions in depth. The official [MDN page for the Speculation Rules API](https://developer.mozilla.org/en-US/docs/Web/API/Speculation_Rules_API), checked on `2026-12-15`, documents the JSON structure and matching conditions. The official [web.dev guide to fetch priority](https://web.dev/articles/fetch-priority), checked on `2026-12-15`, helps the current page load well before you speculate about the next one.
+
+Continue with {{link:BLG-12470}} for hero image priority and {{link:BLG-10467}} for the measures visitors feel. Then read {{link:BLG-12473}} to cache public pages at the edge. Start with one narrow rule, measure it for a week, and widen it only when the numbers agree.
+
+## Frequently asked questions
+
+**What is the difference between prefetch and prerender?**
+
+Prefetch downloads the page resources early. Prerender goes further and builds the full page in the background, so the click feels instant.
+
+**Which pages should never be prerendered?**
+
+Never prerender logout, checkout or any page that changes state when it loads. Those pages must run only after a real click from the visitor.
+
+**Does speculation rules work in every browser?**
+
+No. Support is strongest in Chromium based browsers. Other browsers ignore the rules, and normal navigation still works for their visitors.
+
+**Can prerendering waste bandwidth?**
+
+Yes. A prerendered page that nobody opens still costs data and server work. Use a hover based eagerness level so most wasted loads never start.
+
+**How do I check that a prerender happened?**
+
+Open the application panel in Chrome developer tools and look at the speculation rules section. It lists each rule and whether the prerender succeeded.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

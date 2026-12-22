@@ -1,0 +1,244 @@
+---
+id: BLG-11885
+title: "How to Fix \"TypeError: Converting circular structure to JSON\" in JavaScript"
+slug: how-to-fix-typeerror-converting-circular-structure-to-json-in-javascript
+description: "Fix the JavaScript TypeError about converting a circular structure to JSON by finding the self reference and stripping it with a replacer function."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+topics: ["javascript JSON", "circular structure", "JSON.stringify", "TypeError"]
+entities: ["JavaScript", "JSON", "JSON.stringify"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "converting circular structure to json javascript"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What is a circular structure in JavaScript?"
+    a: "It is an object that refers back to itself, directly or through other objects. Following the references never reaches an end. JSON text has no way to express that loop, so stringify refuses with this error."
+  - q: "How do I find which property closes the circle?"
+    a: "Read the lines under the error message. The engine names the property that closes the circle and shows the path it followed. That property is usually a parent or owner reference you can strip before stringifying."
+  - q: "What does a replacer function do in stringify?"
+    a: "It runs for every key and value during conversion and returns what should be written. Returning undefined omits that property from the output. That lets you drop back references while keeping the real data."
+  - q: "Is a repeated object reference also circular?"
+    a: "No. The same object appearing in two separate places is fine, and stringify writes it twice. A circle only exists when following references leads back to an object already on the current path."
+  - q: "Should I delete the back reference from my data instead?"
+    a: "Deleting works if nothing needs that reference later. Often the reference is useful in memory and only harmful during conversion. A replacer keeps your data intact and fixes only the output."
+---
+
+The JavaScript error `TypeError: Converting circular structure to JSON` means the object you passed to `JSON.stringify` refers back to itself, directly or through other objects. JSON text is a tree with no loops, so the conversion cannot finish. Fix it by finding the back reference and stripping it during conversion with a replacer function, or by removing that reference before you stringify.
+
+This error often appears right after code starts working in memory. Parent and child objects point at each other quite naturally while a program runs. The trouble begins only when you try to turn that web of references into flat text for storage or sending.
+
+The course {{link:CRS-0012}} teaches JSON from the start. The article {{link:BLG-10085}} fixes reading properties of undefined. The article {{link:BLG-10086}} covers unexpected token syntax errors. The article {{link:BLG-10089}} explains failed fetch errors.
+
+<KeyFacts facts={[
+  { label: "Error name", value: "TypeError" },
+  { label: "Message", value: "Converting circular structure to JSON" },
+  { label: "Cause", value: "Object refers back to itself" },
+  { label: "Fix one", value: "Strip the back reference with a replacer" },
+  { label: "Fix two", value: "Remove the reference before stringify" },
+  { label: "Tested with", value: "Node.js 24" },
+]} />
+
+## What the error message is telling you
+
+JSON can describe nested objects and arrays, but every value sits in exactly one place in the text. A circular structure breaks that rule. Following the references from the top leads back to an object you already visited, forever. There is no finite text that captures it, so `JSON.stringify` throws instead of looping.
+
+The engine helpfully explains the circle under the main message. Extra lines name the starting object and the property that closes the loop. Read those lines before changing anything. They point at the exact reference you need to deal with.
+
+Notice that the error is about shape, not about bad values. Your strings and numbers are fine. The wiring between objects is the problem. That is why the same data can work perfectly in memory and fail only at conversion time. The article {{link:BLG-10016}} introduces JavaScript objects for beginners.
+
+## Worked example: trigger the error, then fix it
+
+Start with the smallest possible circle: an object whose property points at itself.
+
+```js
+const user = { name: "Ana" };
+user.self = user;
+console.log(JSON.stringify(user));
+```
+
+Node.js 24 throws at the stringify call. Here is the real error, trimmed of its stack trace lines.
+
+```text
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'self' closes the circle
+```
+
+The last line names the culprit property: `self`. Real code rarely creates a property literally pointing at itself. The usual shape is a parent and child pair, where the child points back at the parent.
+
+```js
+const parent = { name: "team" };
+const child = { name: "Ana", parent };
+parent.members = [child];
+console.log(JSON.stringify(parent));
+```
+
+```text
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'members' -> object with constructor 'Array'
+    |     index 0 -> object with constructor 'Object'
+    --- property 'parent' closes the circle
+```
+
+The engine traced the path for you: into `members`, into the first item, then the `parent` property loops back. That `parent` reference is the one to strip. A replacer function can drop it by name during conversion, leaving your in memory data untouched.
+
+```js
+const parent = { name: "team" };
+const child = { name: "Ana", parent };
+parent.members = [child];
+console.log(JSON.stringify(parent, (key, value) =>
+  key === "parent" ? undefined : value
+));
+```
+
+```text
+{"name":"team","members":[{"name":"Ana"}]}
+```
+
+Returning `undefined` from the replacer omits that property from the output. The child keeps its name, the team keeps its members, and the loop is gone. Your original objects still hold the parent reference for any code that needs it.
+
+<Callout type="tip" title="Read the circle trace first">
+The lines under the message name the property that closes the circle. Start there instead of searching your whole data structure. The fix almost always targets that one reference.
+</Callout>
+
+## The general fix: track what you have seen
+
+Dropping a known key works when you know the shape of your data. When you do not, a replacer can track every object it has already written and skip repeats. A `WeakSet` is the right container, because it holds objects without preventing cleanup.
+
+```js
+const parent = { name: "team" };
+const child = { name: "Ana", parent };
+parent.members = [child];
+const seen = new WeakSet();
+const text = JSON.stringify(parent, (key, value) => {
+  if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return undefined;
+    seen.add(value);
+  }
+  return value;
+});
+console.log(text);
+```
+
+```text
+{"name":"team","members":[{"name":"Ana"}]}
+```
+
+The output matches the targeted fix, but this version needs no knowledge of property names. Any object seen a second time is omitted. That makes it a good safety net for logging and debugging output, where completeness matters less than not crashing.
+
+Use it with awareness, though. It also omits legitimate repeats, where the same object appears in two unrelated places. For data you send to a server, the targeted fix usually preserves more meaning. The article {{link:BLG-10419}} covers object methods that help you inspect data shapes.
+
+## Repeated references are not circles
+
+A common worry deserves a direct answer. Sharing one object between two properties is not circular, and stringify handles it happily by writing the object twice.
+
+```js
+const tag = { label: "python" };
+console.log(JSON.stringify({ a: tag, b: tag }));
+```
+
+```text
+{"a":{"label":"python"},"b":{"label":"python"}}
+```
+
+No error, because following either branch reaches an end. A circle requires a path that returns to an ancestor. Keeping that distinction clear stops you from dismantling harmless sharing while hunting the real loop. The course {{link:CRS-0012}} explains the JSON data model behind this rule.
+
+## Where circles come from in real code
+
+Parent pointers are the classic source. Tree nodes, category hierarchies and team structures all invite a reference back to the owner. That reference is genuinely useful while the program runs. It only becomes a problem at the border where data turns into text.
+
+Framework objects are another source. Elements, request objects and error objects often contain references to their owners and internals. Stringifying them directly for a log line triggers this error. Pick the fields you need into a fresh plain object instead of converting the whole thing.
+
+The cleanest long term habit is to separate your working data from your wire data. Keep rich references in memory. Build a plain copy with only the fields the other side needs when sending or saving. That copy has no circles by construction. The article {{link:BLG-10089}} covers the sending side, where fetch failures appear next.
+
+<DataTable
+  caption="Fixes for circular structures compared"
+  columns={["Fix", "Keeps original data", "Best for"]}
+  rows={[
+    ["Replacer dropping a known key", "Yes", "Known parent references"],
+    ["Replacer tracking seen objects", "Yes", "Logging and unknown shapes"],
+    ["Deleting the back reference", "No", "Reference no longer needed"],
+    ["Building a plain copy", "Yes", "Data sent to a server"],
+  ]}
+  source="Behaviour tested in Node.js 24 for this guide, checked on 2026-12-14"
+/>
+
+## A reliable routine for this error
+
+First, read the circle trace under the message and note the closing property. Second, decide whether that reference is needed in the output. It almost never is, because the receiver can rebuild it from the nesting. Third, strip it with a replacer or build a plain copy.
+
+If the trace names a property you do not recognise, your data likely came from a library object. In that case, stop converting the whole object. Copy out the fields you actually need by name. That approach survives library updates better than a general stripper.
+
+Finally, test the conversion where the data is produced, not only where it is sent. A small stringify check during development surfaces circles early, while the code that created them is still fresh in your mind.
+
+## Designing data that converts cleanly
+
+The deepest fix for circular structures is designing data with conversion in mind. If a structure will be saved, sent or logged as JSON, keep its stored form free of back references from the start. Parent pointers can be rebuilt after loading, by walking the tree once and wiring children to their parents in memory.
+
+That split, plain stored form and rich working form, is a pattern worth learning early. The stored form is simple, portable and safe to convert. The working form adds whatever references make the program logic easy. Converting between them at the edges of your program keeps the middle free of both circles and conversion worries.
+
+Identifiers help here. Instead of a child holding its parent object, it can hold the parent identifier as a plain value. Lookups resolve the identifier when needed. The data stays flat and convertible, while the program can still navigate relationships through a map of objects by identifier.
+
+When you inherit data that already contains circles, do not panic and do not delete references blindly. The replacer fixes in this guide handle conversion today. The redesign can follow when the code next changes. Working first and clean second is a respectable order, as long as second actually happens.
+
+Logging deserves a special mention, because it is where many people first meet this error. A quick attempt to log an object as JSON crashes the very code path you were trying to inspect. Keeping a small safe stringify helper for logs, built on the seen tracking replacer, prevents debugging sessions from creating new bugs. Reach for it whenever the shape of a value is uncertain.
+
+## Common mistakes
+
+### 1. Stringifying framework objects directly
+
+Request, element and error objects carry internal references that loop. Copy the fields you need into a plain object first. Convert the copy, not the original.
+
+### 2. Deleting references your program still needs
+
+Removing a parent pointer fixes the error and breaks later navigation. Prefer a replacer, which changes only the output. Keep the working data intact.
+
+### 3. Using the seen tracker for server data
+
+The general tracker silently drops repeated objects, which can lose real data. Use it for logs. For sent data, strip known keys or build a plain copy.
+
+### 4. Ignoring the circle trace
+
+The trace names the closing property for free. Guessing wastes time and often strips the wrong field. Read it before editing anything.
+
+### 5. Assuming shared objects are the problem
+
+Repeats without a loop convert fine. Only paths that return to an ancestor fail. Hunt for back references, not for sharing.
+
+## Go deeper
+
+The stringify reference at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/stringify), checked on `2026-12-14`, documents the replacer parameter and the circular error. The objects guide material at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/defineProperty), checked on `2026-12-14`, covers how object properties behave.
+
+On this site, continue with the course {{link:CRS-0012}} for structured JSON learning. The article {{link:BLG-10016}} introduces objects, {{link:BLG-10419}} covers object methods, and {{link:BLG-10085}} fixes the undefined property error.
+
+## Frequently asked questions
+
+**What is a circular structure in JavaScript?**
+
+It is an object that refers back to itself, directly or through other objects. Following the references never reaches an end. JSON text has no way to express that loop, so stringify refuses with this error.
+
+**How do I find which property closes the circle?**
+
+Read the lines under the error message. The engine names the property that closes the circle and shows the path it followed. That property is usually a parent or owner reference you can strip before stringifying.
+
+**What does a replacer function do in stringify?**
+
+It runs for every key and value during conversion and returns what should be written. Returning undefined omits that property from the output. That lets you drop back references while keeping the real data.
+
+**Is a repeated object reference also circular?**
+
+No. The same object appearing in two separate places is fine, and stringify writes it twice. A circle only exists when following references leads back to an object already on the current path.
+
+**Should I delete the back reference from my data instead?**
+
+Deleting works if nothing needs that reference later. Often the reference is useful in memory and only harmful during conversion. A replacer keeps your data intact and fixes only the output.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

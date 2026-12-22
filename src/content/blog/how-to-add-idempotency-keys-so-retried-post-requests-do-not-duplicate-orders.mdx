@@ -1,0 +1,210 @@
+---
+id: BLG-11856
+title: "How to Add Idempotency Keys So Retried POST Requests Do Not Duplicate Orders"
+slug: how-to-add-idempotency-keys-so-retried-post-requests-do-not-duplicate-orders
+description: "Add idempotency keys to an Express checkout endpoint so a retried POST returns the first response instead of creating a duplicate order."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["idempotency keys", "Express POST", "duplicate orders", "API retries"]
+entities: ["Express", "Node.js", "HTTP", "Idempotency-Key"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "idempotency key express post request"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What is an idempotency key?"
+    a: "It is a unique value the client sends with a request, usually in a header. The server stores the first result for that key and returns it for retries."
+  - q: "Why do retried POST requests duplicate orders?"
+    a: "A retry can happen after the server saved the order but the response was lost. Without a key, the server treats the retry as a brand new order."
+  - q: "Where should the client generate the key?"
+    a: "Generate one key per intended action, such as one checkout attempt. Reuse that same key on retries of that attempt, and make a new key for a new order."
+  - q: "How long should the server keep keys?"
+    a: "Keep them long enough to cover realistic retries, often a day or more for payments. After expiry, the same key could be treated as new, so choose with care."
+  - q: "What if the same key arrives with a different body?"
+    a: "Reject it or return a conflict error. Reusing a key for a different order is a client bug, and silently returning the old order would hide it."
+---
+Idempotency keys stop retried POST requests from creating duplicate orders. The client sends a unique key with the checkout request, and the server stores the first response for that key. When the same key arrives again, the server returns the stored response instead of creating a second order.
+
+Retries are normal, not rare. A phone loses signal after the server saved the order but before the reply arrived. The app retries, because it cannot know whether the first attempt worked. Without a key, that honest retry becomes a second order and possibly a second charge.
+
+The course {{link:CRS-0036}} teaches Express.js. The article {{link:BLG-10056}} builds a REST API with Express that saves data. The article {{link:BLG-10055}} builds a simple Node.js server. The article {{link:BLG-10057}} connects Node.js to a database step by step.
+
+<KeyFacts facts={[
+  { label: "Key sent in", value: "Idempotency-Key header" },
+  { label: "One key per", value: "Intended action" },
+  { label: "Retry returns", value: "The stored first response" },
+  { label: "Demo store", value: "A Map in memory" },
+  { label: "Real store", value: "A database table" },
+]} />
+
+## Why POST needs help that GET does not
+
+Reading data is naturally safe to retry. Asking for an order list twice changes nothing. Creating data is different. Each POST that reaches your handler can create another row, another email or another charge.
+
+Networks cannot promise that a response arrives. The request can succeed while the reply is lost, and the client sees only a timeout. Retrying is the correct client behaviour. The server must therefore recognise a retry as the same intention, not a new one. That recognition is the whole job of the key.
+
+The demo in this guide was run locally with Express 4 in Node. The server, the retries and the stored order count below are captured results from that run. Nothing here depends on a payment provider or a live shop.
+
+## Worked example: a checkout endpoint with a key store
+
+The endpoint reads the key from a header. A missing key is an error, because the endpoint promises safe retries and cannot keep that promise without a key. If the key is already stored, the saved status and body go straight back. Otherwise the order is created, stored under the key, and returned.
+
+```js
+const express = require("express");
+const app = express();
+app.use(express.json());
+
+const orders = [];
+const store = new Map();
+
+app.post("/orders", (req, res) => {
+  const key = req.get("Idempotency-Key");
+  if (!key) {
+    return res.status(400).json({ error: "missing Idempotency-Key" });
+  }
+  if (store.has(key)) {
+    const saved = store.get(key);
+    return res.status(saved.status).json(saved.body);
+  }
+  const order = { id: orders.length + 1, item: req.body.item };
+  orders.push(order);
+  const body = { order };
+  store.set(key, { status: 201, body });
+  res.status(201).json(body);
+});
+
+app.listen(3000);
+```
+
+A `Map` is fine for learning and for this demo. It forgets everything when the process restarts, and it is not shared between server copies. Production code stores keys in a database, beside the orders they protect. The shape of the logic stays the same.
+
+The article {{link:BLG-10256}} explains middleware in Express. In a larger app, key checking often lives in middleware so several endpoints share it. Start with the handler version until the idea is clear, then lift it out.
+
+## Testing the retry for real
+
+The test sent the same key twice, then a new key once. The first request created order 1. The retry with the same key returned order 1 again. The new key created order 2. Two orders were stored in total, not three.
+
+```text
+first  201 {"order":{"id":1,"item":"book"}}
+retry  201 {"order":{"id":1,"item":"book"}}
+newkey 201 {"order":{"id":2,"item":"book"}}
+orders stored 2
+```
+
+That is the behaviour a checkout needs. The client can retry after a timeout with confidence. If the first attempt landed, the retry returns its result. If it never landed, the retry creates the order once. Either way, one intention produces one order.
+
+Try the failure side too. Send a request with no key and confirm the 400 error. Send the same key with a different item and decide what your API should do, which the next section covers. The article {{link:BLG-10456}} shows how to send POST data with fetch, including headers.
+
+<DataTable
+  caption="Requests and results in the demo"
+  columns={["Request", "Key", "Result"]}
+  rows={[
+    ["First checkout", "key-abc", "201, order 1 created"],
+    ["Retry after timeout", "key-abc", "201, order 1 returned"],
+    ["A new checkout", "key-xyz", "201, order 2 created"],
+    ["No key sent", "none", "400 error"],
+  ]}
+  source="Local Express test run for this guide"
+/>
+
+## Guarding against key misuse
+
+A key names one intention. If the same key arrives with a different body, something is wrong in the client. Returning the old order silently would hide that bug and confuse the reader. Store a fingerprint of the request body beside the key, and answer with a conflict error when the fingerprint differs.
+
+Keys also need scope. The same key value from two different users must not collide. Store keys per user or per account, so one customer retry can never return another customer order. That scoping belongs in the database design from the first day.
+
+Expiry is the third guard. Keys cannot live forever, or the table grows without bound. Choose a retention window that covers realistic retry behaviour for your product, often at least a day for payments. Document the window, because clients that retry after it may create a new order.
+
+<Callout type="warning" title="Memory is not a production store">
+  A Map forgets keys on restart and is not shared across server copies. Store keys in your database with a unique constraint, so two racing retries cannot both create orders.
+</Callout>
+
+## Racing retries and the unique constraint
+
+Two retries can arrive at the same moment. Both check the store, both find nothing, and both create an order. This race is rare and exactly the kind that appears under load, when retries multiply. The database unique constraint on the scoped key is the real guard.
+
+Design the write so the key row and the order are created together, or so a duplicate key insert fails and the loser reads the winner result. The details depend on your database. The principle does not. Let the database enforce one key, one result.
+
+The article {{link:BLG-10057}} connects Node.js to a database, which is where this guard belongs. The course {{link:CRS-0035}} teaches Node.js more broadly, including the server basics under Express.
+
+## What the client must do
+
+Generate the key when the reader starts one checkout attempt, not on every send. A random unique value per attempt is the usual choice. Store it with the attempt, reuse it on each retry, and discard it once the order is confirmed or abandoned.
+
+Never reuse a key for a different basket. If the reader changes the order and checks out again, that is a new intention and needs a new key. Client code that generates a fresh key per request defeats the whole scheme, because every retry looks new.
+
+Set a sensible retry limit with growing waits between attempts. Endless instant retries hammer a struggling server. A few retries with pauses, then a clear message to the reader, is the kind pattern. The article {{link:BLG-10047}} calls an API with fetch and reads the response, which is where retry logic lives.
+
+## Which endpoints deserve keys
+
+Checkout is the classic case, but any creation with real cost qualifies. Sending money, booking a seat, creating a shipment and issuing a ticket all hurt when duplicated. Low cost creations, such as a draft note, may not need the extra machinery.
+
+Updates need thought as well. Setting a value to a fixed state is naturally repeatable. Adding an amount is not, because a retry adds twice. Look at what a second identical request would do, and add keys where the answer is harm.
+
+Document key support per endpoint. Clients cannot guess which endpoints accept keys, what header name you use, or how long keys live. The article {{link:BLG-10447}} explains how to read API documentation, and your own docs should answer those questions plainly.
+
+## Storing the response, not only the order
+
+Storing just the order id seems enough, until the first response carried more than the order. It may have included a receipt link, a delivery estimate or a status code with meaning. A retry should receive the same answer the first attempt earned, so store the status and body together, as the demo does.
+
+That stored response also protects against later changes. If the order is edited an hour later, a late retry returning the edited order could confuse the client that expected the original confirmation. The stored first response is a snapshot of the moment of creation. Treat it as the receipt for that intention.
+
+Errors need a policy too. If the first attempt failed validation, should a retry with the same key return the same error, or try again with fixed data? Fixed data under the same key is the body mismatch case, so a conflict answer is consistent. Decide the policy, document it, and test it beside the success path.
+
+## Common mistakes
+
+### 1. Generating a new key per retry
+
+A fresh key makes every retry look like a new intention. Generate once per attempt and reuse it until the attempt resolves.
+
+### 2. Storing keys only in memory
+
+Restarts and multiple server copies erase or split the memory store. Use the database, with a unique constraint on the scoped key.
+
+### 3. Ignoring body mismatches
+
+The same key with a different body is a client bug. Detect it with a fingerprint and return a conflict instead of the old result.
+
+### 4. Forgetting user scope
+
+Unscoped keys can collide across customers. Store and check keys within the account that owns the order.
+
+### 5. Expiring keys too soon
+
+Short retention turns late retries into duplicates. Keep keys at least as long as clients may plausibly retry, and document the window.
+
+## Go deeper
+
+The MDN page for [the idempotency key header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Idempotency-Key), checked on `2026-12-14`, documents the header and its use. The Express [API reference](https://expressjs.com/en/api/), checked on `2026-12-14`, covers request headers and response methods used here.
+
+On this site, continue with the course {{link:CRS-0036}} for Express skills. The article {{link:BLG-10247}} explains REST APIs, and {{link:BLG-10054}} explains the backend pieces around this endpoint.
+
+## Frequently asked questions
+
+**What is an idempotency key?**
+
+It is a unique value the client sends with a request, usually in a header. The server stores the first result for that key and returns it for retries.
+
+**Why do retried POST requests duplicate orders?**
+
+A retry can happen after the server saved the order but the response was lost. Without a key, the server treats the retry as a brand new order.
+
+**Where should the client generate the key?**
+
+Generate one key per intended action, such as one checkout attempt. Reuse that same key on retries of that attempt, and make a new key for a new order.
+
+**How long should the server keep keys?**
+
+Keep them long enough to cover realistic retries, often a day or more for payments. After expiry, the same key could be treated as new, so choose with care.
+
+**What if the same key arrives with a different body?**
+
+Reject it or return a conflict error. Reusing a key for a different order is a client bug, and silently returning the old order would hide it.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

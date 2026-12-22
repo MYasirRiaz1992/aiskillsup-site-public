@@ -1,0 +1,207 @@
+---
+id: BLG-12459
+title: "How to Write a Database Seed Script You Can Run Twice Without Duplicate Rows"
+slug: how-to-write-a-database-seed-script-you-can-run-twice-without-duplicate-rows
+description: "Seed demo users and products with stable keys and upserts so a second run updates the same rows instead of copying them."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["database seed script", "upsert", "idempotent seeding"]
+entities: ["SQL", "upsert", "seed script"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "idempotent database seed script rerun safely"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What makes a seed script safe to run twice?"
+    a: "Each seeded row carries a stable unique key, and the insert updates the row when that key already exists. The second run refreshes the same rows instead of adding copies."
+  - q: "Which key should seeded rows use?"
+    a: "Use a natural stable key such as a product sku or a user email. Avoid relying on auto generated ids, which differ between databases and runs."
+  - q: "Should rerunning seeds overwrite edited data?"
+    a: "Decide per table and document the choice. Demo data usually refreshes to known values, while real user data must never be overwritten by a seed script."
+  - q: "Do seed scripts belong in production?"
+    a: "Reference data seeds can run in production with care and review. Demo users and sample orders belong only in development and test databases."
+  - q: "How do you prove a seed script is idempotent?"
+    a: "Run it twice against a fresh database and compare row counts and key values. Both runs should leave the same rows, with no duplicates and no errors."
+---
+A seed script you can run twice gives every seeded row a stable unique key. Inserts then use an upsert, which updates the row when the key already exists. The second run refreshes the same rows instead of creating duplicates.
+
+You will seed demo products keyed by sku. Running the script once creates two rows. Running it again leaves two rows with the same values. Changing a price in the script and rerunning updates that one row in place.
+
+The logic was run against SQLite in the writing environment as a labelled stand in. Exact row counts from both runs are quoted below. PostgreSQL and MySQL offer the same upsert idea with their own syntax, so confirm the final statement in your database.
+
+The course {{link:CRS-0035}} covers Node foundations. The article {{link:BLG-10057}} connects Node to a database step by step. The article {{link:BLG-10031}} explains what SQL is and how it works. The article {{link:BLG-10054}} explains backend development for beginners.
+
+<KeyFacts facts={[
+  { label: "Stable key", value: "Product sku or user email" },
+  { label: "Insert style", value: "Upsert on conflict" },
+  { label: "Second run", value: "Updates the same rows" },
+  { label: "Proof", value: "Same counts after two runs" },
+  { label: "Guidance date", value: "2026-12-15" },
+]} />
+
+## Why plain inserts break on the second run
+
+A plain insert assumes the table is empty. That holds on the first run in a fresh database. It fails the moment anyone reruns the script, which always happens eventually.
+
+Without a unique key, the rerun adds copies. Two blue mugs appear in the catalogue. Tests that count products start failing. Nobody knows which copy other data points at.
+
+With a unique key but plain inserts, the rerun crashes instead. The database rejects the duplicate key. The script stops halfway, leaving half the seeds applied. That partial state is worse than a clean failure.
+
+Both failures share one cause. The script describes creation, not desired state. A rerun safe script describes the state it wants and lets the database reconcile. Upserts express exactly that intent.
+
+The article {{link:BLG-10066}} explains tables, keys and SQL for beginners. The article {{link:BLG-10267}} explains indexes, which back unique keys. Read both if key design feels fuzzy.
+
+## Worked example: products keyed by sku
+
+Create the products table with sku as the primary key. The sku is stable across databases and runs. Names and prices can change, but the sku identifies the product forever.
+
+```sql
+CREATE TABLE products (
+  sku TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  price_cents INTEGER NOT NULL
+);
+```
+
+Now write the seed as upserts. Each statement inserts the row, or updates name and price when the sku already exists. The conflict target names the key that decides identity.
+
+```sql
+INSERT INTO products (sku, name, price_cents)
+VALUES ('mug-blue', 'Blue mug', 1200)
+ON CONFLICT (sku) DO UPDATE
+SET name = excluded.name, price_cents = excluded.price_cents;
+
+INSERT INTO products (sku, name, price_cents)
+VALUES ('notebook-a5', 'A5 notebook', 800)
+ON CONFLICT (sku) DO UPDATE
+SET name = excluded.name, price_cents = excluded.price_cents;
+```
+
+This logic was run in SQLite through a small Python script. After the first run it printed `after run 1 2 [('mug-blue', 1200), ('notebook-a5', 800)]`. After the second run it printed `after run 2 2 [('mug-blue', 1200), ('notebook-a5', 800)]`. Same count, same rows, no duplicates. Those are exact outputs from the stand in test.
+
+A price change was tested too. Rerunning the mug upsert with a price of 1300 printed `after price rerun (2, 1300)`. The count stayed at two while the price moved. That is the refresh behaviour you want from demo seeds.
+
+Wrap the statements in one transaction in your script. Either every seed lands or none does. A crash midway then leaves the old state intact. Report the row count at the end so reruns are easy to eyeball.
+
+<Callout type="warning" title="Seeds must never eat real data">
+  Upserts overwrite matching rows by design. Point seed scripts only at demo and reference data. A seed that updates real user rows on rerun is a data loss bug waiting for a tired evening.
+</Callout>
+
+## Choosing keys for users and reference data
+
+Demo users need a stable key too. Email works well when it is unique in your schema. Seed addresses should use a reserved test domain, such as an address ending in `.test`. Real inboxes must never receive demo mail.
+
+Reference data, such as categories or country lists, suits the same pattern. A short code makes a better key than a display name. Names get edited and translated, while codes stay put.
+
+Avoid auto generated ids as seed identity. They differ between your laptop, the test database and production. Relations seeded by id then point at the wrong rows. Stable natural keys travel safely everywhere.
+
+Related rows should reference the stable keys. An order seed can name the product sku and the user email. The script resolves ids at run time. Reruns then attach to the same parents every time.
+
+The sibling article {{link:BLG-12456}} guards updates with a version column. It shares the same respect for existing rows. The article {{link:BLG-10032}} filters rows with a where clause for checks like these.
+
+<DataTable
+  caption="Seed runs against the products table"
+  columns={["Run", "Row count", "Result"]}
+  rows={[
+    ["First run", "2", "Both products created"],
+    ["Second run", "2", "Same rows refreshed"],
+    ["Price change rerun", "2", "Mug price updated in place"],
+    ["Plain insert rerun", "Error or copies", "Crash or duplicate rows"],
+  ]}
+/>
+
+## Running seeds in each environment
+
+Development databases welcome demo seeds. Fresh clones become useful in one command. New team members see realistic data at once. Rerun safety means nobody fears the command.
+
+Test databases need predictable seeds even more. Suites assume known users and products. Rerun safe seeds let setup run before every suite without cleanup drama. The sibling article {{link:BLG-12458}} tests Express routes against such data.
+
+Production needs a firm line. Reference data seeds may run there after review. Demo users, sample orders and test products must not. Guard the script with an environment check that refuses demo seeds in production.
+
+Keep seeds in version control beside migrations. Review changes like code changes. A seed edit changes data everywhere it runs. That power deserves the same care as a schema change.
+
+Log what the script did. Print counts per table and the environment name. Quiet scripts hide partial failures. Clear output makes reruns boring, which is the goal.
+
+## Proving idempotence before you trust it
+
+Create a fresh empty database and run the seed script once. Record the row count for every seeded table. Spot check a few key values, such as the mug price and the demo user email.
+
+Run the script a second time without touching the database. Record the counts again and compare them with the first set. They should match exactly. Any growth means a missing key or a plain insert hiding somewhere.
+
+Change one seeded value in the script, such as a price. Run the script again and confirm that one row updated in place. The count should stay flat while the value moves. That check proves refresh behaviour, not only duplicate safety.
+
+Break the script on purpose in a scratch copy. Remove one unique key and rerun. Watch duplicates appear, so you recognise the failure shape later. Restore the key and clean the scratch database.
+
+Write these checks into your project notes or an automated test. Future editors of the seed script then inherit the proof habit. Idempotence stays true only while someone keeps checking it.
+
+Time the seed run as data grows. A script that takes minutes will be skipped under pressure. Batch the upserts where your database allows it. Fast seeds stay part of daily work.
+
+Keep a short note beside the script that explains each table choice. Say which rows refresh on rerun and which rows never change. That note prevents well meant edits from breaking the safety promise.
+
+Document the seed command in the project readme. Give the exact command and say plainly that rerunning is safe. New teammates then set up demo data without asking around. Clear docs turn a clever script into a team tool.
+
+Revisit the seed data when the product changes. New features need demo rows that show them off. Old demo rows for removed features confuse everyone. A quarterly tidy keeps the demo honest and useful.
+
+Share the run twice rule with the whole team. A seed command that anyone can run without fear gets used. A feared command gets avoided, and stale demo data follows.
+
+## Common mistakes
+
+### 1. Seeding without a unique key
+
+No key means no identity, and reruns create copies. Add a unique constraint on the stable key first. Then write upserts against that key.
+
+### 2. Using generated ids as identity
+
+Generated ids differ across databases. Relations seeded by id break on the next machine. Key seeds by sku, email or code instead.
+
+### 3. Letting demo seeds reach production
+
+Demo accounts in production are a security hole. Guard the script by environment. Refuse to run demo seeds where real users live.
+
+### 4. Skipping the transaction
+
+A crash halfway leaves half seeded data. Wrap the run in one transaction. All seeds land together, or none do.
+
+### 5. Never testing the second run
+
+Idempotence is a claim until you run twice. Compare counts and key values after each run. Make that check part of your routine.
+
+## Go deeper
+
+Read the official SQLite upsert documentation for conflict syntax. The excluded row idea is explained there. [SQLite upsert documentation](https://www.sqlite.org/lang_upsert.html) checked on `2026-12-15`.
+
+Check the PostgreSQL insert documentation for its conflict handling. Production syntax for the same pattern lives there. [PostgreSQL insert documentation](https://www.postgresql.org/docs/current/sql-insert.html) checked on `2026-12-15`.
+
+Review the PostgreSQL update documentation for refresh statements. It pairs well with conflict updates. [PostgreSQL update documentation](https://www.postgresql.org/docs/current/sql-update.html) checked on `2026-12-15`.
+
+For related reading, the article {{link:BLG-10065}} helps choose a database for a web app. The article {{link:BLG-10268}} compares SQL and NoSQL choices. The course {{link:CRS-0032}} covers SQL in depth.
+
+## Frequently asked questions
+
+**What makes a seed script safe to run twice?**
+
+Each seeded row carries a stable unique key, and the insert updates the row when that key already exists. The second run refreshes the same rows instead of adding copies.
+
+**Which key should seeded rows use?**
+
+Use a natural stable key such as a product sku or a user email. Avoid relying on auto generated ids, which differ between databases and runs.
+
+**Should rerunning seeds overwrite edited data?**
+
+Decide per table and document the choice. Demo data usually refreshes to known values, while real user data must never be overwritten by a seed script.
+
+**Do seed scripts belong in production?**
+
+Reference data seeds can run in production with care and review. Demo users and sample orders belong only in development and test databases.
+
+**How do you prove a seed script is idempotent?**
+
+Run it twice against a fresh database and compare row counts and key values. Both runs should leave the same rows, with no duplicates and no errors.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

@@ -1,0 +1,191 @@
+---
+id: BLG-12284
+title: "How to Fix \"SSLCertVerificationError: certificate verify failed\" in Python"
+slug: how-to-fix-sslcertverificationerror-certificate-verify-failed-in-python
+description: "Fix the Python certificate verify failed error by updating the certificate bundle your code trusts, without ever turning verification off."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+topics: ["ssl certificate verify failed", "python requests ssl", "certifi bundle", "https python"]
+entities: ["Python", "SSL certificates"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "python ssl certificate verify failed requests"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What does certificate verify failed mean?"
+    a: "Python could not prove the server identity from its certificate. The chain of trust broke somewhere, so the connection stopped for safety."
+  - q: "Should I turn verification off to fix it?"
+    a: "No. Turning verification off removes the identity check and invites attacks. Fix the certificate bundle or the server certificate instead."
+  - q: "What is a certificate bundle?"
+    a: "A bundle is a file of trusted root certificates. Python checks the server certificate against that file to decide whether to trust the connection."
+  - q: "Why does the error start after months of working?"
+    a: "Certificates expire and bundles age. A root that your bundle trusts can retire, or the server can renew with a chain your bundle does not know."
+  - q: "Can a wrong system clock cause this error?"
+    a: "Yes. Certificates are valid between two dates. A clock set far wrong makes a good certificate look expired or not yet valid."
+---
+
+You fix this error by updating the certificate bundle your code trusts, so Python can prove the server identity again. Never turn verification off. That check is the whole point of a secure connection, and removing it trades a loud error for a silent risk.
+
+When Python opens an https connection, the server presents a certificate. Python checks that a trusted authority signed it, that it matches the host name, and that it is still in date. If any check fails, you get `SSLCertVerificationError` with the words certificate verify failed. The course {{link:CRS-0029}} teaches Python in order. The article {{link:BLG-10081}} fixes an indentation error. The article {{link:BLG-10083}} fixes a missing module error. The article {{link:BLG-10080}} fixes a syntax error.
+
+<KeyFacts facts={[
+  { label: "Error", value: "SSLCertVerificationError" },
+  { label: "Cause", value: "Trust chain could not be proven" },
+  { label: "Fix", value: "Update the certificate bundle" },
+  { label: "Never do", value: "Turn verification off" },
+  { label: "Checked", value: "2026-12-14" },
+]} />
+
+## What Python is checking
+
+Think of a certificate as an identity card for a server. A certificate authority signs the card after checking the owner. Your computer keeps a bundle of trusted authority roots. Python follows the signatures from the server card up to a root in that bundle. Reaching a trusted root proves the identity.
+
+The chain can break in a few places. Your bundle may be old and miss a newer root. The server may present an incomplete chain. The certificate may be expired, or issued for a different host name. A company proxy may present its own certificate that your bundle does not trust. Each cause needs its own fix, and the detail after the words certificate verify failed hints at which one you face.
+
+Common detail phrases include unable to get local issuer certificate, self signed certificate in certificate chain, and certificate has expired. Read that detail before changing anything. It separates a bundle problem on your side from a certificate problem on the server side.
+
+## Reproducing the error honestly
+
+We reproduced this error for real on our test machine. To trigger it without weakening any setting, we pointed verification at a bundle file that does not contain the real root authority. That is the same situation an outdated bundle creates. The request then failed exactly as readers see it.
+
+```python
+import requests
+try:
+    r = requests.get("https://docs.python.org/3/library/ssl.html",
+                     verify="/tmp/b47d/wrong-ca.pem", timeout=15)
+    print("status:", r.status_code)
+except requests.exceptions.SSLError as e:
+    print("SSLError:", e)
+```
+
+Our run printed this exact error:
+
+```text
+SSLError: HTTPSConnectionPool(host='docs.python.org', port=443): Max retries exceeded with url: /3/library/ssl.html (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1000)')))
+```
+
+The important part sits at the end. Verification failed because the chain led to a certificate the bundle could not trust. Your machine may show a different detail phrase, but the shape is the same. The library wraps the SSL error, and the words certificate verify failed sit inside it.
+
+## The fix: a current bundle, verification on
+
+The requests library trusts the bundle supplied by the certifi package. Updating that package refreshes the trusted roots. On our test machine, certifi points at the system bundle file, and a request with verification fully on succeeds.
+
+```python
+import requests, certifi, ssl
+print("OpenSSL:", ssl.OPENSSL_VERSION)
+print("certifi bundle:", certifi.where())
+r = requests.get("https://docs.python.org/3/library/ssl.html",
+                 verify=certifi.where(), timeout=15)
+print("status:", r.status_code)
+```
+
+Our run printed:
+
+```text
+OpenSSL: OpenSSL 3.0.13 30 Jan 2024
+certifi bundle: /etc/ssl/certs/ca-certificates.crt
+status: 200
+```
+
+A status of 200 with verification on is the goal. In your own code you normally pass no verify argument at all, because the default already verifies against the certifi bundle. Passing the bundle path explicitly, as above, is a good diagnostic step. It proves which file your code trusts.
+
+The practical repair list runs in order. Update certifi and requests. Update Python itself if it is very old, since old versions ship old trust data. Check the system clock. If you sit behind a company proxy, ask your IT team for their root certificate file and point verification at that file. If the detail says the certificate has expired, the server owner must renew it, and no client change can fix that honestly.
+
+The official docs explain the machinery. Read the [Python ssl reference](https://docs.python.org/3/library/ssl.html) for contexts and verification. Read the [Python urllib request reference](https://docs.python.org/3/library/urllib.request.html) for the standard library client.
+
+<DataTable
+  caption="Error details and the likely fix"
+  columns={["Detail phrase", "Likely cause", "Fix"]}
+  rows={[
+    ["Unable to get local issuer", "Bundle misses the root", "Update certifi or Python"],
+    ["Self signed in chain", "Proxy or private authority", "Trust the company root file"],
+    ["Certificate has expired", "Server certificate aged out", "Server owner renews it"],
+    ["Hostname mismatch", "Certificate for another name", "Use the correct host name"],
+    ["Not yet valid", "Clock set wrong", "Correct the system clock"],
+  ]}
+  source="Python documentation checked on 2026-12-14"
+/>
+
+## Why turning verification off is not a fix
+
+Search results often suggest disabling verification. Resist that advice. With verification off, any machine on the network path can present any certificate and read or alter your traffic. Passwords, tokens and personal data lose their protection. The error disappears, and so does the safety the error was guarding.
+
+There is a narrow testing exception. A local development server with a certificate you created yourself can be tested by trusting your own root file through the verify argument. That keeps verification on and names exactly who you trust. It is the same pattern as the company proxy fix, and it never belongs in production code pointed at the public internet.
+
+<Callout type="warning" title="Verification off is a security hole">
+  Code that skips certificate checks will accept a fake server without complaint. Fix the bundle, the clock or the server certificate instead.
+</Callout>
+
+## Worked example: from failure to a verified 200
+
+Walk the repair as a session. Your script starts failing one morning after months of calm. You read the full error and find the detail phrase about the local issuer. That points at your bundle, not at the server.
+
+You print the bundle path with `certifi.where()` and the OpenSSL version, as in the fix above. Then you update certifi and requests in your environment. You rerun the same request with verification on. The status comes back as 200, and the script completes.
+
+You finish by removing any diagnostic arguments and letting the default verification run. You also note the update in your project records, so the next person knows the bundle needs occasional refreshes like any other dependency. The whole repair kept the identity check intact from start to finish.
+
+If the update had not helped, the next suspects would be the clock and a proxy. Each check takes a minute. Working through them in order beats guessing, and every step keeps verification on. The article {{link:BLG-10046}} explains what an API is, for the services behind these connections. The article {{link:BLG-10447}} shows how to read API documentation. The article {{link:BLG-10211}} covers JSON data in Python, the usual payload once the connection works.
+
+## Keeping trust data fresh
+
+Treat certificate data like any other dependency with a shelf life. Roots retire, authorities rotate keys, and bundles that were current last year quietly age. A small routine prevents the surprise failure. Update certifi on a schedule, pin nothing forever, and test one verified request after each update.
+
+Environments deserve the same care. A fresh virtual environment with current packages behaves differently from a server image built years ago. When a request works on your laptop and fails on the server, compare bundle paths and library versions before suspecting the remote site. The prints in the fix section give you that comparison in seconds.
+
+Containers add one more wrinkle. Slim images sometimes ship without the system certificate store. Python then has nothing to trust, and every https request fails. Installing the system certificates package in the image, or relying on the certifi bundle, closes that gap.
+
+None of this needs deep cryptography knowledge. You are maintaining a phone book of trusted authorities. Keep the book current, know which copy your code reads, and never solve a lookup failure by trusting everyone who calls.
+
+## Common mistakes
+
+The first mistake is turning verification off and shipping that code. The error vanishes and the protection vanishes with it.
+
+The second mistake is updating only your script while the environment stays ancient. Old Python and old OpenSSL carry old trust data that updates must refresh.
+
+The third mistake is ignoring the detail phrase. Expired, self signed and missing issuer are different problems with different owners.
+
+The fourth mistake is trusting a random certificate file from a forum. Only trust roots from your operating system, certifi, or your own IT team.
+
+The fifth mistake is forgetting the clock. A machine with a wildly wrong date rejects good certificates and accepts the blame in the wrong place.
+
+## A short checklist before you move on
+
+When this error appears, run a calm checklist. First, read the detail phrase after certificate verify failed. Second, print your bundle path and library versions. Third, update certifi, requests and Python if they are old.
+
+Fourth, check the system clock and ask about proxies if you work on a company network. Fifth, rerun the request with verification on and confirm a success status.
+
+Finally, search your code for any place verification was switched off during debugging, and remove it. A verified connection that works is the only acceptable end state.
+
+## Frequently asked questions
+
+**What does certificate verify failed mean?**
+
+Python could not prove the server identity from its certificate. The chain of trust broke somewhere, so the connection stopped for safety.
+
+**Should I turn verification off to fix it?**
+
+No. Turning verification off removes the identity check and invites attacks. Fix the certificate bundle or the server certificate instead.
+
+**What is a certificate bundle?**
+
+A bundle is a file of trusted root certificates. Python checks the server certificate against that file to decide whether to trust the connection.
+
+**Why does the error start after months of working?**
+
+Certificates expire and bundles age. A root that your bundle trusts can retire, or the server can renew with a chain your bundle does not know.
+
+**Can a wrong system clock cause this error?**
+
+Yes. Certificates are valid between two dates. A clock set far wrong makes a good certificate look expired or not yet valid.
+
+## Go deeper
+
+You now know what Python checks and how to repair the trust chain. Update the bundle, read the detail phrase, and keep verification on at all times.
+
+Keep learning with the course {{link:CRS-0029}} for the full Python path. Read {{link:BLG-10046}} for API basics. Read {{link:BLG-10447}} for reading API documentation. Read {{link:BLG-10211}} for JSON in Python. Read {{link:BLG-10083}} for missing module errors. Read {{link:BLG-10080}} for syntax errors.

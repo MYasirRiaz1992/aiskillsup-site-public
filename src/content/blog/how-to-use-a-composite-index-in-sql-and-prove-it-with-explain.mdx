@@ -1,0 +1,229 @@
+---
+id: BLG-11867
+title: "How to Use a Composite Index in SQL and Prove It with EXPLAIN"
+slug: how-to-use-a-composite-index-in-sql-and-prove-it-with-explain
+description: "Use a composite index in SQL and prove it with EXPLAIN: index a two column lookup, then read the query plan before and after in SQLite."
+category: "Web Development"
+subcategory: "Databases"
+topics: ["SQL composite index", "EXPLAIN QUERY PLAN", "SQLite", "query performance"]
+entities: ["SQL", "SQLite", "EXPLAIN", "composite index"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "sql composite index explain query"
+level: Beginner
+readingMinutes: 7
+checkedOn: 2026-12-14
+faq:
+  - q: "What is a composite index in SQL?"
+    a: "It is an index built on two or more columns together. The database can then find rows matching a combination of those columns without scanning the whole table."
+  - q: "Does column order in a composite index matter?"
+    a: "Yes. Queries filtering on the first column can use the index. Queries filtering only on a later column usually cannot, as the SQLite test in this guide shows."
+  - q: "How does EXPLAIN prove an index is used?"
+    a: "The query plan changes from a full table scan to a search using the index. In SQLite the plan names the index and the columns it matched."
+  - q: "When is a composite index not worth adding?"
+    a: "Skip it when the table is small, the query is rare, or writes dominate. Every index slows inserts and updates a little and uses storage."
+  - q: "Can one composite index serve several queries?"
+    a: "Yes. A query on the first column alone can use it, and so can a query on the first two columns together. Design the order around your common filters."
+---
+
+A composite index in SQL covers two or more columns together, so a lookup on both columns stays fast as the table grows. You create it with one `CREATE INDEX` statement naming the columns in order. You prove it works by reading the `EXPLAIN` query plan before and after.
+
+Guessing about indexes wastes time. A plan that says scan means the database reads every row. A plan that says search using your index means it jumps straight to matching rows. That one line of output settles the question.
+
+The course {{link:CRS-0032}} teaches SQL from the start. The article {{link:BLG-10066}} explains relational databases, tables and keys. The article {{link:BLG-10065}} helps you choose a database for a web app. The article {{link:BLG-10067}} explains MongoDB and how it works.
+
+<KeyFacts facts={[
+  { label: "Index columns here", value: "customer_id then status" },
+  { label: "Proof tool", value: "EXPLAIN QUERY PLAN" },
+  { label: "Before", value: "SCAN orders" },
+  { label: "After", value: "SEARCH using the index" },
+  { label: "Tested in", value: "SQLite with 20000 rows" },
+]} />
+
+## When one column is not enough
+
+Imagine an orders table and a common question: show the paid orders for one customer. Filtering by customer alone still leaves many rows to check. Filtering by status alone leaves even more. The pair together is selective, and a composite index stores rows sorted by that pair.
+
+Single column indexes can sometimes combine, but the database must merge two result sets. A composite index answers the pair question in one walk. For a frequent two column lookup, that is the cleaner tool.
+
+Indexes in general are explained in {{link:BLG-10267}}. Filtering rows with `WHERE` is covered in {{link:BLG-10032}}. SQL itself is introduced in {{link:BLG-10031}}.
+
+Everything in the worked example ran for real in SQLite in this environment. The table held 20000 generated orders. The plan lines quoted below are the actual output, not illustrations.
+
+## Worked example: indexing customer and status
+
+Here is the table and the lookup query. The query asks for one customer and one status, which is exactly the pair we will index.
+
+```sql
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER,
+  status TEXT,
+  total REAL,
+  created_at TEXT
+);
+
+SELECT id, total
+FROM orders
+WHERE customer_id = 42 AND status = 'paid';
+```
+
+Before any index exists, ask SQLite for the plan. Prefix the query with `EXPLAIN QUERY PLAN` and read the result.
+
+```sql
+EXPLAIN QUERY PLAN
+SELECT id, total
+FROM orders
+WHERE customer_id = 42 AND status = 'paid';
+```
+
+The real output was a full scan. SQLite planned to read the whole orders table and test every row.
+
+```text
+QUERY PLAN
+`--SCAN orders
+```
+
+Now create the composite index. Column order puts customer first, because customer lookups are the common entry point.
+
+```sql
+CREATE INDEX idx_orders_customer_status
+ON orders(customer_id, status);
+```
+
+Run the same plan request again. The output changed from a scan to a search using the new index, matching both columns.
+
+```text
+QUERY PLAN
+`--SEARCH orders USING INDEX idx_orders_customer_status (customer_id=? AND status=?)
+```
+
+That line is the proof. The database now uses the index to jump to rows for customer 42 with paid status. The matching row count in our test data was small.
+
+```text
+13
+```
+
+Thirteen rows matched out of 20000. The index let SQLite find them without reading the other rows. That gap widens as tables grow, which is why indexes matter more at scale than in toy data.
+
+<DataTable
+  caption="Query plans before and after the composite index"
+  columns={["Query filter", "Plan in SQLite", "Index used"]}
+  rows={[
+    ["Customer and status, before index", "SCAN orders", "None"],
+    ["Customer and status, after index", "SEARCH using index", "Both columns"],
+    ["Customer only, after index", "SEARCH using index", "First column"],
+    ["Status only, after index", "SCAN orders", "None"],
+  ]}
+  source="Real SQLite EXPLAIN QUERY PLAN output, checked on 2026-12-14"
+/>
+
+## Column order decides what the index can serve
+
+The table above holds the key lesson. A query on customer alone still used the index, because customer is the first column. A query on status alone fell back to a scan, because status is the second column and the index is sorted by customer first.
+
+Think of a phone book sorted by surname, then first name. Finding everyone with one surname is easy. Finding everyone with one first name means reading the whole book. Composite indexes follow the same rule, often called the leftmost prefix rule.
+
+So order columns by how queries actually filter. Put the column that appears alone or first in filters at the front. Then add the columns that refine those lookups. Primary and foreign keys are explained in {{link:BLG-10236}}, which helps when the indexed column references another table.
+
+<Callout type="tip" title="Read the plan, do not guess">
+  Run EXPLAIN before and after every index change. A scan line means no index helped, whatever you hoped the database would do.
+</Callout>
+
+## Costs you accept with every index
+
+Indexes are not free. Each insert must also write an entry into every index. Updates to indexed columns cost extra work too. A table with many indexes writes slowly, even if reads fly.
+
+Storage grows as well. A composite index stores both column values plus a row reference for every row. On a large table that is real disk space, though usually worth it for a hot query.
+
+Add indexes for measured pain. Find the slow frequent query, check its plan, add the smallest index that fixes it, then check the plan again. That loop beats sprinkling indexes on every column pair you can imagine.
+
+Database choice context appears in {{link:BLG-10268}} and {{link:BLG-10192}}. SQLite compared with MySQL for beginners appears in {{link:BLG-10387}}.
+
+## Reading plans in other databases
+
+Plan wording differs by database. PostgreSQL and MySQL print their own formats, with cost estimates and row counts. The reading skill transfers: look for scan versus index search, and confirm your index name appears.
+
+SQLite plans are plain by design, which makes them good for learning. The habit of checking plans matters more than memorising one format. Carry that habit to whichever database your app uses.
+
+Safe row changes are covered in {{link:BLG-10235}}. Grouping and counting are covered in {{link:BLG-10232}} and {{link:BLG-10305}}. Those queries have plans worth reading too.
+
+## A repeatable index checking routine
+
+Keep the routine small enough to actually run. First, write down the slow query exactly as the app sends it, including real filter values. Plans for similar looking queries can differ, so test the true query, not a tidy rewrite.
+
+Second, capture the plan before changing anything. Third, add one index and capture the plan again. Comparing the two lines tells you whether the index helped, did nothing, or changed the plan in a way you did not expect.
+
+Fourth, run the query itself and confirm the results did not change. An index should change speed, never answers. If results differ, something else changed and needs investigation before you trust the improvement.
+
+Fifth, check the write cost if the table receives heavy inserts. Time a bulk insert before and after in a test database. A read win that cripples writes may need a narrower index or a different column order.
+
+Record the query, the index and both plan lines in your project notes. Future you, facing the next slow query, will thank present you for the evidence trail.
+
+## Extending the index when queries grow
+
+Real query patterns evolve. A report might later filter by customer, status and creation date together. Extending the index with the date column can serve that report, while the shorter prefix still serves the original lookup.
+
+Resist extending on speculation. Each added column makes the index larger and writes slower. Add it when a real query needs it, then prove the benefit with the plan and timing on realistic data.
+
+Sorting can also benefit. An index ordered by customer then creation date can return one customer orders in date order without a separate sort step. Check the plan for sort notes before and after to confirm the gain.
+
+When an old index becomes a prefix of a new wider index, the old one may be redundant. Dropping it saves write cost. Confirm with plans for every query that used the old index before removing anything.
+
+Keep index names descriptive, as the example does. A name that states the table and columns tells the next developer why the index exists before they open any notes. When a plan line names that index, the connection between query and index is obvious. Vague names slow down every future performance investigation, especially under pressure during an incident.
+
+## Common mistakes
+
+### 1. Indexing columns in the wrong order
+
+If queries filter on status alone, a customer first index will not help them. Order columns around real filter patterns, not alphabetical taste.
+
+### 2. Adding an index without checking the plan
+
+An unused index still costs writes and storage. Prove use with `EXPLAIN` before keeping it.
+
+### 3. Indexing every column pair
+
+Each extra index slows writes. Index for the frequent slow queries you can name and measure.
+
+### 4. Expecting help on tiny tables
+
+Small tables often scan by choice, because scanning is cheaper. Test with realistic row counts before judging an index.
+
+### 5. Forgetting that functions can block index use
+
+Wrapping an indexed column in a function can stop index matching in many databases. Filter on the plain column where you can.
+
+## Go deeper
+
+The SQLite page on [the query planner](https://www.sqlite.org/eqp.html), checked on `2026-12-14`, explains reading `EXPLAIN QUERY PLAN` output. The SQLite reference for [CREATE INDEX](https://www.sqlite.org/lang_createindex.html), checked on `2026-12-14`, documents index syntax including multi column indexes.
+
+On this site, continue with the course {{link:CRS-0032}} for full SQL basics. The article {{link:BLG-10267}} explains database indexes, and {{link:BLG-10066}} covers tables, keys and SQL for beginners.
+
+## Frequently asked questions
+
+**What is a composite index in SQL?**
+
+It is an index built on two or more columns together. The database can then find rows matching a combination of those columns without scanning the whole table.
+
+**Does column order in a composite index matter?**
+
+Yes. Queries filtering on the first column can use the index. Queries filtering only on a later column usually cannot, as the SQLite test in this guide shows.
+
+**How does EXPLAIN prove an index is used?**
+
+The query plan changes from a full table scan to a search using the index. In SQLite the plan names the index and the columns it matched.
+
+**When is a composite index not worth adding?**
+
+Skip it when the table is small, the query is rare, or writes dominate. Every index slows inserts and updates a little and uses storage.
+
+**Can one composite index serve several queries?**
+
+Yes. A query on the first column alone can use it, and so can a query on the first two columns together. Design the order around your common filters.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

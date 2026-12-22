@@ -1,0 +1,193 @@
+---
+id: BLG-11855
+title: "Cursor Pagination vs Offset Pagination for a Growing API List"
+slug: cursor-pagination-vs-offset-pagination-for-a-growing-api-list
+description: "Cursor pagination vs offset pagination for a growing API list, with selection rules, a comparison table and a tested insert during scrolling."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["cursor pagination", "offset pagination", "API design", "SQL limit"]
+entities: ["REST API", "SQL", "SQLite", "Stripe"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Comparison"
+mainPhrase: "cursor vs offset pagination api"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "Which pagination should a growing API list use?"
+    a: "Use cursor pagination when the list grows and readers scroll through it in order. Use offset pagination when readers need numbered pages and jumps to a page."
+  - q: "Why does offset pagination repeat an item?"
+    a: "A new row inserted before the current position shifts every later row down by one. The next offset page then starts one row earlier than intended and repeats an item."
+  - q: "What does a cursor contain?"
+    a: "It marks the last item the reader saw, often its id or a time plus id pair. The next query asks for items after that mark in the chosen order."
+  - q: "Can cursor pagination jump to page ten?"
+    a: "Not directly, because there is no page number to jump with. That is the main trade. Numbered page jumps are where offset pagination stays useful."
+  - q: "Does cursor pagination need a unique sort key?"
+    a: "Yes. The order must be stable and unique, or items can still repeat or vanish. A time column alone can tie, so pair it with the id."
+---
+Cursor pagination and offset pagination both split a long API list into pages, but they remember position in different ways. Offset counts rows from the start, while a cursor marks the last item seen. For a growing list that readers scroll through, the cursor approach stays correct when new rows arrive.
+
+Here are the selection rules up front. Choose cursor pagination for feeds, order histories and any list that grows while readers scroll. Choose offset pagination for admin tables and reports where readers need numbered pages and direct jumps. If you need both, offer cursor paging for the main list and keep page numbers for the admin view.
+
+The course {{link:CRS-0037}} teaches REST API design. The article {{link:BLG-10056}} builds a REST API with Express that saves data. The article {{link:BLG-10054}} explains backend development. The article {{link:BLG-10055}} builds a simple Node.js server that returns JSON.
+
+<KeyFacts facts={[
+  { label: "Offset position", value: "A row count to skip" },
+  { label: "Cursor position", value: "The last item seen" },
+  { label: "Insert during scroll", value: "Offset can repeat an item" },
+  { label: "Numbered page jumps", value: "Offset supports them" },
+  { label: "Sort must be", value: "Stable and unique" },
+]} />
+
+## How offset pagination works
+
+Offset pagination asks the database to skip a number of rows, then return a page. Page one skips none, page two skips one page worth, and so on. The client sends a page number or an offset, and the server turns that into a limit and offset in SQL.
+
+The appeal is simplicity. Every developer understands page three. Readers can jump to any page, and the total page count is easy to show. For a stable list, such as a fixed catalogue, offset paging works perfectly well.
+
+The weakness appears when the list changes between requests. Rows are counted from the start each time, so an insert near the front shifts everything after it. The reader position, expressed as a count, now points at a different item.
+
+## How cursor pagination works
+
+Cursor pagination asks for items after a mark. The mark is usually the id of the last item on the previous page, or a time and id pair when sorting by time. The server returns the next page plus a new cursor for the following request.
+
+Because position is tied to an item rather than a count, inserts elsewhere do not move the reader place. New items at the front wait for a fresh first page. The reader continues through the list they started, with no repeats and no silent skips.
+
+The trade is real. There is no page number, so there is no jump to page ten and no simple total page count. Clients follow a next link or cursor until the list ends. That suits scrolling far better than it suits a printed report.
+
+<DataTable
+  caption="Cursor pagination vs offset pagination"
+  columns={["Point", "Offset", "Cursor"]}
+  rows={[
+    ["Position stored as", "Rows to skip", "Last item seen"],
+    ["Insert at front mid scroll", "Can repeat an item", "No repeat"],
+    ["Jump to a numbered page", "Yes", "No"],
+    ["Total page count", "Easy", "Not natural"],
+    ["Deep page cost", "Database skips many rows", "Starts at the mark"],
+    ["Best fit", "Admin tables, reports", "Feeds, growing lists"],
+  ]}
+  source="Demo run in Node with SQLite for this guide"
+/>
+
+## Worked example: inserting a row mid scroll
+
+This demo was run for real in Node with an in memory SQLite database. Ten orders exist, newest first, and the page size is three. Page one returns orders 10, 9 and 8 under both methods. Then a new order, number 11, is inserted, exactly as a fresh checkout would do.
+
+```sql
+SELECT id FROM orders ORDER BY id DESC LIMIT 3 OFFSET 0;
+-- page one: 10, 9, 8
+INSERT INTO orders (id, label) VALUES (11, 'order-11');
+SELECT id FROM orders ORDER BY id DESC LIMIT 3 OFFSET 3;
+-- offset page two: 8, 7, 6
+SELECT id FROM orders WHERE id < 8 ORDER BY id DESC LIMIT 3;
+-- cursor page two: 7, 6, 5
+```
+
+Read those results closely. Offset page two repeats order 8, which the reader already saw on page one. The insert shifted every row down one place, so skipping three rows landed one row too early. Cursor page two starts after order 8 and returns 7, 6 and 5, with no repeat.
+
+```text
+offset page1 10,9,8 page2 8,7,6
+cursor page1 10,9,8 page2 7,6,5
+```
+
+That output is the captured result of the demo run, not a guess. A repeat may look small, but in a payment or order list it erodes trust fast. Worse, a delete mid scroll can make offset paging skip an item entirely, and skipped items are harder to notice than repeats.
+
+## Designing the cursor value
+
+The simplest cursor is the last id, when ids grow in the same order you sort by. Many lists sort by creation time instead. Times can tie when two rows share a second, so the cursor should carry both the time and the id, and the query should compare both.
+
+Treat the cursor as opaque to clients. Encode it, for example as base64 text, and document only that clients pass it back unchanged. Opaque cursors let you change the inner shape later without breaking every client. Validate decoded cursors on the server and reject malformed values with a clear error.
+
+Return the cursor in a predictable place. A common shape is a data list plus a next cursor field, with the field set to null when the list ends. Clients then stop when the cursor is null instead of guessing from a short page. The article {{link:BLG-10247}} explains what a REST API is, which helps when shaping responses like this.
+
+<Callout type="tip" title="Sort by something unique">
+  A cursor only works when the order is stable and unique. Pair any time sort with the id, so two rows created together still have one clear order.
+</Callout>
+
+## Performance on deep pages
+
+Offset paging asks the database to walk past every skipped row. Page one thousand means counting through tens of thousands of rows to reach the page. On a growing table that cost rises with every page, even though the answer is only a handful of rows.
+
+Cursor paging starts at the mark. With an index on the sort columns, the database seeks to the cursor position and reads the next page directly. Deep scrolling stays fast because the work depends on page size, not on how far the reader has travelled.
+
+That said, do not overstate the case. Small tables and shallow paging never feel the offset cost. The correctness issue under inserts is usually the stronger reason to switch. Performance becomes decisive when lists grow large and readers scroll deep.
+
+## When offset pagination is still right
+
+Admin screens often need page numbers. Staff jump to a known page, share a link to page four, and check totals. Offset paging serves that workflow directly, and staff lists often change slowly enough that repeats are rare and visible.
+
+Reports and exports with fixed snapshots also suit offset paging. When the data cannot change during reading, the shift problem disappears. Simplicity then wins, and every client already understands the page parameter.
+
+The article {{link:BLG-10046}} explains what an API is and how it works. The article {{link:BLG-10455}} shows how to read query strings and form data in Express, which is where page and cursor parameters arrive. The article {{link:BLG-10057}} connects Node.js to a database step by step.
+
+## Migrating without breaking clients
+
+You can add cursor support beside offset support. Accept a cursor parameter when present, and keep page handling for older clients. Document the cursor path as the recommended one for scrolling lists, and watch usage before removing anything.
+
+Keep page size limits on both paths. A client asking for ten thousand rows at once should receive a capped page and a cursor, not a memory problem. State the maximum in your docs and enforce it on the server.
+
+Test the insert case in your own suite, using the demo above as a model. Insert between page requests and assert that no id appears twice across pages. That one test guards the exact bug this guide describes.
+
+## Filtering and searching with a cursor
+
+Real lists are filtered. A reader pages through orders with one status, or products in one category. The cursor must work inside that filtered order, and changing the filter should reset paging to the first page. A cursor from one filter applied to another gives nonsense results, so clients must drop it when filters change.
+
+Search results add a twist, because relevance order can shift as data changes. Cursor paging still helps when the sort is stable during a session. When relevance scores tie, the id tie breaker rule applies again. Stable order first, cursor second, in that sequence.
+
+Document these rules beside the endpoint. State which parameters reset paging, what the cursor encodes in spirit, and how clients know the list ended. Clear docs prevent the subtle client bugs that look like server bugs. The article {{link:BLG-10447}} explains how to read API documentation, which shows what good endpoint notes contain.
+
+## Common mistakes
+
+### 1. Sorting by time alone
+
+Equal times make order unstable, and unstable order breaks both methods. Add the id as a tie breaker in the sort and in the cursor.
+
+### 2. Letting clients build cursors
+
+If clients construct cursors, your inner format becomes public contract. Hand out opaque cursors and accept only values you issued, after validation.
+
+### 3. Forgetting a page size cap
+
+Unbounded page sizes invite slow queries and huge responses. Cap the size, return a cursor, and let clients page through safely.
+
+### 4. Mixing methods in one list
+
+Switching between offset and cursor mid list confuses position. Pick one method per list view and keep the client on it until the end.
+
+### 5. Hiding the end of the list
+
+Clients need a clear end signal. Return a null next cursor, or an empty page with a flag, and document which one you use.
+
+## Go deeper
+
+The SQLite page for [the select statement](https://www.sqlite.org/lang_select.html), checked on `2026-12-14`, documents limit and offset behaviour used in the demo. The Stripe page on [API pagination](https://docs.stripe.com/api/pagination), checked on `2026-12-14`, shows a widely used cursor style with starting after parameters.
+
+On this site, continue with the course {{link:CRS-0037}} for REST API design. The article {{link:BLG-10056}} builds the Express API such a list would live in.
+
+## Frequently asked questions
+
+**Which pagination should a growing API list use?**
+
+Use cursor pagination when the list grows and readers scroll through it in order. Use offset pagination when readers need numbered pages and jumps to a page.
+
+**Why does offset pagination repeat an item?**
+
+A new row inserted before the current position shifts every later row down by one. The next offset page then starts one row earlier than intended and repeats an item.
+
+**What does a cursor contain?**
+
+It marks the last item the reader saw, often its id or a time plus id pair. The next query asks for items after that mark in the chosen order.
+
+**Can cursor pagination jump to page ten?**
+
+Not directly, because there is no page number to jump with. That is the main trade. Numbered page jumps are where offset pagination stays useful.
+
+**Does cursor pagination need a unique sort key?**
+
+Yes. The order must be stable and unique, or items can still repeat or vanish. A time column alone can tie, so pair it with the id.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

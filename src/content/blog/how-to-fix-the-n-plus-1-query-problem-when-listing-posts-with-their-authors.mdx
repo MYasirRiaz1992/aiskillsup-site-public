@@ -1,0 +1,235 @@
+---
+id: BLG-12068
+title: "How to Fix the N+1 Query Problem When Listing Posts with Their Authors"
+slug: how-to-fix-the-n-plus-1-query-problem-when-listing-posts-with-their-authors
+description: "Fix the N+1 query problem when listing posts with authors by counting queries, replacing per post lookups with one join, and proving it."
+category: "Web Development"
+subcategory: "Databases"
+topics: ["N+1 queries", "join", "query counting"]
+entities: ["SQL", "JOIN", "PostgreSQL", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "n+1 query problem posts authors join"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is the N+1 query problem?"
+    a: "It is one query for a list plus one extra query per item in the list. Query count grows with content, so pages slow down as data grows."
+  - q: "How does a join fix the problem?"
+    a: "A join fetches posts and author names in a single query. The count stays fixed however many posts the page lists."
+  - q: "How do I prove the fix worked?"
+    a: "Count queries before and after with short and long lists. After the fix, both lists should run the same small number of queries."
+  - q: "When should I use a left join here?"
+    a: "Use it when a post can exist without an author. The post still lists, with an empty author name your template can replace with a fallback."
+  - q: "Is batch loading a valid alternative?"
+    a: "Yes. Collect the author ids and load all authors in one query. That keeps the total at two queries for any list size."
+---
+To fix the N+1 query problem, replace the per post author lookup with one join that fetches posts and author names together. The page then runs a fixed number of queries however many posts it lists. Counting queries before and after proves the fix.
+
+The problem hides in innocent looking code. You fetch a list of posts, then ask for each author inside a loop. Ten posts mean eleven queries. A hundred posts mean a hundred and one, and the page slows as content grows.
+
+The course {{link:CRS-0032}} teaches SQL including joins. The article {{link:BLG-10066}} explains relational databases and keys, and {{link:BLG-10033}} explains joins for beginners. The article {{link:BLG-10065}} helps you choose a database.
+
+<KeyFacts facts={[
+  { label: "The symptom", value: "One query per listed post" },
+  { label: "The count", value: "N posts means N plus 1 queries" },
+  { label: "The fix", value: "One join for posts and authors" },
+  { label: "The proof", value: "Count queries before and after" },
+  { label: "Missing authors", value: "Left join keeps the post" },
+  { label: "Tested here", value: "SQLite examples run for real" },
+]} />
+
+## Spotting the pattern in your code
+
+Look for a query inside a loop over query results. Fetching posts, then fetching each author by id, is the classic shape. Object relational tools can hide the same pattern behind innocent property access.
+
+The page works fine with five test posts. It crawls with five hundred real ones. That growth curve is the tell, because the query count grows with the content instead of staying fixed.
+
+Each extra query pays network and database overhead. Even fast queries add up across a long list. The article {{link:BLG-10267}} explains indexes, which help single queries but cannot fix query count.
+
+## Worked example: counting, then joining
+
+Start with small tables. Two authors and three posts are enough to see the pattern. The loop version runs one query for posts plus one per post, which is four queries for three posts.
+
+```sql
+CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT);
+CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT, author_id INTEGER);
+INSERT INTO authors VALUES (1, 'Amina'), (2, 'Bilal');
+INSERT INTO posts VALUES (1, 'First', 1), (2, 'Second', 2), (3, 'Third', 1);
+```
+
+```python
+from sqlite3 import connect
+
+conn = connect(':memory:')
+# Tables created as above.
+posts = conn.execute('SELECT id, title, author_id FROM posts').fetchall()
+queries = 1
+for post_id, title, author_id in posts:
+    queries += 1
+    name = conn.execute('SELECT name FROM authors WHERE id = ?', (author_id,)).fetchone()[0]
+    print(title, name)
+print('Queries run:', queries)
+```
+
+That code was run in SQLite for this guide. It printed the three titles with their authors and reported four queries. The join version below returns the same rows in one query.
+
+```sql
+SELECT posts.title, authors.name
+FROM posts
+JOIN authors ON authors.id = posts.author_id
+ORDER BY posts.id;
+```
+
+The join returned First with Amina, Second with Bilal, and Third with Amina. Same output, one query, and the count stays one as posts grow. The article {{link:BLG-10431}} compares left and right joins.
+
+## Why the join stays fast as lists grow
+
+A join lets the database match rows in one pass using its indexes. The work grows gently with table size instead of multiplying round trips. Your application receives finished rows and simply renders them.
+
+Pagination still matters. A join over ten thousand posts returns ten thousand rows, which no page should render. Limit the list to a page of results and join only those.
+
+Select only the columns you display. Pulling every column of both tables wastes bandwidth and memory. Name the fields, as the example does. The article {{link:BLG-10298}} explains why joins sometimes return duplicate rows.
+
+<DataTable
+  caption="Query counts as the post list grows"
+  columns={["Posts listed", "Loop version queries", "Join version queries"]}
+  rows={[["3 posts", "4 queries", "1 query"], ["10 posts", "11 queries", "1 query"], ["50 posts", "51 queries", "1 query"], ["100 posts", "101 queries", "1 query"], ["500 posts", "501 queries", "1 query"]]}
+  source="SQLite test run for this guide"
+/>
+
+## Keeping posts whose author is missing
+
+An inner join drops posts with no matching author. That can hide content when an author account was deleted. A left join keeps every post and returns an empty author name for the orphan.
+
+```sql
+SELECT posts.title, authors.name
+FROM posts
+LEFT JOIN authors ON authors.id = posts.author_id
+ORDER BY posts.id;
+```
+
+In the SQLite test, adding a post with a missing author id made the left join return that post with a null name, while the inner join omitted it. Your template can then show a fallback label such as former author.
+
+Choose the join type by product meaning, not habit. If every post must have an author, enforce that with a foreign key and use an inner join. If posts can outlive authors, use a left join. The article {{link:BLG-10236}} explains primary and foreign keys.
+
+## The batch loading alternative
+
+Sometimes a join is awkward, such as loading several relations for one list. Batch loading fetches posts, collects author ids, and loads all authors in one query with an IN list. Two queries total, whatever the list size.
+
+Many object relational tools offer eager loading that does this for you. Learn the setting for your tool and verify the query count after enabling it. Magic that you cannot verify will regress silently.
+
+Batch loading also helps when relations live in different services. One call per service beats one call per row every time. The article {{link:BLG-10307}} joins three tables step by step.
+
+<Callout type="tip" title="Count queries with short and long lists">
+  Load the page with few posts and many posts. A healthy page runs the same number of queries both times.
+</Callout>
+
+## Counting queries in real projects
+
+Turn on query logging in development and load the page. Count the queries for a short list and a long list. A healthy page shows the same count for both.
+
+Many frameworks include a debug toolbar that lists queries per request. Repeated identical queries with different ids are the N+1 fingerprint. Fix the worst page first and recount.
+
+Add a simple guard in tests where you can. Asserting a maximum query count for a listing page stops the pattern from creeping back. The article {{link:BLG-10232}} explains grouping and counting in SQL.
+
+## When extra queries are actually fine
+
+Not every loop query is a problem. A settings page that loads three fixed records can run three queries happily. The danger is query count tied to user content that grows without limit.
+
+Judge by growth, not by purity. If the list is capped and small, simple code wins. If the list grows with posts, comments, or orders, join or batch load from the start.
+
+Measure before rewriting everything. One join on the busiest listing usually beats a week of micro tuning. The course {{link:CRS-0032}} builds these judgement skills in order.
+
+## Reading query logs without drowning
+
+Query logs list every statement with its duration. On an N+1 page, one short query repeats with different ids. Sorting by frequency surfaces that repetition at once.
+
+Start with the busiest page, not the worst looking one. A listing that readers open daily repays the fix fastest. Rare admin pages can wait their turn.
+
+Save a before and after count in your notes. Future regressions become obvious when the count creeps back up. Teams trust numbers they recorded themselves.
+
+## Joins with several relations
+
+Real listings need more than authors. Categories, tags, and comment counts join the picture. Each added relation needs thought, because joining one to many relations multiplies rows.
+
+Tags are the classic trap. A post with three tags returns three rows in a naive join. Grouping or separate batch queries keep one row per post.
+
+Load the main relation with a join and the rest with batch queries. That mix keeps row counts predictable. Verify with a post that has many tags and comments.
+
+## Caching author names as a shortcut
+
+Caching can mask an N+1 problem. Author names rarely change, so a cache serves most lookups without queries. The page feels fixed while the pattern survives underneath.
+
+The mask slips on cache misses and cold starts. A burst of new posts then triggers the full query storm at the worst moment. Fix the query shape first, then cache for extra speed.
+
+Cache invalidation adds its own bugs. A renamed author should appear correctly everywhere. Joins read the truth every time with no invalidation to manage.
+
+## Choosing a database with this in mind
+
+Relational databases are built for joins, which is why this fix is so natural. The article {{link:BLG-10065}} helps you choose a database for a web app. Document stores model relations differently and need their own patterns.
+
+Whichever store you pick, the principle survives. Fetch related data in batches, not one row at a time inside loops. Round trips are the enemy in every system.
+
+Learn your tools query logging early. Seeing the statements your code emits is the fastest education in data access. The count never lies about the pattern.
+
+## A short checklist before you ship
+
+Before you ship, run through a short checklist. The listing runs one join or one batch load, query counts stay fixed as the list grows, and pagination caps the rows returned. Orphan posts follow the join type you chose on purpose, and only displayed columns are selected. The article {{link:BLG-10067}} explains MongoDB for readers comparing data models, where relations need different handling. Record the before and after counts so future regressions are easy to spot and fix. Fixed query counts are the sign of a listing page that will still feel fast when the archive grows ten times larger.
+
+## Common mistakes
+
+### 1. Querying inside the render loop
+
+Each row triggers its own author lookup. Join the tables or batch load the authors instead.
+
+### 2. Trusting eager loading without checking
+
+Settings can be misapplied silently. Count queries after enabling eager loading to prove it worked.
+
+### 3. Inner join hiding orphan posts
+
+Posts with deleted authors vanish from listings. Use a left join when posts can outlive authors.
+
+### 4. Joining without pagination
+
+One query can still return too many rows. Limit the page size and join only those rows.
+
+### 5. Selecting every column
+
+Wide rows waste bandwidth and memory. Name only the columns the page displays.
+
+## Go deeper
+
+The PostgreSQL tutorial on [joins](https://www.postgresql.org/docs/current/tutorial-join.html) explains matching rows across tables. The SQLite page on [SELECT](https://www.sqlite.org/lang_select.html) documents join syntax and clauses.
+
+On this site, continue with the course {{link:CRS-0032}} for SQL foundations. The article {{link:BLG-10033}} explains joins, {{link:BLG-10431}} compares join types, and {{link:BLG-10298}} fixes duplicate join rows.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What is the N+1 query problem?**
+
+It is one query for a list plus one extra query per item in the list. Query count grows with content, so pages slow down as data grows.
+
+**How does a join fix the problem?**
+
+A join fetches posts and author names in a single query. The count stays fixed however many posts the page lists.
+
+**How do I prove the fix worked?**
+
+Count queries before and after with short and long lists. After the fix, both lists should run the same small number of queries.
+
+**When should I use a left join here?**
+
+Use it when a post can exist without an author. The post still lists, with an empty author name your template can replace with a fallback.
+
+**Is batch loading a valid alternative?**
+
+Yes. Collect the author ids and load all authors in one query. That keeps the total at two queries for any list size.

@@ -1,0 +1,187 @@
+---
+id: BLG-11928
+title: "What is QLoRA and how does it fine tune large models on small GPUs?"
+slug: what-is-qlora-and-how-does-it-fine-tune-large-models-on-small-gpus
+description: "Learn how QLoRA combines a quantized frozen model with small trainable adapters, with memory arithmetic for a 7 billion parameter model."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+topics: ["qlora", "fine tuning", "quantization", "lora adapters"]
+entities: ["QLoRA", "LoRA", "quantization", "adapter", "GPU memory"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Explainer"
+mainPhrase: "qlora fine tuning explained small gpu"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does QLoRA stand for?"
+    a: "QLoRA combines quantization with LoRA, which is short for low rank adaptation. The base model is stored in a compressed four bit form and stays frozen. Small adapter weights are the only part that training updates."
+  - q: "How much memory do the weights of a 7 billion parameter model need in QLoRA?"
+    a: "At four bits per parameter, seven billion parameters need about 3.5 gigabytes for the weights alone. That figure excludes adapters, optimiser state, activations and overhead. Real training memory is higher, so measure it on your setup."
+  - q: "Does QLoRA change the base model weights?"
+    a: "No. The quantized base model stays frozen during training. Gradients flow through it to update the adapter weights only. At serving time the adapters combine with the base model to produce the tuned behaviour."
+  - q: "Is QLoRA quality equal to full fine tuning?"
+    a: "The QLoRA paper reports quality close to full fine tuning on its tested tasks, using the right settings. Results vary by task, data and model. Treat that as a reported finding to verify on your own evaluation, not as a guarantee."
+  - q: "What hardware do I need to try QLoRA?"
+    a: "You need a GPU with enough memory for the quantized model, adapters and training state, plus software that supports the method. Exact needs depend on model size, sequence length and batch size. Start small and measure memory before scaling up."
+---
+QLoRA is a fine tuning method that keeps the large base model frozen in a compressed four bit form and trains only small adapter weights. The compression shrinks the memory needed to hold the model. The adapters give training something cheap to update, so a model that once demanded a large GPU can be tuned on far smaller hardware.
+
+Full fine tuning updates every weight in the model. That means storing the weights, the gradients and the optimiser state for billions of parameters at once. Memory, not cleverness, becomes the wall that stops small teams. QLoRA attacks that wall from two sides at once.
+
+The name joins two ideas. The Q stands for quantization, which stores weights with fewer bits. LoRA stands for low rank adaptation, which adds small trainable matrices beside frozen weights. The course {{link:CRS-0022}} covers large language models in depth. The article {{link:BLG-10172}} explains fine tuning and when to use it. The article {{link:BLG-10171}} compares retrieval with fine tuning. The article {{link:BLG-10528}} covers choosing LoRA settings step by step.
+
+<KeyFacts facts={[
+  { label: "Base model", value: "Frozen and quantized to four bits" },
+  { label: "Trainable part", value: "Small LoRA adapter weights" },
+  { label: "7 billion weights at 16 bits", value: "About 14 gigabytes" },
+  { label: "7 billion weights at 4 bits", value: "About 3.5 gigabytes" },
+  { label: "Paper ingredients", value: "NormalFloat, double quantization, paged optimisers" },
+  { label: "Quality claim", value: "Paper reports near full fine tuning quality" },
+]} />
+
+## Quantization shrinks the frozen model
+
+Quantization stores each weight with fewer bits. A weight held in sixteen bits takes two bytes. The same weight in four bits takes half a byte, a fourfold saving before any other trick. The catch is precision: four bits offer only sixteen distinct values, so weights must be mapped onto those values carefully or quality suffers.
+
+QLoRA uses a four bit data type called NormalFloat, designed around the bell shaped distribution that trained weights tend to follow. Values are placed where weights actually cluster, which wastes less of the small value set. The paper also applies double quantization, which quantizes the scaling constants themselves to save a little more memory.
+
+Crucially, the quantized model is only stored and read in compressed form. During computation, weights are converted back to a working precision on the fly, block by block. The model therefore computes with reasonable precision while occupying little memory. The adapters, meanwhile, train in higher precision, since they are small.
+
+Paged optimisers complete the paper design. They use unified memory paging to survive temporary memory spikes during training, instead of crashing when a batch needs more room than expected. Together these pieces target the real failure mode of small GPU training, which is running out of memory mid run.
+
+## LoRA adapters carry the learning
+
+LoRA rests on an observation about fine tuning. The change needed to adapt a model often has low rank structure, meaning it can be described with far fewer numbers than the full weight matrix holds. Instead of updating a large matrix directly, LoRA learns two thin matrices whose product approximates the change.
+
+A concrete size comparison makes this vivid. Take one weight matrix of 4096 by 4096, which holds 16,777,216 numbers. A LoRA adapter with rank 8 uses two matrices of 4096 by 8 and 8 by 4096, totalling 65,536 numbers. That is about 0.39 percent of the full matrix size. Gradients and optimiser state shrink by the same factor for that layer.
+
+Rank is the main size dial. Higher rank gives the adapter more capacity and costs more memory and compute. Lower rank is cheaper and can underfit complex tasks. The article {{link:BLG-10728}} compares full fine tuning with LoRA on a small budget, and {{link:BLG-10528}} walks through setting choices.
+
+Adapters also make experimentation cheap. One frozen base model can host many small adapter files, each tuned for a different task or customer. Swapping behaviour means loading a small file, not a whole model. The article {{link:BLG-10929}} explains base models and what they can be tuned to do.
+
+## Worked example: memory for a 7 billion parameter model
+
+Start with weight storage alone, using decimal gigabytes for clean arithmetic. Seven billion parameters at sixteen bits need seven billion times two bytes, which is about 14 gigabytes. At eight bits the figure halves to about 7 gigabytes. At four bits it quarters to about 3.5 gigabytes. These are storage figures for weights only.
+
+Full fine tuning adds much more. Gradients for seven billion parameters in two byte precision add about 14 gigabytes. A common optimiser keeps two state values per parameter; at four bytes each that is about 56 gigabytes. Weights plus gradients plus optimiser state reach about 84 gigabytes in this simple estimate, before activations and overhead enter at all.
+
+QLoRA removes most of that stack. The frozen weights cost about 3.5 gigabytes. Gradients and optimiser state apply only to the small adapters, so they shrink from tens of gigabytes to a minor share. Activations, temporary buffers and framework overhead still count, which is why real runs need more than 3.5 gigabytes in total.
+
+```python
+params = 7_000_000_000
+for bits in [16, 8, 4]:
+    gigabytes = params * bits / 8 / 1e9
+    print(bits, "bits weights about", gigabytes, "gigabytes")
+weights = 14
+gradients = 14
+optimiser_state = 2 * 4 * 7
+print("full fine tuning simple estimate", weights + gradients + optimiser_state, "gigabytes")
+full_matrix = 4096 * 4096
+adapter = 2 * 8 * 4096
+print("full matrix", full_matrix, "adapter rank 8", adapter)
+print("adapter share percent", round(adapter / full_matrix * 100, 2))
+```
+
+```text
+16 bits weights about 14.0 gigabytes
+8 bits weights about 7.0 gigabytes
+4 bits weights about 3.5 gigabytes
+full fine tuning simple estimate 84 gigabytes
+full matrix 16777216 adapter rank 8 65536
+adapter share percent 0.39
+```
+
+Treat the 84 gigabyte figure as a simple arithmetic estimate, not a measurement. Real full fine tuning setups vary in precision choices, optimiser variants and sharding across devices, all of which move the total. The direction of the comparison is the lesson: updating everything is memory heavy, and freezing a compressed base removes the largest terms.
+
+The QLoRA paper reports fine tuning a 65 billion parameter model on a single 48 gigabyte GPU, and reports quality close to full fine tuning on its tested tasks. Those are the authors reported results under their settings. Your model, data and sequence lengths will produce your own numbers, so measure memory and quality on a small run first.
+
+<DataTable
+  caption="Memory arithmetic for a 7 billion parameter model"
+  columns={["Item", "Simple estimate", "Notes"]}
+  rows={[
+    ["Weights at 16 bits", "About 14 gigabytes", "Two bytes per parameter"],
+    ["Weights at 4 bits", "About 3.5 gigabytes", "Half a byte per parameter"],
+    ["Full tuning gradients", "About 14 gigabytes", "Every parameter updated"],
+    ["Full tuning optimiser state", "About 56 gigabytes", "Two four byte values each"],
+    ["Full tuning subtotal", "About 84 gigabytes", "Excludes activations and overhead"],
+    ["QLoRA frozen weights", "About 3.5 gigabytes", "Adapters and buffers add more"],
+  ]}
+  source="Arithmetic computed in Python for this guide, checked on 2026-12-14"
+/>
+
+## What QLoRA does not solve
+
+Compute time remains. Training still runs forward and backward passes through the whole base model, so steps take real time even when memory fits. Small GPUs finish small jobs well and large jobs slowly. Budget hours honestly before starting a long run.
+
+Data quality still decides outcomes. Adapters learn from the examples given, including their errors and biases. The article {{link:BLG-10529}} covers preparing training data, and {{link:BLG-11130}} explains what makes a good training example. A cheap method trained on poor data produces a cheap poor model.
+
+Evaluation still matters. The article {{link:BLG-10729}} covers telling whether fine tuning actually improved a model, and {{link:BLG-11331}} explains validation sets. Compare the tuned model against the base model on held out examples, since training loss alone can flatter any method. The article {{link:BLG-11131}} warns about catastrophic forgetting, where tuning damages older skills.
+
+Serving has its own choices. Adapters can stay separate and load beside the quantized base, or merge into a full model for deployment. Merging into a quantized base needs care to avoid precision loss. Test the exact artefact you plan to serve, not a training checkpoint that differs from it.
+
+<Callout type="warning" title="Weight memory is not total memory">
+The 3.5 gigabyte figure covers frozen weights only. Adapters, optimiser state, activations, buffers and framework overhead all add memory. Always leave headroom and measure a short run before committing to a long one.
+</Callout>
+
+## A sensible first QLoRA run
+
+Pick a modest base model and a clean, small dataset. Keep sequence length and batch size conservative for the first run, and watch memory use from the first steps. A run that fits with headroom teaches more than an ambitious run that crashes at step fifty.
+
+Save checkpoints and evaluate them on held out examples. If quality stalls, adjust data and rank before blaming the method. The article {{link:BLG-10170}} reminds us that retrieval sometimes solves the problem without any tuning at all, which is worth checking before spending GPU hours.
+
+## Common mistakes
+
+### 1. Budgeting only for weight storage
+
+Activations and overhead push real memory well past the weight figure. Leave generous headroom. Measure a short run and scale from evidence.
+
+### 2. Expecting speed from a memory trick
+
+QLoRA saves memory, not arithmetic. Steps still process the full model. Plan training time around your GPU throughput, not around the memory saving.
+
+### 3. Skipping evaluation against the base model
+
+Tuned models can quietly lose general skills while gaining task style. Compare on held out examples. Keep the base model results beside every checkpoint score.
+
+### 4. Setting rank by habit
+
+Rank trades capacity against cost for your task and data size. Very low rank may underfit, and very high rank wastes the saving. Test a couple of values on small runs.
+
+### 5. Training on messy data because runs are cheap
+
+Cheap runs multiply whatever the data teaches, including errors. Clean and deduplicate examples first. Data work pays off in every method, including this one.
+
+## Go deeper
+
+The QLoRA paper abstract at [arXiv](https://arxiv.org/abs/2305.14314), checked on `2026-12-14`, describes NormalFloat, double quantization and paged optimisers, with the authors reported results. The Hugging Face PEFT guide on [quantization](https://huggingface.co/docs/peft/developer_guides/quantization), checked on `2026-12-14`, shows practical setup patterns. No GPU training was run for this guide; memory figures are labelled arithmetic estimates and paper claims are attributed to the paper.
+
+On this site, continue with the course {{link:CRS-0022}} for depth. The article {{link:BLG-10172}} explains fine tuning, {{link:BLG-10528}} covers LoRA settings, and {{link:BLG-10728}} compares tuning approaches on a budget.
+
+## Frequently asked questions
+
+**What does QLoRA stand for?**
+
+QLoRA combines quantization with LoRA, which is short for low rank adaptation. The base model is stored in a compressed four bit form and stays frozen. Small adapter weights are the only part that training updates.
+
+**How much memory do the weights of a 7 billion parameter model need in QLoRA?**
+
+At four bits per parameter, seven billion parameters need about 3.5 gigabytes for the weights alone. That figure excludes adapters, optimiser state, activations and overhead. Real training memory is higher, so measure it on your setup.
+
+**Does QLoRA change the base model weights?**
+
+No. The quantized base model stays frozen during training. Gradients flow through it to update the adapter weights only. At serving time the adapters combine with the base model to produce the tuned behaviour.
+
+**Is QLoRA quality equal to full fine tuning?**
+
+The QLoRA paper reports quality close to full fine tuning on its tested tasks, using the right settings. Results vary by task, data and model. Treat that as a reported finding to verify on your own evaluation, not as a guarantee.
+
+**What hardware do I need to try QLoRA?**
+
+You need a GPU with enough memory for the quantized model, adapters and training state, plus software that supports the method. Exact needs depend on model size, sequence length and batch size. Start small and measure memory before scaling up.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

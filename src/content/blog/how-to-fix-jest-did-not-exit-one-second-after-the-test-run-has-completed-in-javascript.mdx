@@ -1,0 +1,206 @@
+---
+id: BLG-12294
+title: "How to Fix \"Jest did not exit one second after the test run has completed\" in JavaScript"
+slug: how-to-fix-jest-did-not-exit-one-second-after-the-test-run-has-completed-in-javascript
+description: "Fix Jest did not exit after the test run: run with open handle detection, find the connection a test forgot to close, and add the cleanup hook."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+topics: ["Jest did not exit", "open handles", "test cleanup", "JavaScript testing"]
+entities: ["Jest", "Node.js", "JavaScript"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "jest did not exit test run completed open handles"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does Jest did not exit mean?"
+    a: "It means the tests finished but something kept the process alive. An open timer, server, or database connection is the usual cause."
+  - q: "What is an open handle in Node.js?"
+    a: "An open handle is a live resource such as a timer, a server, or a socket. Node stays running while any handle is still open."
+  - q: "How does detectOpenHandles help me?"
+    a: "It makes Jest report which handles stayed open after the run. The report points at the test or setup code that opened them."
+  - q: "Where should cleanup code live in a Jest test file?"
+    a: "Put shared cleanup in an afterAll hook. It runs once after every test in the file, which suits closing a database connection."
+  - q: "Is forceExit a good fix for this message?"
+    a: "No, not as a permanent fix. It hides the open handle instead of closing it. Use it only as a temporary measure while you find the cause."
+---
+The Jest message "Jest did not exit one second after the test run has completed" means your tests finished, but something kept the Node process alive. Run Jest with open handle detection to find what stayed open, then close it in an afterAll hook. A forgotten database connection or timer is the usual cause.
+
+This guide follows that exact hunt. The course {{link:CRS-0007}} teaches JavaScript from the start on this site. The article {{link:BLG-10085}} fixes reading a property of undefined. The article {{link:BLG-10086}} fixes an unexpected token syntax error. The article {{link:BLG-10090}} fixes an npm install error you may meet while setting up Jest.
+
+<KeyFacts facts={[
+  { label: "Message meaning", value: "Tests done, process kept alive by open work" },
+  { label: "Finder tool", value: "Jest open handle detection flag" },
+  { label: "Usual causes", value: "Database connection, server, or timer" },
+  { label: "Fix", value: "Close the resource in an afterAll hook" },
+  { label: "Honest limit", value: "Jest is not installed in the writing workspace" },
+]} />
+
+## Why a finished test run can hang
+
+Node keeps running while work is still open. An open timer, a listening server, a database connection, and a network socket all count as open handles. A handle is the live resource Node tracks so it knows the process still has something to do. When every handle closes, Node exits on its own.
+
+Jest runs your tests inside Node. The tests can all pass while a handle from your code stays open. Jest then waits, notices the process should have ended, and prints the did not exit message. The tests are not failing. The cleanup is missing. That distinction matters, because the fix lives in setup and teardown code, not in your assertions.
+
+One honest limit belongs here. Jest is not installed in the workspace where this guide was written. So this guide claims no captured Jest output. The Jest steps follow the official Jest documentation. The open handle idea itself is demonstrated in plain Node below, with exact output, and labelled as a Node demonstration.
+
+The lesson {{link:CRS-000708}} covers functions, objects and a complete program. The article {{link:BLG-10216}} explains setTimeout and setInterval for beginners, which matters because timers are a top cause here.
+
+## Step one: run Jest with open handle detection
+
+Jest has a flag that reports open handles after the run. Add it to your test command for one diagnostic run:
+
+```bash
+npx jest --detectOpenHandles
+```
+
+The official Jest documentation describes this flag in the command line reference, linked in the Go deeper section. With the flag on, Jest prints details about handles that stayed open, including where they were created. Read that report from the top. The first handle named is usually your culprit, and the file and line it points to tell you which test or helper opened it.
+
+Expect the diagnostic run to be slower. The flag changes how Jest tracks work, so use it to find the problem, then remove it from your normal test command. A slow diagnostic run once is cheap. A hanging test run every day is not.
+
+Also note which test file was running last. If the report is vague, run one test file at a time with the flag. The file that hangs alone holds the open handle. Narrowing down by file is slow but certain, and it works even when the report confuses you.
+
+## Step two: match the handle to a cleanup action
+
+Each handle type has a matching close action. A database connection needs its close or end method called. A server needs its close method. An interval needs clearInterval with the id returned when it was created. A timeout that repeats through rescheduling needs the same care.
+
+The table below maps the common causes to their cleanup. Find your handle in the left column, then write the matching cleanup.
+
+<DataTable
+  caption="Open handles in Jest tests and how to close them"
+  columns={["Open handle", "Typical source", "Cleanup action"]}
+  rows={[
+    ["Database connection", "Setup code opens a client", "Close the client in afterAll"],
+    ["Listening server", "Test starts the app server", "Close the server in afterAll"],
+    ["Interval timer", "Code under test polls on a timer", "Clear the interval or use fake timers"],
+    ["Network socket", "A request never finished", "Await the request or close the client"],
+    ["File watcher", "A tool watches for changes", "Stop the watcher in afterAll"],
+  ]}
+  source="Jest official documentation and Node.js behaviour, checked for this guide"
+/>
+
+Where the cleanup lives matters as much as what it does. Shared resources opened once for the file belong in an afterAll hook, which Jest runs after every test in that file. Resources opened inside one test belong in that test, or in an afterEach hook. Matching the cleanup scope to the opening scope keeps the fix simple and prevents double close errors.
+
+<Callout type="warning" title="forceExit hides the problem">
+  The forceExit flag makes Jest quit anyway. That can unblock a pipeline for a day, but the open handle remains and can leak into other tests. Find and close the handle instead.
+</Callout>
+
+## Worked example: a forgotten connection, found and closed
+
+Here is the case this guide follows. A test file opens a database connection in a beforeAll hook. The tests use it and pass. Nobody closes it, so Jest prints the did not exit message. The fix adds the missing afterAll hook:
+
+```js
+let db;
+
+beforeAll(async () => {
+  db = await connectToTestDatabase();
+});
+
+afterAll(async () => {
+  await db.close();
+});
+
+test("finds a saved user", async () => {
+  const user = await db.findUserByName("Ayesha");
+  expect(user.name).toBe("Ayesha");
+});
+```
+
+The function names here stand in for your own database library calls. The shape is what matters. Open once in beforeAll, close once in afterAll, and await both so Jest waits for the cleanup to finish. Forgetting the await is a quiet way to keep the hang, because Jest may finish before the close completes.
+
+Since Jest is not installed in the writing workspace, the open handle idea is shown in plain Node instead. This small program finishes its work but leaves an interval open, then closes it after a pause:
+
+```js
+const timer = setInterval(() => {}, 1000);
+console.log("tests finished, but the interval is still open");
+setTimeout(() => {
+  console.log("closing the interval now");
+  clearInterval(timer);
+}, 1500);
+```
+
+The exact output captured from Node for this guide was:
+
+```text
+tests finished, but the interval is still open
+closing the interval now
+```
+
+The process exited only after the interval was cleared. Without the clearInterval line, Node would keep running even though the real work ended. That is the same trap Jest reports. Your tests are the finished work. The unclosed connection is the interval. The afterAll hook is the clearInterval line.
+
+The article {{link:BLG-10214}} explains JavaScript promises with tested examples, which helps when cleanup must be awaited. The article {{link:BLG-10215}} explains async and await for beginners.
+
+## Timers, fake timers, and other quiet causes
+
+Timers deserve their own paragraph. Code under test may start an interval for polling, retries, or a clock. The test passes, the interval keeps firing, and Jest hangs. You have three honest options. Clear the interval in cleanup if your code exposes a way. Use Jest fake timers so the test controls time and no real timer stays open. Or redesign the code so starting and stopping the timer are explicit, which helps production code too.
+
+Fake timers need care. Switching them on changes how promises and timeouts behave in the test. The official Jest documentation covers the modern fake timer behaviour. Read it before you sprinkle fake timers across a suite, or you will trade a hang for a set of confusing timeouts.
+
+Other quiet causes include a server started at import time. When importing a module starts listening on a port, every test file that imports it inherits the open handle. The clean fix is to separate creating the app from starting the server, so tests import the app without opening a port. That separation is good design beyond testing, because it makes the app easier to reuse.
+
+Finally, check your global setup and teardown files. A connection opened in global setup must close in global teardown. A mismatch there hangs every run while each test file looks innocent. When the hang survives file by file testing, look at the shared setup next.
+
+## Proving the fix and keeping it fixed
+
+After adding cleanup, run the full suite the normal way, without the diagnostic flag. The run should end promptly on its own, with no did not exit message. Time it if you like. A suite that used to hang for a minute and now exits at once is a satisfying before and after. Then run the single file that held the handle, to confirm it also exits alone. Shared setup problems can hide in full runs and show in single file runs, or the reverse.
+
+Guard the fix with a habit. Whenever a test opens a resource, write the cleanup in the same sitting, before you write the assertions. Open and close belong together in your mind, like brackets. Reviewers can help by asking one question on every test change. What does this open, and where does it close? That question catches the next leak while it is still a diff, not a hanging pipeline.
+
+In continuous integration, a hanging suite burns minutes and blocks merges. Some teams add a timeout to the test job so a hang fails fast instead of running to the platform limit. That timeout is a safety net, not a fix. Pair it with the cleanup discipline above, and the message in this guide becomes a rare visitor instead of a daily one.
+
+## Common mistakes
+
+### 1. Adding forceExit and moving on
+
+The pipeline goes green and the leak stays. Use forceExit only as a short term measure while you find the open handle.
+
+### 2. Closing the resource without awaiting the close
+
+Jest can finish before an unawaited close completes. Await the cleanup call in the hook so the handle is really closed.
+
+### 3. Opening in beforeAll and closing in one test
+
+Cleanup inside a single test runs too early or not at all when tests change. Match the scope: open in beforeAll, close in afterAll.
+
+### 4. Leaving the diagnostic flag in the normal command
+
+Open handle detection slows the run. Use it to find the cause, then take it back out of the everyday test command.
+
+### 5. Blaming the assertions when tests pass
+
+Passing tests plus a hang means missing cleanup, not wrong expectations. Hunt the open handle instead of rewriting assertions.
+
+## Frequently asked questions
+
+**What does Jest did not exit mean?**
+
+It means the tests finished but something kept the process alive. An open timer, server, or database connection is the usual cause.
+
+**What is an open handle in Node.js?**
+
+An open handle is a live resource such as a timer, a server, or a socket. Node stays running while any handle is still open.
+
+**How does detectOpenHandles help me?**
+
+It makes Jest report which handles stayed open after the run. The report points at the test or setup code that opened them.
+
+**Where should cleanup code live in a Jest test file?**
+
+Put shared cleanup in an afterAll hook. It runs once after every test in the file, which suits closing a database connection.
+
+**Is forceExit a good fix for this message?**
+
+No, not as a permanent fix. It hides the open handle instead of closing it. Use it only as a temporary measure while you find the cause.
+
+## Go deeper
+
+The official Jest command line reference at [jestjs.io](https://jestjs.io/docs/cli), checked on `2026-12-14`, documents the open handle detection flag. The Jest troubleshooting guide at [jestjs.io](https://jestjs.io/docs/troubleshooting), checked on `2026-12-14`, covers hanging runs and related problems.
+
+On this site, continue with the course {{link:CRS-0007}} for the full JavaScript path. The article {{link:BLG-10216}} explains timers in plain words. The article {{link:BLG-10085}} fixes another common JavaScript error message.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

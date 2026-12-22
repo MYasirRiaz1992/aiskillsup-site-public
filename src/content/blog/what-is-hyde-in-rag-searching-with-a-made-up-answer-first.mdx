@@ -1,0 +1,226 @@
+---
+id: BLG-12127
+title: "What is HyDE in RAG? Searching with a made up answer first"
+slug: what-is-hyde-in-rag-searching-with-a-made-up-answer-first
+description: "HyDE writes a hypothetical answer to your question, embeds that draft, and searches with it, so retrieval matches documents instead of questions."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+topics: ["hyde", "rag", "hypothetical document", "embeddings", "retrieval"]
+entities: ["HyDE", "RAG", "LangChain", "embeddings"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "What is"
+mainPhrase: "hyde rag hypothetical document embeddings"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is HyDE in RAG?"
+    a: "HyDE asks a language model to draft a hypothetical answer first. That draft is embedded and used for search, and real documents answer the question."
+  - q: "Why search with a made up answer?"
+    a: "Questions and documents use different words. A draft answer sounds like a document, so its embedding lands closer to the right passages."
+  - q: "Does the made up answer reach the user?"
+    a: "No. The draft only guides retrieval. The final answer is written from the real documents that search returns."
+  - q: "What if the draft answer is wrong?"
+    a: "Wrong details can pull search toward wrong documents. The method works best when the draft is roughly right in topic and vocabulary."
+  - q: "What does HyDE cost extra?"
+    a: "One extra model call per question, plus its latency. Teams accept that cost when plain question search keeps missing good documents."
+---
+HyDE is a RAG technique that searches with a made up answer instead of your question. A language model drafts a hypothetical answer first. That draft gets embedded, and the embedding searches your documents. Real passages then ground the final reply.
+
+The name expands to Hypothetical Document Embeddings. The idea sounds backwards at first. Why invent an answer before searching? Because questions and documents rarely share wording, and the draft bridges that gap.
+
+The course {{link:CRS-0024}} covers working with AI APIs in practice. The article {{link:BLG-10170}} explains RAG for beginners. The article {{link:BLG-10175}} explains vector databases and why AI needs one. The article {{link:BLG-10169}} explains embeddings in AI.
+
+<KeyFacts facts={[
+  { label: "Full name", value: "Hypothetical Document Embeddings" },
+  { label: "Step one", value: "Draft a hypothetical answer" },
+  { label: "Step two", value: "Embed the draft, not the question" },
+  { label: "Step three", value: "Search real documents with that vector" },
+  { label: "Worked example", value: "Top score rises from 0.196 to 0.824" },
+  { label: "Extra cost", value: "One model call per question" },
+]} />
+
+## The wording gap between questions and documents
+
+Users ask short, vague questions. Documents answer in detailed, specific language. A user writes about being locked out. The help article talks about password reset links and expiry times. Few words overlap.
+
+Embeddings soften this gap, because they capture meaning beyond exact words. They do not erase it. A short question carries little signal, so its vector sits in a fuzzy spot. Nearby documents may cover the wrong topic entirely. The article {{link:BLG-10527}} explains cosine similarity, the closeness score behind this search.
+
+A draft answer changes the signal. It is longer, more specific, and written in document style. Even when details are invented, the vocabulary and structure resemble real passages. The embedding lands nearer the right neighbourhood. Search then finds documents that a bare question missed.
+
+This is the core bet of HyDE. A plausible answer, right or wrong in detail, is a better search key than a bare question. The final answer never quotes the draft. It quotes the retrieved documents.
+
+## How a HyDE query flows
+
+First, the system sends your question to a language model with a simple instruction. Write a short passage that answers this question. The model complies from its general knowledge. No documents are involved yet.
+
+Second, the draft passage is embedded with the same embedding model as your documents. Third, that vector searches the vector store. The top passages return as usual. Fourth, those passages join your original question in the final prompt. The model answers from real sources. The article {{link:BLG-11129}} explains storing embeddings in a vector database.
+
+Some systems draft several hypothetical answers and average their embeddings. Others combine the question vector with the draft vector. Both variations aim at a steadier search key. Start with one draft and measure before adding complexity.
+
+<Callout type="warning" title="The draft is a search key, not a source">
+  Never show the hypothetical answer to users and never cite it. It exists only to steer retrieval. The final reply must come from retrieved documents.
+</Callout>
+
+## Worked example: one question, two search keys
+
+This teaching version uses eight short help documents and word count vectors. Real systems use learned embeddings, which handle synonyms far better. The comparison still shows the mechanism clearly. Watch the top scores for the plain question against the draft.
+
+```python
+import numpy as np
+
+docs = [
+ "To reset your password open account settings choose security then request a reset link by email. The link expires after one hour.",
+ "If the reset email does not arrive check the spam folder and confirm the account email address is correct.",
+ "Invoices are issued monthly. Download a receipt from billing history and update the payment card there.",
+ "Parcels usually arrive in three days. Use the tracking number from the dispatch email to follow delivery.",
+ "When the app freezes clear the cache restart the device and install the latest update.",
+ "Export your data as a csv file from the reports page. Large exports arrive by email as a download link.",
+ "Two factor sign in adds a code from an authenticator app after your password step.",
+ "Refunds return to the original payment card within ten working days after approval.",
+]
+vocab = sorted({w.strip(".,").lower() for d in docs for w in d.split()})
+vi = {w: i for i, w in enumerate(vocab)}
+
+def vec(t):
+    v = np.zeros(len(vocab))
+    for w in t.lower().replace(".", " ").replace(",", " ").split():
+        if w in vi:
+            v[vi[w]] += 1
+    return v / (np.linalg.norm(v) + 1e-9)
+
+M = np.array([vec(d) for d in docs])
+q = "How do I get back into my account"
+hyde = ("You can recover access by requesting a password reset link by email "
+        "from account security settings. The reset link expires after one "
+        "hour, so use it promptly.")
+for name, text in [("question", q), ("hyde draft", hyde)]:
+    sims = M @ vec(text)
+    top = np.argsort(-sims)[:5]
+    print(name, [(int(j), round(float(sims[j]), 3)) for j in top])
+```
+
+Here is the exact output from running that code.
+
+```text
+question [(0, 0.196), (1, 0.192), (2, 0.0), (3, 0.0), (4, 0.0)]
+hyde draft [(0, 0.824), (5, 0.367), (1, 0.308), (3, 0.229), (6, 0.207)]
+```
+
+The plain question barely matches anything. Its best score is 0.196, and most documents score zero. Only the word account overlaps with the right passages. A real embedding model would do better than word counting, yet the weakness is real.
+
+The draft transforms the search. Document zero, the password reset passage, scores 0.824. The margin over the runner up is wide. Words like reset, link, email, expires and security do the heavy lifting. The draft invented those words, and they happened to match the real document.
+
+Notice the runner up scores too. Document five, about data export, scores 0.367 through shared words like email and link. HyDE sharpens the top match without making search perfect. Ranking and reranking still matter. The article {{link:BLG-10526}} explains how chunk size changes RAG answers, another lever on match quality.
+
+<DataTable
+  caption="Plain question search against HyDE search"
+  columns={["Search key", "Best document", "Best score", "Signal quality"]}
+  rows={[
+    ["Plain question", "Password reset passage", "0.196", "One overlapping word"],
+    ["HyDE draft", "Password reset passage", "0.824", "Rich document style wording"],
+    ["Runner up with HyDE", "Data export passage", "0.367", "Shared words, wrong topic"],
+  ]}
+/>
+
+## When HyDE helps and when it hurts
+
+HyDE helps most when questions are short and documents are detailed. Support search, legal research and technical manuals fit that shape. It also helps when users lack the vocabulary of the domain. The draft supplies terms they did not know.
+
+It hurts when the draft guesses the wrong topic. A confident but wrong draft pulls search toward wrong documents. Niche questions with unusual correct answers are risky. The model drafts the common answer, and search follows it away from the rare truth.
+
+Cost deserves a clear eye. Every question now needs a generation call before search. Latency grows, and so does the bill. Cache drafts for repeated questions where you can. The article {{link:BLG-10924}} explains fitting prompts into small context windows, which keeps the final step lean.
+
+Measure before adopting. Build a test set of real questions with known good documents. Compare plain search against HyDE on recall. Adopt it only where the gain beats the cost. The article {{link:BLG-11128}} explains choosing an embedding model, which interacts with this choice.
+
+## Writing the draft prompt well
+
+The draft prompt shapes retrieval quality. Ask for a short factual passage, not a chatty reply. Match the style of your document collection. A help centre draft should read like a help article. A legal draft should read like a clause summary.
+
+Length matters too. Two to five sentences give enough vocabulary signal. A single sentence may stay too vague. A long essay drifts into invented specifics that pull search sideways. Keep drafts compact.
+
+Temperature settings deserve thought. Some variety helps when you draft several versions. For a single draft, steadier settings give repeatable retrieval. Repeatability matters when users compare answers across visits. The article {{link:BLG-10725}} explains prompt chaining, a related multi step pattern.
+
+Include domain hints when you have them. Naming the product, region or document type steers vocabulary. The draft then invents details in the right neighbourhood. Vague drafts retrieve vague documents.
+
+Test draft prompts on your question set. Compare recall across prompt variants. Small wording changes can move results more than model changes. Keep the winning prompt under version control with the rest of the pipeline.
+
+## Combining HyDE with other retrieval tricks
+
+HyDE pairs well with hybrid search. The draft vector finds meaning matches. Keyword search on the original question finds exact terms. Merging both result lists covers weaknesses on each side. The article {{link:BLG-10175}} explains vector databases behind the vector half.
+
+Reranking also helps. HyDE may pull a plausible but wrong document high. A reranker reads the question against each candidate passage. That second judgement demotes seductive mismatches. Cost rises, so reserve reranking for the top candidates.
+
+Multiple drafts steady the search key. Generate three drafts and average their embeddings. Odd inventions in one draft dilute across the set. Latency grows unless drafts run in parallel. Measure whether recall gains justify the spend.
+
+A fallback path protects odd questions. If draft based scores look weak, retry with the plain question. Weak top scores signal a draft that missed the topic. The plain question sometimes lands better. The article {{link:BLG-10527}} explains the similarity scores you would threshold.
+
+Log every stage during evaluation. Store the question, the draft and the returned documents. Failure review becomes concrete instead of speculative. Most HyDE problems reveal themselves in the draft text.
+
+## Evaluating HyDE honestly
+
+Build the test set before touching the method. Real questions with known good documents form the ground truth. Measure recall for plain search first. That baseline is the number HyDE must beat.
+
+Then enable HyDE and measure again on identical questions. Report recall, latency and cost together. A recall gain that doubles response time may still be worth it. Decide with all three numbers visible.
+
+Slice results by question type. Short vague questions may gain most. Precise technical questions may lose. Routing by question type is a valid outcome. The article {{link:BLG-11128}} explains embedding choices that shift these slices.
+
+One more habit pays off in production. Log the draft beside the question and the returned documents. When answers go wrong, the draft usually explains why. Teams that skip this log end up debating HyDE in the abstract. Teams that keep it fix prompts in an afternoon.
+
+Finally, review drafts for sensitive content. A draft can invent names, numbers or claims. It never reaches users, yet it sits in logs. Apply your normal log retention and privacy rules to drafts. Search keys deserve the same governance as questions.
+
+## Common mistakes
+
+### 1. Showing the draft to users
+
+The hypothetical answer can contain invented details. It is a search key only. Users must see answers grounded in retrieved documents.
+
+### 2. Skipping the measurement step
+
+HyDE is not automatically better. On some collections plain search already works well. Test recall on real questions first.
+
+### 3. Drafting with the wrong style
+
+A chatty draft matches documents poorly. Ask for a factual passage in the style of your collection. Style is part of the signal.
+
+### 4. Using a different embedding model for drafts
+
+Draft and document vectors must live in the same space. Embed both with the identical model and settings.
+
+### 5. Forgetting latency and cost
+
+The extra model call adds delay to every question. Budget for it, cache repeats, and keep drafts short.
+
+## Go deeper
+
+The HyDE paper, [Precise Zero Shot Dense Retrieval without Relevance Labels](https://arxiv.org/abs/2212.10496), introduced the method. The LangChain guide to [hypothetical document embeddings](https://python.langchain.com/docs/how_to/hypothetical_document_embeddings/) shows a working implementation.
+
+On this site, continue with the course {{link:CRS-0024}} for the API path. The article {{link:BLG-10170}} covers RAG basics, and {{link:BLG-10169}} covers embeddings. The article {{link:BLG-10175}} covers vector databases.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What is HyDE in RAG?**
+
+HyDE asks a language model to draft a hypothetical answer first. That draft is embedded and used for search, and real documents answer the question.
+
+**Why search with a made up answer?**
+
+Questions and documents use different words. A draft answer sounds like a document, so its embedding lands closer to the right passages.
+
+**Does the made up answer reach the user?**
+
+No. The draft only guides retrieval. The final answer is written from the real documents that search returns.
+
+**What if the draft answer is wrong?**
+
+Wrong details can pull search toward wrong documents. The method works best when the draft is roughly right in topic and vocabulary.
+
+**What does HyDE cost extra?**
+
+One extra model call per question, plus its latency. Teams accept that cost when plain question search keeps missing good documents.

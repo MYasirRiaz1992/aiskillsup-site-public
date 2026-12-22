@@ -1,0 +1,189 @@
+---
+id: BLG-11875
+title: "How to Fix \"fatal: remote end hung up unexpectedly\" in Git"
+slug: how-to-fix-fatal-remote-end-hung-up-unexpectedly-in-git
+description: "The remote closed the connection mid push. Retry first, then raise the HTTP buffer for large pushes, shrink the commit, and check the network path."
+category: "Troubleshooting and Fixes"
+subcategory: "Git Errors"
+topics: ["remote end hung up", "git push fails", "http postBuffer", "large commits"]
+entities: ["Git", "git push", "http.postBuffer", "GitHub"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Fix an error"
+mainPhrase: "remote end hung up unexpectedly git"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Did my push partly succeed?"
+    a: "Usually not in a way that harms the remote. Git updates refs only after the objects arrive safely, so a dropped connection leaves the remote branch unchanged. Fetch and compare to confirm, then push again."
+  - q: "What does raising http.postBuffer do?"
+    a: "It lets Git send larger chunks of data in one HTTP request instead of splitting early. That helps when a proxy or server mishandles the default chunking on big pushes. It is a workaround, not a cure for giant files."
+  - q: "Why does this happen only on large pushes?"
+    a: "Large transfers take longer and pass through more timeout and size limits. A proxy, firewall, or server setting that tolerates small pushes may cut a long one. Smaller pushes stay under those limits."
+  - q: "Should I switch from HTTPS to SSH?"
+    a: "It can help, since SSH avoids HTTP buffer and proxy issues entirely. If large pushes keep failing over HTTPS, set up an SSH key and change the remote address. Many teams prefer SSH for exactly this reliability."
+  - q: "How do I stop committing huge files?"
+    a: "List the largest files in the commit, move true binaries to proper storage or Git LFS, and add ignore rules for build output. A repository of source code rarely needs files measured in hundreds of megabytes."
+---
+
+This error means the connection to the remote closed while Git was sending or receiving data. The remote end hung up, so Git stopped rather than guess what arrived. Your commits are safe locally. Retry the push first, because a dropped connection often succeeds on the second attempt.
+If it fails again, the usual cause is size. A very large push over HTTPS can exceed buffer limits or outlast a proxy timeout, and the far end gives up. Raising the HTTP buffer helps some cases. Splitting the push into smaller pieces helps more reliably.
+The course {{link:CRS-0014}} teaches Git remotes from the start. The article {{link:BLG-10076}} covers the wider failed to push family. The article {{link:BLG-10075}} fixes the not a repository error. The article {{link:BLG-10079}} handles SSH permission failures.
+
+<KeyFacts facts={[
+  { label: "Meaning", value: "Remote closed the connection" },
+  { label: "First move", value: "Simply retry the push" },
+  { label: "Large push fix", value: "Raise http.postBuffer" },
+  { label: "Better fix", value: "Smaller commits, no huge files" },
+  { label: "Also check", value: "Network, proxy, credentials" },
+  { label: "Reproduced", value: "Simulated only, stated plainly" },
+]} />
+
+## What hung up actually means
+
+Git talks to the remote over a connection, either HTTPS or SSH. During a push it streams your new objects and then asks the remote to move the branch. If the connection dies mid stream, Git reports that the remote end hung up unexpectedly. The word unexpectedly is honest: Git did not get a refusal, it got silence.
+
+Silence has many authors. A flaky network dropped the connection. A proxy timed out a long request. The server hit a size limit and closed the door. Your credentials expired mid transfer in some setups. The message names the symptom, not the author, so the fix starts with the cheapest test: try again.
+
+Before retrying, confirm the remote state. Fetch, then compare your branch with the remote branch. In nearly every case the remote simply lacks your commits, unchanged and unharmed. Knowing that turns panic into procedure. The article {{link:BLG-11423}} explains remotes if fetch and push still feel mysterious.
+
+
+## Worked example: retry, buffer, split
+
+Honesty first. I could not reproduce this exact message against a real remote in this writing setup. Simulated transport failures here produced a could not read from remote repository message instead, which is a sibling symptom. So the sequence below follows the official Git documentation and the standard field fixes, without claiming captured output for the title error.
+
+Step one is the retry. Run the same push again and watch whether it completes. Transient drops are common on home and mobile networks, and a successful retry closes the incident with no configuration change at all.
+
+```bash
+git push origin main
+```
+
+Step two applies when the push is large and the transport is HTTPS. Raise the buffer for this repository, then push again. The value below is 500 megabytes in bytes, a commonly used setting for this error. It only affects how Git chunks the request, so it is safe to try and easy to remove later.
+
+```bash
+git config http.postBuffer 524288000
+git push origin main
+```
+
+Step three is the durable fix. Push in smaller pieces by sending earlier commits first, so each transfer stays modest. If one commit contains a huge file, that file is the real problem. Remove it from history or move it to large file storage, because every future clone will pay for it too.
+
+<Callout type="warning" title="Buffer is a workaround">
+Raising the buffer can get one push through. It does not shrink your repository, and the next large push may fail the same way. Treat a buffer fix as a bridge while you split commits or remove huge files.
+</Callout>
+
+
+## Finding the huge file hiding in the push
+
+Ask Git what you are about to send. The log command below lists commits the remote lacks. Then inspect the largest files in those commits. Build folders, videos, database dumps, and dependency folders are the usual stowaways, often added by a careless add everything command.
+
+```bash
+git log origin/main..HEAD --oneline
+git diff --stat origin/main..HEAD | tail -20
+```
+
+If a huge file sits in the newest commit only, life is easy. Remove it from the commit, add an ignore rule, and push the slimmer result. If it sits deep in history, rewriting is heavier and affects teammates, so coordinate before touching shared commits.
+
+Prevention beats surgery. Ignore rules for build output and local data stop most accidents. A quick status review before committing catches the rest. The article {{link:BLG-10076}} covers sibling push failures, and the same review habit prevents several of them.
+
+
+## Network, proxy, and credential causes
+
+On office and campus networks, a proxy may cap request size or duration. Small pushes pass, large pushes die at the same point each time. That repeatable failure point is a clue. Ask the network team about limits, or push from another network to test the theory before changing Git settings.
+
+Credential problems can also masquerade as hang ups, especially with expiring tokens over HTTPS. If pushes worked yesterday and fail today at any size, refresh your credentials first. The article {{link:BLG-10079}} covers the SSH cousin of this problem, where the key is refused outright.
+
+<DataTable
+  caption="Failure pattern and likely cause"
+  columns={["Pattern", "Likely cause", "Next step"]}
+  rows={[
+    ["Fails once, retry works", "Dropped connection", "Move on, no change"],
+    ["Fails on large push only", "Buffer or proxy limit", "Raise buffer, split push"],
+    ["Fails at same size always", "Proxy or server cap", "Test another network"],
+    ["Fails at any size today", "Credentials or outage", "Refresh login, check status"],
+    ["Fails with huge file", "Repository bloat", "Remove file, use LFS"],
+  ]}
+/>
+
+Server outages deserve one check before deep debugging. Hosts publish status pages, and a five minute look can save an hour of local changes. If the host is down, your correct move is waiting, with commits safe on your machine meanwhile.
+
+
+## Switching transport when HTTPS keeps failing
+
+SSH avoids the HTTP layer entirely. There is no post buffer, and proxies that inspect web traffic usually leave SSH alone or block it clearly. Setting up a key takes a few minutes once, and pushes after that tend to be boring, which is the highest praise for infrastructure.
+
+Change the remote address to the SSH form and test with a small push first. Keep the HTTPS address noted somewhere in case a network blocks SSH. Some strict networks do, which is why HTTPS exists as the fallback. Knowing both transports makes you hard to strand.
+
+The article {{link:BLG-10434}} walks through cloning and pushing a first change, including remote setup. If you switch transport, that guide plus the SSH article {{link:BLG-10079}} cover the moving parts without guesswork.
+
+
+## Keeping pushes small as a habit
+
+Small, frequent pushes are the quiet prevention for this whole error family. Each transfer is short, failures are cheap to retry, and teammates see work sooner. Saving a week of commits for one giant push maximises transfer size and conflict risk at the same time.
+
+Commit size matters too. A commit that adds source files is light. A commit that adds generated output, media, and dependencies is heavy and usually wrong. Review the file list before committing, and let ignore rules carry the repetitive part of that judgement.
+
+When a genuinely large asset must live with the project, use large file storage designed for it. The repository then holds a small pointer while the asset lives in proper storage. Clones stay fast, pushes stay small, and the remote end stops hanging up on you.
+
+
+## Reading the full error output
+
+The title line rarely travels alone. Lines around it often mention the byte count reached, a reset connection, or a server message. Read the whole block before acting, because those companion lines separate a network drop from a server refusal. A reset during upload points at the path between you and the host. A server message about size points at limits you can plan around.
+
+Save the output when failure repeats. The size reached on each attempt is diagnostic gold. Failing at the same byte count every time suggests a hard cap. Failing at random points suggests an unstable connection. Sharing that pattern with a network team or host support gets you past the generic advice and toward the actual limit.
+
+## Common mistakes
+
+### 1. Changing settings before retrying
+
+A single dropped connection needs no configuration change. Retry first. Only when failure repeats should buffers, transports, and commit sizes enter the conversation.
+
+### 2. Raising the buffer and forgetting the huge file
+
+The push squeaks through, the repository stays bloated, and every clone suffers. Find the large file and deal with it properly. The buffer is a bridge, not a destination.
+
+### 3. Force pushing after a hang up
+
+Force does not fix a connection problem and can overwrite remote history. The remote was never updated, so a normal push after fixing the cause is the correct finish.
+
+### 4. Ignoring the network in the middle
+
+Proxies and firewalls cut long requests in ways that look like Git faults. Test from another network before rewriting history or changing transports.
+
+### 5. Pushing a week of work at once
+
+Giant pushes maximise every limit at once. Push small and often, and this error becomes rare enough that a simple retry handles it.
+
+
+## Go deeper
+
+The git config documentation at [the official Git documentation](https://git-scm.com/docs/git-config), checked on `2026-12-14`, defines the http.postBuffer setting. The git push documentation at [the official Git documentation](https://git-scm.com/docs/git-push), also checked on `2026-12-14`, covers transports and push behaviour. The SSH guide at [GitHub Docs](https://docs.github.com/en/authentication/connecting-to-github-with-ssh), checked on `2026-12-14`, walks through key setup.
+
+On this site, continue with the course {{link:CRS-0014}} for remotes in depth. The article {{link:BLG-10076}} covers failed push messages broadly, and {{link:BLG-10079}} fixes SSH permission errors. The article {{link:BLG-11423}} shows adding a second remote when you need one.
+
+## Frequently asked questions
+
+**Did my push partly succeed?**
+
+Usually not in a way that harms the remote. Git updates refs only after the objects arrive safely, so a dropped connection leaves the remote branch unchanged. Fetch and compare to confirm, then push again.
+
+**What does raising http.postBuffer do?**
+
+It lets Git send larger chunks of data in one HTTP request instead of splitting early. That helps when a proxy or server mishandles the default chunking on big pushes. It is a workaround, not a cure for giant files.
+
+**Why does this happen only on large pushes?**
+
+Large transfers take longer and pass through more timeout and size limits. A proxy, firewall, or server setting that tolerates small pushes may cut a long one. Smaller pushes stay under those limits.
+
+**Should I switch from HTTPS to SSH?**
+
+It can help, since SSH avoids HTTP buffer and proxy issues entirely. If large pushes keep failing over HTTPS, set up an SSH key and change the remote address. Many teams prefer SSH for exactly this reliability.
+
+**How do I stop committing huge files?**
+
+List the largest files in the commit, move true binaries to proper storage or Git LFS, and add ignore rules for build output. A repository of source code rarely needs files measured in hundreds of megabytes.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

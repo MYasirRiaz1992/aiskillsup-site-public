@@ -1,0 +1,177 @@
+---
+id: BLG-12478
+title: "How to Fix \"server certificate verification failed\" When Git Cannot Verify GitHub"
+slug: how-to-fix-server-certificate-verification-failed-when-git-cannot-verify-github
+description: "Trace a Git certificate failure to an outdated CA bundle or a proxy setting, install the correct trust roots, and keep verification switched on throughout."
+category: "Troubleshooting and Fixes"
+subcategory: "Git Errors"
+articleType: "Fix an error"
+topics: ["Git certificate error", "CA bundle", "TLS verification", "proxy"]
+entities: ["Git", "GitHub", "TLS", "certificate authority"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "git server certificate verification failed cafile"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Is it safe to turn certificate verification off?"
+    a: "No. Without verification, Git cannot tell GitHub from an impostor on the network. Fix the trust roots or the proxy instead, and keep verification on."
+  - q: "What is a CA bundle?"
+    a: "It is a file of trusted certificate authority roots. Git checks the server certificate against those roots to confirm the server is who it claims to be."
+  - q: "Why does my browser open GitHub while Git fails?"
+    a: "The browser and Git may use different trust stores. A fresh browser store can pass while an outdated bundle beside Git fails the same check."
+  - q: "Can a company proxy cause this error?"
+    a: "Yes. Some proxies inspect encrypted traffic with their own certificate. Your machine must trust the company root certificate, installed the proper way by your IT team."
+  - q: "Could my system clock cause a certificate failure?"
+    a: "Yes. Certificates are valid for a date range, so a badly wrong clock makes a good certificate look expired or not yet valid. Check the clock early."
+---
+Git stopped because it could not verify the certificate of the server it reached. Treat that as a trust problem to repair, not a switch to turn off. The usual causes are an outdated certificate authority bundle, a wrong bundle path in your config, or a proxy that presents its own certificate. Fix the trust roots, and the same command succeeds with verification fully on.
+
+Be clear about what was tested here. No live remote was contacted while writing, and the exact GitHub certificate error was not reproduced. The diagnostic commands below were run locally. They showed no custom bundle path in the test config, and a system bundle present on disk. Follow the same checks on your machine, where the real cause will show itself.
+
+The course {{link:CRS-0015}} covers GitHub workflows. The article {{link:BLG-10037}} shows publishing a project on GitHub. The article {{link:BLG-10079}} covers SSH permission errors, and {{link:BLG-10036}} explains Git itself. HTTPS and SSH fail in different ways, and this guide stays with the HTTPS certificate path.
+
+<KeyFacts facts={[
+  { label: "Failed check", value: "Server certificate trust" },
+  { label: "Usual cause", value: "Outdated CA bundle" },
+  { label: "Other cause", value: "Proxy certificate" },
+  { label: "Verification", value: "Stays switched on" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Understand what verification protects
+
+When Git connects over HTTPS, the server presents a certificate. That certificate claims an identity, such as the GitHub host name, and carries a signature from a certificate authority. Git checks the signature against its trusted roots, checks the host name matches, and checks the dates are valid. Only then does it send your credentials or your code.
+
+Each failed check has a plain meaning. An unknown issuer means the signing authority is not in the trusted bundle. A name mismatch means the certificate belongs to a different host. An expired certificate means the dates no longer cover today. The article {{link:BLG-10377}} compares HTTP and HTTPS, and {{link:BLG-11386}} explains how the protocols work. Verification is the part that makes the S in HTTPS worth anything.
+
+Turning verification off deletes all three checks at once. Any machine between you and GitHub could then present any certificate and read or alter your traffic. That is why this guide never offers that switch as a fix. The repair always restores proper trust.
+
+## Inspect your current trust settings
+
+Start by asking Git what trust settings it already has. A custom bundle path, a proxy address or a backend choice may be set in your config. The command below prints matching settings with the file each one came from. In the local test it printed nothing, which means Git was using its defaults.
+
+```bash
+git config --show-origin --get-regexp 'http\..*'
+```
+
+Read whatever your machine prints with care. A bundle path pointing at a file that no longer exists breaks verification at once. A proxy address you do not recognise explains a certificate you do not recognise. A setting inherited from an old project template can haunt every clone on the machine.
+
+Next, confirm the bundle file itself exists and is readable. On the test machine, the system bundle sat at the standard Linux location and was present. Your path differs by platform and install method, so check the path your config names, or the one your Git package ships. An empty or truncated bundle file fails every check.
+
+```bash
+ls -l /etc/ssl/certs/ca-certificates.crt
+```
+
+<DataTable
+  caption="Certificate failure causes and proper fixes"
+  columns={["Cause", "Clue", "Proper fix"]}
+  rows={[
+    ["Outdated CA bundle", "Old Git or old system package", "Update Git and the CA package"],
+    ["Wrong bundle path", "Config points at a missing file", "Correct or remove the path setting"],
+    ["Company proxy", "Works at home, fails at work", "Install the company root properly"],
+    ["Wrong system clock", "Dates look expired everywhere", "Correct the clock and time zone"],
+    ["Security software", "Fails after a tool install", "Trust its root or adjust the tool"],
+  ]}
+  source="Author diagnosis summary, checked on 2026-12-15"
+/>
+
+## Update the bundle and correct the path
+
+The most common repair is simply updating. Certificate authorities change over time, and old bundles miss newer roots. Update Git itself, and update the system certificate package beside it. On many systems the bundle ships with the operating system, so a system update is part of the fix.
+
+If your config names a bundle path, verify that exact file. When the file is missing or stale, point the setting at the current bundle, or remove the setting so Git uses its default. The command below sets the path explicitly, which suits machines where the default lookup fails. Use the real path on your system, not the sample one.
+
+```bash
+git config --global http.sslCAInfo /etc/ssl/certs/ca-certificates.crt
+```
+
+On Windows, Git can also use the Windows certificate store through its Schannel backend. That store is maintained by the operating system, so it stays current with system updates. If your organisation manages trust through Windows policy, that backend aligns Git with the rest of the machine. Ask your IT team which backend they expect before you switch anything.
+
+The article {{link:BLG-11894}} covers a close cousin of this error, the local issuer certificate message. The article {{link:BLG-11791}} shows checking when a certificate will expire. Both help you confirm whether dates or issuers are your problem. The course {{link:CRS-0014}} fills in the wider Git background.
+
+<Callout type="warning" title="Never fix this by disabling verification">
+  Switching verification off lets any impostor server read and alter your traffic. Repair the bundle, the path or the proxy trust instead.
+</Callout>
+
+## Worked example: the outdated bundle on a fresh laptop
+
+Picture a developer with a new laptop and an old Git installer copied from a shared drive. The browser opens GitHub without complaint. The first clone over HTTPS fails with the certificate verification message. The difference is the trust store. The browser uses a current store, while the old Git install carries an old bundle.
+
+The diagnosis follows this guide. The config check shows no custom bundle path and no proxy. The clock is correct. The Git version is years old. Updating Git and the system certificate package refreshes the bundle, and the same clone command then succeeds. Verification stayed on for every attempt.
+
+Now picture the office variant. The same laptop clones fine at home and fails at work. That pattern points at the company proxy, which inspects encrypted traffic with its own certificate. The proper fix is installing the company root certificate through IT channels, so Git trusts the proxy on purpose. Guessing at settings, or disabling verification, would leave the machine open on every network.
+
+The article {{link:BLG-12476}} covers a missing remote helper, which fails before any connection begins. The article {{link:BLG-10077}} covers remote setup errors. The article {{link:BLG-10095}} lists common Git mistakes. Placing your error in that family tree saves hours. Certificate errors happen after the connection starts, during the trust check.
+
+## Confirm the fix and keep trust current
+
+Retry the exact command that failed. A clone, fetch or push that now completes, with no verification switch anywhere in your config, is the proof. If it still fails, read the new message closely. The wording often narrows from a general failure to a specific issuer, name or date problem.
+
+Check your config once more for any setting that weakens verification, perhaps added by an old tutorial or a copied template. Remove such settings wherever you find them, in local and global config alike. A machine that once had verification disabled may still carry the setting silently. The config listing command from earlier reveals it.
+
+Keep the bundle current as routine maintenance. System updates, Git updates and browser updates all refresh trust stores on their own schedules. When a certificate error appears on a machine that worked yesterday, ask what changed. An expired root, a new proxy or a moved bundle file usually answers the question.
+
+## Tell a trust fault apart from a network fault
+
+Certificate errors arrive after the connection opens, which separates them from plain network failures. A machine with no route to the server reports a connection problem instead. A blocked port times out or refuses. When the message mentions certificates, the network path already worked, and the argument is purely about trust. That narrows your search to bundles, paths, proxies and clocks.
+
+Use the browser as a rough witness, not as proof. If the browser also warns about the certificate, the problem may sit with the network or the server, and you should stop and investigate before entering any credentials. If the browser is happy while Git fails, the difference lies in the trust stores each tool uses. That single comparison often halves the diagnosis time.
+
+Write down what you changed during the repair. Note the old bundle path, the new one, and any proxy setting you touched. Certificate faults return after system upgrades and network changes, and your note turns the next incident into a five minute job. Share the note with your team when the cause was a shared proxy or a shared installer. One shared diagnosis should spare everyone else the same afternoon.
+
+## Common mistakes
+
+### 1. Disabling verification to make the error vanish
+
+That removes the protection entirely. Repair the trust roots so verification can pass honestly.
+
+### 2. Copying a bundle file from a random website
+
+Trust roots must come from your system or your organisation. A downloaded bundle can smuggle in an attacker root.
+
+### 3. Ignoring the proxy clue
+
+Working at home and failing at work points at the office proxy. Install its root through IT channels.
+
+### 4. Forgetting the system clock
+
+A wrong clock makes good certificates look expired. Check the date before deeper surgery.
+
+### 5. Leaving an old weak setting in global config
+
+A copied template may have disabled verification long ago. List your settings and remove it.
+
+## Go deeper
+
+The official [Git config documentation](https://git-scm.com/docs/git-config), checked on `2026-12-15`, documents the bundle path and related HTTP settings. The official [curl guide to SSL certificates](https://curl.se/docs/sslcerts.html), checked on `2026-12-15`, explains how the transfer library under Git verifies servers. The official [Git clone documentation](https://git-scm.com/docs/git-clone), checked on `2026-12-15`, covers the HTTPS transport that performs the check.
+
+Continue with {{link:BLG-11894}} for the local issuer variant and {{link:BLG-11791}} for certificate expiry checks. Then read {{link:BLG-12476}} for helper failures before the connection. Fix the trust, keep verification on, and let Git prove the server is really GitHub.
+
+## Frequently asked questions
+
+**Is it safe to turn certificate verification off?**
+
+No. Without verification, Git cannot tell GitHub from an impostor on the network. Fix the trust roots or the proxy instead, and keep verification on.
+
+**What is a CA bundle?**
+
+It is a file of trusted certificate authority roots. Git checks the server certificate against those roots to confirm the server is who it claims to be.
+
+**Why does my browser open GitHub while Git fails?**
+
+The browser and Git may use different trust stores. A fresh browser store can pass while an outdated bundle beside Git fails the same check.
+
+**Can a company proxy cause this error?**
+
+Yes. Some proxies inspect encrypted traffic with their own certificate. Your machine must trust the company root certificate, installed the proper way by your IT team.
+
+**Could my system clock cause a certificate failure?**
+
+Yes. Certificates are valid for a date range, so a badly wrong clock makes a good certificate look expired or not yet valid. Check the clock early.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

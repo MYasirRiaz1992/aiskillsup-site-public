@@ -1,0 +1,216 @@
+---
+id: BLG-11705
+title: "How to find gaps in a sequence of invoice numbers in SQL"
+slug: how-to-find-gaps-in-a-sequence-of-invoice-numbers-in-sql
+description: "Find missing invoice numbers in SQL by generating the full sequence and left joining your invoices, returning the three gaps between 1001 and 1020."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+topics: ["find missing numbers SQL", "invoice sequence gaps", "recursive CTE", "left join"]
+entities: ["SQL", "SQLite", "recursive CTE", "LEFT JOIN"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "find missing numbers in sequence sql"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "How do I find missing numbers in a sequence in SQL?"
+    a: "Generate the complete sequence of expected numbers, then left join your table onto it. Rows where the join finds no match are the missing numbers. A recursive common table expression can generate the sequence."
+  - q: "What is a recursive CTE?"
+    a: "It is a query that builds rows step by step from its own previous output. A starting row gives the first number. A repeating step adds one until a stop condition ends the sequence."
+  - q: "Why does the left join find the gaps?"
+    a: "A left join keeps every generated number, matched or not. Unmatched numbers get nulls from the invoice table. Filtering for those nulls leaves exactly the missing invoice numbers."
+  - q: "Can LAG find gaps instead?"
+    a: "Yes. LAG shows the previous invoice number, and a jump larger than one signals missing numbers between them. It locates gaps quickly, but generating the sequence lists every missing number directly."
+  - q: "What if invoice numbers restart each year?"
+    a: "Run the check separately for each year or series. Partition window functions by series, and generate sequences per series. Mixing series creates false gaps and hides real ones."
+---
+
+You find gaps in invoice numbers in SQL by generating the complete expected sequence, left joining your invoices onto it, and keeping the numbers with no match. In this guide, invoices run from 1001 to 1020 with three numbers missing. The query returns exactly those three: 1004, 1011, and 1017.
+
+Invoice numbers are supposed to form an unbroken sequence. Auditors ask about gaps because a missing number can mean a deleted invoice, a failed import, or simple human error. Finding gaps by scrolling a list works for twenty invoices and fails for twenty thousand.
+
+The trick is to stop looking only at what exists. Generate what should exist, then ask which expected numbers have no invoice. That inversion turns a hard search into a simple join.
+
+The course {{link:CRS-0032}} teaches SQL on this site. The article {{link:BLG-10118}} explains SQL for data analysis. The article {{link:BLG-10125}} compares SQL with Excel for checks like this. The article {{link:BLG-10131}} lists datasets for practising joins and sequences.
+
+<KeyFacts facts={[
+  { label: "Expected range", value: "1001 to 1020" },
+  { label: "Invoices present", value: "17" },
+  { label: "Missing numbers", value: "1004, 1011, 1017" },
+  { label: "Method", value: "Generated sequence plus left join" },
+  { label: "Alternative", value: "LAG jump detection" },
+]} />
+
+## Why gaps hide from ordinary queries
+
+A table only contains rows that exist. Selecting invoice numbers shows seventeen tidy values. Nothing in that output announces the three absences, because absence leaves no row to display.
+
+Counting gives a hint. The range from 1001 to 1020 holds twenty numbers, yet the table holds seventeen rows. Three numbers are missing somewhere. Counting tells you how many, but not which ones.
+
+You need a source of expected numbers. That source can be a generated sequence, a calendar style numbers table, or a series function in databases that provide one. Once expected numbers exist as rows, a join can compare expectation with reality.
+
+The article {{link:BLG-10119}} covers data cleaning checks of this kind. Gap detection belongs in that toolkit whenever identifiers should run without breaks.
+
+## Generating the expected sequence
+
+A recursive common table expression, or recursive CTE, builds numbers one step at a time. The first part supplies the starting value, 1001. The second part adds one to the previous value. A condition stops the process at 1020.
+
+Read the recursion as a loop written in SQL. Start at 1001. While the current number is below 1020, emit the next number. The result is twenty rows, one per expected invoice.
+
+Some databases offer a series generator instead. PostgreSQL provides generate_series for exactly this job. The join logic afterwards stays identical, so the skill transfers even when the generator spelling changes.
+
+## Worked example: three missing invoices found
+
+The query below ran in SQLite for this guide. The invoices table holds seventeen numbers between 1001 and 1020. The recursive CTE generates all twenty expected numbers, the left join matches real invoices, and the filter keeps only unmatched numbers.
+
+```sql
+WITH RECURSIVE seq(n) AS (
+  SELECT 1001
+  UNION ALL
+  SELECT n + 1 FROM seq WHERE n < 1020
+)
+SELECT seq.n AS missing_invoice
+FROM seq
+LEFT JOIN invoices
+  ON invoices.invoice_no = seq.n
+WHERE invoices.invoice_no IS NULL
+ORDER BY seq.n;
+```
+
+```text
+1004
+1011
+1017
+```
+
+Three rows come back, matching the count check: twenty expected minus seventeen present equals three missing. Each returned number is a specific invoice to investigate, not a vague warning.
+
+Verify the setup with a summary query. Counting rows and taking the minimum and maximum invoice numbers confirms the table really spans 1001 to 1020 with seventeen rows. That summary ran alongside the main query for this guide.
+
+```sql
+SELECT COUNT(*) AS present, MIN(invoice_no) AS first_no,
+       MAX(invoice_no) AS last_no
+FROM invoices;
+```
+
+```text
+17  1001  1020
+```
+
+With the range confirmed, the generated sequence bounds are justified. If the maximum were lower than expected, the sequence should still run to the expected end, because trailing missing numbers matter too. Decide bounds from business expectation, not only from present data.
+
+## How the left join exposes absence
+
+An inner join keeps only matches, so it would return the seventeen present invoices and hide the gaps. A left join keeps every generated number. Matched numbers gain invoice columns, and unmatched numbers gain nulls.
+
+Filtering where the invoice number is null keeps exactly the unmatched rows. That pattern, sometimes called an anti join, is the standard SQL answer to what is missing questions. It finds customers without orders, products without sales, and numbers without invoices.
+
+The same pattern checks completeness in pipelines. Expected months left joined to loaded months reveal missing loads. Expected stores left joined to daily sales reveal silent branches. Learn it once, use it everywhere. The article {{link:BLG-10132}} shows pipelines where such completeness checks run daily.
+
+<DataTable
+  caption="Gap check summary for invoices 1001 to 1020"
+  columns={["Measure", "Value", "Reading"]}
+  rows={[
+    ["Expected numbers", "20", "Full sequence generated"],
+    ["Invoices present", "17", "Rows in the table"],
+    ["Missing numbers", "3", "1004, 1011, 1017"],
+    ["First invoice", "1001", "Range start confirmed"],
+    ["Last invoice", "1020", "Range end confirmed"],
+  ]}
+  source="SQLite run for this guide, checked on 2026-12-14"
+/>
+
+## The LAG alternative for locating jumps
+
+Window functions offer a second route. LAG shows the previous invoice number beside each invoice. Subtracting previous from current gives the step size. A step of one means no gap. A larger step means missing numbers sit between the two.
+
+In our data, the steps larger than one occur at 1005, 1012, and 1018. Each follows a missing number: 1004 before 1005, 1011 before 1012, and 1017 before 1018. The verified run showed exactly those three jumps of size two.
+
+LAG locates gaps fast, especially in huge tables. It does not list each missing number when a gap spans several values. A jump of five tells you four numbers are missing, and you must work out which. The generated sequence method lists them directly, so prefer it for audit reports.
+
+Combine both when volume is large. Use LAG to find suspicious regions quickly. Then generate sequences only across those regions to list the exact missing numbers.
+
+## Series, duplicates, and other real world wrinkles
+
+Invoice numbers often restart. A new year, a new branch, or a new document type may start again from a base number. Run the gap check per series, or the restart looks like a giant gap and real gaps hide inside the noise.
+
+Duplicates break the count logic. If one number appears twice and another is missing, row count can still match the range size. Check for duplicates separately by grouping on invoice number and counting. Gap checks and duplicate checks are partners.
+
+Cancelled invoices deserve a policy. Many systems keep cancelled invoices as rows with a status, preserving the sequence. Deleting them creates gaps that look like errors. Prefer status flags over deletion wherever sequence integrity matters.
+
+Finally, record what you find. A gap report with dates, the query used, and the explanation for each missing number turns an audit question into a short conversation. The article {{link:BLG-10118}} reinforces this reporting discipline.
+
+<Callout type="tip" title="Count first, then list">
+  Compare row count with range size before listing gaps. The difference predicts how many missing numbers the query should return.
+</Callout>
+
+## Turning the gap list into an investigation
+
+Finding missing numbers starts the work rather than ending it. Each gap needs an explanation recorded beside it. Common explanations include cancelled documents, test invoices in a training system, numbers reserved by a crashed transaction, and imports that rejected rows.
+
+Check neighbouring invoices for clues. The invoices before and after a gap carry dates and customers. A gap between two same day invoices suggests a deleted or failed document. A gap at a month boundary may reveal a series reset that nobody documented.
+
+Search other systems before concluding loss. The missing number may live in a credit note series, a point of sale terminal, or an archive table. Invoice sequences often span more systems than the first table you query. Asking around beats accusing the data.
+
+Prevent future gaps at the source. Generate numbers inside the same transaction that saves the invoice, so failures roll back cleanly. Keep cancelled invoices as status rows. Log rejected imports with their intended numbers, so gaps arrive with explanations attached.
+
+Schedule the check. A monthly gap report, run before accounts close, catches problems while memories are fresh. The query from this guide drops into a scheduled job unchanged. Small regular checks beat one dramatic audit discovery.
+
+Keep the reports. A folder of monthly gap lists, each with explanations, becomes evidence of control. Auditors love sequences, and they love documented exceptions even more.
+
+## Common mistakes
+
+### 1. Using an inner join
+
+An inner join returns only matches, hiding every gap. Use a left join from the generated sequence. Filter for null matches to list the missing numbers.
+
+### 2. Taking bounds only from present data
+
+If the last invoices are missing, the maximum present number understates the range. Set bounds from business expectation. Trailing gaps matter as much as middle gaps.
+
+### 3. Ignoring duplicates
+
+A duplicate plus a gap can fake a correct row count. Group by invoice number and check counts. Run duplicate and gap checks together.
+
+### 4. Mixing separate series
+
+Yearly or branch restarts create false gaps. Check each series separately. Partition or filter before generating sequences.
+
+### 5. Deleting cancelled invoices
+
+Deletion breaks the sequence and invites audit questions. Keep the row with a cancelled status. The number stays accounted for.
+
+## Go deeper
+
+The SQLite WITH clause guide at [sqlite.org](https://www.sqlite.org/lang_with.html), checked on `2026-12-14`, documents recursive common table expressions. The window functions guide at [sqlite.org](https://www.sqlite.org/windowfunctions.html), checked on `2026-12-14`, documents LAG for the jump detection method.
+
+On this site, continue with the course {{link:CRS-0032}}, the article {{link:BLG-10118}} on SQL for data analysis, and the article {{link:BLG-10119}} on data cleaning. The article {{link:BLG-10132}} covers pipeline completeness checks, and {{link:BLG-10131}} offers practice datasets.
+
+## Frequently asked questions
+
+**How do I find missing numbers in a sequence in SQL?**
+
+Generate the complete sequence of expected numbers, then left join your table onto it. Rows where the join finds no match are the missing numbers. A recursive common table expression can generate the sequence.
+
+**What is a recursive CTE?**
+
+It is a query that builds rows step by step from its own previous output. A starting row gives the first number. A repeating step adds one until a stop condition ends the sequence.
+
+**Why does the left join find the gaps?**
+
+A left join keeps every generated number, matched or not. Unmatched numbers get nulls from the invoice table. Filtering for those nulls leaves exactly the missing invoice numbers.
+
+**Can LAG find gaps instead?**
+
+Yes. LAG shows the previous invoice number, and a jump larger than one signals missing numbers between them. It locates gaps quickly, but generating the sequence lists every missing number directly.
+
+**What if invoice numbers restart each year?**
+
+Run the check separately for each year or series. Partition window functions by series, and generate sequences per series. Mixing series creates false gaps and hides real ones.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

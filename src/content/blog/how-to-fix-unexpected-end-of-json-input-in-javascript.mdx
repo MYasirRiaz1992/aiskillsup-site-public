@@ -1,0 +1,237 @@
+---
+id: BLG-12488
+title: "How to Fix \"Unexpected end of JSON input\" in JavaScript"
+slug: how-to-fix-unexpected-end-of-json-input-in-javascript
+description: "Fix the JavaScript error unexpected end of JSON input by checking the response status and reading body text before parsing, so empty replies stay safe."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+articleType: "Fix an error"
+topics: ["unexpected end of JSON input", "empty response body", "response json fix"]
+entities: ["JavaScript", "JSON", "fetch", "SyntaxError"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "javascript unexpected end of json input empty response"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What causes unexpected end of JSON input in JavaScript?"
+    a: "Your code tried to parse an empty string as JSON. An empty success response is the usual source, especially a 204 no content reply from a delete or update call."
+  - q: "Why does response json fail on an empty body?"
+    a: "The json method reads the body and parses it as JSON. An empty body contains no JSON value, so the parser reaches the end and throws a SyntaxError."
+  - q: "How do you read a response safely when it may be empty?"
+    a: "Check the status first, then read the body as text. Parse the text only when it is not empty, and return null or a default value otherwise."
+  - q: "What does a 204 status mean?"
+    a: "It means the request succeeded and there is no content to return. Delete and update endpoints often reply this way, so your code must expect an empty body."
+  - q: "Can truncated JSON cause the same message?"
+    a: "Yes, JSON cut off in the middle also ends unexpectedly. Check whether the full response arrived, and inspect the raw text while debugging."
+---
+This error means your code tried to parse an empty string as JSON. Check the response status first, then read the body as text. Parse only when text exists, and return a safe value for empty replies.
+
+The usual scene is a successful delete or update. The server replies with no content, which is correct behaviour. Your code then calls the json method out of habit, and the parser chokes on nothing. The course {{link:CRS-0012}} covers JSON in depth. The article {{link:BLG-10246}} explains what JSON is and how it works. The article {{link:BLG-10047}} shows calling an API with fetch step by step. The article {{link:BLG-10089}} fixes the failed to fetch error.
+
+<KeyFacts facts={[
+  { label: "Error name", value: "SyntaxError" },
+  { label: "Usual cause", value: "Empty body parsed as JSON" },
+  { label: "Common status", value: "204 no content" },
+  { label: "Safe pattern", value: "Status, text, then parse" },
+  { label: "Empty result", value: "Return null or a default" },
+]} />
+
+## Reproduce the error on purpose
+
+A tiny local server can reply with no content, exactly like a delete endpoint. Fetch that address, note the status, and call the json method. The promise rejects with our error. Parsing an empty string directly gives the identical message, which proves the body is the problem, not the network.
+
+```javascript
+import http from "node:http";
+
+const server = http.createServer((req, res) => {
+  if (req.url.startsWith("/empty")) {
+    res.writeHead(204);
+    res.end();
+  } else {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+  }
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const base = "http://127.0.0.1:" + server.address().port;
+
+try {
+  const response = await fetch(base + "/empty");
+  console.log("empty status", response.status);
+  await response.json();
+} catch (error) {
+  console.log(error.name + ": " + error.message);
+}
+
+try {
+  JSON.parse("");
+} catch (error) {
+  console.log(error.name + ": " + error.message);
+}
+server.close();
+```
+
+The tested output in Node was:
+
+```text
+empty status 204
+SyntaxError: Unexpected end of JSON input
+SyntaxError: Unexpected end of JSON input
+```
+
+The status printed as 204 before the failure. That number is the clue. It means success with no content. The second test removes fetch entirely. Parsing an empty string alone throws the same SyntaxError. So the parser is innocent. It received nothing and reported that nothing is not valid JSON. Your code must stop feeding it empty bodies. The article {{link:BLG-10809}} shows JSON parse and stringify step by step. The article {{link:BLG-10290}} fixes JSON parse unexpected token errors.
+
+## Read status and text before parsing
+
+The safe pattern has three steps. First, look at the status. A 204 reply means return your empty value at once. Second, read the body as text, which never throws on empty content. Third, parse the text only when it contains something. This pattern handles empty success replies, normal JSON replies, and odd empty bodies from misbehaving endpoints.
+
+```javascript
+async function readJson(url) {
+  const response = await fetch(url);
+  if (response.status === 204) return null;
+  const text = await response.text();
+  return text ? JSON.parse(text) : null;
+}
+
+console.log("fixed empty:", await readJson(base + "/empty"));
+console.log("fixed ok:", await readJson(base + "/ok"));
+```
+
+The tested output in Node was:
+
+```text
+fixed empty: null
+fixed ok: { ok: true }
+```
+
+The empty reply now returns null calmly. The normal reply parses into an object as before. Callers check for null when the endpoint may return no content. That check is honest about the API contract. Some endpoints always return data. Others return nothing on success. Your reading code should match the contract of each endpoint, instead of assuming JSON everywhere. The article {{link:BLG-10413}} shows fetch with async and await plus error handling. The article {{link:BLG-10215}} explains async and await for beginners.
+
+<Callout type="tip" title="Text first, parse second">
+  Reading the body as text gives you a chance to inspect it. Empty text becomes a safe default. Real JSON text parses as usual. One pattern covers both.
+</Callout>
+
+## Choose the right empty value
+
+Null is a clear signal for no content. Sometimes an empty object or empty list suits the caller better. A list endpoint that returns nothing might map to an empty list, so rendering code needs no special case. Decide per endpoint, and document the choice where the helper lives. Consistency matters more than the specific value. Mixed conventions force every caller to guess.
+
+Also check the status for real errors before parsing. An error reply may carry an HTML page or plain text instead of JSON. Parsing that text throws a different SyntaxError about unexpected tokens. Reading text first lets you log the actual body while debugging. That raw text often names the real problem, such as a login page returned instead of data. The article {{link:BLG-11286}} fixes the unexpected token error with JSON. The article {{link:BLG-10088}} fixes CORS errors when calling an API.
+
+## Worked example: delete then refresh a list
+
+Imagine a notes app with a delete button. The delete call returns 204 with no body. A first version calls the json method and crashes, even though the delete worked. The repair uses the safe reader. Null means the delete succeeded with nothing to show. The app then refreshes the list with a normal GET call that returns JSON.
+
+```javascript
+async function deleteNote(id) {
+  const response = await fetch(base + "/empty", { method: "DELETE" });
+  if (response.status === 204) return null;
+  const text = await response.text();
+  return text ? JSON.parse(text) : null;
+}
+
+const result = await deleteNote(7);
+console.log("delete result:", result);
+console.log("list refresh:", await readJson(base + "/ok"));
+```
+
+The tested output in Node was:
+
+```text
+delete result: null
+list refresh: { ok: true }
+```
+
+The delete succeeded and returned null, exactly as designed. The refresh returned data. Each call got the reading pattern its contract requires. Notice that the reader never saw an error. Before the fix, the app showed a failure message for a delete that had actually worked. That kind of false alarm destroys trust quickly. Matching your parser to the endpoint contract prevents it.
+
+<DataTable
+  caption="Response kinds and safe reading patterns"
+  columns={["Response kind", "Status", "Body", "Safe reading"]}
+  rows={[
+    ["No content success", "204", "Empty", "Return null at once"],
+    ["Normal JSON data", "200", "JSON text", "Parse after text check"],
+    ["Empty body surprise", "200", "Empty", "Return a default value"],
+    ["Error with HTML page", "500", "HTML text", "Log text, show error"],
+    ["Truncated JSON", "200", "Partial JSON", "Inspect raw text first"],
+  ]}
+  source="MDN Response json and text references checked on 2026-12-15, examples tested in Node with a local server"
+/>
+
+## Truncated JSON gives the same message
+
+Empty bodies are the main cause, but cut off JSON matches too. If a response stops mid value, the parser reaches the end while expecting more. The message is identical. While debugging, log the raw text length and its final characters. A body that ends mid word points to truncation. A body of length zero points to no content. That one measurement separates the two causes.
+
+Storage code triggers this error as well. Reading a saved value that was never written gives an empty or missing string. Parsing it throws our error. Guard stored text the same way. Check that text exists before parsing, and fall back to a default when it does not. The pattern travels well. Wherever text might be empty, check before you parse. The article {{link:BLG-12486}} fixes the GET and HEAD body error in this batch. The article {{link:BLG-10657}} shows reading and writing JSON files in Node.
+
+One honest limit applies. The safe pattern cannot invent data the server never sent. If an endpoint should return JSON but sends nothing, returning null hides a server bug. Log empty bodies from endpoints that promise data. Silence is right for 204 replies. Silence is wrong for broken data endpoints. Your logs should tell those apart.
+
+## Habits that prevent this error
+
+Know each endpoint contract before writing the fetch call. Note which calls return data and which return no content. Use one shared safe reader helper, so the pattern is written and tested once. Check status before parsing, always. Log raw text during development when parsing fails.
+
+Test the empty case on purpose. Point your code at a local endpoint that returns 204. Confirm the page stays calm. That five minute test prevents a confusing production crash. Empty success is a normal part of API life. Treat it as a planned case, not a surprise.
+
+## Design the helper once, use it everywhere
+
+Scattered parsing code is how this error keeps returning. One call site checks the status, another forgets, and the forgotten one crashes on the first empty reply. A single shared helper ends that lottery. Every fetch that may return JSON goes through the helper. The helper owns the status check, the text read and the guarded parse. Callers receive data, null, or a thrown error with a clear message.
+
+Give the helper a name that states its contract. A name such as readJsonOrNull tells callers an empty reply is possible. They then handle null deliberately instead of discovering it in production. Where an endpoint must return data, use a stricter helper that throws on empty bodies. Two small helpers with honest names beat one vague helper that guesses.
+
+Test the helper against three local cases. A normal JSON reply should parse. A 204 reply should return null. An error status with a text body should surface the text in your log. Those three cases cover the shapes real APIs send. Running them takes minutes with a tiny local server, as this article showed. The article {{link:BLG-10413}} supports the async fetch shape, and {{link:BLG-10246}} explains the JSON format underneath.
+
+Teams benefit beyond the single fix. New developers copy the helper pattern instead of inventing their own parsing. Code review gets easier, because the risky step lives in one reviewed place. When the API contract changes, one helper changes with it. That is how a small defensive pattern becomes durable infrastructure.
+
+## Common mistakes
+
+### 1. Calling the json method on every response
+
+Delete and update endpoints often return no content. Check the status and read text before parsing anything.
+
+### 2. Assuming success always means JSON data
+
+A 204 reply is success with an empty body. Return null or a default instead of parsing nothing.
+
+### 3. Parsing stored text without an existence check
+
+A value that was never saved reads back empty. Check the text exists before parsing, with a default fallback.
+
+### 4. Hiding broken data endpoints behind defaults
+
+Null is right for no content replies. Log empty bodies from endpoints that promise data, so server bugs stay visible.
+
+### 5. Debugging without looking at the raw body
+
+The raw text separates empty, truncated and HTML bodies at a glance. Log its length and ending while you investigate.
+
+## Go deeper
+
+The official [MDN Response json reference](https://developer.mozilla.org/en-US/docs/Web/API/Response/json), checked on `2026-12-15`, documents parsing a response body. The official [MDN Response text reference](https://developer.mozilla.org/en-US/docs/Web/API/Response/text), checked on `2026-12-15`, covers reading the body as text first. The official [MDN JSON parse reference](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse), checked on `2026-12-15`, explains parse errors.
+
+On this site, continue with {{link:BLG-10246}} for JSON basics and {{link:BLG-10809}} for parse and stringify practice. The course {{link:CRS-0012}} strengthens the foundation under every fix.
+
+## Frequently asked questions
+
+**What causes unexpected end of JSON input in JavaScript?**
+
+Your code tried to parse an empty string as JSON. An empty success response is the usual source, especially a 204 no content reply from a delete or update call.
+
+**Why does response json fail on an empty body?**
+
+The json method reads the body and parses it as JSON. An empty body contains no JSON value, so the parser reaches the end and throws a SyntaxError.
+
+**How do you read a response safely when it may be empty?**
+
+Check the status first, then read the body as text. Parse the text only when it is not empty, and return null or a default value otherwise.
+
+**What does a 204 status mean?**
+
+It means the request succeeded and there is no content to return. Delete and update endpoints often reply this way, so your code must expect an empty body.
+
+**Can truncated JSON cause the same message?**
+
+Yes, JSON cut off in the middle also ends unexpectedly. Check whether the full response arrived, and inspect the raw text while debugging.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

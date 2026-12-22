@@ -1,0 +1,209 @@
+---
+id: BLG-12268
+title: "ON DELETE CASCADE vs SET NULL: What Happens to Child Rows in SQL?"
+slug: on-delete-cascade-vs-set-null-what-happens-to-child-rows-in-sql
+description: "ON DELETE CASCADE vs SET NULL in SQL: delete one author under both rules and see orders vanish while posts survive with an empty author."
+category: "Web Development"
+subcategory: "Databases"
+topics: ["ON DELETE CASCADE", "SET NULL", "foreign keys", "SQL comparison"]
+entities: ["SQL", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Comparison"
+mainPhrase: "on delete cascade vs set null sql"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does ON DELETE CASCADE do?"
+    a: "When the parent row is deleted, the database deletes every child row that points at it. The children vanish in the same operation, with no extra query."
+  - q: "What does ON DELETE SET NULL do?"
+    a: "When the parent row is deleted, child rows survive and their link column becomes empty. The child keeps its own data and simply loses its parent."
+  - q: "Which rule suits order history?"
+    a: "Neither rule should erase order history quietly. Refusing the parent delete is usually safest for orders, so records stay complete for accounts and audits."
+  - q: "Can SET NULL work when the column forbids empty values?"
+    a: "No, the column must allow empty values for SET NULL to work. A required column and SET NULL contradict each other, so choose one design."
+  - q: "How do you test delete behaviour safely?"
+    a: "Build small sample tables, insert known rows, delete one parent and list the children. Confirm the result matches the rule before touching real data."
+---
+Choose ON DELETE CASCADE when child rows are meaningless without the parent, and choose SET NULL when child rows should survive with an empty link. Cascade deletes the children along with the parent. Set null keeps the children and clears the column that pointed at the parent.
+
+This comparison deletes one author under both rules. The course {{link:CRS-0032}} teaches SQL on this site. The article {{link:BLG-10065}} helps you choose a database for a web app. The article {{link:BLG-10066}} explains relational databases, tables, keys and SQL. The article {{link:BLG-10067}} explains MongoDB and how it works.
+
+<KeyFacts facts={[
+  { label: "Cascade result", value: "Child rows deleted with parent" },
+  { label: "Set null result", value: "Child rows survive, link emptied" },
+  { label: "Column need", value: "Set null needs empty values allowed" },
+  { label: "History data", value: "Often refuse the delete instead" },
+  { label: "Test method", value: "Delete one parent, list children" },
+]} />
+
+## Selection rules before the details
+
+Ask one question about the child row. Does it still mean anything after the parent is gone? A line item inside a deleted order means nothing alone, so cascade fits. A blog post by a departed author still has readers, so set null fits and the byline can show a former author note.
+
+Ask a second question about history. Money, legal and audit records usually must survive. For those tables, neither automatic rule is the kind choice. Refusing the parent delete forces a human decision, which is exactly what history data deserves. The default behaviour in most databases already refuses, and that default is wise.
+
+Ask a third question about the column itself. Set null needs the link column to allow empty values. If every child must have a parent by business rule, set null contradicts the design. Pick cascade, or refuse the delete, and keep the column required.
+
+Every SQL example in this guide was run in SQLite for real, and the output shown is exact. The sample data is invented. The lesson {{link:CRS-003202}} covers tables, rows and columns. The lesson {{link:CRS-003205}} covers adding, updating and deleting data.
+
+## The comparison at a glance
+
+The two rules differ in one moment, the parent delete. Everything before that moment looks identical. The tables, inserts and queries behave the same. Only the fate of the children changes, which is why a side by side test teaches the difference so well.
+
+<DataTable
+  caption="ON DELETE CASCADE compared with SET NULL"
+  columns={["Question", "CASCADE", "SET NULL"]}
+  rows={[
+    ["Child rows after parent delete", "Deleted", "Kept, link emptied"],
+    ["Column must allow empty values", "No", "Yes"],
+    ["Suits which children", "Meaningless without parent", "Valuable on their own"],
+    ["Risk if chosen wrongly", "Silent data loss", "Orphan looking rows"],
+    ["History records", "Dangerous", "Still risky, prefer refuse"],
+  ]}
+  source="SQLite official documentation checked for this guide"
+/>
+
+Read the risk row twice. Cascade chosen wrongly destroys data silently and completely. Set null chosen wrongly leaves rows that look abandoned, which is visible and repairable. When you are unsure between the two, the repairable mistake is usually the kinder one. Certainty should drive cascade, never convenience.
+
+## Setting up both rules side by side
+
+The test uses one authors table and two child tables. Orders use cascade, as if an order belonged wholly to its author account. Posts use set null, because published writing should outlive an author account. Foreign key enforcement is switched on, which SQLite requires per connection.
+
+```sql
+PRAGMA foreign_keys = ON;
+CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT);
+CREATE TABLE orders_c (
+  id INTEGER PRIMARY KEY,
+  author_id INTEGER REFERENCES authors(id) ON DELETE CASCADE,
+  item TEXT
+);
+CREATE TABLE posts_n (
+  id INTEGER PRIMARY KEY,
+  author_id INTEGER REFERENCES authors(id) ON DELETE SET NULL,
+  title TEXT
+);
+INSERT INTO authors VALUES (1, 'Ayesha'), (2, 'Bilal');
+INSERT INTO orders_c VALUES (101, 1, 'Notebook'), (102, 2, 'Pen set');
+INSERT INTO posts_n VALUES (201, 1, 'Hello SQL'), (202, 2, 'Joins Guide');
+```
+
+Each author owns one order and one post. Deleting author 1 should remove order 101 completely. Post 201 should survive with an empty author value. Author 2 and both of those rows should remain untouched. Clear predictions before the delete make the result easy to judge.
+
+## Worked example: deleting one author under both rules
+
+Here is the delete and the two listings that followed it in the tested run. One statement removed the author. The database applied both rules in the same operation.
+
+```sql
+DELETE FROM authors WHERE id = 1;
+SELECT 'orders_c' AS tbl, id, author_id, item FROM orders_c;
+SELECT 'posts_n' AS tbl, id, author_id, title FROM posts_n;
+```
+
+The exact output captured from SQLite was:
+
+```text
+tbl       id   author_id  item
+--------  ---  ---------  -------
+orders_c  102  2          Pen set
+tbl       id   author_id  title
+-------  ---  ---------  -----------
+posts_n   201             Hello SQL
+posts_n   202  2          Joins Guide
+```
+
+Read the orders listing first. Order 101 is gone. Cascade deleted it with its author, exactly as designed. Only Bilal and the pen set order remain. No warning appeared, because cascade is silent by design. That silence is the feature and the danger in one package.
+
+Read the posts listing next. Post 201 still exists with its title intact. Its author value is empty, shown as blank space in the output. Post 202 still points at author 2. The writing survived the account, and the empty link honestly records that the author is gone.
+
+Now imagine both tables held real business data. Cascade on orders would erase purchase history the moment an account closed. Accounts teams would discover the loss months later. Set null on posts preserves the content and asks only for a byline decision. The right rule follows the meaning of the child row, never the mood of the developer. The lesson {{link:CRS-003206}} covers joining tables, which you use to display surviving posts with author names. The lesson {{link:CRS-003208}} builds a small database project.
+
+<Callout type="warning" title="Cascade is silent by design">
+  Cascade deletes child rows with no warning and no undo. Choose it only when the children are truly meaningless without the parent.
+</Callout>
+
+## Displaying survivors after set null
+
+Surviving rows need display care. A join from posts to authors with an inner join would drop post 201 from listings, quietly undoing the survival you chose. Use a left join so every post appears, and show a fallback byline when the author value is empty. Former author is honest text that readers understand.
+
+Reports need the same care. Counting posts per author should include an unknown bucket, or totals will not match the post count. Empty links are data, not errors, once you choose set null. Treat them as a real category everywhere the data appears.
+
+Cleanup policy is the last piece. Some teams later reassign orphan looking rows to a house account. Others keep the empty link forever as history. Either policy works when it is written down and applied consistently. Drifting between policies creates bylines nobody can explain.
+
+## Dialect notes and the refuse option
+
+PostgreSQL and MySQL support both rules with the same keywords in the foreign key definition. SQLite supports them too, provided enforcement is switched on for the connection. That pragma is the classic beginner trap. The rule exists, the delete runs, and nothing cascades, because enforcement was off. Test with enforcement on before you judge any rule.
+
+Remember the third option throughout. Refusing the delete, often called restrict or no action, keeps parent and children until a human sorts the relationship out. For orders, payments and legal records, refusal is usually the professional default. Automatic rules suit data whose fate is truly automatic.
+
+Choose per relationship, not per database. One schema can cascade order line items, set null on posts, and refuse deletes on payments. Each choice states what the child row means. Written down together, those choices become documentation the next developer can trust.
+
+## Writing the decision down where it will be found
+
+Delete rules are policy disguised as syntax. Record each choice near the schema, in a comment or design note that names the relationship and the reason. Future developers then learn that posts survive authors on purpose, while line items die with orders on purpose. Without that note, a tidy minded refactor can reverse a policy nobody knew existed.
+
+Review the rules when the business changes. A blog that starts paying authors may need posts tied to payment records, which changes what deletion should mean. A shop that adds legal retention duties must revisit cascade anywhere near orders. Schema rules age with the business, and scheduled reviews catch the drift before an incident does.
+
+Teach the distinction to everyone who writes migrations. The two keywords look small in a table definition and carry opposite consequences. A team that can explain both rules in plain words, with the author example, will choose well under pressure. Shared understanding is the cheapest data protection you can buy.
+
+## A quick decision drill for new tables
+
+When a new child table appears, run the drill out loud with the team. Name the parent, name the child, and ask what the child means alone. Ask whether history or money is involved. Ask whether the link column may honestly be empty. Three answers point at cascade, set null or refusal with very little debate.
+
+Write the answers into the migration as a comment. Reviewers then check the reasoning, not only the syntax. That habit turns delete rules from private guesses into shared policy, which is exactly what data of any value deserves.
+
+## Common mistakes
+
+### 1. Cascading history data
+
+Orders and payments vanish with an account. Refuse the delete for history, or archive before any removal.
+
+### 2. Set null on a required column
+
+The design contradicts itself. Allow empty values, or choose a different delete rule.
+
+### 3. Forgetting SQLite enforcement
+
+Rules do nothing while enforcement is off. Switch it on for the connection, then test the delete.
+
+### 4. Inner joins hiding survivors
+
+Posts with empty authors drop out of listings. Use a left join and a fallback byline.
+
+### 5. Choosing by convenience
+
+Cascade feels tidy and destroys quietly. Choose by the meaning of the child row, and test on sample data.
+
+## Frequently asked questions
+
+**What does ON DELETE CASCADE do?**
+
+When the parent row is deleted, the database deletes every child row that points at it. The children vanish in the same operation, with no extra query.
+
+**What does ON DELETE SET NULL do?**
+
+When the parent row is deleted, child rows survive and their link column becomes empty. The child keeps its own data and simply loses its parent.
+
+**Which rule suits order history?**
+
+Neither rule should erase order history quietly. Refusing the parent delete is usually safest for orders, so records stay complete for accounts and audits.
+
+**Can SET NULL work when the column forbids empty values?**
+
+No, the column must allow empty values for SET NULL to work. A required column and SET NULL contradict each other, so choose one design.
+
+**How do you test delete behaviour safely?**
+
+Build small sample tables, insert known rows, delete one parent and list the children. Confirm the result matches the rule before touching real data.
+
+## Go deeper
+
+The official SQLite page for [foreign key support](https://www.sqlite.org/foreignkeys.html), checked on `2026-12-14`, documents cascade, set null and enforcement. The SQLite page for [CREATE TABLE](https://www.sqlite.org/lang_createtable.html), checked on `2026-12-14`, shows where delete rules sit in a table definition.
+
+On this site, continue with the course {{link:CRS-0032}} for the full SQL path. The article {{link:BLG-10066}} revisits tables and keys. The lesson {{link:CRS-003205}} practises deleting data safely.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

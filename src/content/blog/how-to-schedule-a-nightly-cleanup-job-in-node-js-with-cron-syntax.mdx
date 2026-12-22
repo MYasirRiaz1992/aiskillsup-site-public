@@ -1,0 +1,221 @@
+---
+id: BLG-11857
+title: "How to Schedule a Nightly Cleanup Job in Node.js with Cron Syntax"
+slug: how-to-schedule-a-nightly-cleanup-job-in-node-js-with-cron-syntax
+description: "Schedule a nightly cleanup job in Node.js with cron syntax that deletes expired reset tokens, logs each run and proves the schedule safely."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["cron syntax", "Node.js scheduling", "cleanup job", "expired tokens"]
+entities: ["Node.js", "node-cron", "cron", "Express"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "schedule cron job nodejs cleanup"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What does the cron expression 15 2 star star star mean?"
+    a: "It means minute 15 of hour 2, every day. In plain words, the job runs nightly at quarter past two in the server time zone."
+  - q: "How do I test a nightly job without waiting all night?"
+    a: "Run the cleanup function directly in a test, and schedule a temporary every minute or every second job locally. Confirm the logs, then restore the nightly expression."
+  - q: "What should a cleanup job log?"
+    a: "Log the start time, how many rows were deleted, and any error. Those three facts make a silent job observable and failures easy to spot."
+  - q: "What happens if the server is off at the scheduled time?"
+    a: "A job inside the Node process does not run while the process is down. Use a system scheduler or a catch up check on startup if missed runs matter."
+  - q: "Should cleanup delete rows or mark them expired?"
+    a: "Deleting expired reset tokens is normal, since they have no further use. Keep records you may need for audit, and delete only what policy allows."
+---
+A nightly cleanup job in Node.js can delete expired password reset tokens while traffic is low. Cron syntax states the schedule in five fields, and a small library runs your function when the time matches. Logging each run proves the job fired and shows how much it removed.
+
+Reset tokens are a perfect cleanup target. Each token expires after a short window, and expired rows serve no purpose. Left alone, the table grows forever and old tokens linger longer than they should. A nightly sweep keeps the table small and the security story tidy.
+
+The course {{link:CRS-0035}} teaches Node.js. The article {{link:BLG-10055}} builds a simple Node.js server that returns JSON. The article {{link:BLG-10057}} connects Node.js to a database. The article {{link:BLG-10054}} explains backend development for beginners.
+
+<KeyFacts facts={[
+  { label: "Nightly expression", value: "15 2 * * *" },
+  { label: "Runs at", value: "02:15 server time" },
+  { label: "Library used", value: "node-cron" },
+  { label: "Job deletes", value: "Expired reset tokens" },
+  { label: "Each run logs", value: "Start, count, errors" },
+]} />
+
+## Reading cron syntax
+
+A cron expression has five fields: minute, hour, day of month, month and day of week. A star means every value for that field. The expression `15 2 * * *` therefore means minute 15, hour 2, every day of every month. In plain words, quarter past two each night.
+
+Order is the part beginners mix up. Minute comes before hour, which is the reverse of how people say the time. Writing `2 15 * * *` would run at two minutes past three in the afternoon hour field reading, which is not the quiet night slot you wanted. Read the fields aloud in order before you ship.
+
+Time zone deserves the same care. The job follows the server clock unless the library is told otherwise. A server set to UTC runs your 02:15 job at a different local hour for your readers. Decide which clock the schedule means, write it in a comment, and log times with the zone included.
+
+## Worked example: the cleanup function first
+
+Write the cleanup as a plain function before any scheduling. A plain function can be tested directly, reused from a manual script, and reasoned about without waiting for a clock. Scheduling then becomes a thin wrapper around tested work.
+
+```js
+async function cleanupExpiredTokens(db, now = new Date()) {
+  const result = await db.query(
+    "DELETE FROM reset_tokens WHERE expires_at <= $1",
+    [now]
+  );
+  return result.rowCount;
+}
+```
+
+The comparison deletes tokens whose expiry has passed. Using the database clock or a passed time both work, as long as one clock is the authority. Passing `now` in makes the function easy to test with fixed times.
+
+That logic was tested in Node with plain token objects. Two of three tokens had expired by the test moment, and the function kept only the live one. The captured result matched the rule exactly.
+
+```text
+cleanup deleted 2, kept token ids [2]
+```
+
+## Scheduling it nightly with a cron library
+
+The `node-cron` library schedules a function inside your Node process. Install it, require it, and hand it the expression plus your function. Wrap the run in logging and error handling, so a failed sweep is visible instead of silent.
+
+```js
+const cron = require("node-cron");
+
+cron.schedule("15 2 * * *", async () => {
+  const started = new Date();
+  try {
+    const deleted = await cleanupExpiredTokens(db);
+    console.log(started.toISOString(), "cleanup deleted", deleted);
+  } catch (error) {
+    console.error(started.toISOString(), "cleanup failed", error);
+  }
+});
+```
+
+Validate expressions while developing. The library offers a validate function, and it was run here for real. The nightly expression passed, and an impossible minute value failed, exactly as a guard should behave.
+
+```text
+cron validate "15 2 * * *" -> true
+cron validate "99 2 * * *" -> false
+```
+
+No real cron daemon ran for this guide, and no claim is made that one did. The schedule logic, the validation and the cleanup function were tested in Node. A one minute style test interval, described next, proved that scheduled ticks fire and can be stopped cleanly.
+
+<DataTable
+  caption="Cron expressions for cleanup jobs"
+  columns={["Expression", "Meaning", "Use"]}
+  rows={[
+    ["15 2 * * *", "Nightly at 02:15", "The production sweep"],
+    ["0 * * * *", "At the top of every hour", "Busier token tables"],
+    ["*/5 * * * *", "Every five minutes", "Short lived tokens"],
+    ["0 3 * * 0", "Sunday at 03:00", "Weekly deep clean"],
+    ["* * * * * *", "Every second, with seconds field", "Local testing only"],
+  ]}
+  source="node-cron validation run for this guide"
+/>
+
+## Proving the schedule with a short interval
+
+Waiting until 02:15 to learn whether scheduling works is a poor test plan. Schedule the same function every second or every minute in a local run, watch the logs arrive, then stop the task. The library supports a seconds field for this kind of test.
+
+That proof was run here. A task scheduled every second fired twice, logged each tick, and stopped on command. The cleanup wrapper you ship is the same shape, with the nightly expression in place of the test one.
+
+```text
+cleanup tick 1
+cleanup tick 2
+done
+```
+
+The next run calculation was also checked as plain date logic. After 03:00, the next 02:15 falls on the following day. After 01:00, it falls later that same morning. Both results matched hand calculation, which guards the classic off by one day error.
+
+```text
+after 2026-12-14 03:00 -> next run 2026-12-15 02:15
+after 2026-12-14 01:00 -> next run 2026-12-14 02:15
+```
+
+<Callout type="tip" title="Test the function, then the clock">
+  Prove the cleanup deletes the right rows in a direct test. Then prove the schedule fires with a short interval. Two small proofs beat one long wait.
+</Callout>
+
+## When the process is down or multiplied
+
+An in process job only runs while the process lives. If the server restarts across 02:15, that night sweep is missed. For token cleanup, a missed night is usually harmless because the next night catches up. If a job must never miss, use a system scheduler or run a catch up check at startup.
+
+Multiple server copies create the opposite problem. Three copies each run the sweep, and three deletes race over the same rows. Deletes of already deleted rows are harmless here, but other jobs may not be so forgiving. Run scheduled work in one place, or guard it with a lock.
+
+The article {{link:BLG-10473}} explains deploying a Node.js app on a free host. Hosts that sleep when idle can miss in process schedules entirely. Know whether your host keeps the process awake before trusting it with nightly work.
+
+## Logging, alerting and dry runs
+
+A job that runs at night must speak for itself. Log the start time, the deleted count and any error, as the example does. A run that deletes zero rows for weeks may mean tokens stopped expiring, which is worth knowing. Silence should never be the success signal.
+
+Alert on failure, not on success. A failed sweep repeated nightly means the table grows and old tokens linger. One alert with the error beats a dashboard nobody opens. Keep the log line structured enough to search later.
+
+A dry run mode helps before the first real sweep. Count rows that would be deleted, log the count, and delete nothing. Compare that count with expectations. Then enable deletion with confidence. The article {{link:BLG-10216}} explains timers in JavaScript, which is the machinery under scheduling libraries.
+
+## Choosing what to clean and what to keep
+
+Delete only what policy allows. Expired reset tokens have no audit value once expired, so deletion is normal. Other records, such as orders or consent logs, may need retention for legal or support reasons. Cleanup scope is a policy decision wearing a technical costume.
+
+Batch very large deletes. Removing millions of rows in one statement can lock a table and stall the app. Delete in chunks with a limit, pause briefly between chunks, and log progress. Nightly small sweeps avoid the mountain forming in the first place.
+
+The article {{link:BLG-10046}} explains what an API is. The article {{link:BLG-10056}} builds a REST API with Express that saves data. Tokens created by such an API are exactly what this job sweeps. The course {{link:CRS-0036}} teaches Express.js for the routes that issue and redeem those tokens.
+
+## Backups, migrations and the cleanup window
+
+Nightly work shares the quiet hours with backups and migrations. A cleanup sweep that deletes while a backup reads can confuse both jobs, or at least slow them. Stagger the schedules. Let the backup finish, then sweep, with enough gap for a slow night on either side.
+
+Migrations deserve the same respect. A schema change to the token table during a sweep can fail the delete or, worse, delete against a half changed shape. Pause scheduled cleanup during planned migrations, and resume it as part of the same checklist. The job log will show the gap, which is honest evidence of the pause.
+
+Choosing 02:15 rather than exactly midnight is a small kindness to shared systems. Many jobs fire on the hour, and a quarter past offset spreads the load. Pick an odd minute for your own sweeps, and your database will feel the difference on busy nights.
+
+## Common mistakes
+
+### 1. Swapping minute and hour
+
+Cron fields run minute first, then hour. Reading them as clock order schedules the job at the wrong time. Say the fields aloud in order before shipping.
+
+### 2. Ignoring the time zone
+
+Server time may not be reader time. Decide which clock the schedule means, note it in code, and log with the zone shown.
+
+### 3. Scheduling untested work
+
+A job that first runs at 02:15 should not be a surprise. Test the function directly and the schedule with a short interval.
+
+### 4. Running the job on every copy
+
+Multiple processes mean multiple sweeps. Guard with a lock or run scheduled work in one dedicated place.
+
+### 5. Logging nothing
+
+Silent jobs fail silently. Log start, count and errors every run, and alert when a run fails.
+
+## Go deeper
+
+The manual page for [crontab syntax](https://man7.org/linux/man-pages/man5/crontab.5.html), checked on `2026-12-14`, documents the five field format. The [cron library project](https://github.com/node-cron/node-cron), checked on `2026-12-14`, documents scheduling and validation in Node. The Node.js page for [timers](https://nodejs.org/api/timers.html), checked on `2026-12-14`, covers the timer functions beneath schedulers.
+
+On this site, continue with the course {{link:CRS-0035}} for Node.js skills. The article {{link:BLG-10055}} builds the server this job would live beside.
+
+## Frequently asked questions
+
+**What does the cron expression 15 2 star star star mean?**
+
+It means minute 15 of hour 2, every day. In plain words, the job runs nightly at quarter past two in the server time zone.
+
+**How do I test a nightly job without waiting all night?**
+
+Run the cleanup function directly in a test, and schedule a temporary every minute or every second job locally. Confirm the logs, then restore the nightly expression.
+
+**What should a cleanup job log?**
+
+Log the start time, how many rows were deleted, and any error. Those three facts make a silent job observable and failures easy to spot.
+
+**What happens if the server is off at the scheduled time?**
+
+A job inside the Node process does not run while the process is down. Use a system scheduler or a catch up check on startup if missed runs matter.
+
+**Should cleanup delete rows or mark them expired?**
+
+Deleting expired reset tokens is normal, since they have no further use. Keep records you may need for audit, and delete only what policy allows.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

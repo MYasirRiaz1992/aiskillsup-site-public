@@ -1,0 +1,227 @@
+---
+id: BLG-12125
+title: "What is multi head attention and why do transformers use several heads?"
+slug: what-is-multi-head-attention-and-why-do-transformers-use-several-heads
+description: "Multi head attention runs several attention calculations in parallel so a transformer can track different word relationships at the same time."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+topics: ["multi head attention", "transformer", "attention heads", "queries", "keys"]
+entities: ["multi head attention", "transformer", "attention", "Hugging Face"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Explainer"
+mainPhrase: "multi head attention transformer heads explained"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is multi head attention?"
+    a: "It is attention computed several times in parallel, once per head. Each head works on a slice of the model width and learns its own pattern of links."
+  - q: "Why not use one big attention head?"
+    a: "One head produces one pattern of links per word. Several heads let the model track grammar, meaning and position links at the same time."
+  - q: "Do heads cost extra parameters?"
+    a: "Not much. The projection matrices keep the same total size and each head uses a slice. Splitting into heads mostly rearranges the same maths."
+  - q: "What do different heads learn?"
+    a: "Trained heads often specialise. Some track nearby words, some track subjects and verbs, and some follow repeated or matching tokens."
+  - q: "How many heads do real models use?"
+    a: "Counts vary by model size, from a handful in small models to many dozen in large ones. The head width usually stays in a modest range."
+---
+Multi head attention runs several attention calculations side by side inside one transformer layer. Each head looks at the same words through its own learned lens. The results are joined back together, so the layer can track several kinds of word relationships at once.
+
+One head gives each word a single pattern of links to other words. Real sentences need more than one pattern. A verb links to its subject, a pronoun links to its noun, and nearby words link for local grammar. Heads let those patterns coexist.
+
+The course {{link:CRS-0022}} covers large language models in depth. The article {{link:BLG-10168}} explains how those models predict the next token. The article {{link:BLG-10166}} explains large language models in plain words. The article {{link:BLG-10167}} explains tokens and why they matter.
+
+<KeyFacts facts={[
+  { label: "One head", value: "One link pattern per word" },
+  { label: "Many heads", value: "Several link patterns at once" },
+  { label: "Head input", value: "A slice of the model width" },
+  { label: "Joining step", value: "Head outputs concatenated, then mixed" },
+  { label: "Worked example", value: "Four heads over an 8 word sentence" },
+  { label: "Honest limit", value: "Teaching weights are random, not trained" },
+]} />
+
+## A quick recap of single attention
+
+Attention starts with three roles for every word. The query asks what the word is looking for. The key advertises what the word offers. The value carries the content that gets shared. Matching queries against keys produces weights, and the weights blend the values.
+
+Those weights form one pattern per word. The pattern says where this word gathers information from. The article {{link:BLG-10325}} explains attention and how transformers focus on what matters. Read that first if queries and keys feel new.
+
+The limit is the single pattern. Suppose a word needs its subject for grammar and a distant noun for meaning. One weight pattern must compromise between both. Averaged attention can end up serving neither need well.
+
+Multi head attention removes the compromise. Each head computes its own queries, keys and values from its slice of the width. Each head produces its own pattern. The layer then mixes the head outputs into one result. The article {{link:BLG-10324}} explains transformers in plain words.
+
+## How the width gets split
+
+Say the model width is 16 numbers per word, with four heads. Each head receives a slice of four numbers. Queries, keys and values are computed per head on that slice. Attention inside a head is ordinary attention, just narrower.
+
+The projection matrices keep their total size. One matrix of 16 by 16 holds 256 parameters, split across four heads. So heads are not mainly a parameter increase. They are a reorganisation that buys parallel viewpoints for roughly the same cost.
+
+After attention, the four head outputs join into 16 numbers again. A final mixing matrix blends them. The next part of the layer sees one vector per word, enriched by every head. The article {{link:BLG-10923}} explains what happens inside a transformer block, including this mixing step.
+
+<Callout type="tip" title="Heads split width, not words">
+  Every head sees every word in the sequence. What gets split is the width of each word vector. That is why heads can disagree about links while reading the same sentence.
+</Callout>
+
+## Worked example: four heads over the same 8 words
+
+This teaching version uses numpy with random untrained weights. Honesty matters here. Random heads cannot show learned grammar. They can show the mechanics, and they can show that heads produce different patterns from the same sentence.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(5)
+words = "the cat sat on the mat and slept".split()
+d, heads = 16, 4
+dh = d // heads
+X = rng.normal(0, 1, (len(words), d))
+Wq, Wk, Wv = [rng.normal(0, 1 / np.sqrt(d), (d, d)) for _ in range(3)]
+Q, K, V = X @ Wq, X @ Wk, X @ Wv
+
+for h in range(heads):
+    s = slice(h * dh, (h + 1) * dh)
+    att = Q[:, s] @ K[:, s].T / np.sqrt(dh)
+    att = np.exp(att - att.max(1, keepdims=True))
+    att /= att.sum(1, keepdims=True)
+    for qi in (1, 7):
+        j = int(att[qi].argmax())
+        print("head", h + 1, words[qi], "attends most to", words[j],
+              round(float(att[qi, j]), 3))
+    print(" head", h + 1, "row sums", np.round(att.sum(1), 3).tolist())
+
+print("params per projection", d * d, "each head width", dh)
+```
+
+Here is the exact output from running that code.
+
+```text
+head 1 cat attends most to slept 0.182
+head 1 slept attends most to the 0.201
+ head 1 row sums [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+head 2 cat attends most to the 0.211
+head 2 slept attends most to sat 0.48
+ head 2 row sums [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+head 3 cat attends most to the 0.272
+head 3 slept attends most to and 0.298
+ head 3 row sums [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+head 4 cat attends most to and 0.343
+head 4 slept attends most to and 0.191
+ head 4 row sums [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+params per projection 256 each head width 4
+```
+
+Check the row sums first. Every row sums to 1.0, as attention weights must. That small check confirms the softmax step behaved in all four heads.
+
+Now read the patterns. For the word cat, the four heads point at slept, the, the and and. For the word slept, they point at the, sat, and and and. Same sentence, same layer, four different link patterns. That diversity is the whole point, even before training gives it meaning.
+
+In a trained model, those patterns sharpen and specialise. Researchers regularly find heads that track subjects, heads that copy repeated tokens, and heads that watch the previous word. No single head could hold all those jobs at once. The article {{link:BLG-11526}} explains positional encoding, which several heads lean on heavily.
+
+<DataTable
+  caption="What each head pointed at in the teaching run"
+  columns={["Head", "Cat attends most to", "Slept attends most to", "Strongest weight"]}
+  rows={[
+    ["Head 1", "slept", "the", "0.201"],
+    ["Head 2", "the", "sat", "0.480"],
+    ["Head 3", "the", "and", "0.298"],
+    ["Head 4", "and", "and", "0.343"],
+  ]}
+/>
+
+## Choosing head counts in real models
+
+Head count and model width grow together. Small models may use a handful of heads. Large models use many dozen. The width per head usually stays modest, because each head needs enough room to express its pattern.
+
+Too many heads on a narrow model starves each head. A slice of two numbers cannot encode rich matching. Too few heads on a wide model wastes the parallelism. Designers balance the two numbers together.
+
+Some modern designs share keys and values across heads to save memory during generation. The query heads stay separate, so link patterns still vary. That trade keeps most of the benefit at lower cost. The article {{link:BLG-10329}} explains token limits, where memory costs show up for users.
+
+For your own experiments, start simple. Match head width to a sane range, then measure. Attention visualisations help you see whether heads specialise or duplicate each other. Duplicate heads suggest you can trim the count.
+
+## What trained heads tend to specialise in
+
+Studies of trained models find recurring head roles. Some heads attend to the previous token almost always. That simple habit supports local grammar and copying. Others attend to the first token, which acts as a resting place when a word needs nothing.
+
+Subject tracking heads link verbs back to their subjects. Pronoun heads link pronouns to candidate nouns. Matching heads find earlier occurrences of the same token. That last role supports copying names and code identifiers correctly. The article {{link:BLG-10325}} explains attention basics behind these roles.
+
+Specialisation is not assigned by designers. It emerges because parallel heads can divide labour during training. Gradient pressure rewards heads that reduce error in different ways. Duplicated heads waste capacity, so training tends to diversify them.
+
+Not every head earns its keep, though. Pruning research removes some heads with little quality loss. That finding matters for efficient serving. It also warns against treating head count as a pure quality dial.
+
+For your own models, visualise head patterns on sample sentences. Look for clear roles and for dead heads that attend uniformly. Uniform heads often signal training or scaling problems. The picture guides fixes better than aggregate loss alone.
+
+## Attention cost and why heads share work
+
+Attention cost grows with the square of sequence length. Every word compares against every other word. Doubling the sequence roughly quadruples that part of the compute. Heads do not change that maths. They split the width, so total work stays similar.
+
+Memory tells a sharper story during generation. Cached keys and values grow with sequence length and head count. Long contexts on large models need serious memory. Sharing keys and values across query heads cuts that cache. The link patterns stay diverse because queries remain separate.
+
+That sharing trick has names you will meet in model cards. Grouped query attention shares each key value pair among several query heads. Multi query attention shares one pair across all heads. Quality drops slightly while memory falls a lot. The article {{link:BLG-10329}} explains token limits, where these costs reach users.
+
+Choosing among these variants is a serving decision. Training a fresh model allows any variant. Using a pretrained model means accepting its design. Either way, head structure shapes your hardware bill.
+
+Keep the mental model simple. Heads buy parallel viewpoints. Width splitting keeps compute fair. Cache sharing keeps memory sane. Those three ideas explain most design choices you will read about.
+
+## Reading an attention map without fooling yourself
+
+Attention maps look explanatory. Treat them with care. A strong weight shows where information flowed. It does not prove why the model decided as it did. Later layers mix everything further.
+
+Use maps for debugging, not for proof. A head glued to punctuation may signal trouble. A head that never moves may be dead weight. Patterns across many sentences matter more than one pretty picture.
+
+Compare maps before and after training changes. Shifts reveal what the change actually did. Keep sample sentences fixed for fair comparison. Small rituals like this separate insight from storytelling.
+
+One more habit pays off in experiments. Change head count and width separately, never together. Otherwise you cannot tell which change moved quality. Record both numbers with every run. Attention design rewards patient, single variable testing.
+
+## Common mistakes
+
+### 1. Thinking heads see different words
+
+Every head reads the full sequence. The split happens across vector width. Disagreement between heads comes from different learned projections.
+
+### 2. Expecting meaning from untrained heads
+
+Random weights give random patterns, as the example shows. Specialisation appears only after training on a real task.
+
+### 3. Counting heads as a quality score
+
+More heads help only when width and data support them. A well trained model with fewer heads beats a starved wide one.
+
+### 4. Forgetting the mixing step
+
+Head outputs are concatenated and mixed before the next stage. Skipping that step in your own code breaks the layer contract.
+
+### 5. Ignoring the scaling factor
+
+Scores are divided by the square root of head width. Without that scaling, weights collapse onto single words and gradients fade.
+
+## Go deeper
+
+The original transformer paper, [Attention Is All You Need](https://arxiv.org/abs/1706.03762), introduced multi head attention. The Hugging Face [transformers documentation](https://huggingface.co/docs/transformers/index) shows how real models expose head counts in their configs.
+
+On this site, continue with the course {{link:CRS-0022}} for the full language model path. The article {{link:BLG-10325}} covers attention basics, and {{link:BLG-10324}} covers transformers. The article {{link:BLG-10923}} covers the transformer block in detail.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What is multi head attention?**
+
+It is attention computed several times in parallel, once per head. Each head works on a slice of the model width and learns its own pattern of links.
+
+**Why not use one big attention head?**
+
+One head produces one pattern of links per word. Several heads let the model track grammar, meaning and position links at the same time.
+
+**Do heads cost extra parameters?**
+
+Not much. The projection matrices keep the same total size and each head uses a slice. Splitting into heads mostly rearranges the same maths.
+
+**What do different heads learn?**
+
+Trained heads often specialise. Some track nearby words, some track subjects and verbs, and some follow repeated or matching tokens.
+
+**How many heads do real models use?**
+
+Counts vary by model size, from a handful in small models to many dozen in large ones. The head width usually stays in a modest range.

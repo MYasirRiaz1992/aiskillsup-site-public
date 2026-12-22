@@ -1,0 +1,221 @@
+---
+id: BLG-12060
+title: "How to Use React useOptimistic for a Like Button That Rolls Back on Error"
+slug: how-to-use-react-useoptimistic-for-a-like-button-that-rolls-back-on-error
+description: "Use React useOptimistic for a like button that updates at once, confirms with the server, and rolls back with a clear message on error."
+category: "Web Development"
+subcategory: "React and Next.js"
+topics: ["useOptimistic", "optimistic updates", "like button", "rollback"]
+entities: ["React", "useOptimistic", "useTransition", "fetch"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "react useoptimistic like button rollback"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does useOptimistic do in React?"
+    a: "It shows a temporary guessed value during an action while the confirmed base state stays unchanged. When the action ends, React keeps the confirmed value or rolls back."
+  - q: "How does the rollback happen on error?"
+    a: "You never update the base state when the request fails. React discards the optimistic layer at the end of the transition, so the old value returns by itself."
+  - q: "Do I still need an error message?"
+    a: "Yes. The count rolls back silently, so show a short message near the button. The reader then knows the like was not saved and can try again."
+  - q: "Can I use useOptimistic for an unlike button?"
+    a: "Yes. Add a second reducer branch that subtracts one and clears the liked flag. Guard double clicks and test the failure path in both directions."
+  - q: "When should I avoid optimistic updates?"
+    a: "Avoid them for payments, bookings, and deletions. Showing success early can mislead people there, so show a pending state and wait for the server instead."
+---
+React useOptimistic lets a like button show the new count at once, before the server answers. You keep the confirmed count in normal state, pass it to useOptimistic, and apply a small optimistic change while the request runs. If the request fails, React drops the optimistic value and the old count returns.
+
+That instant feedback matters. A like is a tiny action, and waiting for a network round trip makes the page feel slow. Readers click, see nothing change, and often click again. Optimistic rendering fixes the feel without lying for long, because the server still has the final word.
+
+The course {{link:CRS-0034}} teaches React in order, from components to hooks. The article {{link:BLG-10060}} explains hooks for beginners, and {{link:BLG-10261}} explains state with useState. The article {{link:BLG-10059}} builds a component that shows a list, which is where like buttons usually live.
+
+<KeyFacts facts={[
+  { label: "The hook", value: "useOptimistic from React" },
+  { label: "Base state", value: "The last count the server confirmed" },
+  { label: "Optimistic value", value: "Shown only while the action runs" },
+  { label: "On failure", value: "React restores the base value" },
+  { label: "You still need", value: "An error message for the reader" },
+  { label: "Honest limit", value: "React code follows react.dev docs" },
+]} />
+
+## How useOptimistic thinks about state
+
+Think of two layers. The base state is the truth you have confirmed. It might come from a server response, a database read, or props from a parent. The optimistic layer is a temporary guess drawn on top of that truth.
+
+You call useOptimistic with the base value and a reducer function. The hook returns the value to display and a function to add an optimistic change. When no action is running, the display value equals the base value. During an action, React applies your reducer to produce the display value.
+
+The reducer must be a pure function. It takes the current display state and an action value, then returns a new object. It must not mutate the old object. The article {{link:BLG-10262}} explains passing data with props, which is how the base count often arrives. The article {{link:BLG-10058}} explains what React is if this model is new to you.
+
+## Worked example: a like button that rolls back
+
+This example keeps a confirmed count and a liked flag in state. The optimistic reducer adds one to the count and marks the button as liked. The click handler runs inside a transition, adds the optimistic change first, then sends the request.
+
+```jsx
+'use client';
+
+import { useOptimistic, useState, useTransition } from 'react';
+
+export default function LikeButton({ postId, initialCount }) {
+  const [base, setBase] = useState({ count: initialCount, liked: false });
+  const [error, setError] = useState('');
+  const [pending, startTransition] = useTransition();
+  const [shown, addOptimistic] = useOptimistic(base, (state, action) => {
+    if (action.type === 'like') {
+      return { count: state.count + 1, liked: true };
+    }
+    return state;
+  });
+
+  function handleClick() {
+    if (shown.liked) return;
+    setError('');
+    startTransition(async () => {
+      addOptimistic({ type: 'like' });
+      try {
+        const res = await fetch('/api/posts/' + postId + '/like', { method: 'POST' });
+        if (!res.ok) throw new Error('Request failed');
+        const data = await res.json();
+        setBase({ count: data.count, liked: true });
+      } catch {
+        setError('Your like could not be saved. Please try again.');
+      }
+    });
+  }
+
+  return (
+    <div>
+      <button onClick={handleClick} disabled={pending || shown.liked} aria-pressed={shown.liked}>
+        {shown.liked ? 'Liked' : 'Like'} ({shown.count})
+      </button>
+      {error ? <p role="alert">{error}</p> : null}
+    </div>
+  );
+}
+```
+
+Read the flow slowly. The click adds the optimistic change, so the count rises in the same moment. The fetch then runs in the background. On success, setBase stores the count the server returned, and the display settles on that confirmed value.
+
+On failure, the code never updates the base state. When the transition ends, React discards the optimistic layer. The count falls back to the old value by itself. Your catch block only needs to set the error message, because the rollback is automatic.
+
+One honest limit belongs here. This workspace cannot run a React or Next.js build, so no browser output was captured for this guide. The hook usage follows the official React documentation linked below. The small reducer logic was run in Node, where a base count of 41 produced an optimistic count of 42 and left the base object unchanged.
+
+## Why the base state must stay the truth
+
+A common beginner pattern updates normal state first and hopes the request works. That pattern needs manual undo code on failure. Manual undo is easy to forget and easy to get wrong when several clicks overlap.
+
+With useOptimistic, you never touch the base state until the server confirms. The guess lives in a separate layer with a clear lifetime. That separation is the whole point of the hook, and it keeps your rollback code at zero lines.
+
+Trust the server count when it arrives. Other readers may have liked the same post while your request travelled. The returned count includes their likes too, so it can jump by more than one. That jump is correct behaviour, not a bug. The article {{link:BLG-10263}} explains useEffect, which beginners often misuse for this kind of request.
+
+<DataTable
+  caption="Optimistic like button states"
+  columns={["Moment", "What the reader sees", "What the code holds"]}
+  rows={[["Before the click", "Confirmed count", "Base state only"], ["During the request", "Count plus one, button disabled", "Optimistic layer over base"], ["Server confirms", "Server count, button liked", "Base state updated"], ["Server rejects", "Old count plus error message", "Base state untouched"], ["Double click", "No second change", "Guard ignores the click"]]}
+  source="React useOptimistic documentation"
+/>
+
+## Guarding against double clicks
+
+Disable the button while the action is pending, or ignore clicks when the post is already liked. Both guards appear in the example. Without a guard, a fast double click can send two requests and add two optimistic layers.
+
+Also decide what unlike means before you ship. Some products allow toggling, and some allow only one like. A toggle needs a second optimistic action that subtracts one. Write that reducer branch and test the failure path for both directions.
+
+Keep the pending state honest. The button can show the new count while still being disabled. Screen reader users need the pressed state, so the example sets aria-pressed. The article {{link:BLG-10457}} explains useRef, which helps when you need a value that does not trigger renders.
+
+## Showing errors without punishing the reader
+
+A rollback with no message feels like the page ignored the click. Always pair the rollback with a short message near the button. Say what failed and what the reader can do next, in plain words.
+
+Do not clear the message on a timer too quickly. Let the next click clear it, as the example does. Keep the message in the same place so the layout does not jump around. A role of alert helps assistive tools announce it.
+
+Log the real error for your own debugging, but show the reader a calm sentence. Raw status codes and stack traces help nobody. The article {{link:BLG-10061}} compares Next.js and React, which matters when you choose where the like endpoint lives.
+
+<Callout type="tip" title="Never update base state before the server answers">
+  The rollback works because the base state stays true. Update it only with the confirmed response, and let React discard the optimistic layer on failure.
+</Callout>
+
+## When optimistic updates are the wrong tool
+
+Optimism suits small, likely actions. Likes, follows, and marking a message as read are good fits. Payments, bookings, and deleting records are poor fits, because showing success early can mislead people about money or data loss.
+
+Ask two questions before you use the hook. How likely is success, and how bad is a visible rollback? If failure is common or costly, show a pending state instead and wait for the server. Honest waiting beats a cheerful guess that keeps reversing.
+
+Slow networks also change the answer. On a fast connection the guess and the confirmation merge into one smooth moment. On a slow connection the reader sees the guess for seconds, so the error message and disabled state carry more weight. The article {{link:BLG-10344}} gives a study plan if you want to practise hooks in order.
+
+## Testing the success and failure paths
+
+Test both paths on purpose. Make the endpoint return a success response and watch the count settle. Then make it return an error status and watch the count roll back with your message. A temporary test route or a forced failure flag makes this easy.
+
+Also test the slow path. Add a delay on the server in development and click during the wait. The button should stay disabled, the count should show the guess, and no second request should fire. These three checks cover most real behaviour.
+
+Finally, reload the page after a successful like. The count should come from the server and match what you saw. If it drops back, your endpoint saved nothing or your page reads stale data. The article {{link:BLG-10273}} explains deploying a React app when you are ready to share the result.
+
+## A practice exercise with two buttons
+
+Build a small list of three posts, each with its own like button and count. Give each button separate base state so liking one post never changes another. Then make the middle endpoint fail on purpose and watch only that button roll back.
+
+Next, add an unlike action to one button. Write the reducer branch that subtracts one and clears the liked flag. Test success and failure in both directions, and confirm the count never drops below the confirmed value after a failed unlike.
+
+Finish by checking the keyboard flow. Tab to each button, activate it with Enter, and confirm the pressed state and error message are announced clearly. Small exercises like this turn hook knowledge into reliable habits.
+
+## A short checklist before you ship
+
+Before you ship, run through a short checklist. The base state holds only confirmed counts, the reducer returns new objects, and double clicks cannot send two requests. The error message appears beside the button, clears on the next attempt, and reads calmly. The pressed state is exposed to assistive tools, and the server count wins when it arrives. Finally, reload after a successful like and confirm the stored count matches. That last check proves the whole loop, from optimistic guess to durable truth, works as one system.
+
+## Common mistakes
+
+### 1. Updating normal state first
+
+That pattern needs manual undo code. Keep the base state confirmed and let the optimistic layer carry the guess.
+
+### 2. Forgetting the error message
+
+A silent rollback looks like an ignored click. Show a short message near the button and let the next click clear it.
+
+### 3. Allowing double clicks
+
+Two fast clicks can send two requests. Disable the button while pending and ignore clicks when already liked.
+
+### 4. Mutating state in the reducer
+
+The reducer must return a new object. Mutating the old state breaks the rollback and confuses React.
+
+### 5. Using optimism for payments
+
+Showing success before a payment clears can mislead people. Wait for confirmation when money or deletion is involved.
+
+## Go deeper
+
+The React page for [useOptimistic](https://react.dev/reference/react/useOptimistic) documents the hook, the reducer shape, and the rollback behaviour. The React page for [useTransition](https://react.dev/reference/react/useTransition) explains how transitions keep the interface responsive during actions.
+
+On this site, continue with the course {{link:CRS-0034}} for the full React path. The article {{link:BLG-10060}} covers hooks, {{link:BLG-10261}} covers state, and {{link:BLG-10423}} covers TypeScript with React props.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**What does useOptimistic do in React?**
+
+It shows a temporary guessed value during an action while the confirmed base state stays unchanged. When the action ends, React keeps the confirmed value or rolls back.
+
+**How does the rollback happen on error?**
+
+You never update the base state when the request fails. React discards the optimistic layer at the end of the transition, so the old value returns by itself.
+
+**Do I still need an error message?**
+
+Yes. The count rolls back silently, so show a short message near the button. The reader then knows the like was not saved and can try again.
+
+**Can I use useOptimistic for an unlike button?**
+
+Yes. Add a second reducer branch that subtracts one and clears the liked flag. Guard double clicks and test the failure path in both directions.
+
+**When should I avoid optimistic updates?**
+
+Avoid them for payments, bookings, and deletions. Showing success early can mislead people there, so show a pending state and wait for the server instead.

@@ -1,0 +1,260 @@
+---
+id: BLG-12073
+title: "How to Add a Contact Form Endpoint with Cloudflare Pages Functions and Turnstile"
+slug: how-to-add-a-contact-form-endpoint-with-cloudflare-pages-functions-and-turnstile
+description: "Add a contact form endpoint with Cloudflare Pages Functions, verify the Turnstile token on the server, and reject submissions that fail."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+topics: ["pages functions", "turnstile", "contact form", "server validation", "spam protection"]
+entities: ["Cloudflare Pages", "Pages Functions", "Turnstile", "Siteverify", "JavaScript"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "cloudflare pages functions turnstile contact form"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Why verify the Turnstile token on the server?"
+    a: "A browser check alone can be bypassed by sending requests directly. Server verification confirms the token with Cloudflare before you trust the submission."
+  - q: "Where does the Turnstile secret key belong?"
+    a: "In a server side environment variable for your Pages project. It must never appear in page code that visitors can read."
+  - q: "What field name carries the token in the form?"
+    a: "The widget adds a hidden field named cf-turnstile-response. Your function reads that field from the submitted form data."
+  - q: "How long is a Turnstile token valid?"
+    a: "Tokens are valid for five minutes and are meant for one validation. Ask the visitor to retry if verification reports an expired token."
+  - q: "What should happen when verification fails?"
+    a: "Reject the submission with a clear error and save nothing. Only store or send the message after verification succeeds."
+---
+To add a contact form endpoint with Cloudflare Pages Functions and Turnstile, put a function file in your project and verify the Turnstile token inside it. The form posts to that function, the function asks Cloudflare to confirm the token, and only then does it save or send the message. Submissions that fail the check are rejected before anything is stored.
+
+A static site has no server of its own, so a contact form needs an endpoint somewhere. Pages Functions fill that gap beside your static pages. Turnstile adds a bot check that most real visitors pass without solving a puzzle.
+
+The course {{link:CRS-0001}} explains how websites and servers fit together. The article {{link:BLG-10074}} explains what Cloudflare is and how it works. The article {{link:BLG-10073}} shows how to deploy a website for free. The article {{link:BLG-10062}} explains Astro, a common static site choice for this setup.
+
+<KeyFacts facts={[
+  { label: "Endpoint", value: "A Pages Function file in your project" },
+  { label: "Bot check", value: "Turnstile widget on the form" },
+  { label: "Verification", value: "Server call to the Siteverify API" },
+  { label: "Secret key", value: "Server environment variable only" },
+  { label: "Token field", value: "cf-turnstile-response in the form data" },
+  { label: "On failure", value: "Reject and save nothing" },
+]} />
+
+## How the pieces fit together
+
+Three pieces cooperate. The page holds the form and the Turnstile widget. The widget produces a token when a visitor looks human. The function receives the form fields plus that token.
+
+The function then sends the token and your secret key to the Siteverify API. Cloudflare replies with a success flag. Your function branches on that flag before doing anything else with the message.
+
+This server step is the part that matters. A bot can skip your page entirely and post straight to the endpoint. Without a valid token, that direct post fails verification and gets rejected.
+
+Keep the secret key on the server only. The site key in the widget is public by design. The secret key proves to Cloudflare that the verification request really comes from you. The article {{link:BLG-10074}} gives background on the Cloudflare services involved.
+
+## Step 1: create the Turnstile widget
+
+In the Cloudflare dashboard, open Turnstile and add a widget for your domain. You receive a site key and a secret key. Copy both somewhere safe for the next steps.
+
+Add the secret key to your Pages project as an environment variable. Name it clearly, such as TURNSTILE_SECRET. Add it for production and preview environments if you test forms on previews.
+
+One honest limit belongs here. This workspace has no Cloudflare account, so no live widget was created and no real token was verified. The steps follow the official Turnstile and Pages documentation linked below. The verification logic itself was tested in Node with a mocked response, as shown later.
+
+Never paste the secret key into page code or commit it to your repository. Anyone who reads it can fake verification requests. Treat it like a password for your form.
+
+## Step 2: add the widget to your form
+
+Load the Turnstile script on the contact page and place the widget inside the form. Replace the sample site key with your own. The form posts to your function address.
+
+```html
+<form method="post" action="/api/contact">
+  <label for="name">Your name</label>
+  <input id="name" name="name" required>
+  <label for="email">Your email</label>
+  <input id="email" name="email" type="email" required>
+  <label for="message">Message</label>
+  <textarea id="message" name="message" required></textarea>
+  <div class="cf-turnstile" data-sitekey="YOUR_SITE_KEY"></div>
+  <button type="submit">Send message</button>
+</form>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+```
+
+The widget adds a hidden token field to the form when it is ready. That field is named cf-turnstile-response. Your function reads it from the submitted form data.
+
+Labels matter for real users. Every field above has a visible label tied to its input. Keep that pattern when you style the form. The article {{link:BLG-10063}} builds a fast blog where a contact page like this often lives.
+
+## Step 3: write the Pages Function
+
+Pages Functions live in a functions folder in your project. A file at functions/api/contact.js answers requests to the matching address. Export a handler for post requests.
+
+```javascript
+export async function onRequestPost(context) {
+  const { request, env } = context;
+  const form = await request.formData();
+  const token = form.get("cf-turnstile-response");
+  const name = String(form.get("name") || "").trim();
+  const email = String(form.get("email") || "").trim();
+  const message = String(form.get("message") || "").trim();
+
+  if (!name || !email || !message) {
+    return new Response("Please complete every field.", { status: 400 });
+  }
+
+  const verified = await verifyTurnstile(token, env.TURNSTILE_SECRET);
+  if (!verified) {
+    return new Response("Verification failed. Please try again.", { status: 400 });
+  }
+
+  // Save the message or send it onward here.
+  return new Response("Thank you. Your message was received.");
+}
+
+async function verifyTurnstile(token, secret) {
+  if (!token || !secret) return false;
+  const body = new FormData();
+  body.append("secret", secret);
+  body.append("response", token);
+  const result = await fetch(
+    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+    { method: "POST", body }
+  );
+  const data = await result.json();
+  return data.success === true;
+}
+```
+
+Read the order of operations. Fields are checked first, then the token is verified, then the message is handled. Nothing is saved before verification passes. That ordering is the security promise of this design.
+
+The save step is left as a comment on purpose. You might store messages in a database, send them to an inbox service, or post them to a team chat. Choose one and keep credentials for it in environment variables too.
+
+## Worked example: testing the verification logic
+
+The verification helper was tested in Node.js with mocked Siteverify replies. A good token, a bad token and a missing token were tried in turn. The tested output was:
+
+```text
+good token: true
+bad token: false
+missing token: false
+```
+
+The missing token case matters. Bots that post directly often send no token at all. The helper returns false before any network call, and the handler rejects the submission.
+
+The bad token case covers expired and forged tokens. Cloudflare reports failure, and the handler answers with a clear retry message. The visitor keeps their typed message if your page preserves it, which is a kind touch.
+
+This test proves the branching logic, not the live service. Live verification needs your real keys and domain. Test that on a preview deployment before announcing the form. The course {{link:CRS-0007}} covers the JavaScript behind handlers like this one.
+
+<DataTable
+  caption="What the endpoint does for each kind of submission"
+  columns={["Submission", "Token state", "Endpoint response"]}
+  rows={[
+    ["Real visitor, fresh token", "Valid", "Verify, then save the message"],
+    ["Real visitor, slow typing", "Expired after five minutes", "Reject with a retry message"],
+    ["Bot posting directly", "Missing", "Reject, save nothing"],
+    ["Bot with a copied token", "Already used or invalid", "Reject, save nothing"],
+    ["Visitor with empty fields", "Any", "Reject with a field message"],
+  ]}
+  source="Cloudflare Turnstile server side validation documentation"
+/>
+
+## Make failure friendly for real people
+
+Verification failure should not punish humans. Tokens expire after five minutes, and a thoughtful visitor may type for longer. When verification fails, explain plainly and let them submit again.
+
+If your form posts with JavaScript instead of a plain submit, you can reset the widget for a fresh token. Keep the typed message in place during the retry. Losing a long message to an expired token feels terrible.
+
+Also handle the case where the widget never loads. Blocked scripts or a network hiccup can leave no token. Your error message should suggest checking the connection and trying again.
+
+Log verification failures without logging message contents. Counts help you see bot pressure. Message text in logs creates a privacy problem you do not need. The article {{link:BLG-10071}} applies similar care to technical site checks.
+
+<Callout type="warning" title="The secret key never goes in the page">
+  The site key is public and belongs in the widget. The secret key belongs only in server environment variables. Mixing them up breaks verification or leaks your secret.
+</Callout>
+
+## Protect the endpoint beyond Turnstile
+
+Turnstile stops many bots, but a contact form needs a few more guards. Limit message length so nobody posts a novel into your inbox. Check the email field shape before trusting it as a reply address.
+
+Add a simple rate limit if abuse appears. Pages and Cloudflare offer tools for this at the edge. Start simple, watch the traffic, and tighten only as needed.
+
+Never render submitted messages back into a page without escaping them. Stored messages shown in an admin view are a classic script injection path. Escape on display, every time.
+
+Preview deployments deserve thought too. If previews share the production secret and save step, test messages land in the real inbox. Use separate environment values for previews. The article {{link:BLG-10073}} covers deployment habits that keep environments apart.
+
+## Test the whole flow before launch
+
+Submit the form as a visitor and confirm the message arrives. Then submit with the widget blocked or the token removed, using your browser tools. The endpoint should reject that attempt.
+
+Wait past five minutes with a filled form and submit. You should see the friendly retry message, not a crash. That test proves the expired token path.
+
+Check the preview deployment as well as production. Environment variables are per environment in Pages. A missing preview secret makes verification fail there while production works.
+
+Finally, read your function once more for order. Field checks, token verification, then saving. If saving ever moves above verification, the protection is gone. The article {{link:BLG-10072}} covers meta tags for the contact page itself.
+
+## Store messages safely after verification
+
+Verification decides whether a submission is trusted. Storage decides whether it stays safe afterwards. Treat contact messages as personal data from the first day.
+
+Store only the fields you need. A name, an email address and the message cover most contact forms. Extra fields collect extra risk and extra responsibility.
+
+Limit who can read stored messages. An admin view behind sign in beats a public page or a shared spreadsheet. When messages go to an inbox instead, choose an inbox with tight access.
+
+Set a retention habit. Delete old enquiries once they are handled, on a schedule your team actually follows. Keeping every message forever helps nobody and widens any future leak.
+
+Tell visitors what happens to their message. One honest line near the button builds trust. The article {{link:BLG-10068}} covers speed for the page carrying the form, {{link:BLG-10069}} diagnoses slowness, and {{link:BLG-10070}} trims image weight on the same page.
+
+Back up the storage you choose, and test restoring it. A contact form that silently drops messages is worse than no form. Send yourself a test message after every change to the endpoint.
+
+## Common mistakes
+
+### 1. Verifying only in the browser
+
+Direct posts skip the page entirely. Always verify the token in the function.
+
+### 2. Putting the secret key in page code
+
+Visitors can read page code. Keep the secret in server environment variables.
+
+### 3. Saving the message before verification
+
+Order is the protection. Verify first, then save or send.
+
+### 4. Forgetting the preview environment variable
+
+Previews fail verification without their own secret value. Set it for each environment you test.
+
+### 5. Showing a dead end on failure
+
+Expired tokens happen to real people. Offer a clear retry and keep their message.
+
+## Go deeper
+
+The Cloudflare guide to [validating Turnstile tokens](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) documents the Siteverify call and token lifetime. The Cloudflare guide to [Pages Functions](https://developers.cloudflare.com/pages/functions/) explains function files and routing. The guide to [client side rendering](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/) covers adding the widget to a page.
+
+On this site, continue with the course {{link:CRS-0001}} for web foundations. The article {{link:BLG-10074}} explains Cloudflare, and {{link:BLG-10073}} deploys a site for free. The article {{link:BLG-10062}} explains Astro for the static side of the project.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**Why verify the Turnstile token on the server?**
+
+A browser check alone can be bypassed by sending requests directly. Server verification confirms the token with Cloudflare before you trust the submission.
+
+**Where does the Turnstile secret key belong?**
+
+In a server side environment variable for your Pages project. It must never appear in page code that visitors can read.
+
+**What field name carries the token in the form?**
+
+The widget adds a hidden field named cf-turnstile-response. Your function reads that field from the submitted form data.
+
+**How long is a Turnstile token valid?**
+
+Tokens are valid for five minutes and are meant for one validation. Ask the visitor to retry if verification reports an expired token.
+
+**What should happen when verification fails?**
+
+Reject the submission with a clear error and save nothing. Only store or send the message after verification succeeds.

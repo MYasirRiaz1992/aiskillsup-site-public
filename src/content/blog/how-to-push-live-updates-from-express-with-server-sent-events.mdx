@@ -1,0 +1,227 @@
+---
+id: BLG-11858
+title: "How to Push Live Updates from Express with Server Sent Events"
+slug: how-to-push-live-updates-from-express-with-server-sent-events
+description: "Push live order status updates from Express with Server Sent Events to a browser EventSource listener that reconnects after a drop."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["server sent events", "Express streaming", "EventSource", "live updates"]
+entities: ["Express", "EventSource", "Node.js", "MDN"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "server sent events express live updates"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What are Server Sent Events?"
+    a: "They are a way for a server to push text messages to a browser over one long lived HTTP response. The browser receives them through the EventSource interface."
+  - q: "How is this different from WebSockets?"
+    a: "Server Sent Events flow one way, from server to browser, over plain HTTP. WebSockets flow both ways. Choose events for updates, sockets for chat like features."
+  - q: "What content type does the endpoint send?"
+    a: "It sends text event stream. Each message is lines of text, often an event name and a data line, ended by a blank line."
+  - q: "Does the browser reconnect on its own?"
+    a: "Yes. EventSource reconnects automatically after a drop, and it can send the last event id so the server can resume where the client left off."
+  - q: "Can Server Sent Events send JSON?"
+    a: "Yes, as text on the data line. The client parses that text with JSON parse. Keep each message on the data lines the format expects."
+---
+Server Sent Events push live updates from an Express endpoint to the browser over one long lived HTTP response. The browser listens with `EventSource`, receives each status change as it happens, and reconnects on its own after a drop. No polling loop and no socket library are needed for one way updates.
+
+Order status is the perfect fit. The server knows when an order is packed or shipped, and the reader page only needs to hear about it. Polling every few seconds wastes requests and still feels late. A pushed event arrives the moment the status changes.
+
+The course {{link:CRS-0036}} teaches Express.js. The article {{link:BLG-10056}} builds a REST API with Express that saves data. The article {{link:BLG-10054}} explains backend development. The article {{link:BLG-10055}} builds a simple Node.js server that returns JSON.
+
+<KeyFacts facts={[
+  { label: "Direction", value: "Server to browser only" },
+  { label: "Content type", value: "text/event-stream" },
+  { label: "Browser interface", value: "EventSource" },
+  { label: "Message ends with", value: "A blank line" },
+  { label: "Reconnect", value: "Automatic in the browser" },
+]} />
+
+## How the stream works
+
+The client opens a normal GET request and keeps it open. The server answers with the event stream content type and then writes messages whenever something happens. Each message is plain text lines. An `event` line names the kind, a `data` line carries the payload, and a blank line ends the message.
+
+That blank line is not decoration. It is the signal that one message is complete and can be delivered to your listener. Forget it, and messages sit in a buffer while the page shows nothing. Many first attempts fail on exactly that missing empty line.
+
+The demo here was run locally with Express 4 in Node, with a client reading the stream. The headers and message text below are captured from that run. A real browser `EventSource` was not driven in this environment, so browser behaviour follows the MDN reference, checked today.
+
+## Worked example: an order status endpoint
+
+The endpoint sets three headers, flushes them so the client knows the stream is open, then writes a status message on a timer. In a real app, the write happens when the order changes, triggered by your own code. The timer here stands in for those changes so the demo can run.
+
+```js
+const express = require("express");
+const app = express();
+
+app.get("/events", (req, res) => {
+  res.set({
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+  });
+  res.flushHeaders();
+
+  let step = 0;
+  const send = () => {
+    step += 1;
+    const status = step === 1 ? "packed" : "shipped";
+    res.write("event: status\n");
+    res.write("data: " + JSON.stringify({ order: 1, status }) + "\n\n");
+    if (step >= 2) {
+      clearInterval(timer);
+      res.end();
+    }
+  };
+  const timer = setInterval(send, 50);
+  send();
+  req.on("close", () => clearInterval(timer));
+});
+
+app.listen(3000);
+```
+
+Two details carry the design. First, the response is written in pieces and never buffered into one final body. Second, the close handler clears the timer when the client leaves. Without cleanup, every abandoned connection leaves work running on your server.
+
+The article {{link:BLG-10256}} explains middleware in Express. Keep stream endpoints free of middleware that buffers or compresses responses in ways that delay small writes. A delayed event is a late update, which defeats the purpose.
+
+## What the client received
+
+The local client read the stream and printed what arrived. The content type matched the event stream type, and both messages arrived with their event name, data line and blank line separator.
+
+```text
+sse content-type text/event-stream; charset=utf-8
+event: status
+data: {"order":1,"status":"packed"}
+
+event: status
+data: {"order":1,"status":"shipped"}
+```
+
+In the browser, the same stream is consumed with `EventSource`. You create it with the endpoint address, then listen for the named event. The data arrives as text, so parse the JSON before using it.
+
+```js
+const source = new EventSource("/events");
+
+source.addEventListener("status", (event) => {
+  const update = JSON.parse(event.data);
+  document.querySelector("#status").textContent =
+    "Order " + update.order + " is " + update.status;
+});
+```
+
+That client code follows the MDN `EventSource` reference. The article {{link:BLG-10217}} explains event listeners in JavaScript, which is the same skill used here. The article {{link:BLG-10218}} shows how to change text on a page, which is how the status line updates.
+
+<DataTable
+  caption="Parts of an event stream message"
+  columns={["Line", "Purpose", "Example"]}
+  rows={[
+    ["event", "Names the message kind", "event: status"],
+    ["data", "Carries the payload text", "data: JSON text"],
+    ["id", "Marks position for resume", "id: 42"],
+    ["retry", "Suggests reconnect wait", "retry: 5000"],
+    ["blank line", "Ends the message", "empty line"],
+  ]}
+  source="MDN server sent events reference, checked on 2026-12-14"
+/>
+
+## Reconnection and resuming
+
+Connections drop. Laptops sleep, networks switch, proxies time out. `EventSource` reconnects by itself after a short wait, which is a large part of the appeal. Your page code does not need a reconnect loop for the basic case.
+
+Resuming cleanly needs event ids. Give each message an `id` line with a growing value. On reconnect, the browser sends the last id it saw, and your server can replay what the client missed. Without ids, a reconnecting client may miss the one status change it cared about.
+
+Heartbeats keep quiet streams alive. A comment line, starting with a colon, every twenty seconds or so tells proxies and browsers that the connection still lives. Readers never see it, because comments are ignored by the client. Long silent streams without heartbeats are often closed by intermediaries.
+
+<Callout type="tip" title="End every message with a blank line">
+  The blank line delivers the message. A stream that writes event and data lines without it looks connected and shows nothing, which is a miserable bug to hunt.
+</Callout>
+
+## Many clients, one server
+
+Each open stream holds a connection and a little memory. Hundreds of readers mean hundreds of held responses. That is normal for this pattern, but your server must track clients so broadcasts reach the right people and dead connections are cleaned up.
+
+Keep a set of response objects per topic, such as per order or per user. On close, remove the response from the set. When a status changes, write to the matching set only. Writing to everyone and filtering in the browser leaks other readers data and wastes bandwidth.
+
+Authentication still applies. A status stream for one customer order must check that the reader owns that order before streaming. The stream being long lived does not excuse it from the checks a normal request receives. The article {{link:BLG-10446}} explains API keys and safe use, which is part of that guard work.
+
+## When to choose something else
+
+Choose WebSockets when the browser must send frequent messages back, such as chat or collaborative editing. Server Sent Events are one way by design. Bolting client sends onto separate requests works for occasional actions, but constant two way traffic deserves a socket.
+
+Choose plain polling when updates are rare and freshness hardly matters. A page that checks once a minute may be simpler than holding streams open. The honest question is how late an update may be before readers notice or suffer.
+
+Choose a normal response when the data is finished. Streams shine for ongoing change. A completed report is a download, not an event feed. The course {{link:CRS-0035}} teaches Node.js, including the response writing this pattern relies on.
+
+## Testing your stream
+
+Start the server and open the endpoint with a command line client that shows raw output. You should see headers arrive at once, then messages as they are written. If everything arrives in one lump at the end, something is buffering your stream.
+
+Then open the page in a browser and watch the status line change without a refresh. Stop the server briefly and restart it. The browser should reconnect, and with ids in place, missed messages should replay. The article {{link:BLG-10053}} shows how to inspect network activity in DevTools while you test.
+
+Finally, close the tab and confirm the server cleaned up. Log the client count on connect and close during development. A count that only grows means your close handling is missing, and production will find that leak for you.
+
+## Ordering, duplicates and stale pages
+
+Events should arrive in the order they happened. One connection preserves write order, so a single stream is naturally ordered. Trouble starts when several server copies publish updates with no shared sequence. Event ids from one counter, or a version number on the order itself, let the client spot gaps and stale messages.
+
+Duplicates can appear after reconnect replay. A client that received a message just before a drop may receive it again during resume. Design the page update to be harmless when repeated. Setting a status text twice is harmless. Adding a row twice is not. Key updates by id and replace rather than append where you can.
+
+Stale tabs are the quiet case. A reader leaves the order page open for hours, and the stream keeps it current, which is the point. But a slept laptop may wake to a dead stream and old text. Reconnect handling plus a fresh fetch on wake keeps the page honest. The article {{link:BLG-10222}} explains browser local storage, which some pages use to remember the last seen state.
+
+## Common mistakes
+
+### 1. Forgetting the blank line
+
+Messages without the ending blank line are never delivered. End every message with an empty line, every time.
+
+### 2. Buffering the response
+
+Compression or proxy buffering can hold small writes back. Events must flush promptly, or live updates arrive in late batches.
+
+### 3. No cleanup on close
+
+Timers and client sets that survive disconnects leak memory and work. Clear timers and remove responses when the request closes.
+
+### 4. Broadcasting to everyone
+
+Sending every update to every client leaks data and wastes bandwidth. Scope streams by user or order, and check ownership first.
+
+### 5. No heartbeat on quiet streams
+
+Silent connections get closed by intermediaries. Send a comment heartbeat on a timer so quiet streams stay open.
+
+## Go deeper
+
+The MDN guide to [using server sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events), checked on `2026-12-14`, documents the message format and reconnection. The MDN page for [EventSource](https://developer.mozilla.org/en-US/docs/Web/API/EventSource), checked on `2026-12-14`, covers the browser interface and its events.
+
+On this site, continue with the course {{link:CRS-0036}} for Express skills. The article {{link:BLG-10047}} calls an API with fetch, which suits the ordinary requests beside a stream.
+
+## Frequently asked questions
+
+**What are Server Sent Events?**
+
+They are a way for a server to push text messages to a browser over one long lived HTTP response. The browser receives them through the EventSource interface.
+
+**How is this different from WebSockets?**
+
+Server Sent Events flow one way, from server to browser, over plain HTTP. WebSockets flow both ways. Choose events for updates, sockets for chat like features.
+
+**What content type does the endpoint send?**
+
+It sends text event stream. Each message is lines of text, often an event name and a data line, ended by a blank line.
+
+**Does the browser reconnect on its own?**
+
+Yes. EventSource reconnects automatically after a drop, and it can send the last event id so the server can resume where the client left off.
+
+**Can Server Sent Events send JSON?**
+
+Yes, as text on the data line. The client parses that text with JSON parse. Keep each message on the data lines the format expects.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

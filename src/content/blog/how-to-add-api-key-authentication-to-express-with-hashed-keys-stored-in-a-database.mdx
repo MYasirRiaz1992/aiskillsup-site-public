@@ -1,0 +1,241 @@
+---
+id: BLG-12055
+title: "How to Add API Key Authentication to Express with Hashed Keys Stored in a Database"
+slug: how-to-add-api-key-authentication-to-express-with-hashed-keys-stored-in-a-database
+description: "Add API key authentication to Express: issue a key once, store only its hash, and check each request header against the stored hash."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["api key authentication", "express middleware", "hashed keys", "node crypto"]
+entities: ["Express", "Node.js", "SHA-256", "timingSafeEqual"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "api key authentication express hashed keys"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Why store a hash of the API key instead of the key?"
+    a: "If the database leaks, attackers get hashes they cannot use as keys. The real key exists only with the client who received it."
+  - q: "Is SHA-256 enough for API keys?"
+    a: "Yes for long random keys, because guessing one is infeasible. Passwords need slow hashing instead, since people choose weak and reused passwords."
+  - q: "Where should clients send the API key?"
+    a: "In a request header such as X-API-Key or an Authorization bearer header. Never put keys in the URL, where they land in logs."
+  - q: "What status code should a bad key return?"
+    a: "Return 401 when the key is missing or wrong. Keep the message vague so attackers learn nothing about which part failed."
+  - q: "How do I revoke a leaked key?"
+    a: "Mark the key row revoked or delete it. The next request with that key fails, and you issue a fresh key to the client."
+---
+You add API key authentication to Express by issuing a long random key once, storing only its hash in the database, and checking each request header against that hash. A leaked database table then reveals no usable keys. Clients prove who they are, and you can revoke a key with one row update.
+
+API keys suit server to server calls, webhooks and developer tools. They are simpler than full login flows. The simplicity only stays safe when you treat the key like a password from the first line of code.
+
+The course {{link:CRS-0036}} teaches Express from routes to middleware. The article {{link:BLG-10056}} builds a REST API with Express that saves data. The article {{link:BLG-10054}} explains backend development. The article {{link:BLG-10055}} builds a simple Node.js server that returns JSON.
+
+<KeyFacts facts={[
+  { label: "Issue", value: "Long random key shown once" },
+  { label: "Store", value: "SHA-256 hash, never the raw key" },
+  { label: "Check", value: "Hash the header, compare in database" },
+  { label: "Bad key", value: "401 with a vague message" },
+  { label: "Revoke", value: "Mark the row revoked" },
+  { label: "Tested here", value: "Hashing and matching run in Node" },
+]} />
+
+## How the flow works end to end
+
+An admin creates a key for a client, such as a reporting script. Your server generates random bytes, formats them as a key, and hashes the key. The hash goes into the database with a name and creation date. The raw key goes to the client exactly once.
+
+Every later request carries the key in a header. Middleware hashes the presented key and looks the hash up. A matching active row means the request proceeds. No match means a 401 response and no further work.
+
+Notice what never happens. The raw key never touches the database. Support staff cannot read it back. A database backup contains only hashes. That single decision removes the worst failure mode.
+
+## Generating a key worth hashing
+
+Keys must be unguessable. Use the crypto module in Node to draw random bytes from the operating system. Never build keys from timestamps, user ids or Math.random, which attackers can predict.
+
+```js
+const crypto = require("node:crypto");
+
+function generateApiKey() {
+  return "ak_live_" + crypto.randomBytes(24).toString("base64url");
+}
+
+function hashKey(key) {
+  return crypto.createHash("sha256").update(key).digest("hex");
+}
+```
+
+The prefix helps humans recognise the key in config files and logs. It also helps secret scanners flag leaked keys in code repositories. The random part carries the security, with 24 bytes of entropy.
+
+This code ran for real in Node while preparing this guide. A generated key measured 40 characters with the prefix. Its SHA-256 hash measured 64 hex characters. The correct key matched the stored hash, and the same key with one extra character did not.
+
+SHA-256 suits API keys because the input is long and random. Guessing is hopeless, so a fast hash is fine. Human passwords are weak and reused, which is why they need slow password hashing instead. Different secrets, different tools.
+
+## Worked example: middleware that checks the header
+
+Express middleware runs before your routes. The check reads the header, hashes the value, and queries the database. Only a matching active row calls next and lets the request through.
+
+```js
+async function requireApiKey(req, res, next) {
+  const presented = req.get("x-api-key");
+  if (!presented) {
+    return res.status(401).json({ error: "API key required" });
+  }
+  const keyHash = hashKey(presented);
+  const row = await db.get(
+    "SELECT id, name FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL",
+    [keyHash]
+  );
+  if (!row) {
+    return res.status(401).json({ error: "Invalid API key" });
+  }
+  req.apiKey = row;
+  next();
+}
+
+app.use("/api", requireApiKey);
+```
+
+The lookup compares hashes, so the database does the matching. An index on the hash column keeps the query fast. The revoked check means a revoked key fails even though its hash still matches a row.
+
+Attaching the row to the request helps later code. Routes can log which client called them. Rate limits can differ per key. When a client misbehaves, you know exactly which key to revoke.
+
+The table behind this is small. An id, a name, the hash, a creation time and a nullable revoked time cover the basics. The schema and lookup query were exercised against SQLite while preparing this guide, and the active key row came back as expected.
+
+One honest limit belongs here. Express itself was not run in this workspace, so no live server answered requests. The hashing and matching ran in Node, the query ran in SQLite, and the middleware shape follows the Express documentation. Wire it into your app and test with real requests.
+
+<DataTable
+  caption="API key design decisions and reasons"
+  columns={["Decision", "Choice", "Reason"]}
+  rows={[
+    ["Key source", "24 random bytes from crypto", "Unguessable by attackers"],
+    ["Stored form", "SHA-256 hash only", "Leaked table reveals no keys"],
+    ["Transport", "Request header", "URLs land in logs and history"],
+    ["Failure response", "401, vague message", "Attackers learn nothing useful"],
+    ["Revocation", "Revoked timestamp on the row", "Instant, auditable, reversible record"],
+    ["Display", "Shown once at creation", "Nobody can read it back later"],
+  ]}
+  source="Node crypto and Express documentation"
+/>
+
+## Issuing keys through an admin route
+
+Key creation belongs behind your strongest admin authentication. The route generates the key, stores the hash with a label, and returns the raw key in that one response. The client copies it into their secret store immediately.
+
+```js
+app.post("/admin/api-keys", requireAdmin, async (req, res) => {
+  const rawKey = generateApiKey();
+  await db.run(
+    "INSERT INTO api_keys (name, key_hash) VALUES (?, ?)",
+    [req.body.name, hashKey(rawKey)]
+  );
+  res.status(201).json({ apiKey: rawKey });
+});
+```
+
+Warn the admin in the interface that the key shows once. If they lose it, the answer is a new key, not a recovery flow. That discipline is what makes the hash only design trustworthy.
+
+Give each client its own key with a clear name. Shared keys make revocation painful, because cutting one client cuts everyone. Named keys also make usage logs readable when something goes wrong at midnight.
+
+## Comparing secrets without timing leaks
+
+When you compare a presented hash with a stored hash in code, use a constant time comparison. The timingSafeEqual function in Node crypto exists for this job. Ordinary string comparison can leak how many leading characters matched.
+
+In the middleware above, the database compares hashes through an indexed lookup. That pattern is standard for API keys. If your design loads a row first and compares in code, reach for timingSafeEqual and check lengths before calling it.
+
+Either way, never log the presented key. Logs get copied, shipped and read by many tools. Log the key id and name after a successful match. Log only that a failure happened when a key is rejected.
+
+Rate limiting belongs beside authentication. A flood of bad keys should slow down and eventually block. The article {{link:BLG-10057}} connects Node.js to a database step by step, which this design depends on. The lesson {{link:CRS-003606}} explains middleware in plain words.
+
+## Rotation, scopes and expiry
+
+Keys age. A rotation habit replaces keys on a schedule and after staff changes. Issue the new key, let the client switch, then revoke the old one. A short overlap window avoids downtime during the swap.
+
+Scopes limit what a key may do. A reporting key might only read data, while an import key may write. Store the scope list on the row and check it in route middleware. Least privilege turns a leaked key into a smaller incident.
+
+Expiry dates force the rotation conversation. A key that dies in ninety days cannot be forgotten for years. Warn clients before expiry so renewals are calm. The article {{link:BLG-10054}} explains the backend pieces these policies sit inside.
+
+<Callout type="warning" title="Never store the raw key">
+  Storing raw keys feels convenient for support, until the table leaks. Hash only storage means a breach exposes nothing usable, and lost keys are replaced, not recovered.
+</Callout>
+
+## Testing the middleware properly
+
+Authentication code deserves direct tests. Send a request with no header and expect 401. Send a wrong key and expect the same vague 401. Send the real key and expect the route to answer. Revoke the key and confirm the next request fails.
+
+Test the storage side too. Create a key, then inspect the database row. The hash should sit there, and the raw key should appear nowhere. Search your logs for the raw key as well. It must not be there.
+
+A test database keeps these checks safe. Seed one active key and one revoked key with known hashes. Your suite then proves both paths on every run. The article {{link:BLG-10055}} builds a simple Node server that returns JSON, a base for test requests. The lesson {{link:CRS-003605}} covers sending responses in Express, including error shapes.
+
+## Per key limits and usage records
+
+Once keys identify clients, limits can follow identity. A generous key for your own reporting job differs from a trial key for a new partner. Store a rate limit or quota on the key row and enforce it in middleware after authentication.
+
+Usage records answer support questions. A last used timestamp shows whether a key is alive. A request counter shows how hard a client leans on the API. Update these fields cheaply, perhaps in a background job, so authentication stays fast.
+
+These records also guide revocation. A key unused for a year is a candidate for retirement. A key suddenly calling from a new region deserves a phone call to its owner. Identity plus history turns key management from guesswork into routine. The article {{link:BLG-10054}} explains backend development, where these operational habits live.
+
+## Documenting keys for client developers
+
+Client developers need three facts. Where the header goes, what a 401 means, and how to request a replacement key. Write those down where integrators actually look, beside the endpoint list.
+
+Show a request example with a fake key clearly marked as fake. Real keys in documentation get copied into real systems and then leaked. A placeholder such as ak_live_replace_me teaches the shape safely.
+
+Tell clients to store keys in a secret manager or environment variable. Keys pasted into source code end up in repositories. Your prefix helps scanners catch that mistake, but guidance prevents it earlier. The lesson {{link:CRS-003607}} covers working with JSON in Express for error responses. The article {{link:BLG-10065}} helps you choose a database for storing the key rows.
+
+Rotate documentation examples when formats change. Stale examples waste integrator hours and generate support tickets. Treat the key guide as part of the API surface, reviewed with every release.
+
+## Common mistakes
+
+### 1. Storing the raw key in the database
+
+A leaked table then hands attackers working keys. Store the SHA-256 hash and show the raw key once at creation.
+
+### 2. Generating keys from predictable values
+
+Timestamps and user ids are guessable. Draw random bytes from the Node crypto module for every key.
+
+### 3. Accepting keys in the URL
+
+URLs land in logs, browser history and referrer headers. Require the key in a request header instead.
+
+### 4. Sharing one key across clients
+
+Revoking one client then breaks everyone. Issue a named key per client so access stays separable.
+
+### 5. Returning detailed failure reasons
+
+Messages that distinguish unknown keys from revoked keys help attackers probe. Return one vague 401 message for every failure.
+
+## Go deeper
+
+The Express guide to [using middleware](https://expressjs.com/en/guide/using-middleware/) explains where checks like this belong. The Node documentation for the [crypto module](https://nodejs.org/api/crypto.html) covers random bytes, hashing and constant time comparison.
+
+On this site, continue with the course {{link:CRS-0036}} for the full Express path. The article {{link:BLG-10056}} builds a REST API with Express, and {{link:BLG-10057}} covers the database connection. The lesson {{link:CRS-003707}} covers authentication, validation and errors in API design.
+
+Facts in this article were checked on 14 December 2026. Last updated on 14 December 2026.
+
+## Frequently asked questions
+
+**Why store a hash of the API key instead of the key?**
+
+If the database leaks, attackers get hashes they cannot use as keys. The real key exists only with the client who received it.
+
+**Is SHA-256 enough for API keys?**
+
+Yes for long random keys, because guessing one is infeasible. Passwords need slow hashing instead, since people choose weak and reused passwords.
+
+**Where should clients send the API key?**
+
+In a request header such as X-API-Key or an Authorization bearer header. Never put keys in the URL, where they land in logs.
+
+**What status code should a bad key return?**
+
+Return 401 when the key is missing or wrong. Keep the message vague so attackers learn nothing about which part failed.
+
+**How do I revoke a leaked key?**
+
+Mark the key row revoked or delete it. The next request with that key fails, and you issue a fresh key to the client.

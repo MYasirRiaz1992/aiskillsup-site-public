@@ -1,0 +1,203 @@
+---
+id: BLG-12467
+title: "How to Calculate a Line Total Automatically with a SQL Generated Column"
+slug: how-to-calculate-a-line-total-automatically-with-a-sql-generated-column
+description: "Calculate each order line total automatically with a SQL generated column, storing quantity and unit price in cents so totals cannot drift."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["SQL generated column", "line total", "table design"]
+entities: ["SQL", "SQLite", "PostgreSQL"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql generated column line total calculation"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is a generated column in SQL?"
+    a: "It is a column whose value the database computes from other columns in the same row. You declare the formula once, and the database keeps the value correct."
+  - q: "Can you insert a value into a generated column?"
+    a: "No. The database rejects inserts and updates that name the generated column. You write the input columns only, and the total follows from them."
+  - q: "Why store money in cents?"
+    a: "Whole cents avoid the rounding surprises of decimal fractions in binary floating point. Quantity times unit price in cents stays exact for everyday order maths."
+  - q: "What is the difference between stored and virtual?"
+    a: "A stored generated column is written to disk like normal data. A virtual one is computed when read. PostgreSQL supports stored only, while SQLite supports both."
+  - q: "Can the formula read another table?"
+    a: "No. The expression may only use columns from the same row, with deterministic functions. Lookups across tables belong in queries or views instead."
+---
+To calculate a line total automatically, declare the total as a generated column whose formula multiplies quantity by unit price. The database then computes the total on every insert and update, so the value can never drift from its inputs. You store quantity and unit price in cents, and you never write the total column yourself.
+
+The honest limit is scope. A generated column sees only its own row, so it suits line maths like quantity times price. It cannot sum other rows, look up a tax rate in another table, or call functions whose answer changes over time. Order grand totals still belong in queries, and that division is healthy rather than restrictive.
+
+Table basics are covered in {{link:BLG-10066}} and {{link:BLG-10031}}. Safe inserts and updates are taught in {{link:BLG-10235}}, and the course {{link:CRS-0032}} covers SQL in order. Keys that identify each line are explained in {{link:BLG-10236}}.
+
+<KeyFacts facts={[
+  { label: "Formula", value: "Quantity times unit price in cents" },
+  { label: "Written by", value: "The database, never your insert" },
+  { label: "Money unit", value: "Whole cents for exact maths" },
+  { label: "Formula scope", value: "Columns in the same row only" },
+  { label: "Tested in", value: "SQLite, 2026-12-15" },
+]} />
+
+## Why computed totals drift when stored by hand
+
+Every shop table starts innocently. A line holds a quantity, a unit price and a total that application code calculates before inserting. Months later, a discount script updates quantities without touching totals. A support fix edits a price directly in the database. Reports then disagree with invoices, and nobody knows which number to trust.
+
+The root problem is duplication. The total repeats information already present in quantity and price. Any duplicated fact needs perfect discipline from every writer, forever. Human teams and hurried scripts do not offer perfect discipline. Moving the formula into the table definition removes the discipline requirement. There is one formula, declared once, and every writer gets the same answer.
+
+This is the same design instinct behind keys and constraints in {{link:BLG-10236}}. Let the database enforce what must always be true. Application code then focuses on decisions, such as which price to charge, while the database guards arithmetic. Filtering the resulting rows follows {{link:BLG-10032}}, and the cheat sheet {{link:BLG-10035}} keeps the common statements handy.
+
+## Create the table with a generated total
+
+The test table stores an id, an item name, a quantity and a unit price in cents. The line total is generated from the last two columns and stored. Notice that money is whole cents, so three notebooks at four hundred and fifty cents each give an exact total with no rounding debate.
+
+```sql
+CREATE TABLE order_lines (
+  id INTEGER,
+  item TEXT,
+  quantity INTEGER,
+  unit_price_cents INTEGER,
+  line_total_cents INTEGER
+    GENERATED ALWAYS AS (quantity * unit_price_cents) STORED
+);
+```
+
+Every statement in this article was run in SQLite on 2026-12-15, and the outputs shown are the exact ones SQLite returned. PostgreSQL supports the same stored form with the same declaration shape. SQLite also offers a virtual form that computes on read, which PostgreSQL does not offer. That dialect difference matters when you move a schema between the two, and the official docs linked below state it plainly.
+
+Insert lines by naming only the input columns. The total column is absent from the insert, because the database owns it. New writers on the team sometimes try to include it, and the error they meet is covered shortly. For now, insert two lines and read the table back.
+
+```sql
+INSERT INTO order_lines (id, item, quantity, unit_price_cents)
+VALUES (1, 'Notebook', 3, 450), (2, 'Pen', 10, 120);
+
+SELECT id, item, quantity, unit_price_cents, line_total_cents
+FROM order_lines;
+```
+
+SQLite returned this exact output:
+
+```text
+id  item      quantity  unit_price_cents  line_total_cents
+--  --------  --------  ----------------  ----------------
+1   Notebook  3         450               1350
+2   Pen       10        120               1200
+```
+
+The maths checks out by hand. Three times four hundred and fifty is one thousand three hundred and fifty cents. Ten times one hundred and twenty is one thousand two hundred cents. Nobody typed those totals, so nobody could mistype them. Aggregate reporting over such totals follows {{link:BLG-10233}}.
+
+## Update an input and watch the total follow
+
+The real proof comes from an update. Change the notebook quantity from three to four, touching only the quantity column. Then read the line again. If the total moves on its own, the formula is truly in charge.
+
+```sql
+UPDATE order_lines SET quantity = 4 WHERE id = 1;
+SELECT id, quantity, line_total_cents FROM order_lines WHERE id = 1;
+```
+
+SQLite returned this exact output:
+
+```text
+id  quantity  line_total_cents
+--  --------  ----------------
+1   4         1800
+```
+
+Four times four hundred and fifty is one thousand eight hundred, and the stored total already says so. No trigger fired, no application code ran, and no second update was needed. Compare that with the hand stored design, where this same edit is exactly how totals drift. Safe update habits from {{link:BLG-10235}} still apply to the input columns, because a careless update without a filter can change every line at once.
+
+Now try to write the total directly, as a new team member might. SQLite rejects the attempt, and the exact error from the test run was this message: `cannot INSERT into generated column "total"` in a small test table. The wording names the column you tried to write. That refusal is a gift. It teaches the rule at the moment of the mistake, instead of storing a wrong total in silence.
+
+## Choose stored or virtual with open eyes
+
+SQLite lets you choose between stored and virtual generated columns. Stored writes the computed value to disk, so reads are plain reads and the column can take part in indexing like normal data. Virtual computes the value when a row is read, saving disk space at the cost of repeated maths. For a cheap multiplication, either choice performs well at small scale.
+
+PostgreSQL supports stored generated columns only. If your schema may move to PostgreSQL later, choose stored in SQLite too, and the declaration travels unchanged. That portability argument usually beats the small disk saving. The database choice itself is weighed in {{link:BLG-11669}} and {{link:BLG-10192}}, and both remind you that dialect details like this one decide migration effort.
+
+Think about formula changes as well. Changing the formula means changing the table definition, which is a deliberate schema change with review. That friction is good. A total formula should not change casually in application code on a Friday afternoon. When tax or discount rules grow complex, keep the line total simple and handle the extra rules in queries, using patterns such as the conditional labels in {{link:BLG-10430}}.
+
+## Worked example: invoice lines that always agree
+
+Imagine a small invoicing tool. Each invoice has lines, and each line has a quantity, a unit price in cents and a generated total. The invoice grand total is a sum over its lines, computed in a query whenever the invoice is shown or printed. Line totals are stored by formula, and the grand total is derived by aggregation. Neither number is ever typed by a person.
+
+A customer calls to change an order from three notebooks to four. Support updates the quantity on one line. The line total updates itself, and the next invoice print sums the fresh lines. The printed total matches the lines above it, because both come from the same inputs at the same moment. The class of bug where lines and totals disagree has been designed out.
+
+That design scales in understanding, not just in rows. A new developer reads the table definition and learns the business rule from the formula itself. There is no hunt through application code for the one place that computes totals. The schema documents the rule and enforces it at the same time. Indexing the lines for fast lookup is the next concern, covered for unpaid orders in {{link:BLG-12468}}, and daily summaries follow in {{link:BLG-12469}}.
+
+<DataTable
+  caption="Generated column choices for a line total"
+  columns={["Choice", "Value lives", "Notes"]}
+  rows={[
+    ["Stored", "On disk with the row", "Works in SQLite and PostgreSQL"],
+    ["Virtual", "Computed when read", "SQLite only, saves disk space"],
+    ["Hand stored total", "Typed by application code", "Drifts when inputs change"],
+    ["Query only total", "Computed in each select", "Fine, but repeated everywhere"],
+  ]}
+  source="Statements run in SQLite on 2026-12-15 with the order lines table from this article"
+/>
+
+<Callout type="tip" title="Store money in whole cents">
+  Integer cents keep multiplication exact and remove rounding arguments from line totals. Convert to a display amount only when showing the number to a reader.
+</Callout>
+
+## Add the column to a table that already has rows
+
+Most real tables already hold data when the need appears. Adding a generated column to such a table computes the total for every existing row as part of the change. That is a quiet superpower. Years of hand stored totals, some of them wrong, are replaced by formula results in one statement. Run it first on a copy of the data, compare a sample of totals by hand, and only then change the live table.
+
+Plan the change like any schema change. Tell the team which column is arriving and that writes naming it will fail. Search application code for inserts that list every column, because those statements must drop the total from their column list. The safe write habits in {{link:BLG-10235}} make that search easier, since explicit column lists show exactly what each insert writes. A short maintenance window and a backup turn a nervous change into a routine one.
+
+After the change, prove the totals agree with the inputs across the whole table. A single query can count rows where the total differs from quantity times price, and the answer should be zero. Keep that check in your test suite. It costs nothing to run and it guards the formula against future schema edits. The aggregate patterns in {{link:BLG-10233}} support the wider reporting that builds on these trusted lines.
+
+## Common mistakes
+
+### 1. Including the total in inserts
+
+The database rejects writes to a generated column. Name only the input columns and let the formula produce the total.
+
+### 2. Storing money as floating point
+
+Decimal fractions in binary floating point round in surprising ways. Whole cents keep line maths exact, as the example shows.
+
+### 3. Reaching across tables in the formula
+
+The expression may use only its own row. Tax lookups and grand totals belong in queries and views, not in the column formula.
+
+### 4. Choosing virtual before a PostgreSQL move
+
+PostgreSQL has no virtual form, so the schema would need rework. Choose stored when portability matters, per {{link:BLG-11669}}.
+
+### 5. Updating inputs without a filter
+
+A missing filter changes every line, and every total obediently follows. Target rows by id, following {{link:BLG-10235}}.
+
+## Go deeper
+
+The official [SQLite generated columns documentation](https://www.sqlite.org/gencol.html), checked on `2026-12-15`, explains stored and virtual forms and the expression rules. The official [PostgreSQL generated columns documentation](https://www.postgresql.org/docs/current/ddl-generated-columns.html), checked on `2026-12-15`, states the stored only support and its restrictions. The official [PostgreSQL partial indexes documentation](https://www.postgresql.org/docs/current/indexes-partial.html), checked on `2026-12-15`, is the next step for querying these lines fast.
+
+On this site, continue with {{link:BLG-10235}} for safe writes and {{link:BLG-10233}} for totals across rows. The course {{link:CRS-0032}} covers SQL in order, and {{link:BLG-12468}} indexes only the unpaid rows of a similar table.
+
+## Frequently asked questions
+
+**What is a generated column in SQL?**
+
+It is a column whose value the database computes from other columns in the same row. You declare the formula once, and the database keeps the value correct.
+
+**Can you insert a value into a generated column?**
+
+No. The database rejects inserts and updates that name the generated column. You write the input columns only, and the total follows from them.
+
+**Why store money in cents?**
+
+Whole cents avoid the rounding surprises of decimal fractions in binary floating point. Quantity times unit price in cents stays exact for everyday order maths.
+
+**What is the difference between stored and virtual?**
+
+A stored generated column is written to disk like normal data. A virtual one is computed when read. PostgreSQL supports stored only, while SQLite supports both.
+
+**Can the formula read another table?**
+
+No. The expression may only use columns from the same row, with deterministic functions. Lookups across tables belong in queries or views instead.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

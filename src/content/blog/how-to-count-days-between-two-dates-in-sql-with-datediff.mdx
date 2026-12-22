@@ -1,0 +1,220 @@
+---
+id: BLG-12222
+title: "How to Count Days Between Two Dates in SQL with DATEDIFF"
+slug: how-to-count-days-between-two-dates-in-sql-with-datediff
+description: "Count days between two dates in SQL with DATEDIFF style logic, tested in SQLite, and flag deliveries that took longer than one week to arrive."
+category: "Programming and Coding"
+subcategory: "SQL"
+topics: ["SQL DATEDIFF", "date difference", "julianday", "delivery days"]
+entities: ["SQL", "SQLite", "MySQL", "PostgreSQL"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "sql datediff count days between dates"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Which databases have a DATEDIFF function?"
+    a: "MySQL has DATEDIFF with the later date first. SQLite has no DATEDIFF, so you subtract julianday values instead, as this guide tests."
+  - q: "What does DATEDIFF return for the same day?"
+    a: "It returns zero, because no full days sit between the two dates. A delivery on the order day counts as zero days in this guide."
+  - q: "Why is my day count negative?"
+    a: "The dates are probably in the wrong order. Swap them so the later date comes first in MySQL, or subtract the earlier value in SQLite."
+  - q: "What happens when one date is empty?"
+    a: "The result is an empty value called NULL. Rows with no delivery date yet simply show no day count, which is honest reporting."
+  - q: "Do times of day change the result?"
+    a: "They can, because some functions count date parts and others measure exact spans. Store plain dates when you want clean whole day counts."
+---
+To count days between two dates in SQL, subtract the earlier date from the later date with the function your database provides. MySQL calls this DATEDIFF. SQLite has no DATEDIFF, so this guide tests the SQLite equivalent and labels each dialect clearly.
+
+The sample data tracks order dates and delivery dates for a small invented shop. The course {{link:CRS-0032}} teaches SQL from the start on this site. The article {{link:BLG-10031}} explains what SQL is and how it works. The article {{link:BLG-10032}} shows how to filter rows with WHERE, which you will use to flag slow deliveries. The article {{link:BLG-10233}} explains aggregate functions for summaries such as average delivery time.
+
+<KeyFacts facts={[
+  { label: "MySQL form", value: "DATEDIFF with later date first" },
+  { label: "SQLite form", value: "julianday difference, cast to integer" },
+  { label: "PostgreSQL form", value: "Subtract one date from another" },
+  { label: "Same day result", value: "Zero days" },
+  { label: "Missing date result", value: "NULL, shown as empty" },
+]} />
+
+## One idea, three spellings
+
+Date maths is where SQL dialects disagree most visibly. The idea never changes. You want the number of whole days between two dates. The spelling changes with the database, so always check which database you are connected to before copying a query from the internet.
+
+In MySQL, the function is DATEDIFF, and the later date goes first. A delivery query in MySQL reads like this:
+
+```sql
+SELECT id, DATEDIFF(delivered_on, ordered_on) AS days_taken
+FROM deliveries;
+```
+
+In PostgreSQL, subtracting one date from another gives the number of days directly, as the official PostgreSQL documentation describes:
+
+```sql
+SELECT id, delivered_on - ordered_on AS days_taken
+FROM deliveries;
+```
+
+SQLite, the database used for the tested examples in this guide, has no DATEDIFF function at all. Its date functions include julianday, which converts a date into a day count number. Subtracting two julianday values gives the gap in days. Casting that gap to an integer gives a clean whole number.
+
+None of these spellings is better than the others. They are local customs. The skill is recognising which custom your database follows, and translating calmly when you move between systems. The article {{link:BLG-10192}} compares MySQL and PostgreSQL for beginners choosing a first database.
+
+## The sample deliveries table
+
+Every SQLite example below was run for real, and the output shown is exact. Dates are stored as text in year, month, day order, which is the format SQLite date functions expect. One delivery date is empty, because that order is still on its way.
+
+```sql
+CREATE TABLE deliveries (id INTEGER, ordered_on TEXT, delivered_on TEXT);
+INSERT INTO deliveries VALUES
+  (1, '2026-11-02', '2026-11-05'),
+  (2, '2026-11-03', '2026-11-14'),
+  (3, '2026-11-20', '2026-11-20'),
+  (4, '2026-12-01', NULL);
+```
+
+Before running anything, predict the answers by hand. Order 1 spans three days. Order 2 spans eleven days, which crosses a week boundary and tests your counting. Order 3 arrived the same day, so zero. Order 4 has no delivery date, so no count exists yet. A hand prediction turns the query output into a check instead of a surprise.
+
+The lesson {{link:CRS-003202}} covers tables, rows and columns. The lesson {{link:CRS-003204}} covers filtering rows with WHERE. The article {{link:BLG-10465}} shows sorting and limiting results.
+
+## Counting the days in SQLite
+
+Here is the SQLite query. The julianday function runs on each date, the earlier value is subtracted from the later value, and CAST turns the result into a whole number. Without the cast, the answer can carry a decimal tail that clutters reports.
+
+```sql
+SELECT id, ordered_on, delivered_on,
+       CAST(julianday(delivered_on) - julianday(ordered_on) AS INTEGER) AS days_taken
+FROM deliveries;
+```
+
+The exact output captured for this guide was:
+
+```text
+id  ordered_on  delivered_on  days_taken
+--  ----------  ------------  ----------
+1   2026-11-02  2026-11-05    3
+2   2026-11-03  2026-11-14    11
+3   2026-11-20  2026-11-20    0
+4   2026-12-01
+```
+
+Every row matches the hand prediction. Three days, eleven days, zero days, and an empty count for the order still travelling. That empty value is NULL, and it flows through the calculation without breaking the query. Good date queries treat missing dates as unknown, never as zero.
+
+A smaller check confirms the building block on its own. The tested run subtracted the julianday of the second of November from the fifth of November and returned exactly 3. When a big query misbehaves, testing one small piece like this finds the fault faster than staring at the whole statement.
+
+<Callout type="tip" title="Predict first, query second">
+  Work out one row by hand before you run the query. If the output disagrees with your prediction, you have found a bug worth chasing.
+</Callout>
+
+## Worked example: flagging deliveries slower than a week
+
+Counting days is useful. Acting on the count is the real goal. Suppose the shop promises delivery within a week and wants a list of late orders. The same calculation moves into the WHERE clause, keeping only rows where the gap passes seven days.
+
+```sql
+SELECT id,
+       CAST(julianday(delivered_on) - julianday(ordered_on) AS INTEGER) AS days_taken
+FROM deliveries
+WHERE julianday(delivered_on) - julianday(ordered_on) > 7;
+```
+
+The exact output was a single row:
+
+```text
+id  days_taken
+--  ----------
+2   11
+```
+
+Order 2 took eleven days, so it earns a place on the late list. Order 4 does not appear, because its empty delivery date makes the comparison unknown rather than true. That is correct behaviour for a late list, since an order still travelling has not finished late yet. If the shop also wants orders stuck in transit for over a week, that is a second query comparing the order date with today.
+
+The MySQL version of the same flag uses DATEDIFF in the WHERE clause. The logic is identical and only the spelling changes. This is the pattern to carry between databases. Translate the function, keep the thinking.
+
+From here, summaries are one step away. An average of the day counts gives typical delivery time. A count of rows past seven days gives the late rate. The aggregate article linked at the top covers those functions, and the lesson {{link:CRS-003207}} covers grouping and counting.
+
+<DataTable
+  caption="Day counting by database dialect"
+  columns={["Database", "Spelling", "Argument order"]}
+  rows={[
+    ["MySQL", "DATEDIFF function", "Later date first"],
+    ["SQLite", "julianday subtraction with CAST", "Later value minus earlier value"],
+    ["PostgreSQL", "Date minus date", "Later date minus earlier date"],
+  ]}
+  source="SQLite and PostgreSQL official documentation checked for this guide"
+/>
+
+## Dates, times and the boundary question
+
+Whole day counting hides one decision. Does a delivery count the order day itself? In this guide, same day delivery counts as zero, which matches DATEDIFF behaviour in MySQL. Some businesses count the order day as day one. Neither choice is wrong, but mixing them across reports is wrong. Pick one rule, write it down, and use it everywhere.
+
+Times of day add a second decision. A parcel ordered late at night and delivered early two mornings later spans two calendar days but under forty hours. Date only values count calendar days. Values with times can measure exact spans, and functions differ in how they round those spans. Store plain dates when calendar days are the question. Store full timestamps when hours matter, and say so in the report.
+
+Text format matters in SQLite. The date functions expect year, month, day order with hyphens, as the sample data uses. Other orders may return NULL and look like missing data. When a day count comes back empty for a row that clearly has dates, check the stored format before you blame the formula.
+
+The article {{link:BLG-10035}} keeps common queries in one cheat sheet. The article {{link:BLG-10430}} shows labelling rows with CASE WHEN, which can tag rows as fast, normal or late. The article {{link:BLG-10343}} gives a thirty day SQL study plan for steady practice.
+
+## Counting from today for orders still travelling
+
+The late list covered finished deliveries. Orders still travelling need a different comparison. Their second date is today, because the wait is still growing. SQLite provides the current date through its date function with a now argument, and the same julianday subtraction applies.
+
+That query answers a daily operations question. Which open orders have already waited longer than a week? Those customers deserve a message before they write to you. Running the check each morning turns date maths into customer care.
+
+Be careful with the meaning of today in reports. A query run late at night and the same query run after midnight can disagree by one day. That is correct behaviour, but it surprises people comparing screenshots. Note the run date on any saved report, so readers know which today the numbers used.
+
+Weekends raise a business question too. Calendar days count Saturdays and Sundays. Working days skip them, and courier promises often use working days. The functions in this guide count calendar days. If your promise is in working days, say so in the report title, and expect a more involved calculation that excludes weekend dates.
+
+Leap years, happily, need no special handling. The date functions know the calendar, including the extra day in February of a leap year. Counting across that boundary gives the right answer without any effort from you. Trust the functions for calendar facts, and spend your attention on the business rules instead.
+
+## Common mistakes
+
+### 1. Using DATEDIFF in SQLite
+
+SQLite has no DATEDIFF function, so the query fails. Use the julianday subtraction instead, and cast the result to an integer.
+
+### 2. Putting the dates in the wrong order
+
+Reversed dates give negative counts. In MySQL the later date goes first. In SQLite, subtract the earlier julianday value from the later one.
+
+### 3. Treating a missing date as zero days
+
+An empty delivery date means unknown, not instant. Let NULL flow through, and handle still travelling orders in their own query.
+
+### 4. Storing dates in a format the functions reject
+
+SQLite date functions expect year, month, day order. Other orders can return NULL and hide real data from your report.
+
+### 5. Mixing counting rules between reports
+
+Same day as zero in one report and day one in another destroys trust in both. Choose one rule and apply it everywhere.
+
+## Frequently asked questions
+
+**Which databases have a DATEDIFF function?**
+
+MySQL has DATEDIFF with the later date first. SQLite has no DATEDIFF, so you subtract julianday values instead, as this guide tests.
+
+**What does DATEDIFF return for the same day?**
+
+It returns zero, because no full days sit between the two dates. A delivery on the order day counts as zero days in this guide.
+
+**Why is my day count negative?**
+
+The dates are probably in the wrong order. Swap them so the later date comes first in MySQL, or subtract the earlier value in SQLite.
+
+**What happens when one date is empty?**
+
+The result is an empty value called NULL. Rows with no delivery date yet simply show no day count, which is honest reporting.
+
+**Do times of day change the result?**
+
+They can, because some functions count date parts and others measure exact spans. Store plain dates when you want clean whole day counts.
+
+## Go deeper
+
+The official SQLite page on [date and time functions](https://www.sqlite.org/lang_datefunc.html), checked on `2026-12-14`, documents julianday and the accepted date formats. The PostgreSQL manual page on [date and time functions](https://www.postgresql.org/docs/current/functions-datetime.html), checked on `2026-12-14`, documents date subtraction.
+
+On this site, continue with the course {{link:CRS-0032}} for the full SQL path. The article {{link:BLG-10032}} strengthens the WHERE clause skills used here. The article {{link:BLG-10118}} explains SQL for data analysis work.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

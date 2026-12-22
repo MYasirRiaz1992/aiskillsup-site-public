@@ -1,0 +1,243 @@
+---
+id: BLG-12257
+title: "How to Soft Delete Records in an API and Restore Them Later"
+slug: how-to-soft-delete-records-in-an-api-and-restore-them-later
+description: "Soft delete records in an API and restore them later. Mark rows with a deleted at time, hide them from lists, and bring them back with one endpoint."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["soft delete", "restore records", "API design", "database records"]
+entities: ["Express", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "soft delete records api restore later"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is a soft delete in plain words?"
+    a: "The record stays in the database with a deleted at time stamped on it. Normal lists hide stamped records, so readers see them as gone."
+  - q: "Why not delete the row for real?"
+    a: "Real deletes cannot be undone. Soft deletes allow restore after mistakes, keep history for audits, and protect records that other data points at."
+  - q: "How does restore work?"
+    a: "A restore endpoint clears the deleted at time back to empty. The record then passes the normal list filter and appears again."
+  - q: "Should deleted records ever be removed for good?"
+    a: "Yes, many teams purge old soft deleted rows on a schedule. Keep them long enough for restores and audits, then remove them under a clear policy."
+  - q: "What should the delete endpoint return?"
+    a: "Return the updated record or a short confirmation with a success status. The reader client can then remove the item from the screen with confidence."
+---
+A soft delete marks a record as deleted instead of removing its row. You stamp a deleted at time on the record, hide stamped records from normal lists, and add a restore endpoint that clears the stamp. Mistakes become reversible, and history stays intact.
+
+Hard deletes are final. A clicked delete button, a buggy script or a support mix up can erase data forever. Soft delete trades a little storage for a safety net that real products lean on daily.
+
+The course {{link:CRS-0037}} teaches REST API design on this site. The article {{link:BLG-10054}} explains backend development for beginners. The article {{link:BLG-10056}} builds a REST API with Express that saves data. The article {{link:BLG-10057}} connects Node.js to a database step by step.
+
+<KeyFacts facts={[
+  { label: "Marker column", value: "deleted_at timestamp" },
+  { label: "Normal lists", value: "Hide stamped records" },
+  { label: "Restore", value: "Clear the stamp" },
+  { label: "Row removed", value: "Only during later purge" },
+  { label: "Tested with", value: "SQLite queries" },
+]} />
+
+## Add the marker column
+
+One nullable timestamp column carries the whole pattern. Empty means the record is alive. A stamped time means the record was deleted at that moment, and the stamp itself is useful history.
+
+```sql
+CREATE TABLE products (
+  id INTEGER PRIMARY KEY,
+  name TEXT,
+  price_cents INTEGER,
+  deleted_at TEXT
+);
+```
+
+Existing rows start with an empty stamp, so adding the column changes nothing for live data. New records also start empty. Only the delete action writes a time into the column.
+
+Some teams use a boolean flag instead. A timestamp tells you more: when the delete happened, and how long ago. Restore windows and purge schedules both read naturally from a time.
+
+The article {{link:BLG-10235}} inserts, updates and deletes rows in SQL safely. The article {{link:BLG-10826}} compares SQL DELETE, TRUNCATE and DROP. Those guides cover the hard delete tools this pattern deliberately avoids.
+
+## Delete means stamp, list means filter
+
+The delete endpoint runs an update, not a delete. It stamps the current time on the row, but only when the stamp is still empty. That guard makes double deletes harmless.
+
+```sql
+UPDATE products
+SET deleted_at = '2026-12-14T10:00:00Z'
+WHERE id = 2 AND deleted_at IS NULL;
+```
+
+Every normal read then filters stamped rows out. Lists, searches and detail pages all add the same condition. The record vanishes from the product while the row stays in the table.
+
+```sql
+SELECT id, name FROM products WHERE deleted_at IS NULL;
+```
+
+That filter is the discipline of the pattern. One forgotten query leaks deleted records back into view. Many teams hide the filter inside a shared query helper or a database view, so no route can forget it.
+
+<DataTable
+  caption="Soft delete operations and their queries"
+  columns={["Operation", "Query shape", "Effect"]}
+  rows={[
+    ["Delete", "Update stamp to now", "Record hidden, row kept"],
+    ["List", "Select where stamp empty", "Only live records shown"],
+    ["Restore", "Update stamp to empty", "Record visible again"],
+    ["Purge", "Delete old stamped rows", "Storage reclaimed later"],
+  ]}
+  source="Queries tested in SQLite for this article"
+/>
+
+## The restore endpoint
+
+Restore is the mirror image of delete. One update clears the stamp, and the record rejoins every normal list. Guard it so only stamped records can be restored, and only by people allowed to do so.
+
+```js
+app.post("/products/:id/restore", async (req, res) => {
+  const result = await db.run(
+    "UPDATE products SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL",
+    [req.params.id]
+  );
+  if (result.changes === 0) {
+    return res.status(404).json({ error: "No deleted product with that id" });
+  }
+  res.json({ restored: true, id: req.params.id });
+});
+```
+
+Honest limit first. Express is not installed in the writing setup for this guide, so the route code follows the official Express documentation and was not run as Express. The SQL underneath was run for real in SQLite, and the exact output appears in the worked example.
+
+A trash or recycle view pairs well with restore. It lists stamped records with their delete times, so support staff can find and revive the right one. Keep that view behind admin permissions.
+
+The article {{link:BLG-10656}} designs REST API endpoints with clear URLs. The article {{link:BLG-10247}} explains what a REST API is. The article {{link:BLG-10848}} explains API status codes such as 200, 400, 404 and 500.
+
+<Callout type="tip" title="Stamp in UTC">
+  Store delete times in UTC. Restore windows and purge schedules then behave the same in every timezone.
+</Callout>
+
+## Worked example: stamp, hide, restore in SQLite
+
+This example creates three products, soft deletes the pencil, lists what readers see, checks the row still exists, then restores it. A fixed timestamp keeps the output exact.
+
+```sql
+CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, price_cents INTEGER, deleted_at TEXT);
+INSERT INTO products (id, name, price_cents) VALUES (1, 'Notebook', 499), (2, 'Pencil', 99), (3, 'Ruler', 149);
+SELECT 'before delete:', id, name, deleted_at FROM products;
+UPDATE products SET deleted_at = '2026-12-14T10:00:00Z' WHERE id = 2 AND deleted_at IS NULL;
+SELECT 'normal list after soft delete:', id, name FROM products WHERE deleted_at IS NULL;
+SELECT 'row still stored:', id, name, deleted_at FROM products WHERE id = 2;
+UPDATE products SET deleted_at = NULL WHERE id = 2;
+SELECT 'normal list after restore:', id, name FROM products WHERE deleted_at IS NULL;
+```
+
+Here is the exact output captured from SQLite in the writing setup.
+
+```text
+before delete:|1|Notebook|
+before delete:|2|Pencil|
+before delete:|3|Ruler|
+normal list after soft delete:|1|Notebook
+normal list after soft delete:|3|Ruler
+row still stored:|2|Pencil|2026-12-14T10:00:00Z
+normal list after restore:|1|Notebook
+normal list after restore:|2|Pencil
+normal list after restore:|3|Ruler
+```
+
+Read the middle lines closely. After the stamp, the normal list shows only the notebook and the ruler. The pencil row still exists with its delete time recorded. Clearing the stamp brings the pencil back into the list, with no data lost.
+
+That round trip is the entire pattern. Your API routes wrap these three queries: stamp on delete, filter on read, clear on restore. Everything else is permissions and presentation.
+
+## Unique names and other sharp edges
+
+Unique columns need thought. If product names must be unique, a soft deleted notebook still blocks a new notebook with the same name. Decide whether uniqueness covers deleted rows, and shape the constraint to match.
+
+Related records need a policy too. Soft deleting a category while its products stay live can confuse lists. Either block the delete while children exist, or stamp the children along with the parent.
+
+Purging closes the loop. A scheduled job hard deletes rows stamped longer ago than your restore window, such as ninety days. Storage stays bounded, and the safety net covers the period when mistakes surface.
+
+The article {{link:BLG-11465}} deletes duplicate rows in SQL without removing the original record. The article {{link:BLG-11558}} maps a REST API learning path from first endpoint to tested routes. Both extend the data care theme.
+
+## Who deleted it, and why
+
+A delete stamp says when. Support teams often ask who and why as well. Two extra columns, deleted by and delete reason, turn the stamp into an audit trail. A mistaken bulk delete becomes traceable to one account and one action.
+
+Restore actions deserve the same record. Log who restored the record and when, either in columns or in an events table. Arguments about missing data end quickly when the trail is complete.
+
+Reasons can be short codes rather than free text. Values such as user request, duplicate, or policy removal sort and count cleanly. Free text helps in odd cases, so some teams store both a code and a note.
+
+Privacy requests cut the other way. When a reader demands erasure, soft delete alone may not satisfy the duty. Your purge process must truly remove personal data within the promised window. Design the retention policy with that obligation in mind from the start.
+
+## Soft delete in list and search APIs
+
+Pagination counts must exclude stamped records. A list that shows ten live items but counts twelve total confuses every client. Apply the same filter to the count query as to the page query.
+
+Search indexes need the same discipline. When a record is stamped, remove it from the search index or mark it hidden there. A deleted product surfacing in search results breaks reader trust fast.
+
+Detail endpoints should answer as if the record is gone. Returning a not found response for stamped records keeps the illusion complete. Admin tools can use a separate route that includes stamped records on purpose.
+
+Exports and reports need a stated rule too. Finance reports may need deleted records for history, while reader facing exports must exclude them. Write the rule down per report instead of deciding in the moment.
+
+## Testing the round trip
+
+Test delete, list, restore and list again as one flow, exactly like the worked example. That round trip catches filter mistakes that single step tests miss. Add a double delete test and a restore of a live record test for the guards.
+
+Test permissions on both endpoints. A reader who cannot delete must not restore either. Deleted data returning through a weak restore route is a security bug wearing a convenience costume.
+
+Finally, test the purge job on old stamped rows in a staging database. Purging is the one hard delete in the pattern, so it deserves the most careful rehearsal.
+
+## Common mistakes
+
+### 1. Forgetting the filter in one query
+
+A single unfiltered list leaks deleted records. Centralise the filter in a helper or view.
+
+### 2. Hard deleting from the delete endpoint
+
+The endpoint must stamp, not remove. One real delete destroys the restore path for that record.
+
+### 3. No guard on double delete
+
+Stamping twice overwrites the original delete time. Only stamp rows whose stamp is still empty.
+
+### 4. Restore open to everyone
+
+Reviving records is an admin action. Protect the restore endpoint with the same care as delete.
+
+### 5. Keeping stamped rows forever
+
+Unbounded growth slows tables and backups. Purge rows past your restore window on a schedule.
+
+## Go deeper
+
+The MDN page for the [DELETE method](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/DELETE), checked on `2026-12-14`, documents what clients expect from delete endpoints. The Express guide to [routing](https://expressjs.com/en/guide/routing/), checked on `2026-12-14`, covers route shapes like the restore endpoint. The [Express API reference](https://expressjs.com/en/api/), checked on `2026-12-14`, documents responses and status codes.
+
+On this site, continue with the course {{link:CRS-0037}} for REST API design. The article {{link:BLG-10235}} covers safe SQL updates underneath. The article {{link:BLG-10656}} designs the endpoint URLs around this pattern.
+
+## Frequently asked questions
+
+**What is a soft delete in plain words?**
+
+The record stays in the database with a deleted at time stamped on it. Normal lists hide stamped records, so readers see them as gone.
+
+**Why not delete the row for real?**
+
+Real deletes cannot be undone. Soft deletes allow restore after mistakes, keep history for audits, and protect records that other data points at.
+
+**How does restore work?**
+
+A restore endpoint clears the deleted at time back to empty. The record then passes the normal list filter and appears again.
+
+**Should deleted records ever be removed for good?**
+
+Yes, many teams purge old soft deleted rows on a schedule. Keep them long enough for restores and audits, then remove them under a clear policy.
+
+**What should the delete endpoint return?**
+
+Return the updated record or a short confirmation with a success status. The reader client can then remove the item from the screen with confidence.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

@@ -1,0 +1,237 @@
+---
+id: BLG-12272
+title: "How to Store Guestbook Entries in Cloudflare D1 from a Pages Function"
+slug: how-to-store-guestbook-entries-in-cloudflare-d1-from-a-pages-function
+description: "Store guestbook entries in Cloudflare D1 from a Pages Function with a prepared statement, then list the newest messages."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+topics: ["Cloudflare D1", "Pages Functions", "guestbook", "prepared statements"]
+entities: ["Cloudflare D1", "Cloudflare Pages"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Tutorial"
+mainPhrase: "cloudflare d1 guestbook pages function"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is Cloudflare D1 in plain words?"
+    a: "D1 is a serverless SQL database from Cloudflare, built on SQLite. You create tables, run queries and bind the database to your Pages project."
+  - q: "What does a Pages Function do here?"
+    a: "It runs server side code for one route of your Pages site. Here it receives the guestbook form, saves the entry and returns the newest entries."
+  - q: "Why use a prepared statement with bind values?"
+    a: "Bound values travel separately from the SQL text. Visitor input can never become part of the command, which blocks SQL injection attacks."
+  - q: "How does the Function reach the database?"
+    a: "Through a binding you add in the Pages project settings. The binding name in settings must match the name your code reads from the environment."
+  - q: "What should you check before going live?"
+    a: "Test empty fields, very long messages and odd characters. Add simple limits in code so one visitor cannot flood the guestbook."
+---
+To store guestbook entries in Cloudflare D1 from a Pages Function, create a small D1 table, bind it to your Pages project, and save each message with a prepared statement. Then list the newest entries with a simple select query. The whole feature needs one table and one Function file.
+
+A guestbook is a kind first database project. The data is tiny, the queries are short and mistakes are easy to see. You learn bindings, prepared statements and form handling in one sitting.
+
+The course {{link:CRS-0001}} explains how websites work on this site. The article {{link:BLG-10074}} explains what Cloudflare is. The article {{link:BLG-10073}} shows how to deploy a website for free. The article {{link:BLG-10063}} builds a fast blog with Astro.
+
+<KeyFacts facts={[
+  { label: "Database", value: "Cloudflare D1, SQLite based" },
+  { label: "Server code", value: "One Pages Function route" },
+  { label: "Safety rule", value: "Prepared statement, bound values" },
+  { label: "Table", value: "entries with name and message" },
+  { label: "Read query", value: "Newest first, limited count" },
+]} />
+
+## An honest limit before the steps
+
+This tutorial follows the official Cloudflare developer documentation, checked on `2026-12-14`. The writing environment has no Cloudflare account, so nothing here was deployed. No deployed output is claimed anywhere in this guide.
+
+The SQL itself was tested for real in local SQLite, which shares the same SQL dialect family as D1. Exact local output appears in the worked example, labelled as local SQLite standing in for D1. Your account supplies the live result when you follow along.
+
+The lesson {{link:CRS-000105}} covers web servers, hosting and the cloud. The lesson {{link:CRS-000102}} explains how websites work. The article {{link:BLG-10874}} explains Cloudflare Pages hosting. These pieces frame where the Function runs.
+
+## The shape of the feature
+
+Three parts work together. The page shows a form and a list. The Function receives form posts and answers list requests. The D1 table holds the entries between visits. Each part stays small enough to hold in your head.
+
+A binding connects the Function to the database. You add the binding in the Pages project settings and give it a name, such as `DB`. Your code reads that name from the environment object. A mismatch between the two names is the most common first error.
+
+Keep the route simple. One file in the functions folder becomes one route. A file for the guestbook route can handle both saving and listing. The request method tells the code which job to do.
+
+## Creating the D1 table
+
+Create the database in the Cloudflare dashboard or with the Wrangler command line tool. Then run one create table statement. The table needs an id, a name, a message and a time stamp. That is all a guestbook needs.
+
+```sql
+CREATE TABLE entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  message TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+```
+
+The id grows on its own for each new row. The not null rules reject empty values at the database level. The default time stamp fills itself in, so your code never sends a date. Small defaults like these remove whole classes of bugs.
+
+Run the statement once against your new database. If you use Wrangler, the d1 execute command runs SQL against a named database. If you use the dashboard console, paste the statement and run it there. Either path creates the same table.
+
+<DataTable
+  caption="The three parts of the guestbook"
+  columns={["Part", "Job", "Key detail"]}
+  rows={[
+    ["Page form", "Collect name and message", "Plain form fields, no secrets"],
+    ["Pages Function", "Save and list entries", "Prepared statement with bind"],
+    ["D1 table", "Store entries between visits", "Newest first with a limit"],
+    ["Binding", "Connect Function to database", "Name must match in both places"],
+  ]}
+  source="Cloudflare D1 and Pages Functions documentation checked for this guide"
+/>
+
+## Writing the Pages Function
+
+The Function exports a handler for post requests to save an entry. It reads the form fields, trims them and checks lengths. Then it prepares an insert statement and binds the two values. Binding keeps visitor text out of the SQL command itself.
+
+```js
+export async function onRequestPost(context) {
+  const form = await context.request.formData();
+  const name = String(form.get("name") || "").trim().slice(0, 60);
+  const message = String(form.get("message") || "").trim().slice(0, 500);
+  if (!name || !message) {
+    return new Response("Name and message are required.", { status: 400 });
+  }
+  await context.env.DB
+    .prepare("INSERT INTO entries (name, message) VALUES (?, ?)")
+    .bind(name, message)
+    .run();
+  return Response.redirect(new URL("/guestbook", context.request.url), 303);
+}
+```
+
+The question marks are placeholders. The bind call supplies the real values separately. Even a message full of quotes and SQL words stays plain text in the table. That separation is the whole defence against injection.
+
+A second handler answers get requests with the newest entries. It prepares a select statement, runs it and returns the rows as JSON. The page script then renders the list. Keep a limit on the query so the list stays fast as entries grow.
+
+```js
+export async function onRequestGet(context) {
+  const { results } = await context.env.DB
+    .prepare("SELECT id, name, message, created_at FROM entries ORDER BY id DESC LIMIT 20")
+    .all();
+  return Response.json(results);
+}
+```
+
+Order by id descending puts the newest entry first. The limit caps the answer at twenty rows. Both choices keep the page quick and the response small.
+
+<Callout type="tip" title="Bind values, never build SQL strings">
+  Visitor text must travel through bind, never through string joining. That one habit blocks SQL injection in this feature.
+</Callout>
+
+## Worked example: the same SQL in local SQLite
+
+The writing environment has no Cloudflare account, so this example runs the identical SQL in local SQLite. D1 is built on SQLite, so the dialect matches. Treat the output as proof of the SQL logic, not as a deployed result.
+
+Three entries go in, including one hostile message that tries to drop the table. In the Function, that text arrives through bind. Here it is written with escaped quotes, which is how SQLite stores the same plain text.
+
+```sql
+INSERT INTO entries (name, message) VALUES ('Sara', 'Lovely site, clear lessons.');
+INSERT INTO entries (name, message) VALUES ('Omar', 'The Git course fixed my workflow.');
+INSERT INTO entries (name, message) VALUES ('Eve', 'x''); DROP TABLE entries; --');
+SELECT id, name, message FROM entries ORDER BY id DESC LIMIT 10;
+SELECT count(*) AS total FROM entries;
+```
+
+```text
+3|Eve|x'); DROP TABLE entries; --
+2|Omar|The Git course fixed my workflow.
+1|Sara|Lovely site, clear lessons.
+3
+```
+
+The output is exact, captured from sqlite3 in the writing environment. The hostile message sits in the table as harmless text. The count still reads three, so the table survived. Newest first ordering works as the Function expects.
+
+On D1, the same statements run through prepare and bind instead of typed SQL. The table shape, the ordering and the limit behave the same way. Only the transport differs.
+
+## Guarding the guestbook
+
+Public forms attract spam and abuse. Add simple limits first. Cap name and message lengths in code, as the handler above does. Reject empty fields with a clear status code. These small rules stop the laziest attacks.
+
+Escape output when you render entries. Visitor text must display as text, never as markup. If you build the list with text content assignment in the browser, the browser handles this for you. Never insert raw visitor HTML into the page.
+
+Consider a moderation step as the guestbook grows. A hidden approved column lets you review entries before they show. That is a small schema change with a large safety payoff. Start simple, then add it when the first spam arrives.
+
+Rate limits and bot checks exist on the platform as well. Add them when traffic proves the need. A quiet guestbook on a small site may never need more than length caps and moderation.
+
+The article {{link:BLG-12073}} adds a contact form endpoint with Pages Functions. The article {{link:BLG-11473}} sets environment variables on Cloudflare Pages. Both extend the skills used here.
+
+## Deploying and checking
+
+Deploy the Pages project with the Function file included. Confirm the binding exists in the project settings for the production environment. Bindings set only for preview will confuse you later, so check both.
+
+Submit a test entry through the real form. Reload the page and confirm the entry appears at the top. Then submit an empty form and confirm the error response. Finally, submit quotes and odd characters and confirm they display as plain text.
+
+If the Function fails, read the error before changing code. A missing binding and a missing table produce different messages. The message usually names the broken part. Fix that part only, then test again.
+
+## Growing the guestbook with care
+
+A guestbook invites small upgrades. Pagination is the first, once entries pass a few dozen. The limit in the select query already bounds each answer. Adding an offset lets visitors page through older entries without loading everything at once.
+
+Search is another gentle upgrade. A prepared statement with a bound pattern can match names or words. Binding matters here too, because search text is visitor input. The same safety rule covers every query you add.
+
+Backups deserve a thought before the guestbook matters to you. Export the table on a schedule you can keep. A small SQL dump restores entries into a new database. Test the restore once, because an untested backup is only a hope.
+
+Watch usage as traffic grows. D1 and Pages have generous free tiers, but limits exist. The dashboard shows reads, writes and storage. A monthly glance keeps surprises away. A guestbook should stay boring in the best sense.
+
+Finally, write down the binding name and table shape in your project notes. Future you will thank present you during the first late night fix. Small features deserve the same clarity as large ones.
+
+## Common mistakes
+
+### 1. Binding name mismatch
+
+Settings say one name and code reads another, so the database looks missing. Use the same name in both places.
+
+### 2. Building SQL with string joining
+
+Joined strings let visitor text become commands. Always prepare with placeholders and bind the values.
+
+### 3. Rendering visitor text as HTML
+
+Raw markup from a stranger is an attack waiting to happen. Render entries as text.
+
+### 4. No limit on the list query
+
+An unlimited select grows slower forever. Cap the rows and order newest first.
+
+### 5. Testing only the happy path
+
+Empty fields and hostile text are real visitor behaviour. Test them before you share the page.
+
+## Frequently asked questions
+
+**What is Cloudflare D1 in plain words?**
+
+D1 is a serverless SQL database from Cloudflare, built on SQLite. You create tables, run queries and bind the database to your Pages project.
+
+**What does a Pages Function do here?**
+
+It runs server side code for one route of your Pages site. Here it receives the guestbook form, saves the entry and returns the newest entries.
+
+**Why use a prepared statement with bind values?**
+
+Bound values travel separately from the SQL text. Visitor input can never become part of the command, which blocks SQL injection attacks.
+
+**How does the Function reach the database?**
+
+Through a binding you add in the Pages project settings. The binding name in settings must match the name your code reads from the environment.
+
+**What should you check before going live?**
+
+Test empty fields, very long messages and odd characters. Add simple limits in code so one visitor cannot flood the guestbook.
+
+## Go deeper
+
+The [Cloudflare D1 documentation](https://developers.cloudflare.com/d1/), checked on `2026-12-14`, covers creating databases and running queries. The [prepared statements guide](https://developers.cloudflare.com/d1/worker-api/prepared-statements/), checked on `2026-12-14`, documents prepare, bind and run. The [Pages Functions documentation](https://developers.cloudflare.com/pages/functions/), checked on `2026-12-14`, explains routes and bindings.
+
+On this site, continue with {{link:BLG-10074}} for Cloudflare basics and {{link:CRS-0001}} for how websites work. The article {{link:BLG-10065}} helps you choose a database for a web app.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.
