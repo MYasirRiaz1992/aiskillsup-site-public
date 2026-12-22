@@ -1,0 +1,219 @@
+---
+id: BLG-13669
+title: "How to Stop Two Servers Running the Same Nightly Job with a PostgreSQL Advisory Lock"
+slug: how-to-stop-two-servers-running-the-same-nightly-job-with-a-postgresql-advisory-lock
+description: "Stop two servers running the same nightly job with a PostgreSQL advisory lock, so the second server sees the lock held and skips."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["postgresql advisory lock", "prevent duplicate job", "nightly job two servers", "pg try advisory lock"]
+entities: ["PostgreSQL", "advisory lock", "nightly job", "session lock"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql advisory lock prevent duplicate nightly job"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What makes advisory locks different?"
+    a: "The application defines what the lock means. PostgreSQL only tracks who holds it. Your code must check and respect the result."
+  - q: "Why use the try variant?"
+    a: "It returns immediately instead of waiting. A second server learns the job is taken and skips. Waiting would run the job twice in sequence."
+  - q: "When is a session lock released?"
+    a: "It is released when you unlock it or the session ends. A crashed server frees the lock automatically. The next night can run cleanly."
+  - q: "What key should the lock use?"
+    a: "Use one stable number for the job. Every server must agree on that number. Document it beside the job code."
+  - q: "Does the lock stop manual runs too?"
+    a: "Only if manual runs take the same lock. Route every entry point through the same check. One bypass defeats the guard."
+---
+
+Take a PostgreSQL advisory lock before the nightly job starts, and a second server skips the run. The try variant returns at once when the lock is held. Only one server does the work. This guide was checked on 2026-12-15.
+
+Two servers often share one schedule. Both wake at midnight and start the report job. Reports duplicate, emails double and totals clash. The database both servers share can referee.
+
+Advisory locks exist for this pattern. Their meaning is defined by your application. PostgreSQL tracks the holder and cleans up after crashes. Your code checks the result and acts.
+
+Guided lessons in {{link:CRS-0032}} set the foundation for this topic. Related reading in {{link:BLG-10067}}, {{link:BLG-10065}} and {{link:BLG-10066}} supports the steps below. Extra practice in {{link:BLG-10031}} and {{link:BLG-10192}} deepens the same skills. Neighbouring guides {{link:BLG-10235}}, {{link:BLG-10268}}, {{link:BLG-13667}} and {{link:BLG-13668}} round out the route.
+
+<KeyFacts facts={[
+  { label: "Lock type", value: "Session advisory lock" },
+  { label: "Acquire with", value: "Try variant, no waiting" },
+  { label: "Second server", value: "Sees lock held and skips" },
+  { label: "Release", value: "Unlock or session end" },
+  { label: "Key", value: "One stable job number" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why duplicate jobs happen
+
+Schedulers run wherever the app runs. Two app servers means two schedulers. Both fire at the same minute. Neither knows the other exists.
+
+Duplicate work is rarely harmless. Reports generate twice and emails send twice. Counters increment twice and files overwrite each other. Cleanup costs more than prevention.
+
+A shared database is the natural referee. Both servers already connect to it. A lock there coordinates without new infrastructure. That simplicity is attractive.
+
+## How advisory locks work
+
+An advisory lock has application defined meaning. PostgreSQL does not enforce its use. Your code agrees that one key means the nightly job. Every server honours that agreement.
+
+Session level locks last until unlock or disconnect. Transaction level locks end with the transaction. A nightly job spanning many statements suits session level. Hold it for the whole run.
+
+Cleanup is automatic at session end. A crashed server releases its lock. The job is not blocked forever. Next schedule runs normally.
+
+## Trying instead of waiting
+
+The try variant attempts without blocking. It returns true when the lock is yours. It returns false when another session holds it. Your code branches on that answer.
+
+Waiting would be wrong here. A queued second run still duplicates work. Skipping is the desired outcome. The job already ran once tonight.
+
+Log the skip clearly. Operators should see which server ran and which skipped. Silent skips look like missing jobs. One log line prevents confusion.
+
+## Choosing and documenting the key
+
+Pick one stable integer key for the job. Every server uses the identical number. Hard code it beside the job definition. Document what the number means.
+
+Different jobs need different keys. A report job and a cleanup job run independently. Shared keys would block unrelated work. Keep a small registry in code comments.
+
+Route manual runs through the same lock. An operator triggering the job by hand joins the protocol. Bypasses recreate duplicate runs. One door for every entry point.
+
+<DataTable caption="Two servers at midnight" columns={["Moment", "Server A", "Server B"]} rows={[["Job fires", "Tries lock, gets it", "Tries lock, refused"], ["During run", "Builds the report", "Logs skip and exits"], ["Job ends", "Unlocks", "Idle"], ["Crash case", "Session ends, lock freed", "Next night runs"]]} />
+
+Read the table row by row before you start. Each row names one case you will meet. Knowing the expected outcome first makes testing honest. Surprises then stand out clearly.
+
+<Callout type="tip" title="Log every skip">
+  A skipped run should leave one clear log line. Operators then know the guard worked. Silence looks like a missing job.
+</Callout>
+
+## Worked example: one nightly report, two servers
+
+The scenario is a nightly sales report. Two app servers run the same scheduler. Both fire at midnight. Exactly one report must be built.
+
+Here is the lock attempt in SQL. The try function returns a boolean answer. True means this server owns the job. False means another server already holds it.
+
+```sql
+SELECT pg_try_advisory_lock(20261215);
+```
+
+Here is the job flow in application pseudocode. The lock is taken before any work. A refused lock skips the run. The lock is released in a finally style step.
+
+```js
+const got = await db.query(
+  "SELECT pg_try_advisory_lock(20261215) AS locked"
+);
+if (!got.rows[0].locked) {
+  console.log("Nightly report already running, skipping");
+  return;
+}
+try {
+  await buildNightlyReport();
+} finally {
+  await db.query("SELECT pg_advisory_unlock(20261215)");
+}
+```
+
+A PostgreSQL server is not runnable in this writing environment. Advisory locks are PostgreSQL specific, so no server output is claimed here. The coordination logic was checked with a labelled Python stand in instead. Server A acquired the key first. Server B was told the lock was held by server A and skipped. After release, server B could acquire the same key.
+
+That model proves the branch logic only. It does not prove real session lock behaviour. The official locking documentation, fetched today, confirms session locks are held until release or session end and are cleaned up automatically. Verify with two sessions on your own PostgreSQL.
+
+## Testing and checking your result
+
+Open two sessions on your PostgreSQL. Take the lock in the first session. Try the same key in the second. It must return false immediately.
+
+Release the lock in the first session. Try again in the second session. It should now succeed. That round trip proves the guard.
+
+Close the holding session without unlocking. Then try from the other session. The lock should be free. Crash cleanup is part of the design.
+
+## How to practise this safely
+
+Practise with the nightly report in a throwaway copy first. Change one value at a time and watch the result. Small experiments teach faster than long reading. Write down what each change did.
+
+Keep a short checklist beside the nightly report while you learn. Note the input, the expected result and the actual result. Mismatches point at the exact step to revisit. That habit turns confusion into progress.
+
+Explain the advisory lock to a teammate in plain words. Teaching exposes gaps that reading hides. Answer their questions without opening the docs. Then check the docs together for anything you missed.
+
+Revisit this guide after a week of real use. Details that felt abstract will feel concrete. Mark the steps you now do from memory. Focus practice on the steps you still check.
+
+Compare your result with the worked example side by side. Differences usually trace to one small choice. Find that choice before changing anything else. One fix at a time keeps cause and effect clear.
+
+Save a known good version before experimenting further. A safe copy makes bold tests cheap. Restore it whenever an experiment goes sideways. Confidence grows when recovery is easy.
+
+Test the unhappy paths around the nightly report as well. Empty values, wrong values and repeat actions reveal weak spots. Happy path success alone proves very little. Robust code handles the awkward cases calmly.
+
+Read the official reference once with your working example open. Match each line of your code to a documented behaviour. Undocumented luck is a future bug. Documented behaviour is a foundation.
+
+Plan the nightly report on paper before touching code. Sketch the input, the steps and the expected output. A two minute sketch prevents an hour of wandering. Keep the sketch beside your keyboard while you build.
+
+Name things in the nightly report after their job. Clear names make the next reading faster. Future you is a real reader of this code. Write for that reader on purpose.
+
+Change one setting of the advisory lock and predict the outcome first. Prediction turns trial and error into learning. When the result surprises you, investigate that gap. Surprises mark the edge of your understanding.
+
+Keep the first version of the nightly report deliberately small. Small versions finish and teach. Extra features can join after the core works. Scope discipline is a skill worth practising daily.
+
+Write the test for the nightly report before the final polish. A passing check gives permission to refactor. Without a check, every edit is a gamble. Checks convert gambles into routine work.
+
+Ask what happens when the nightly report runs twice in a row. Repeat runs expose hidden state problems. Idempotent behaviour is a quiet superpower. Design for the second run, not only the first.
+
+Document the one decision in the advisory lock that a newcomer would question. A short comment saves a long investigation. Explain why, not what the code already says. Why comments age far better than what comments.
+
+Finish by removing anything the nightly report does not need. Dead code confuses readers and hides bugs. A lean example teaches the core idea cleanly. Deletion is part of building well.
+
+Review the nightly report once with fresh eyes the next morning. Yesterday choices look different after sleep. Fix the one rough edge you notice first. Small daily polish compounds into quality.
+
+Share the finished nightly report with one other learner. Their questions show where the explanation is thin. Answer by improving the example, not by adding jargon. Clarity is the whole point of the exercise.
+
+## Common mistakes
+
+### 1. Using the waiting lock variant
+
+The second server queues, then runs anyway. Duplication still happens, just later. Use the try variant and skip.
+
+### 2. Different keys on each server
+
+Servers guard different locks and both run. One stable documented key is essential. Keep it beside the job code.
+
+### 3. Releasing the lock too early
+
+Unlocking before work ends invites overlap. Hold the lock for the whole run. Release in a finally style step.
+
+### 4. Bypassing the lock for manual runs
+
+Hand triggered runs duplicate scheduled ones. Route every entry point through the check. One protocol for all runs.
+
+### 5. Silent skips with no log
+
+Operators think the job vanished. Log which server ran and which skipped. One line explains the night.
+
+## Go deeper
+
+Read the official reference: [PostgreSQL advisory locks documentation](https://www.postgresql.org/docs/current/explicit-locking.html)
+
+Read the official reference: [PostgreSQL advisory lock functions](https://www.postgresql.org/docs/current/functions-admin.html)
+
+Then return to the guided path. Lessons in {{link:CRS-0032}}, reading in {{link:BLG-10067}} and practice in {{link:BLG-10065}} support your next attempt. Neighbours {{link:BLG-10066}} and {{link:BLG-10031}} extend the same theme.
+
+## Frequently asked questions
+
+**What makes advisory locks different?**
+
+The application defines what the lock means. PostgreSQL only tracks who holds it. Your code must check and respect the result.
+
+**Why use the try variant?**
+
+It returns immediately instead of waiting. A second server learns the job is taken and skips. Waiting would run the job twice in sequence.
+
+**When is a session lock released?**
+
+It is released when you unlock it or the session ends. A crashed server frees the lock automatically. The next night can run cleanly.
+
+**What key should the lock use?**
+
+Use one stable number for the job. Every server must agree on that number. Document it beside the job code.
+
+**Does the lock stop manual runs too?**
+
+Only if manual runs take the same lock. Route every entry point through the same check. One bypass defeats the guard.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

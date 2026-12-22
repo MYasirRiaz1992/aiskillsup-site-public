@@ -1,0 +1,209 @@
+---
+id: BLG-13682
+title: "How to Fix \"subprocess.TimeoutExpired: Command 'ffmpeg' timed out after 5 seconds\" in Python"
+slug: how-to-fix-subprocess-timeoutexpired-command-ffmpeg-timed-out-after-5-seconds-in-python
+description: "Handle subprocess TimeoutExpired in Python by catching it around the run call, naming the file being processed and choosing a realistic time limit."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+articleType: "Fix an error"
+topics: ["python subprocess timeout", "timeoutexpired ffmpeg", "external command limit", "catch timeout"]
+entities: ["Python", "subprocess", "ffmpeg", "TimeoutExpired"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "python subprocess timeoutexpired command timed out seconds"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does TimeoutExpired mean?"
+    a: "The external command ran longer than the limit you set. Python stopped waiting and raised this exception. The command may be slow, stuck or simply given too little time."
+  - q: "Does Python kill the command on timeout?"
+    a: "With subprocess run, Python kills the child process and waits for it to end. That cleanup is part of the run helper. Lower level calls leave more of that work to you."
+  - q: "How long should the timeout be?"
+    a: "Base it on the real job, not on hope. Time a normal conversion, then allow generous headroom. A limit that normal work crosses is a bug in the limit."
+  - q: "What should the error message include?"
+    a: "Name the file or job that was being processed. Include the limit that was crossed. That turns a bare traceback into a report someone can act on."
+  - q: "Was this timeout reproduced for this guide?"
+    a: "Yes. A real ffmpeg command read a generated test video in real time under a five second limit, checked on 2026-12-15. Exact output appears beside the code."
+---
+
+You fix this error by catching TimeoutExpired around the run call and reporting which job timed out. The exception is not a crash in your code. It is Python telling you the external command crossed the time limit you set. Your program should decide what happens next, calmly and on purpose.
+
+This guide reproduced the timeout for real, checked on 2026-12-15. A genuine ffmpeg command read a generated test video in real time, so it could not finish inside five seconds. No input file was needed, and nothing was converted or saved. You will see the exact exception, then the handled version.
+
+A timeout is a guard rail, not a failure of character. Without one, a stuck conversion can hang your program forever. With one, you get a clear signal at a known moment. The skill is choosing the limit well and handling the signal well.
+
+Guided study in {{link:CRS-0029}} builds the Python basics behind this fix. Index trouble in {{link:BLG-10084}} and module trouble in {{link:BLG-10083}} cover nearby errors. Name trouble in {{link:BLG-10082}} completes the beginner set. Error handling in {{link:BLG-10204}} explains the try and except shape used below.
+
+<KeyFacts facts={[
+  { label: "Cause", value: "Command ran past its time limit" },
+  { label: "Signal", value: "TimeoutExpired exception raised" },
+  { label: "Fix", value: "Catch it and name the job" },
+  { label: "Cleanup", value: "Run helper kills the child" },
+  { label: "Evidence", value: "Real ffmpeg timeout reproduced" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Reading the exception closely
+
+The message names the command and the limit. In the title, ffmpeg timed out after 5 seconds. That tells you two facts at once. The command started successfully, so paths and spelling were fine. It simply did not finish in time.
+
+That distinction matters. A missing program raises a different error, usually FileNotFoundError. A command that fails quickly raises CalledProcessError when check is on. TimeoutExpired means the command was alive and working, or stuck, when the clock ran out.
+
+The exception object carries useful details. Its timeout attribute holds the limit you set. Its cmd attribute holds the command that ran. Its output attribute may hold whatever the command printed before the limit. Use those fields in your report instead of guessing.
+
+Pickle trouble in {{link:BLG-13681}} and connection trouble in {{link:BLG-13684}} live in the same neighbourhood. All three appear when Python talks to things outside itself. Outside things need limits, retries and clear reports.
+
+## Reproducing the timeout on purpose
+
+Here is the unhandled version. The ffmpeg command generates a test video and reads it in real time. Thirty seconds of video cannot pass in five seconds. The timeout must fire.
+
+```python
+import subprocess
+
+subprocess.run(
+    ["ffmpeg", "-re", "-f", "lavfi", "-i",
+     "testsrc=duration=30:size=640x360:rate=30",
+     "-f", "null", "-"],
+    timeout=5, capture_output=True, text=True,
+)
+```
+
+Real output from this run, trimmed to the final line:
+
+```text
+subprocess.TimeoutExpired: Command '['ffmpeg', '-re', '-f', 'lavfi', '-i', 'testsrc=duration=30:size=640x360:rate=30', '-f', 'null', '-']' timed out after 5 seconds
+```
+
+The whole run took about five seconds of wall clock time. Python waited, the limit passed, and the exception rose. The child process was killed during cleanup. Nothing was left running behind the scenes.
+
+Your real conversion differs in inputs and outputs, not in shape. A large video, a slow disk or a busy machine can push a normal job past a tight limit. The handling code stays the same.
+
+## Worked example: report the file instead of hanging
+
+The worked example runs an external conversion command with a five second timeout. It catches TimeoutExpired and reports which file was being processed. The program ends with a clear message instead of a traceback. In your code, the file name would be the real input path.
+
+```python
+import subprocess
+
+current_file = "lesson-intro.mp4"
+try:
+    subprocess.run(
+        ["ffmpeg", "-re", "-f", "lavfi", "-i",
+         "testsrc=duration=30:size=640x360:rate=30",
+         "-f", "null", "-"],
+        timeout=5, capture_output=True, text=True, check=True,
+    )
+    print(f"converted {current_file}")
+except subprocess.TimeoutExpired as error:
+    print(f"Timed out after {error.timeout} seconds: {current_file}")
+```
+
+Real output from this run:
+
+```text
+Timed out after 5 seconds: lesson-intro.mp4
+```
+
+One honest note about the test setup. The command reads generated video in real time, standing in for a long conversion. The file name in the message is a label for the job, exactly as your code would track it. The timeout, the exception and the handling are all real.
+
+Now the program can choose a policy. It might skip the file and continue with the next one. It might retry once with a longer limit. It might stop the batch and alert a human. Any of those beats hanging forever or dying with a bare traceback.
+
+<DataTable caption="External command outcomes and how Python reports them" columns={["Outcome", "Signal", "Sensible response"]} rows={[["Finishes in time", "Normal return", "Continue with next job"], ["Runs past limit", "TimeoutExpired", "Report file, skip or retry"], ["Program missing", "FileNotFoundError", "Fix path or install tool"], ["Exits with error", "CalledProcessError", "Show captured error text"], ["Killed by system", "Negative return code", "Check memory and disk"]]} />
+
+## Choosing a limit that fits the job
+
+Five seconds suits a quick probe, not a video conversion. Time your command on a typical file first. Then set the limit with generous headroom for slower machines and bigger inputs. The limit exists to catch stuck jobs, not to race healthy ones.
+
+Consider scaling the limit with input size. A two minute clip and a two hour lecture should not share one limit. Many tools report duration, and you can allow a multiple of it. Even a rough scale beats one rigid number for every job.
+
+Also think about partial output. A killed conversion may leave a half written file behind. Your handler should delete or rename that partial file. Otherwise later steps may treat a broken file as finished work. Cleanup is part of timeout handling, not an extra.
+
+Retries need care as well. Retrying a job that timed out for size reasons will time out again. Retry helps with temporary load, not with impossible limits. If you retry, raise the limit or shrink the job, and cap the attempts.
+
+The regex type error in {{link:BLG-13680}} shows the same lesson in miniature. Read the message, name the real cause, then fix that cause. Guessing wastes the information the error already gave you.
+
+## Testing the timeout path
+
+Do not wait for a real stuck job to test your handler. Use a command that sleeps longer than a tiny limit. A one second limit against a five second sleep exercises the same code path quickly. Confirm the message names the right job.
+
+Then test the success path with a fast command. Confirm the program continues normally and prints its success line. Both paths deserve a test, because handlers often break the happy path by accident.
+
+Test the partial file cleanup too. Create the output file before the timed out run, or let the command create it. After handling, confirm the partial file is gone or clearly marked. Future you will thank present you during the first real incident.
+
+<Callout type="tip" title="A timeout message should name the job">
+  Catch TimeoutExpired where you still know which file was being processed. Report the file and the limit together. That single line turns a mystery hang into a task someone can pick up.
+</Callout>
+
+## Extra practice: build a timeout drill with a sleeping command
+
+Indentation trouble in {{link:BLG-10081}} is a reminder that small structural choices matter. Timeout handling is another structural choice worth drilling before production. Build a drill script that runs a harmless sleeping command under a one second limit. The command should sleep for five seconds, so the timeout always fires.
+
+Catch the exception and print the command, the limit and the job name. Confirm the script ends in about one second, not five. That timing check proves the child was stopped rather than awaited. A handler that waits for the full sleep has failed its only job.
+
+Next, run the same drill with a fast command that finishes instantly. Confirm the success path prints its normal message. Both paths in one drill script make a tidy regression test. Keep the drill with your project and run it after changing subprocess code.
+
+Then practise the policy decision on paper. For each external command your program runs, write what happens on timeout. Skip, retry with a longer limit, or stop the batch. Writing the policy before the incident turns a 2 a.m. surprise into a routine log line.
+
+Finally, check your logs after the drill. A good timeout log line names the job, the limit and the decision taken. If any of those three is missing, improve the message now, while the stakes are a sleeping test command.
+
+## Common mistakes
+
+### 1. Setting a limit normal work cannot meet
+
+A tight limit turns healthy jobs into failures. Time real work first, then add headroom. The limit should catch stuck jobs, not race good ones.
+
+### 2. Catching the exception and saying nothing
+
+A silent handler hides lost work. Always report which job timed out. Decide openly whether to skip, retry or stop.
+
+### 3. Leaving partial output files behind
+
+A killed command can leave a half written file. Delete or rename it in the handler. Later steps must never mistake it for finished work.
+
+### 4. Retrying with the same impossible limit
+
+The same job under the same limit fails the same way. Raise the limit, shrink the job or stop retrying. Cap attempts so the loop always ends.
+
+### 5. Building the command as one long string
+
+A list of arguments avoids quoting traps with spaces in file names. Pass each argument as its own item. File names with spaces then work without drama.
+
+## A short checklist before you ship the fix
+
+Confirm the limit fits timed real work with headroom. Confirm the handler names the job and the limit. Confirm partial output is cleaned up. Confirm retries, if any, are capped and change something between attempts. If all four checks pass, a stuck command becomes a clear log line instead of a hung program. Keep the checklist beside the subprocess call, where the next editor will see it before adjusting the limit.
+
+## Go deeper
+
+Read the official reference: [Python subprocess module](https://docs.python.org/3/library/subprocess.html)
+
+Read how built in exceptions are organised: [Python exceptions](https://docs.python.org/3/library/exceptions.html)
+
+Then practise with a sleeping command. Guided study in {{link:CRS-0029}}, error handling in {{link:BLG-10204}} and the connection guide in {{link:BLG-13684}} deepen the skill. The pickle guide in {{link:BLG-13681}} covers sending work to workers.
+
+## Frequently asked questions
+
+**What does TimeoutExpired mean?**
+
+The external command ran longer than the limit you set. Python stopped waiting and raised this exception. The command may be slow, stuck or simply given too little time.
+
+**Does Python kill the command on timeout?**
+
+With subprocess run, Python kills the child process and waits for it to end. That cleanup is part of the run helper. Lower level calls leave more of that work to you.
+
+**How long should the timeout be?**
+
+Base it on the real job, not on hope. Time a normal conversion, then allow generous headroom. A limit that normal work crosses is a bug in the limit.
+
+**What should the error message include?**
+
+Name the file or job that was being processed. Include the limit that was crossed. That turns a bare traceback into a report someone can act on.
+
+**Was this timeout reproduced for this guide?**
+
+Yes. A real ffmpeg command read a generated test video in real time under a five second limit, checked on 2026-12-15. Exact output appears beside the code.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

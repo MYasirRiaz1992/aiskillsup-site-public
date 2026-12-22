@@ -1,0 +1,236 @@
+---
+id: BLG-14067
+title: "How to Split a Comma Separated Tag List into Rows in PostgreSQL with string_to_array and unnest"
+slug: how-to-split-a-comma-separated-tag-list-into-rows-in-postgresql-with-string-to-array-and-unnest
+description: "Split a legacy comma separated tags column into one row per tag in PostgreSQL with string_to_array and unnest, then count and filter by tag."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["split tags", "unnest", "string_to_array", "legacy data"]
+entities: ["PostgreSQL", "SQL", "unnest"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "postgresql split comma separated tags rows unnest string_to_array"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "What does string_to_array return?"
+    a: "It returns an array of text pieces split on your delimiter. A tags value with three names becomes a three element array. The array is an intermediate step. unnest turns it into rows."
+  - q: "What happens to a post with no tags?"
+    a: "An empty or null tags value produces no tag rows for that post. That is correct behaviour for counting and filtering. Use a left join when the post itself must still appear. Decide based on the question you ask."
+  - q: "How do I remove spaces after commas?"
+    a: "Wrap each tag in btrim to strip surrounding spaces. Values written as css, html then match clean tag names. Consistent trimming prevents duplicate looking tags. Apply it everywhere tags are compared."
+  - q: "Can I count posts per tag after splitting?"
+    a: "Yes. Split first, then group by tag and count. Each row is one post and tag pair. The group count is the number of posts with that tag. Order by count to find popular tags."
+  - q: "Should I keep tags in one column long term?"
+    a: "A separate tags table with a join table is cleaner for growing apps. Splitting queries are a bridge from legacy data. Plan the migration when tag features grow. Queries stay simpler with proper tables."
+---
+
+You split a comma separated tag list into rows in PostgreSQL by passing the tags column through string_to_array to build an array, then expanding that array with unnest so each tag gets its own row. A post with three tags returns three rows. A post with no tags returns none. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Legacy tables often store tags in one text column. Values look like css,html,git packed together. Displaying them is easy. Counting or filtering by one tag is painful.
+
+Substring searches make the pain worse. Searching for the tag go also matches golang. Indexes cannot help much. The data shape fights every question.
+
+Start with {{link:CRS-0032}} for SQL foundations. Then read {{link:BLG-10031}}, {{link:BLG-10232}} and {{link:BLG-10066}} for database basics. Extra support sits in {{link:BLG-10065}}, {{link:BLG-10067}}, {{link:CRS-0035}}, {{link:CRS-0036}}, {{link:BLG-14068}} and {{link:BLG-14069}}.
+
+<KeyFacts facts={[{ label: "Input", value: "One tags text column" }, { label: "Step one", value: "string_to_array builds an array" }, { label: "Step two", value: "unnest expands to rows" }, { label: "Three tags", value: "Three rows" }, { label: "No tags", value: "No rows" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## The legacy tags problem
+
+One column holding many values breaks relational habits. Each cell should hold one fact. Packed lists hide facts inside strings. Queries must unpack before they can reason.
+
+Filtering shows the damage first. Finding posts tagged sql needs pattern matching. Patterns match inside other words by accident. Results quietly include wrong posts.
+
+Counting is worse. Popular tag reports need every tag separated. Application code often does the splitting after fetching everything. The database sits idle while code churns.
+
+Splitting inside SQL restores order. Rows are what SQL handles best. Grouping, counting and joining all work naturally. The legacy column stays untouched while queries improve.
+
+<DataTable caption="Packed tags versus split rows" columns={["Shape", "Rows for one post", "Filter by tag"]} rows={[["Packed text column", "One row, tags inside a string", "Pattern matching, error prone"], ["Split with unnest", "One row per tag", "Exact equality, index friendly"], ["Tags join table", "One row per tag, stored", "Exact equality, cleanest long term"]]} />
+
+## Step one: string_to_array builds the array
+
+string_to_array takes text and a delimiter. It returns an array of the pieces. The comma is our delimiter here. Each tag becomes one array element.
+
+Order is preserved from the original string. The first tag stays first. That matters when display order counts. Arrays remember sequence, rows need help.
+
+Empty text and null need care. They should yield no tag rows later. Test your exact data shapes before trusting counts. Legacy columns hide surprising values.
+
+Spaces after commas are common in hand written data. The piece after a comma may start with a space. Trimming each piece fixes matching. Plan for btrim from the start.
+
+## Step two: unnest expands the array to rows
+
+unnest takes an array and returns one row per element. Used in the FROM clause, it joins naturally with the post row. Post columns repeat beside each tag. That repetition is exactly what grouping needs.
+
+Modern PostgreSQL supports unnest in FROM with a lateral join. Writing CROSS JOIN LATERAL makes the intent clear. The post row feeds the function. Each tag row carries the post id along.
+
+A WITH ORDINALITY clause can add position numbers. Use it when tag order must survive into reports. Most counting queries do not need it. Add it deliberately, not by habit.
+
+Empty arrays produce no rows from unnest. That is why tagless posts vanish from split results. A left join keeps those posts with a null tag. Choose based on the question.
+
+<Callout type="tip" title="Trim every tag">Wrap the unnested value in btrim so css and a space padded css count as one tag. Inconsistent spaces create phantom duplicate tags in reports.</Callout>
+
+## Worked example: three posts, four tag rows
+
+The checking environment had no PostgreSQL server, so the split idea was mirrored in SQLite during checking and the PostgreSQL syntax follows the official documentation checked on 2026-12-16. The mirror proves the row shape. Run the PostgreSQL version against your own database to verify.
+
+Create a small sample table first. One post has three tags, one has none, one has a single tag. Small samples make wrong results obvious.
+
+```sql
+CREATE TABLE posts (
+  id integer PRIMARY KEY,
+  title text,
+  tags text
+);
+
+INSERT INTO posts (id, title, tags) VALUES
+  (1, 'First post', 'css,html,git'),
+  (2, 'Second post', ''),
+  (3, 'Third post', 'sql');
+```
+
+Now split the tags into rows. The lateral join feeds each post into unnest. btrim cleans each tag. Ordering by post and tag keeps output readable.
+
+```sql
+SELECT p.id, btrim(tag) AS tag
+FROM posts AS p
+CROSS JOIN LATERAL unnest(string_to_array(p.tags, ',')) AS tag
+WHERE btrim(tag) <> ''
+ORDER BY p.id, tag;
+```
+
+The SQLite mirror of this idea returned four rows during checking: post 1 with css, git and html after sorting, and post 3 with sql. Post 2 produced no rows, as required. Expect the same row set from PostgreSQL, with tag order following your ORDER BY.
+
+```text
+1|css
+1|git
+1|html
+3|sql
+```
+
+The empty string guard in the WHERE clause matters. Splitting empty text can yield an empty piece in some shapes. Filtering empty tags keeps counts honest. Defensive clauses suit legacy data.
+
+## Count and filter by tag
+
+Counting posts per tag is now plain grouping. Split first in a subquery or common table expression. Group by tag and count rows. Order by the count for a popularity report.
+
+```sql
+WITH split_tags AS (
+  SELECT p.id, btrim(tag) AS tag
+  FROM posts AS p
+  CROSS JOIN LATERAL unnest(string_to_array(p.tags, ',')) AS tag
+  WHERE btrim(tag) <> ''
+)
+SELECT tag, count(*) AS post_count
+FROM split_tags
+GROUP BY tag
+ORDER BY post_count DESC, tag;
+```
+
+Filtering posts by one tag uses exact equality. No pattern matching, no partial word accidents. The tag sql matches only sql. Precision returns to the query.
+
+Distinct posts matter when duplicates sneak in. A post listing css twice would count twice. Count distinct post ids when data quality is doubtful. Know your legacy data before choosing.
+
+Case sensitivity needs a policy too. CSS and css may be one tag or two. Lowercasing during split enforces one spelling. Decide with the content team, then apply consistently.
+
+## Keep tagless posts when the question needs them
+
+Some reports must list every post. Tagless posts should appear with an empty tag. A left join lateral achieves that. The post survives with a null tag value.
+
+```sql
+SELECT p.id, p.title, btrim(t.tag) AS tag
+FROM posts AS p
+LEFT JOIN LATERAL unnest(string_to_array(p.tags, ',')) AS t(tag)
+  ON btrim(t.tag) <> ''
+ORDER BY p.id, tag;
+```
+
+Check the exact behaviour with your data shapes. Empty strings and nulls deserve a test row each. Legacy columns contain both more often than expected. Sample rows expose the truth quickly.
+
+Display code must handle the null tag row. Show a dash or the word none. Crashes on tagless posts are a classic oversight. The left join moves the problem to presentation, where it belongs.
+
+## Plan the move to a real tags table
+
+Splitting queries are a bridge, not a destination. A tags table plus a join table models the data properly. Foreign keys prevent orphan tags. Unique constraints prevent duplicates.
+
+The split query becomes your migration tool. Insert distinct tags from the split result. Then insert post and tag pairs into the join table. Verify counts before dropping the old column.
+
+Keep the old column during a transition period. Compare old and new query results side by side. Cut over when they match. Rollback stays easy while both exist.
+
+Application writes must change with the schema. New posts write join rows, not packed strings. Dual writing during transition is possible but fiddly. Plan the switch with the whole team.
+
+## Practice on sample data
+
+Build the three post sample and run the split. Confirm four rows and no row for the tagless post. Then add a post with spaces after commas. Watch btrim keep tag names clean.
+
+Add a duplicate tag inside one post. See how counts change. Decide whether distinct counting fits your data. Write the decision beside the query.
+
+Try the left join version next. Confirm every post appears. Compare row counts between versions. Understanding both shapes prevents report bugs.
+
+Finally, write the popularity report query from memory. Group, count, order. Check it against the sample by hand. Hand verified small results build trust in big ones.
+
+## Handle messy legacy values defensively
+
+Real legacy columns contain surprises. Double commas create empty pieces. Trailing commas do the same. The empty tag filter in the examples guards both cases.
+
+Mixed delimiters appear in old data too. Semicolons sneak in beside commas. Inspect distinct patterns before writing the final query. Sample the strangest values, not only the tidy ones.
+
+Very long tag lists deserve a look. A post with fifty tags probably contains junk. Splitting exposes that junk clearly. Cleanup decisions get easier with rows in view.
+
+Encoding issues can hide in tag text. Broken characters break exact matching. Normalising during migration fixes them once. Query time patches spread the pain everywhere.
+
+Write down every cleaning rule you apply. Trimming, lowercasing and empty filtering are policy. Future queries must apply the same policy. Undocumented cleaning creates mismatched reports.
+
+## Common mistakes
+
+### 1. Filtering with substring patterns
+
+Pattern matching finds tags inside other words. Reports include wrong posts silently. Split first, then compare exactly. Precision is the point of the exercise.
+
+### 2. Forgetting to trim spaces
+
+Space padded tags count as separate tags. Popularity reports split one tag into two. Wrap tags in btrim everywhere. Consistency beats cleverness.
+
+### 3. Losing tagless posts by accident
+
+The cross join drops posts with no tags. Sometimes that is correct, sometimes it hides content. Choose cross or left join deliberately. Match the join to the question.
+
+### 4. Counting duplicate tags twice
+
+Legacy data repeats tags inside one post. Raw counts inflate those tags. Count distinct post ids when quality is doubtful. Inspect the data before deciding.
+
+### 5. Treating the bridge as the destination
+
+Packed columns keep causing friction forever. Split queries buy time, not cleanliness. Plan the tags table migration. Use the split query to power it.
+
+## Go deeper
+
+Read the [PostgreSQL array functions page](https://www.postgresql.org/docs/current/functions-array.html) for unnest details. Read the [PostgreSQL string functions page](https://www.postgresql.org/docs/current/functions-string.html) for string_to_array. Then revisit {{link:BLG-10066}} and {{link:CRS-0032}}.
+
+## Frequently asked questions
+
+**What does string_to_array return?**
+
+It returns an array of text pieces split on your delimiter. A tags value with three names becomes a three element array. The array is an intermediate step. unnest turns it into rows.
+
+**What happens to a post with no tags?**
+
+An empty or null tags value produces no tag rows for that post. That is correct behaviour for counting and filtering. Use a left join when the post itself must still appear. Decide based on the question you ask.
+
+**How do I remove spaces after commas?**
+
+Wrap each tag in btrim to strip surrounding spaces. Values written as css, html then match clean tag names. Consistent trimming prevents duplicate looking tags. Apply it everywhere tags are compared.
+
+**Can I count posts per tag after splitting?**
+
+Yes. Split first, then group by tag and count. Each row is one post and tag pair. The group count is the number of posts with that tag. Order by count to find popular tags.
+
+**Should I keep tags in one column long term?**
+
+A separate tags table with a join table is cleaner for growing apps. Splitting queries are a bridge from legacy data. Plan the migration when tag features grow. Queries stay simpler with proper tables.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

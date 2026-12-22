@@ -1,0 +1,248 @@
+---
+id: BLG-13863
+title: "How to Cache Product Data in React with TanStack Query and Refetch It After an Edit"
+slug: how-to-cache-product-data-in-react-with-tanstack-query-and-refetch-it-after-an-edit
+description: "Cache a product list in React with TanStack Query, reuse it on return visits, and invalidate the cache after an edit so fresh data loads."
+category: "Web Development"
+subcategory: "React and Next.js"
+articleType: "Tutorial"
+topics: ["TanStack Query", "React cache", "query invalidation", "product data"]
+entities: ["React", "TanStack Query"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "react tanstack query cache product data refetch edit"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "What does TanStack Query cache for me?"
+    a: "It caches the result of each query under its query key. Returning to a page reuses that stored result instead of refetching at once. Background refetch rules decide when fresh data is requested. You control those rules with options such as stale time."
+  - q: "Why does the list refetch after I edit a price?"
+    a: "Because the mutation success handler invalidates the products query. Invalidation marks the cached list as stale. Active screens using that key then refetch. The reader sees the new price without a manual reload."
+  - q: "What is a query key and why does it matter?"
+    a: "The query key is the identity of a cached result, usually an array like the word products. Reads and invalidations must use matching keys. A mismatched key means a separate cache entry. That is the most common reason invalidation seems to fail."
+  - q: "How long does cached data stay fresh?"
+    a: "By default data is stale right away, so mounts can trigger a background refetch. Setting a stale time keeps data fresh for that window. Choose based on how often the data changes. Product prices usually tolerate a short window."
+  - q: "Do I still need loading and error states?"
+    a: "Yes. The first load has no cache to show, and requests can fail. The hook exposes pending and error states for those moments. Cached returns feel instant, but first visits need honest feedback."
+---
+
+Cache product data in React with TanStack Query by giving the fetch a query key and letting the library store the result. Returning to the page reuses the cached list instead of calling the network again. After an edit, invalidate that key so the list refetches with fresh prices. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Hand rolled fetching repeats the same work on every visit. Each mount shows a spinner, calls the API and rebuilds the list. Readers feel that delay every time they navigate back. A cache turns return visits into instant renders.
+
+Start with {{link:CRS-0034}} for the React course behind this pattern. Then read {{link:BLG-10061}}, {{link:BLG-10059}} and {{link:BLG-10060}} for framework and hooks background. Extra support sits in {{link:BLG-10058}}, {{link:BLG-10458}}, {{link:BLG-10263}}, {{link:BLG-10261}}, {{link:BLG-10264}}, {{link:BLG-10460}} and {{link:BLG-10262}}.
+
+<KeyFacts facts={[{ label: "Library", value: "TanStack Query for React" }, { label: "Cache identity", value: "The query key array" }, { label: "After an edit", value: "Invalidate the products key" }, { label: "Proof", value: "Network tab request count" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Set up the query client once
+
+TanStack Query needs a client object shared by the whole app. Create it once and wrap your root component in the provider. Every hook below that provider shares the same cache. Creating a client per render would wipe the cache constantly.
+
+```tsx
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+const queryClient = new QueryClient();
+
+export default function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ProductPage />
+    </QueryClientProvider>
+  );
+}
+```
+
+The client holds cached results, retry rules and timing defaults. One instance per application is the documented shape. Server rendering setups create one per request, which is a separate topic. For a browser app, a single shared client is right.
+
+Install the package with your usual package manager before writing the hooks. The import path above is the React entry point of the library. Keep the provider near the root so every screen can reach the cache. Screens outside the provider cannot use the hooks.
+
+This article cannot install or run TanStack Query in this workspace. The hook names and options follow the official documentation linked below, checked on 2026-12-16. Verify request counts in your own browser network tab. No captured network output is claimed here.
+
+## Fetch the product list under a query key
+
+The useQuery hook takes a key and a function that returns a promise. The key names the cache entry. The function performs the actual network call. The hook returns data, pending and error states for your render logic.
+
+```tsx
+import { useQuery } from "@tanstack/react-query";
+
+async function fetchProducts() {
+  const response = await fetch("https://api.example.test/products");
+  if (!response.ok) {
+    throw new Error("Product request failed");
+  }
+  return response.json();
+}
+
+export default function ProductPage() {
+  const { data, isPending, isError } = useQuery({
+    queryKey: ["products"],
+    queryFn: fetchProducts,
+    staleTime: 60_000,
+  });
+
+  if (isPending) return <p>Loading products</p>;
+  if (isError) return <p>Products could not load. Please retry.</p>;
+
+  return (
+    <ul>
+      {data.map((product) => (
+        <li key={product.id}>
+          {product.name}: {product.price}
+        </li>
+      ))}
+    </ul>
+  );
+}
+```
+
+The example.test address is a placeholder for your own API. Swap in your real endpoint when adapting the code. Throwing on a bad response lets the hook enter its error state. Returning error text as data would corrupt the list.
+
+The stale time of sixty seconds keeps the result fresh for a minute. Return visits inside that window skip the network entirely. After the window, a return visit shows cached data and refetches quietly. Tune the window to how fast your prices change.
+
+## See the cache work on a return visit
+
+Open the product page and watch the network tab. The first visit shows one request for the product list. Navigate to another screen, then come back within the stale window. No new product request should appear.
+
+The list renders instantly on return because the data is already in memory. There is no spinner flash and no layout jump. That instant return is the reader facing benefit of the cache. It feels like the app remembered the page.
+
+Two components asking for the same key share one request. A header badge and the list itself can both read the products key. The library deduplicates the fetch behind the scenes. Shared keys mean shared truth across the screen.
+
+Keys can carry parameters when data varies. A category page might use a key with the category name inside. Each category then caches separately. Invalidation can target one category or the whole family by prefix.
+
+<DataTable caption="Cache behaviour by moment" columns={["Moment", "Network request", "What the reader sees"]} rows={[["First visit", "One product request", "Brief loading message, then the list"], ["Return inside stale window", "None", "The list at once from cache"], ["Return after stale window", "Background refetch", "Cached list, then quiet refresh"], ["After a price edit", "Refetch on invalidation", "The list with the new price"]]} />
+
+## Edit a price with a mutation
+
+Writes use the useMutation hook. You give it a function that sends the change to your API. The hook tracks pending and error states for the save button. On success, you tell the cache what became stale.
+
+```tsx
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
+export default function PriceEditor({ product }) {
+  const queryClient = useQueryClient();
+
+  const mutation = useMutation({
+    mutationFn: (newPrice) =>
+      fetch("https://api.example.test/products/" + product.id, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ price: newPrice }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+    },
+  });
+
+  return (
+    <button
+      type="button"
+      disabled={mutation.isPending}
+      onClick={() => mutation.mutate(49)}
+    >
+      Set price to 49
+    </button>
+  );
+}
+```
+
+The success handler invalidates the products key. Invalidation marks that cache entry as stale. Any mounted screen reading the key refetches right away. The list then shows the new price without a reload.
+
+Disabling the button while pending prevents double submits. A failed save should show an error and leave the cache alone. Only success earns an invalidation. That ordering keeps the list honest.
+
+## Why invalidation sometimes seems to fail
+
+The usual cause is a key mismatch. The list reads one key while the mutation invalidates a slightly different one. Capital letters and extra elements both create separate entries. Copy the key from one shared constant to avoid drift.
+
+A small Node check shows the identity idea plainly. Two arrays with the same contents match when compared as text. The library compares keys structurally in the same spirit. Here is the exact output of that check.
+
+```text
+true
+```
+
+That output only proves the comparison idea, not library behaviour. Library behaviour follows the official invalidation guide linked below. Still, the lesson holds. Matching keys are the contract between reads and writes.
+
+Another cause is invalidating while nothing is mounted. The entry is marked stale, and the next mount refetches. That is correct behaviour, just delayed. Check the network tab on the next visit before declaring failure.
+
+<Callout type="tip" title="Prove it in the network tab">Filter the network tab to your product endpoint. Visit, leave, return, then edit a price. You should see one request, silence on return, and one refetch after the edit.</Callout>
+
+## Tune freshness without going stale forever
+
+Stale time is a promise about acceptable age. Prices that change hourly tolerate a minute easily. Stock counts during a sale may need a much shorter window. Match the window to the cost of showing old data.
+
+Background refetch softens the tradeoff. Readers see cached data instantly while fresh data loads behind it. The screen updates when the response lands. Nobody stares at a spinner for data they already saw.
+
+Window focus refetch is another library behaviour. Returning to the tab can refresh stale queries. That suits dashboards left open all day. It can surprise during testing, so know it exists before blaming your code.
+
+Retries also happen by default for failed queries. A flaky connection gets a few quiet attempts. Your error state appears after those attempts fail. Adjust retry counts if your API prefers fast failure.
+
+## Show pending feedback on the edit itself
+
+The save button should acknowledge the click at once. Disabling it while pending prevents duplicate submissions. A label change such as Saving tells the reader work is underway. Silence after a click invites double taps.
+
+Failed saves need a visible message near the form. Keep the typed value in place so the reader can retry. Clearing the form on failure destroys their work. Error handling is part of the mutation, not decoration.
+
+Success feedback can stay quiet. The list updating with the new price is its own confirmation. A small saved note helps when the list sits off screen. Match feedback weight to how visible the change is.
+
+## Worked example: one request until the edit
+
+Picture a small shop admin with a product page. The reader opens it and the network tab shows one product request. They visit the orders screen and come back. The list appears instantly and the network tab stays quiet.
+
+The reader edits one price and saves. The mutation succeeds and invalidates the products key. The network tab shows a fresh product request. The list rerenders with the new price in place.
+
+That sequence is the verification this tutorial promises. One request for the first load, none for the cached return, one refetch after the edit. If your counts differ, check the stale time and the key spelling first. Those two settings explain most surprises.
+
+Repeat the test after a hard reload. The cache lives in memory, so a reload starts empty. The first visit fetches again, as it should. Knowing the cache lifetime prevents false bug reports.
+
+## Common mistakes
+
+### 1. Creating a new query client on every render
+
+A fresh client means a fresh empty cache. Return visits then refetch every time. Create the client once outside the component. Share it through the provider.
+
+### 2. Mismatching the query key
+
+Reads and invalidations must use the same key. Small spelling differences create separate entries. Store shared keys in constants. Import the constant in both places.
+
+### 3. Forgetting to invalidate after a write
+
+Without invalidation the list keeps showing the old price. The edit succeeded on the server but the screen disagrees. Invalidate in the mutation success handler. That one line closes the loop.
+
+### 4. Setting a huge stale time for changing data
+
+A long stale window hides real changes from readers. Match the window to how fast data moves. Prices and stock deserve shorter windows than reference lists. Freshness is a product decision.
+
+### 5. Skipping pending and error states
+
+The first load has no cache to show. Without states, readers see a blank area or a crash. Render a loading message and an error message. Cached speed does not remove first visit honesty.
+
+## Go deeper
+
+Read the [TanStack Query overview for React](https://tanstack.com/query/latest/docs/framework/react/overview) for the core model. Read the [query invalidation guide](https://tanstack.com/query/latest/docs/framework/react/guides/query-invalidation) for the refetch rules. Then revisit {{link:BLG-10458}} and {{link:CRS-0034}}.
+
+## Frequently asked questions
+
+**What does TanStack Query cache for me?**
+
+It caches the result of each query under its query key. Returning to a page reuses that stored result instead of refetching at once. Background refetch rules decide when fresh data is requested. You control those rules with options such as stale time.
+
+**Why does the list refetch after I edit a price?**
+
+Because the mutation success handler invalidates the products query. Invalidation marks the cached list as stale. Active screens using that key then refetch. The reader sees the new price without a manual reload.
+
+**What is a query key and why does it matter?**
+
+The query key is the identity of a cached result, usually an array like the word products. Reads and invalidations must use matching keys. A mismatched key means a separate cache entry. That is the most common reason invalidation seems to fail.
+
+**How long does cached data stay fresh?**
+
+By default data is stale right away, so mounts can trigger a background refetch. Setting a stale time keeps data fresh for that window. Choose based on how often the data changes. Product prices usually tolerate a short window.
+
+**Do I still need loading and error states?**
+
+Yes. The first load has no cache to show, and requests can fail. The hook exposes pending and error states for those moments. Cached returns feel instant, but first visits need honest feedback.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

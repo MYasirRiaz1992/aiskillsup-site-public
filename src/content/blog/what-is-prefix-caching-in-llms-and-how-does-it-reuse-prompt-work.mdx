@@ -1,0 +1,208 @@
+---
+id: BLG-13323
+title: "What Is Prefix Caching in LLMs and How Does It Reuse Prompt Work?"
+slug: what-is-prefix-caching-in-llms-and-how-does-it-reuse-prompt-work
+description: "Prefix caching stores the key value state of a shared prompt beginning, so later requests skip recomputing it and start generating answers sooner."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["prefix caching", "key value cache", "LLM serving speed", "prompt reuse"]
+entities: ["vLLM", "key value cache", "system prompt", "transformer"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "prefix caching llm reuse prompt work"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What exactly does prefix caching reuse?"
+    a: "It reuses the key value cache entries computed for the shared beginning of a prompt. Later requests with the same beginning skip that part of the prefill work."
+  - q: "Does prefix caching change the model answers?"
+    a: "No, when implemented correctly. The reused state equals what recomputation would produce, so the model sees the same context either way."
+  - q: "Why must the shared text sit at the start?"
+    a: "Attention state for each token depends on every token before it. Only an identical beginning guarantees identical state for the shared part."
+  - q: "Which prompts benefit most from prefix caching?"
+    a: "Long shared system prompts, fixed instructions, and repeated document context benefit most. Short unique prompts gain little because little work repeats."
+  - q: "What limits prefix cache size?"
+    a: "GPU memory limits how many cached blocks can stay resident. Serving systems evict older blocks when space is needed for active requests."
+---
+Prefix caching reuses the computed state for the shared beginning of a prompt across many requests. When your system prompt stays identical, the server processes it once and keeps the result. Each new request then starts from that saved state and only processes its own new tokens.
+
+Anyone serving a chatbot feels this cost. A long system prompt repeats in every single request. Without caching, the model rereads those same instructions thousands of times a day.
+
+One honest limit comes first. No live language model or serving stack ran in this writing environment. The token arithmetic below ran in Python on 2026-12-15, and serving behaviour follows official vLLM documentation and the SGLang paper checked on 2026-12-15.
+
+The course {{link:CRS-0022}} covers large language models in depth. Embeddings in {{link:BLG-10169}} explain token representations. Vector databases in {{link:BLG-10175}} cover a different kind of reuse, stored document meaning.
+
+<KeyFacts facts={[
+  { label: "Reused", value: "Key value state for a shared prompt beginning" },
+  { label: "Saved work", value: "Prefill compute for repeated tokens" },
+  { label: "Requirement", value: "Identical tokens at the start of the prompt" },
+  { label: "Answer change", value: "None when implemented correctly" },
+  { label: "Limit", value: "GPU memory for cached blocks" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## The repeated work hiding in every request
+
+A language model request has two phases. Prefill processes the whole prompt and builds key value state for every token. Decoding then generates answer tokens one at a time, reusing that state.
+
+Prefill cost grows with prompt length. A system prompt of 800 tokens costs real compute before the first answer token appears. Users feel that cost as waiting time.
+
+Now multiply by traffic. Every user of your assistant sends the same instructions. The server recomputes identical state for each of them, then throws it away when the request ends.
+
+That waste is the opportunity. The state for identical leading tokens is itself identical. Storing it once and sharing it removes repeated work without touching the model.
+
+Tokens in {{link:BLG-10167}} explain the units being processed. How models predict in {{link:BLG-10168}} explains why prefill must run before generation starts.
+
+## How the cache matches and reuses state
+
+Serving systems split the key value cache into blocks. Each block covers a fixed run of tokens. A hash of the token sequence identifies what a block contains.
+
+When a new request arrives, the system hashes its leading blocks. Matching hashes mean the state already exists in memory. Those blocks are linked into the new request instead of recomputed.
+
+Matching proceeds from the start and stops at the first difference. Everything after that point needs fresh computation, because later state depends on earlier tokens. A single changed word early in the prompt invalidates the rest of the match.
+
+This is why prompt structure matters. Put stable instructions first and variable user content last. That ordering maximises the shared prefix length across requests.
+
+Eviction keeps the cache bounded. When memory fills, older blocks leave to make room for active work. Popular system prompts tend to stay resident because they keep getting reused.
+
+Attention in {{link:BLG-10325}} explains why token state depends on all previous tokens. Transformers in {{link:BLG-10324}} show the architecture whose state is being cached.
+
+## Worked example: one system prompt, fifty requests
+
+Use simple token counts so the saving is easy to audit. Suppose a shared system prompt holds 800 tokens. Each user message adds 120 new tokens. Fifty requests arrive with that same system prompt.
+
+Without caching, every request prefills 920 tokens. Fifty requests therefore prefill 46,000 tokens in total. Most of that work repeats identical instructions.
+
+With prefix caching, the system prompt prefills once. Each request then prefills only its 120 new tokens. The total becomes 800 plus fifty times 120, which is 6,800 tokens.
+
+```python
+shared = 800
+user = 120
+requests = 50
+without = requests * (shared + user)
+with_cache = shared + requests * user
+print(without, with_cache, without - with_cache)
+```
+
+Running that code in Python printed exactly 46000, 6800, and 39200. The cache avoided 39,200 tokens of repeated prefill in this toy count. Real speed gains depend on hardware and batching, so treat this as work avoided, not a promised latency figure.
+
+Time to first token is where users notice. Skipping 800 tokens of prefill shortens the wait before the answer starts. Throughput also rises, because the GPU spends its cycles on new work.
+
+<DataTable caption="Toy prefill tokens for fifty shared prompt requests" columns={["Setting", "Prefill tokens", "Repeated work"]} rows={[["No prefix cache", "46000", "System prompt processed fifty times"], ["Prefix cache", "6800", "System prompt processed once"], ["Work avoided", "39200", "Identical state reused"]]} />
+
+<Callout type="tip" title="Order your prompt for reuse">
+  Place stable instructions first and changing content last. A timestamp or user name near the top breaks the shared prefix for every request that follows.
+</Callout>
+
+## Where prefix caching shines and where it does not
+
+Chat assistants with long system prompts are the ideal case. Few shot examples fixed across requests also cache beautifully. So do repeated document passages in question answering over one manual.
+
+Multi turn conversations benefit within a session. Each new turn extends the same conversation prefix. The server reuses state for the whole history and prefills only the newest message.
+
+Unique prompts gain little. If every request starts differently, cache lookups miss and memory holds useless blocks. The overhead is small, but so is the reward.
+
+Privacy needs thought in shared systems. Cached state derives from prompt text, so isolation between tenants matters. Reputable serving stacks scope reuse carefully, and you should confirm the policy for your deployment.
+
+Retrieval in {{link:BLG-10170}} injects document text into prompts. Keeping retrieved passages in a stable position helps caching, while constantly reordered passages destroy prefix matches.
+
+## Designing prompts and systems around the cache
+
+Freeze your system prompt text. Even harmless edits reset the cached prefix for the next requests. Version prompt changes deliberately instead of tweaking them daily.
+
+Move variable fields to the end. Dates, user names, and session identifiers belong after the stable block. That single habit protects the longest possible shared prefix.
+
+Watch cache hit rates in serving metrics. A low hit rate with long prompts signals ordering problems or excessive prompt variety. Fix the prompt structure before buying more hardware.
+
+Size memory with eyes open. Cached blocks compete with active request state. Aggressive caching on a small card can squeeze batch sizes and hurt overall throughput.
+
+Checking answers in {{link:BLG-10176}} and guardrails in {{link:BLG-10177}} remind you that speed is not correctness. Prefix caching should never change outputs, so any output change signals a bug worth investigating.
+
+## Measuring whether the cache earns its memory
+
+Start with hit rate. Serving metrics usually report how many prompt tokens were served from cache. A high hit rate on long prompts means real work avoided, while a low rate signals prompt variety or ordering problems.
+
+Next, watch time to first token before and after enabling the cache. That metric captures the user visible win. Compare at similar traffic levels, because batching effects can hide or exaggerate the gain.
+
+Then watch memory pressure. Cached blocks compete with active requests, and aggressive caching can shrink batch sizes. If throughput falls while hit rate rises, the cache is too large for the card.
+
+Finally, test correctness directly. Send identical prompts with caching on and off at temperature zero. Outputs should match exactly, and any mismatch deserves a bug report rather than a shrug.
+
+Review these numbers whenever the system prompt changes. A prompt edit resets cached state and can shift hit rates overnight. Treating the cache as part of the product, with metrics and owners, keeps the benefit real.
+
+## Common mistakes
+
+### 1. Putting variable text at the top
+
+A date line first breaks every prefix match. Move changing fields after the stable instructions. Protect the shared beginning on purpose.
+
+### 2. Expecting gains from unique prompts
+
+Caching reuses repetition only. Fully unique prompts have nothing to reuse. Measure hit rates before promising speed improvements.
+
+### 3. Editing the system prompt constantly
+
+Each edit invalidates cached state. Batch prompt changes and deploy them deliberately. Stability is what the cache rewards.
+
+### 4. Ignoring memory competition
+
+Cached blocks occupy GPU memory. Oversized caches squeeze active batches. Balance cache size against throughput needs.
+
+### 5. Assuming outputs may drift
+
+Correct prefix caching returns identical results. Different answers after enabling it indicate a defect. Treat output changes as a bug report, not a trade off.
+
+## Practice tasks
+
+Count the tokens in a system prompt you use. Estimate requests per day and compute prefill tokens with and without caching. State the work avoided in one sentence.
+
+Next, rewrite a prompt so variable fields move to the end. Mark the stable prefix boundary clearly. Explain which requests would now share cache blocks.
+
+Finally, list three prompt types in your product and rank them by expected cache benefit. Justify each ranking by prefix length and repetition. Note which type you would monitor first.
+
+## Multi turn chats and the growing prefix
+
+Conversation history is a natural prefix. Each new turn extends the same sequence of earlier messages. The cache reuses state for the whole history and prefills only the newest turn.
+
+That reuse grows more valuable as chats lengthen. A fifty turn conversation would otherwise reprocess its entire history each time. Prefix caching turns that quadratic feeling cost into steady incremental work.
+
+Editing history breaks the pattern. If your app rewrites or summarises early messages, the prefix changes and cached state misses. Summarisation still saves tokens, yet it resets cache reuse at that point.
+
+Design history handling with both effects in mind. Stable append only histories cache beautifully. Aggressive rewriting trades cache hits for shorter contexts, and measurement decides which wins.
+
+## Go deeper
+
+Read the official vLLM guide: [Automatic prefix caching in vLLM](https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/)
+
+Read the SGLang paper on radix tree reuse: [SGLang on arXiv](https://arxiv.org/abs/2312.07104)
+
+Then revisit {{link:BLG-10169}} for embeddings and {{link:CRS-0022}} for the language model course. Audit one real prompt ordering and move the variable parts last.
+
+## Frequently asked questions
+
+**What exactly does prefix caching reuse?**
+
+It reuses the key value cache entries computed for the shared beginning of a prompt. Later requests with the same beginning skip that part of the prefill work.
+
+**Does prefix caching change the model answers?**
+
+No, when implemented correctly. The reused state equals what recomputation would produce, so the model sees the same context either way.
+
+**Why must the shared text sit at the start?**
+
+Attention state for each token depends on every token before it. Only an identical beginning guarantees identical state for the shared part.
+
+**Which prompts benefit most from prefix caching?**
+
+Long shared system prompts, fixed instructions, and repeated document context benefit most. Short unique prompts gain little because little work repeats.
+
+**What limits prefix cache size?**
+
+GPU memory limits how many cached blocks can stay resident. Serving systems evict older blocks when space is needed for active requests.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

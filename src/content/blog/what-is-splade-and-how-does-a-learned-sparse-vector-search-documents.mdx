@@ -1,0 +1,189 @@
+---
+id: BLG-13527
+title: "What Is SPLADE and How Does a Learned Sparse Vector Search Documents?"
+slug: what-is-splade-and-how-does-a-learned-sparse-vector-search-documents
+description: "SPLADE turns text into a learned sparse vector over vocabulary terms, expanding queries with related words and scoring documents by weighted term matching."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+articleType: "What is"
+topics: ["splade", "sparse retrieval", "learned sparse vector", "document search"]
+entities: ["SPLADE", "sparse vector", "inverted index", "term weight"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "splade learned sparse vector document search"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "What does SPLADE produce for a piece of text?"
+    a: "It produces a sparse vector with one slot per vocabulary term. A few terms carry positive learned weights and the rest are zero. Expansion terms can receive weight even if they never appeared in the text."
+  - q: "How are documents scored with SPLADE?"
+    a: "Query and document sparse vectors are multiplied term by term and summed. Shared terms with high weights contribute most. Documents with no shared weighted terms score zero."
+  - q: "How is SPLADE different from BM25?"
+    a: "BM25 weights come from literal term counts and document statistics. SPLADE weights come from a trained neural model that adds expansion terms. Both score by term overlap, but SPLADE understands context."
+  - q: "Why does sparsity matter for serving?"
+    a: "Sparse vectors fit inverted indexes, so scoring touches only documents sharing query terms. Storage holds only nonzero terms. With 40 nonzero terms in 30,522 slots, about 0.131 percent of entries carry values."
+  - q: "Can SPLADE and dense search work together?"
+    a: "Yes. Many systems run both and fuse the rankings. SPLADE brings readable term matching and dense vectors bring meaning matching. Measure the fused result against each method alone."
+---
+SPLADE searches documents with a learned sparse vector over vocabulary terms. A neural model reads text and assigns weights to selected terms, including related terms that never appeared. Documents score by weighted term matching, much like classic keyword search with learned weights.
+
+Dense embeddings compress meaning into a few hundred anonymous numbers. Sparse vectors keep term identity visible. You can read which terms fired and how strongly. That readability helps debugging and fits existing inverted index systems.
+
+Course context in {{link:CRS-0022}} frames the search layer. Agents in {{link:BLG-10173}} and chatbots in {{link:BLG-10174}} often need document search behind them. Vector databases in {{link:BLG-10175}} store the dense alternative. Semantic search in {{link:BLG-10726}} contrasts meaning based and keyword based retrieval.
+
+<KeyFacts facts={[
+  { label: "Vector type", value: "Sparse over vocabulary" },
+  { label: "Nonzero entries", value: "Few weighted terms" },
+  { label: "Expansion", value: "Related terms added" },
+  { label: "Scoring", value: "Weighted term matching" },
+  { label: "Index", value: "Inverted index friendly" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Sparse vectors in plain words
+
+A sparse vector has mostly zeros. Imagine one slot for every term in a vocabulary of about thirty thousand words. A document activates only a small set of slots with positive weights. The rest stay exactly zero.
+
+Classic keyword systems fill slots from words present in the text. Term frequency and document frequency shape the weights. BM25 in {{link:BLG-11927}} is the classic scoring rule of that family. It is fast, proven and limited to literal term overlap.
+
+The limit is vocabulary mismatch. A query about cars may miss a document about automobiles. Synonyms and related phrases do not match literally. Dense embeddings solve mismatch by meaning, but lose term readability.
+
+SPLADE aims for both worlds. A transformer reads the text in context. It then outputs weights over vocabulary terms, including expansion terms. Matching stays term based, while understanding becomes neural.
+
+## How SPLADE builds term weights
+
+The model processes text with a transformer encoder. A prediction head scores every vocabulary term at each token position. A pooling step combines position scores into one weight per term. The result is a single sparse vector for the whole text.
+
+A saturating curve shapes the weights. SPLADE uses log of one plus ReLU on raw scores. Negative scores become zero, which creates sparsity. Large scores grow slowly, so one term cannot dominate without limit.
+
+A sparsity penalty during training pushes most weights to zero. Without it, the model would activate half the vocabulary. With it, only useful terms survive. The balance between accuracy and sparsity is a tuned trade.
+
+Both queries and documents pass through the same process. A short query expands into related terms. A document expands into terms it is about. Overlap between the two expansions drives the score.
+
+<DataTable caption="Retrieval styles compared" columns={["Style", "Vector form", "Matching basis", "Readable terms"]} rows={[["BM25 keyword search", "Sparse term counts", "Literal term overlap", "Yes"], ["Dense embedding search", "Dense numbers", "Meaning similarity", "No"], ["SPLADE search", "Learned sparse weights", "Weighted term overlap", "Yes"]]} />
+
+## Worked example: scoring three documents
+
+Imagine a query about cat care expanded into weighted terms. This is a labelled toy computation run in Python for this article. Weights were hand chosen to show the arithmetic. No live SPLADE model produced them. Query weights are cat 1.8, pet 1.2, vet 0.9 and food 0.6.
+
+```python
+query = {'cat': 1.8, 'pet': 1.2, 'vet': 0.9, 'food': 0.6}
+docs = {
+ 'cat care': {'cat': 2.0, 'pet': 1.0, 'food': 1.5},
+ 'dog care': {'dog': 2.0, 'pet': 1.0, 'vet': 1.0},
+ 'finance': {'bank': 2.0, 'loan': 1.5},
+}
+for name, doc in docs.items():
+    score = sum(query[t] * doc[t] for t in query if t in doc)
+    print(name, round(score, 2))
+```
+
+The cat care document scores 5.7. Its parts are cat contributing 3.6, pet contributing 1.2 and food contributing 0.9. The dog care document scores 2.1 through pet and vet overlap. The finance document scores zero because no terms overlap.
+
+Notice how expansion helped the dog document score at all. The query never mentioned dogs. Shared terms pet and vet created a bridge. In a real model those weights come from training, not hand choice.
+
+The saturating curve also matters. Raw scores of 0.5, 1.5 and 3.0 become about 0.4055, 0.9163 and 1.3863 after log of one plus ReLU. Doubling raw score does not double weight. That damping keeps single terms from swamping the total.
+
+<Callout type="tip" title="Read the expansion terms">
+  When SPLADE results surprise you, print the top weighted terms for query and document. The overlap list usually explains the ranking in seconds.
+</Callout>
+
+## Why sparsity helps serving
+
+Sparse vectors fit inverted indexes. Each term slot points to documents where that term has weight. Scoring touches only documents sharing query terms. The rest of the collection is skipped entirely.
+
+Storage also shrinks with sparsity. If 40 terms are nonzero in a vocabulary of 30,522, only about 0.131 percent of slots carry values. You store term identifiers and weights for those alone. Dense vectors must store every dimension.
+
+Existing search infrastructure can often host SPLADE. Teams keep their index tooling, filters and operations. They swap the weighting brain rather than the whole stack. That migration path is a practical advantage.
+
+Reranking in {{link:BLG-11528}} and cross encoders in {{link:BLG-13129}} can still refine SPLADE shortlists. Reciprocal rank fusion in {{link:BLG-11727}} can blend SPLADE with dense results. Sparse retrieval joins a pipeline rather than replacing everything.
+
+## Training signals and limits
+
+SPLADE trains on query and document relevance pairs. The model learns which expansion terms predict relevance. Hard negatives teach it to avoid tempting but wrong terms. Data quality shapes expansion quality directly.
+
+Domain shift can hurt expansions. A model trained on web search may expand medical terms poorly. Fine tuning on domain pairs helps where data exists. Evaluate on your own queries before adopting.
+
+Index size grows if sparsity weakens. More nonzero terms per document mean larger posting lists. Slower queries follow. The sparsity penalty setting is therefore an operations decision too.
+
+Exact identifiers still favour literal matching. Product codes and error strings need precise term hits. Hybrid setups often keep a keyword channel for such queries. SPLADE expansion can dilute exactness if unchecked.
+
+## Choosing SPLADE for a project
+
+Choose SPLADE when term readability and index reuse matter. Regulated or debugged search benefits from visible term weights. Existing inverted index platforms lower adoption cost.
+
+Choose dense vectors when meaning matching dominates and terms mislead. Cross language search is one such case. Vocabulary overlap may be near zero there. Dense similarity crosses that gap more naturally.
+
+Many strong systems run both and fuse rankings. Each method catches documents the other misses. Fusion adds complexity, so measure whether it earns its keep. Start with one method and a solid evaluation set.
+
+Embeddings in {{link:BLG-10169}} explain the dense side of that choice. Keep evaluation queries fixed across methods. Fair comparison needs identical queries and relevance labels.
+
+## Expansion terms under the microscope
+
+Expansion quality decides whether SPLADE delights or frustrates. Good expansions add synonyms, related entities and answering terms. Bad expansions add fashionable words that pull in irrelevant documents. Reading top terms exposes which kind your model produces.
+
+Query expansion and document expansion play different roles. Query terms express intent and likely answer vocabulary. Document terms express aboutness beyond literal wording. Both sides meeting in the middle creates the match.
+
+Short queries benefit most from expansion. Two words carry little literal overlap material. Learned related terms widen the net intelligently. Long detailed queries need less help and risk dilution.
+
+Numbers and rare names expand poorly in many models. Vocabulary slots for rare tokens train on little data. Exact channels protect those cases. Hybrid design respects each method strength.
+
+Log expansion terms in your search analytics. Recurring strange terms signal domain mismatch. That log becomes training data wish list material. Search quality improves through such feedback loops.
+
+## SPLADE and interpretability
+
+Term weights give auditors something concrete to read. A ranking can be explained by listing shared terms and contributions. Dense similarity offers no such receipt. Regulated search teams value that transparency.
+
+Explanations also speed debugging. A wrong result shows which expansion caused it. Fixes target data or model choice precisely. Dense debugging often ends at shrugging at numbers.
+
+Transparency has limits, though. Weights show what matched, not why the model chose those terms. Training data influence stays hidden. Treat term lists as evidence, not full explanation.
+
+## Common mistakes
+
+The first mistake is calling SPLADE a dense embedding. Its vector spans the vocabulary and is mostly zeros. Serving it through a dense index wastes its advantages. Use sparse index structures.
+
+The second mistake is ignoring the sparsity penalty. Without control, expansions bloat and indexes grow. Watch average nonzero terms per document as a health metric.
+
+The third mistake is trusting expansion blindly. Learned terms can drift from user intent in new domains. Inspect top terms for sample queries. Strange expansions predict strange results.
+
+The fourth mistake is comparing SPLADE with dense search on different query sets. Method comparisons need identical evaluation data. Otherwise you measure the test, not the method.
+
+The fifth mistake is dropping exact match handling. Codes, names and quoted phrases need literal precision. Keep a keyword path or exact filters where precision matters.
+
+## Go deeper
+
+The [SPLADE paper](https://arxiv.org/abs/2107.05720) introduces learned sparse retrieval with expansion. The [SPLADE v2 paper](https://arxiv.org/abs/2109.10086) refines training and efficiency. Both were checked on 2026-12-15.
+
+Read the first abstract for the core idea. Then revisit {{link:BLG-11927}} for BM25 and {{link:BLG-10726}} for semantic search. Comparing the three scoring styles clarifies where SPLADE sits.
+
+Extend the toy scoring with a fourth document sharing only the food term. Predict its score before running the code. Prediction then verification is how retrieval intuition forms.
+
+## Frequently asked questions
+
+**What does SPLADE produce for a piece of text?**
+
+It produces a sparse vector with one slot per vocabulary term. A few terms carry positive learned weights and the rest are zero. Expansion terms can receive weight even if they never appeared in the text.
+
+**How are documents scored with SPLADE?**
+
+Query and document sparse vectors are multiplied term by term and summed. Shared terms with high weights contribute most. Documents with no shared weighted terms score zero.
+
+**How is SPLADE different from BM25?**
+
+BM25 weights come from literal term counts and document statistics. SPLADE weights come from a trained neural model that adds expansion terms. Both score by term overlap, but SPLADE understands context.
+
+**Why does sparsity matter for serving?**
+
+Sparse vectors fit inverted indexes, so scoring touches only documents sharing query terms. Storage holds only nonzero terms. With 40 nonzero terms in 30,522 slots, about 0.131 percent of entries carry values.
+
+**Can SPLADE and dense search work together?**
+
+Yes. Many systems run both and fuse the rankings. SPLADE brings readable term matching and dense vectors bring meaning matching. Measure the fused result against each method alone.
+
+SPLADE learns sparse term weights with neural expansion, then scores by weighted term overlap. It keeps keyword search readability and index efficiency while easing vocabulary mismatch. Inspect expansions and measure sparsity to use it well.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

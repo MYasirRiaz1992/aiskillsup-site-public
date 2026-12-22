@@ -1,0 +1,167 @@
+---
+id: BLG-13467
+title: "How to Speed Up an Order Lookup in PostgreSQL with a Covering Index Using INCLUDE"
+slug: how-to-speed-up-an-order-lookup-in-postgresql-with-a-covering-index-using-include
+description: "Speed up an order lookup in PostgreSQL with a covering index using INCLUDE, then read the query plan to confirm the index alone answers the query."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "Tutorial"
+topics: ["postgresql covering index", "include clause", "index only scan", "query plan"]
+entities: ["PostgreSQL", "INCLUDE", "EXPLAIN", "covering index", "orders table"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql covering index include order lookup speed"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is a covering index in PostgreSQL?"
+    a: "It is an index that holds every column a query needs. PostgreSQL can then answer the query from the index alone, without visiting the table rows."
+  - q: "What does the INCLUDE clause do?"
+    a: "It adds extra columns to the index as stored payload. Those columns are available for reading, but they do not take part in searching or ordering."
+  - q: "How do I confirm the index alone answers my query?"
+    a: "Run the query with EXPLAIN and read the plan. An index only scan in the plan shows PostgreSQL answering from the index without table visits."
+  - q: "Why not put every column in the index key?"
+    a: "Key columns shape the search structure and cost more to maintain. Included columns ride along as payload, which suits values you only display."
+  - q: "Does a covering index slow down writes?"
+    a: "It can, because inserts and updates must maintain the extra stored columns. Add covering columns for frequent lookups, not for every query you own."
+---
+
+You speed up an order lookup in PostgreSQL by adding the displayed columns to the index with the `INCLUDE` clause. The index then covers the whole query. PostgreSQL can answer from the index alone, without visiting the table rows.
+
+The pattern fits a common screen. A customer page lists recent orders with status and total. The lookup filters by customer, then shows two more columns. A plain index on customer finds the rows quickly, but the database still fetches each row to read status and total.
+
+This guide builds that index step by step. You will write the lookup, add the covering columns, and read the query plan to confirm the change. The plan is the proof, not a guess about speed.
+
+SQL foundations in {{link:CRS-0032}} support this topic. Database choice context in {{link:BLG-10065}} and table basics in {{link:BLG-10066}} set the scene. The document database contrast in {{link:BLG-10067}} shows why relational indexes matter here.
+
+<KeyFacts facts={[
+  { label: "Lookup", value: "Orders for one customer" },
+  { label: "Key column", value: "customer_id" },
+  { label: "Included columns", value: "status and total" },
+  { label: "Proof", value: "Index only scan in the query plan" },
+  { label: "Trade off", value: "Slightly heavier writes" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## The lookup and where time goes
+
+Start with the query your screen actually runs. It filters orders by one customer and displays the status and total of each order. That is a small, frequent, predictable lookup. Frequent and predictable is exactly where an index earns its keep.
+
+A plain index on the customer column helps the filtering. PostgreSQL walks the index to find matching entries fast. Then it visits the table row behind each entry to read the status and total. Those row visits are extra work, and they add up when a customer has many orders.
+
+A covering index removes the row visits. The status and total values live inside the index itself. One structure holds both the search key and the displayed data. PostgreSQL reads everything from the index and never opens the table for this query. That is called an index only scan.
+
+The saving grows with table size and order count. On a tiny table you may feel nothing. On a busy orders table, avoiding row visits for a screen loaded all day is a real win. Index basics in {{link:BLG-10267}} explain the underlying idea in plain words.
+
+## Key columns versus included columns
+
+Index columns come in two flavours here. Key columns form the searchable structure. PostgreSQL can search, sort and match ranges with them. The customer column belongs in the key, because the lookup filters by it.
+
+Included columns are payload. They are stored in the index leaves, ready to be read, but they play no part in searching. Status and total fit that role. The screen displays them, yet never filters or sorts by them in this lookup.
+
+That split keeps the index lean and honest. Putting display columns into the key would bloat the search structure for no benefit. It could also mislead future readers about how the query searches. The `INCLUDE` clause states your intent clearly. Search by customer, carry status and total along.
+
+Choose included columns from the query, not from habit. Every column the query selects must be in the index for a true index only scan. Add one extra selected column later, and the plan may fall back to row visits. When you change the query, recheck the plan. Index timing guidance in {{link:BLG-10665}} helps you decide which lookups deserve this treatment.
+
+<DataTable caption="Columns of the order lookup and their index roles" columns={["Column", "Role in query", "Place in index", "Reason"]} rows={[["customer_id", "Filter", "Key column", "The lookup searches by it"], ["status", "Displayed", "Included column", "Read only, never searched"], ["total", "Displayed", "Included column", "Read only, never searched"]]} />
+
+Read the table before writing any SQL. It forces the key versus payload decision into the open. That one decision is the whole design of a covering index.
+
+## Worked example: covering the customer order lookup
+
+Here is the index and the lookup together. The sample table holds orders with a customer, a status and a total. Your column names will differ, but the roles should match the table above.
+
+```sql
+CREATE INDEX idx_orders_customer_cover
+    ON orders (customer_id)
+    INCLUDE (status, total);
+
+EXPLAIN
+SELECT status, total
+FROM orders
+WHERE customer_id = 42;
+```
+
+The create statement names the index clearly. The key holds the customer column alone. The include list carries status and total as payload. Anyone reading this index later can see which query it was built for.
+
+The explain statement asks PostgreSQL to show its plan for the lookup. Look for an index only scan using your new index in that plan. That line confirms the database answers from the index alone. If you see a regular index scan instead, some selected column is missing from the index, or the table needs vacuuming so visibility information is fresh.
+
+One honest limit belongs here. This article could not run a PostgreSQL server, so no captured PostgreSQL plan is claimed. The same pattern was run in SQLite as a labelled stand in, with sample orders for customer 42. Before the covering index, the SQLite plan searched using a plain index. After adding status and total to the index, the plan reported a covering index search, and the lookup returned the paid order of 120 and the pending order of 80. SQLite has no INCLUDE clause, so its covering index lists the extra columns in the key. The PostgreSQL syntax above follows the official PostgreSQL documentation checked on 2026-12-15.
+
+On your own database, compare plans before and after. Run explain with only the plain index first, then add the covering index and run it again. Watching the plan change teaches more than any description. Keep both outputs in your change notes.
+
+<Callout type="warning" title="Covering indexes cost write time">
+  Every included column is stored and maintained on each insert and update. Cover the lookups that run all day. Leave rare reports to fetch rows the ordinary way.
+</Callout>
+
+## Keeping the index honest over time
+
+Queries evolve, and indexes must follow. If the customer page starts showing the order date, the lookup selects a new column. Add that column to the include list, or accept row visits again. Either choice is fine when it is deliberate. Drifting into slow plans by accident is the failure mode.
+
+Watch for duplicate indexes too. A plain customer index and a covering customer index overlap heavily. The covering one usually serves both jobs. Dropping the plain one saves write time and space, once you confirm no query needs it specifically.
+
+Size deserves a glance as well. Included columns make the index larger, especially wide text columns. Status and total are narrow, so this example stays lean. Covering a query that selects long notes would bloat the index badly. Pick narrow, frequently displayed columns.
+
+Vacuum health affects index only scans, because PostgreSQL checks row visibility. A table with many dead rows may still visit the heap to confirm rows are visible. Cleanup habits in {{link:BLG-13469}} keep that visibility information fresh. Import safety in {{link:BLG-13468}} covers the write side of the same table.
+
+## Measuring the gain without fooling yourself
+
+A plan change is strong evidence, but timing checks need care. The first run of a query warms caches, so later runs look faster for reasons unrelated to your index. Run the lookup several times before and after, and compare the steady runs rather than the first ones.
+
+Use realistic data volumes when you test. A table with a handful of orders answers quickly with any plan, which hides the benefit you are trying to prove. Test with row counts near production, or accept that the plan shape is your evidence on small data.
+
+Also check the write side after adding the index. Insert a batch of sample orders and watch whether imports slow down in a way anyone would feel. Covering indexes trade a little write cost for read speed. Confirming the trade is small on your table turns a hope into a measured decision.
+
+Record both plans and the timing notes in your change description. Future teammates can then see why the index exists and what it proved. An index with a recorded reason is far less likely to be dropped by accident during later cleanup.
+
+## Common mistakes
+
+The first mistake is including columns the query never selects. They bloat the index and slow writes while helping nobody. Build the include list from the select list, column by column.
+
+The second mistake is forgetting a selected column. The index looks covering, yet the plan still visits rows for the missing value. Always confirm with explain after creating the index. The plan tells the truth that intentions cannot.
+
+The third mistake is putting display columns in the key. It works, but it fattens the search structure and hides your intent. Use the include clause for payload, and keep the key for searching and sorting.
+
+The fourth mistake is covering every query on the table. Indexes multiply, writes slow down, and nobody remembers which index serves which screen. Cover the frequent lookups, name indexes clearly, and review them when queries change. Slow query habits in {{link:BLG-11029}} and SQL basics in {{link:BLG-10031}} round out the picture.
+
+## Practice ideas to lock it in
+
+Take a lookup from your own project and list its columns in a table like the one here. Mark each column as searched or displayed. That table is your index design, ready to write.
+
+Next, create the covering index on a test database and compare explain output before and after. Save both plans. Reading real plans until the index only scan line feels familiar is the core skill.
+
+Finally, add a column to the select list and watch the plan change. Then decide whether to extend the include list or accept row visits. Making that call deliberately is the judgement this pattern teaches.
+
+## Go deeper
+
+The official PostgreSQL documentation explains the syntax in the [CREATE INDEX reference](https://www.postgresql.org/docs/current/sql-createindex.html). The guide to [index only scans](https://www.postgresql.org/docs/current/indexes-index-only-scans.html) explains when the database can skip the table. Read both, then check the plan on your busiest lookup.
+
+A covering index is a small, precise promise. Search by this, carry that, visit nothing else. Keep the promise narrow, prove it with the plan, and your order screens stay quick.
+
+## Frequently asked questions
+
+**What is a covering index in PostgreSQL?**
+
+It is an index that holds every column a query needs. PostgreSQL can then answer the query from the index alone, without visiting the table rows.
+
+**What does the INCLUDE clause do?**
+
+It adds extra columns to the index as stored payload. Those columns are available for reading, but they do not take part in searching or ordering.
+
+**How do I confirm the index alone answers my query?**
+
+Run the query with EXPLAIN and read the plan. An index only scan in the plan shows PostgreSQL answering from the index without table visits.
+
+**Why not put every column in the index key?**
+
+Key columns shape the search structure and cost more to maintain. Included columns ride along as payload, which suits values you only display.
+
+**Does a covering index slow down writes?**
+
+It can, because inserts and updates must maintain the extra stored columns. Add covering columns for frequent lookups, not for every query you own.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

@@ -1,0 +1,216 @@
+---
+id: BLG-13885
+title: "How to Fix \"TypeError: Failed to execute 'json' on 'Response': body stream already read\" in JavaScript"
+slug: how-to-fix-typeerror-failed-to-execute-json-on-response-body-stream-already-read-in-javascript
+description: "Fix the fetch body stream already read error by reading the response body once, logging the text, and parsing that same text as JSON."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+articleType: "Fix an error"
+topics: ["JavaScript fetch", "Response body", "JSON parsing", "body stream"]
+entities: ["JavaScript", "Fetch API"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "javascript failed execute json response body stream already read"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "Why can a response body be read only once?"
+    a: "The body arrives as a stream that is consumed as you read it. Once drained, nothing remains for a second read. Store the result of the first read and reuse it."
+  - q: "How do I log and parse the same response?"
+    a: "Read the body once as text, log that text, then parse it with JSON.parse. Both needs are served by one read. No second call on the response is required."
+  - q: "What does clone do on a response?"
+    a: "Clone splits the stream into two copies before either is read. Each copy can then be consumed once. Clone before reading, never after."
+  - q: "Why does the Node message differ from Chrome?"
+    a: "Each runtime writes its own error wording for the same rule. Node says the body is unusable. Chrome names the json method and the stream. The cause and fix match."
+  - q: "How do I confirm the fix worked?"
+    a: "Run the fetch again and watch both outputs. The log line should show the raw text. The parsed value should print beside it with no TypeError."
+---
+
+The error means your code already consumed the fetch response body, then tried to read it again as JSON. A response body is a stream that can be read only once. Read it once as text, log that text, and parse the same text with JSON.parse. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+This bug loves debugging sessions. You add a log line to see what the server sent. The log works, then the real parsing crashes. Your helpful log consumed the very data your code needed.
+
+Start with {{link:CRS-0007}} for JavaScript foundations. Then read {{link:BLG-10085}}, {{link:BLG-10089}} and {{link:BLG-10088}} for nearby JavaScript errors. Extra support sits in {{link:BLG-10047}}, {{link:BLG-10215}}, {{link:BLG-10214}}, {{link:BLG-10010}}, {{link:BLG-10014}}, {{link:BLG-10018}} and {{link:BLG-10213}}.
+
+<KeyFacts facts={[{ label: "Error", value: "TypeError body stream already read" }, { label: "Rule", value: "A response body reads once" }, { label: "Usual trigger", value: "Logging text then calling json" }, { label: "Fix", value: "Read once and parse the text" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Why a body can be read only once
+
+A fetch response body arrives as a stream of chunks. Reading methods such as text and json drain that stream. Once drained, the data lives in your variable, not in the response. The response itself is spent.
+
+Think of pouring water from a jug into a glass. The jug is empty afterwards. Asking the jug for a second glass fails. You must share the glass you already poured.
+
+The bodyUsed property reports whether the stream has been consumed. It turns true after any read begins. Checking it can help while debugging. The real fix is still reading once and reusing the result.
+
+Every body method counts as the one read. Text, json, blob and arrayBuffer all drain the same stream. Mixing any two of them on one response raises this error. The second call is always the one that complains.
+
+## Reproduce the double read
+
+The test below ran in Node, which implements the same fetch response rules. Node wording differs from Chrome wording, and this guide says so plainly. The behaviour and the fix are identical in both runtimes.
+
+```js
+const response = new Response(JSON.stringify({ name: "Amina", score: 92 }));
+const text = await response.text();
+console.log(text);
+const data = await response.json();
+console.log(data);
+```
+
+Running that code printed the text, then raised this exact Node error:
+
+```text
+TypeError: Body is unusable: Body has already been read
+```
+
+Chrome phrases the same failure as the title of this guide. It names the json method and the body stream. Different words, same drained jug. Search your memory for the rule, not the exact wording.
+
+Notice the order of events. The first read succeeded and printed. The second read crashed. When your log prints and then parsing dies, you have found this bug. The log line is both the symptom and the cause.
+
+## Fix one: read once and parse the text
+
+The cleanest fix reads the body a single time. Log the raw text for debugging. Then hand that same text to JSON.parse for the data.
+
+```js
+const response = await fetch("https://example.test/api/student");
+const raw = await response.text();
+console.log(raw);
+const data = JSON.parse(raw);
+console.log(data.name);
+```
+
+Both needs are served by one read. The log shows exactly what arrived. The parser works on the stored string. Nothing asks the response for a second pour.
+
+Tested with a local response object, this printed the raw JSON text and then the name Amina. The log line and the parsed data came from that single read, as required. No error appeared.
+
+This pattern also helps when the server sends broken JSON. Your log shows the malformed text that JSON.parse rejected. Debugging becomes reading instead of guessing. Many developers keep this pattern permanently for that reason.
+
+Guard the parse when the server might send an error page. HTML error text is not JSON and JSON.parse will throw. Check the response status before parsing. A clear message beats a parser traceback.
+
+## Fix two: clone before reading
+
+Sometimes two separate pieces of code each need the body. The clone method splits the stream into two copies. Each copy can be read once, independently.
+
+```js
+const response = await fetch("https://example.test/api/student");
+const copy = response.clone();
+console.log(await copy.text());
+const data = await response.json();
+console.log(data.name);
+```
+
+Clone must happen before any reading starts. Cloning a spent response throws the same family of error. Order is everything here. Split first, then read each copy once.
+
+Tested locally, the clone printed the raw text and the original parsed the name. Both reads succeeded. Reach for clone when logging code and parsing code live in different functions.
+
+Prefer the single read when one function owns the response. It is simpler and keeps the raw text available for error messages. Clone earns its place when ownership is genuinely split.
+
+<DataTable caption="Ways to use a response body safely" columns={["Approach", "Reads", "Best for"]} rows={[["Text then JSON.parse", "One", "Logging plus parsing together"], ["Clone then read both", "One per copy", "Separate logging and parsing code"], ["json only", "One", "No logging needed"], ["Text then json", "Two on one stream", "Never, this is the bug"]]} />
+
+<Callout type="tip" title="Your log line can be the bug">Adding a text log before a json call creates this error. When parsing breaks right after you add logging, suspect the double read first.</Callout>
+
+## Related traps with the same shape
+
+Error handling code often reads the body twice by accident. A catch block tries to read an error message from a response already consumed. Store the raw text early so error paths can reuse it.
+
+Retry logic has a similar trap. A spent response cannot be replayed for a second attempt. Issue a fresh fetch for each retry. Each response object is single use by design.
+
+Caching layers must store the parsed data or the raw text. Storing the response object stores a drained stream. The next reader gets the error instead of the data. Cache values, not streams.
+
+Framework helpers can hide a first read. A wrapper that logs every response body spends it before your code runs. If your first visible read still crashes, look for a helper that read earlier. The bodyUsed property tells you the truth.
+
+## Handling error responses without double reads
+
+Error responses tempt you into a second read. The success path parses JSON, and the failure path wants the message text. Both paths must share the single read. Store the raw text first, then branch on the status.
+
+```js
+const response = await fetch(address);
+const raw = await response.text();
+if (!response.ok) {
+  throw new Error("Request failed: " + raw);
+}
+const data = JSON.parse(raw);
+```
+
+That shape reads once and serves both outcomes. The error message carries the server explanation. The success path parses the same stored string. No branch ever touches the response again.
+
+Status checks belong before parsing in any case. A server error page is often HTML, not JSON. Parsing it throws a confusing syntax error. The status branch gives you the real story first.
+
+Include the status code in your thrown error. A message with the code and body text speeds up every future investigation. Vague errors waste the evidence the server sent you. Keep the receipts.
+
+## Testing fetch code with response objects
+
+You can test body handling without a network. Constructing a Response object directly gives you a real stream to consume. The double read bug reproduces in a unit test in milliseconds.
+
+Write a test that logs and parses through your helper. Assert both outputs appear. That test would have caught the original bug before release. Stream rules are exactly the kind of behaviour tests should pin down.
+
+Test the error path the same way. Build a response with an error status and a text body. Assert your code throws with that text included. Both branches then have proof behind them.
+
+Mock fetch at the boundary, not the response internals. Returning real Response objects from your mock keeps stream semantics honest. Hand made fake objects often allow double reads that real responses forbid. Honest mocks catch honest bugs.
+
+Keep these tests fast and local. No server, no network, no waiting. Fast tests get run, and run tests catch regressions. A bug fixed without a test is a bug scheduled to return.
+
+## Worked example: logging a student record fetch
+
+Picture a page that fetches a student record and shows the name. It works until a developer adds a log line to inspect the payload. Now the console shows perfect JSON and the page shows nothing.
+
+The sequence explains it. The log read the body as text. The json call then found a drained stream and threw. The page code after that line never ran.
+
+Apply the single read fix. Fetch once, read the text, log it, parse it and render the name. The log and the page both work now.
+
+Test by reloading the page. The console shows the raw record. The page shows the student name. Remove the log later if you wish, but the parse no longer depends on it either way.
+
+The deeper lesson is about streams generally. Streams are consumed by reading. Whenever an API hands you a stream, plan who reads it and store what they read. That plan prevents this entire error family.
+
+## Common mistakes
+
+### 1. Logging with text then parsing with json
+
+That pair is the bug in its purest form. Read once and parse the stored text. Your log and your data can share.
+
+### 2. Cloning after the first read
+
+Clone only works on an unread stream. Split before anyone reads. A late clone throws instead of helping.
+
+### 3. Caching the response object
+
+A cached response is a drained stream waiting to crash. Cache the text or the parsed data. Values keep, streams do not.
+
+### 4. Reading the body again in a catch block
+
+Error paths meet spent responses often. Keep the raw text in a variable from the start. Reuse it when things go wrong.
+
+### 5. Blaming the server for valid JSON
+
+The logged JSON is usually fine. The failure is local stream handling. Check bodyUsed before questioning the API.
+
+## Go deeper
+
+Read the [MDN page on Response json](https://developer.mozilla.org/en-US/docs/Web/API/Response/json) for the method rules. Read the [MDN page on Response clone](https://developer.mozilla.org/en-US/docs/Web/API/Response/clone) for splitting streams. Then revisit {{link:BLG-10047}} and {{link:CRS-0007}}.
+
+## Frequently asked questions
+
+**Why can a response body be read only once?**
+
+The body arrives as a stream that is consumed as you read it. Once drained, nothing remains for a second read. Store the result of the first read and reuse it.
+
+**How do I log and parse the same response?**
+
+Read the body once as text, log that text, then parse it with JSON.parse. Both needs are served by one read. No second call on the response is required.
+
+**What does clone do on a response?**
+
+Clone splits the stream into two copies before either is read. Each copy can then be consumed once. Clone before reading, never after.
+
+**Why does the Node message differ from Chrome?**
+
+Each runtime writes its own error wording for the same rule. Node says the body is unusable. Chrome names the json method and the stream. The cause and fix match.
+
+**How do I confirm the fix worked?**
+
+Run the fetch again and watch both outputs. The log line should show the raw text. The parsed value should print beside it with no TypeError.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

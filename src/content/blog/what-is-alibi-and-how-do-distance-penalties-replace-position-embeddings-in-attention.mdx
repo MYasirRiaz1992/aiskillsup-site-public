@@ -1,0 +1,206 @@
+---
+id: BLG-13921
+title: "What Is ALiBi and How Do Distance Penalties Replace Position Embeddings in Attention?"
+slug: what-is-alibi-and-how-do-distance-penalties-replace-position-embeddings-in-attention
+description: "ALiBi adds a distance penalty to attention scores so nearby tokens win more easily and no learned position embeddings are needed."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["ALiBi", "attention scores", "position embeddings", "long context"]
+entities: ["ALiBi", "attention"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "alibi distance penalties replace position embeddings attention"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "What does ALiBi stand for?"
+    a: "ALiBi stands for Attention with Linear Biases. The name describes the method directly. It adds a bias that grows in a straight line with token distance. That bias replaces learned position embeddings."
+  - q: "Where is the ALiBi penalty applied?"
+    a: "The penalty is subtracted from attention scores before the softmax step. Nearby tokens get a small penalty. Distant tokens get a larger penalty. The model can still attend far away when content scores are strong."
+  - q: "Why does ALiBi help with longer text?"
+    a: "The penalty rule works for any distance, including distances beyond training length. Learned position embeddings may have no trained values for new positions. ALiBi has no such table to run out. That helps the model handle longer inputs."
+  - q: "Do all attention heads use the same slope?"
+    a: "No, each head uses its own slope from a fixed set. Steep slopes favour nearby tokens strongly. Gentle slopes let a head look far away. The mix gives the model both local and global views."
+  - q: "Does ALiBi stop the model reading distant tokens?"
+    a: "No, the penalty lowers distant scores but does not ban them. A strong content match can overcome the penalty. Gentle slope heads also keep distant tokens in reach. ALiBi guides attention rather than blocking it."
+---
+
+ALiBi replaces position embeddings with a simple distance penalty inside attention. Each attention score loses an amount that grows with the distance between tokens. Nearby tokens keep more of their score, and distant tokens lose more. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Transformers need some way to know token order. Without order, a sentence is just a bag of words. Many models learn position embeddings for that job. ALiBi takes a different and simpler path.
+
+Start with {{link:CRS-0022}} for the language model course. Then read {{link:BLG-10168}}, {{link:BLG-10166}} and {{link:BLG-10167}} for model and token basics. Extra support sits in {{link:BLG-10325}}, {{link:BLG-11526}}, {{link:BLG-12125}}, {{link:BLG-10324}}, {{link:BLG-10326}}, {{link:BLG-10925}} and {{link:BLG-13523}}.
+
+<KeyFacts facts={[{ label: "Full name", value: "Attention with Linear Biases" }, { label: "Penalty rule", value: "Slope times token distance" }, { label: "Applied where", value: "Attention scores before softmax" }, { label: "Position embeddings", value: "Not used" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Why attention needs position information
+
+Attention compares tokens by content. A query token scores each earlier token. High scores receive more weight in the output. Content alone cannot tell word order apart.
+
+Consider two sentences with the same words. Word order changes who did what to whom. The model needs position signals to read that difference. Every transformer design must supply those signals somehow.
+
+Learned position embeddings are the classic answer. Each position gets a trained vector. That vector joins the token vector at the input. The model learns what each position usually means.
+
+The weakness appears at longer lengths. Positions beyond the training length have no trained vector. The model meets values it never learned to handle. Quality can fall sharply past that point.
+
+## The ALiBi idea in one line
+
+ALiBi subtracts a penalty from each attention score. The penalty equals a slope times the token distance. Distance counts how many tokens apart the pair sits. A token attending to itself has distance zero.
+
+So the nearest tokens lose almost nothing. Tokens far behind lose a growing amount. The penalty is fixed by rule, not learned. Nothing about position enters the token vectors.
+
+This builds in a sensible prior. Nearby words usually matter most for the next word. Grammar and local meaning live close by. Distant context matters less often, but still matters sometimes.
+
+The penalty applies before the softmax step. Softmax turns scores into weights that sum to one. Lower scores become smaller weights. The distance penalty therefore shrinks distant influence smoothly.
+
+## One slope per head
+
+A transformer layer has several attention heads. Each head can focus on a different pattern. ALiBi gives each head its own slope. The slopes form a fixed geometric sequence.
+
+Steep slope heads stay local. Their penalty grows fast with distance. They suit grammar and nearby word links. Gentle slope heads range widely across the text.
+
+That mix is the heart of the design. Some heads read the local neighbourhood. Other heads track distant names and facts. The layer combines both views in its output.
+
+The original paper sets slopes by head count. For a head count that is a power of two, the rule is neat. Slopes halve from head to head. The worked example below shows that pattern.
+
+## Worked example: slopes and penalties for eight heads
+
+Take a small layer with eight heads. The slopes run from one half down to a tiny fraction. Each slope is half the one before it. No training decides these values.
+
+The code below was run with plain Python for this article. It prints the eight slopes first. Then it prints penalties at several distances. Three slopes stand in for the full set.
+
+```python
+slopes = [2 ** (-8 / 8 * i) for i in range(1, 9)]
+print("slopes", slopes)
+for distance in [0, 1, 4, 16, 64, 256]:
+    penalties = [round(-slope * distance, 4)
+                 for slope in (0.5, 0.0625, 0.00390625)]
+    print("dist", distance, penalties)
+```
+
+```text
+slopes [0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0078125, 0.00390625]
+dist 0 [0.0, 0.0, 0.0]
+dist 1 [-0.5, -0.0625, -0.0039]
+dist 4 [-2.0, -0.25, -0.0156]
+dist 16 [-8.0, -1.0, -0.0625]
+dist 64 [-32.0, -4.0, -0.25]
+dist 256 [-128.0, -16.0, -1.0]
+```
+
+Read the steepest head first. At distance 16 its penalty is already 8 points. That head will mostly ignore tokens that far back. It is a local specialist by construction.
+
+Now read the gentlest head. At distance 256 its penalty is only 1 point. Distant tokens stay in play for that head. One layer therefore covers many ranges at once.
+
+<DataTable caption="ALiBi penalties grow with distance" columns={["Distance", "Steep head penalty", "Middle head penalty", "Gentle head penalty"]} rows={[["1", "0.5", "0.0625", "0.0039"], ["16", "8.0", "1.0", "0.0625"], ["64", "32.0", "4.0", "0.25"], ["256", "128.0", "16.0", "1.0"]]} />
+
+## Why longer text works better
+
+The penalty rule has no length limit. Distance 5000 follows the same formula as distance 5. There is no position table to exhaust. The model sees a familiar pattern at new lengths.
+
+The paper reports strong length extension results. Models trained on shorter text handled longer text at test time. That claim belongs to the paper experiments. Your own results depend on model and task.
+
+Be honest about the limit here. This article ran only slope arithmetic in Python. No live model was tested on long documents. Treat length claims as paper findings, not local proof.
+
+ALiBi also removes position parameters. Fewer learned values can mean simpler training. The bias itself needs no gradient updates. It is computed from positions on the fly.
+
+## Where ALiBi sits among position methods
+
+Learned embeddings store a vector per position. Sinusoidal encodings compute waves per position. Rotary methods rotate query and key vectors by position. ALiBi instead biases the scores directly.
+
+Each method trades something away. Learned tables cannot extend past their size. Rotary methods are popular in current open models. ALiBi is prized for simplicity and length behaviour.
+
+Some well known models adopted ALiBi. The BLOOM family is a public example. Its documentation describes the architecture choices. Checking model cards tells you which method a model uses.
+
+Choice of method is baked in at training time. You cannot swap position methods on a trained model. The weights learned to expect one scheme. Picking a model means accepting its scheme.
+
+<Callout type="tip" title="Read the slope as a range dial">A steep slope means a short attention range. A gentle slope means a long attention range. The set of slopes sets the ranges a layer can cover.</Callout>
+
+## What ALiBi does not do
+
+ALiBi does not compress the KV cache. Stored keys and values still grow with length. Other methods tackle that memory cost. Do not confuse position handling with cache size.
+
+ALiBi does not give the model new knowledge. Longer reach only helps use text already present. Facts outside the prompt stay outside. Retrieval or training must supply missing knowledge.
+
+ALiBi does not remove the context limit. Hardware memory still bounds sequence length. Attention compute still grows with length. The penalty only makes longer use behave better.
+
+It also does not suit every task equally. Tasks needing exact distant matching may prefer other schemes. Benchmarks on your own data decide. General claims should start tests, not end them.
+
+## A concrete sentence level picture
+
+Take a sentence where a name appears early. A pronoun near the end refers back to that name. Gentle slope heads can still reach the name. Steep slope heads focus on nearby grammar instead.
+
+Now picture a long document with many sections. Local heads track sentence structure throughout. Gentle heads carry topic and entity information across sections. The layer output blends both kinds of evidence.
+
+This division of labour needs no training to set up. Slopes are fixed before training begins. Weights learn around the fixed ranges. That predictability is part of the appeal.
+
+## Implementation notes worth knowing
+
+Implementations usually build a bias matrix per sequence length. The matrix holds negative slope times distance values. It is added to attention scores before softmax. Causal masking still applies on top of it.
+
+Memory for that matrix grows with length squared. Efficient kernels can compute bias on the fly instead. Library support differs, so check your framework. Fused attention kernels may need special handling.
+
+Padding needs care in batched inputs. Distances should count real tokens, not pad tokens. Left padding shifts positions in many serving setups. Test padded batches against single sequences.
+
+## Checking an ALiBi model in practice
+
+Confirm the model config names the position method. Some configs expose a flag for ALiBi use. Others bake it into the architecture code. Model cards should state it plainly.
+
+Test behaviour at your target length. Feed documents near the claimed limit. Ask questions about early and late content. Quality at the edges reveals real capability.
+
+Compare against a rotary or learned position model. Use the same prompts and scoring. Position method is only one design factor. Whole model quality decides adoption.
+
+## Common mistakes
+
+### 1. Adding the penalty after softmax
+
+The penalty belongs on scores before softmax. After softmax the values are weights, not scores. Subtracting there breaks the weight maths. Order of operations matters.
+
+### 2. Using one slope for every head
+
+One slope gives every head the same range. The design relies on a spread of slopes. Local and global heads must coexist. Keep the geometric set intact.
+
+### 3. Expecting unlimited context
+
+ALiBi extends behaviour, not hardware. Memory and compute still limit length. Plan prompts within real limits. Test quality at the lengths you need.
+
+### 4. Swapping methods on a trained model
+
+Weights adapt to the training scheme. Changing the scheme at inference breaks that fit. Use the method the model was trained with. Retraining is the only clean switch.
+
+### 5. Treating the penalty as a hard mask
+
+Distant tokens are penalised, not banned. Strong content matches can still win. Gentle heads keep far tokens reachable. Soft guidance is the whole point.
+
+## Go deeper
+
+Read the [ALiBi paper on arXiv](https://arxiv.org/abs/2108.12409) for the method and its length experiments. Read the [BLOOM model documentation](https://huggingface.co/docs/transformers/model_doc/bloom) for a public model family that uses it. Then revisit {{link:BLG-11526}} and {{link:CRS-0022}}.
+
+## Frequently asked questions
+
+**What does ALiBi stand for?**
+
+ALiBi stands for Attention with Linear Biases. The name describes the method directly. It adds a bias that grows in a straight line with token distance. That bias replaces learned position embeddings.
+
+**Where is the ALiBi penalty applied?**
+
+The penalty is subtracted from attention scores before the softmax step. Nearby tokens get a small penalty. Distant tokens get a larger penalty. The model can still attend far away when content scores are strong.
+
+**Why does ALiBi help with longer text?**
+
+The penalty rule works for any distance, including distances beyond training length. Learned position embeddings may have no trained values for new positions. ALiBi has no such table to run out. That helps the model handle longer inputs.
+
+**Do all attention heads use the same slope?**
+
+No, each head uses its own slope from a fixed set. Steep slopes favour nearby tokens strongly. Gentle slopes let a head look far away. The mix gives the model both local and global views.
+
+**Does ALiBi stop the model reading distant tokens?**
+
+No, the penalty lowers distant scores but does not ban them. A strong content match can overcome the penalty. Gentle slope heads also keep distant tokens in reach. ALiBi guides attention rather than blocking it.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

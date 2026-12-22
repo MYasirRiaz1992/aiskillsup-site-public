@@ -1,0 +1,188 @@
+---
+id: BLG-13869
+title: "How to Keep Each Customer's Rows Private in PostgreSQL with Row Level Security Policies"
+slug: how-to-keep-each-customers-rows-private-in-postgresql-with-row-level-security-policies
+description: "Enable row level security on a PostgreSQL orders table and write a policy matching rows to the signed in customer so private rows stay private."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "Tutorial"
+topics: ["PostgreSQL row level security", "security policies", "customer privacy", "orders table"]
+entities: ["PostgreSQL", "SQL"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "postgresql row level security policy customer rows private"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "What does row level security do?"
+    a: "Row level security makes PostgreSQL filter rows by policy on every query. A policy can require each row customer id to match the signed in customer. Queries then return only allowed rows. Even a hand written query cannot widen access."
+  - q: "Why did enabling security return zero rows?"
+    a: "Enabling row level security without a permissive policy denies access by default. You must create a policy that allows the intended rows. That default deny posture is protective. Add the policy, then test as a normal role."
+  - q: "Why does the table owner still see everything?"
+    a: "Table owners bypass row level security unless forced. Application queries should run as a separate non owner role. Force row security on the table if the owner must also obey policies. Test with the role your app actually uses."
+  - q: "How does the policy know the signed in customer?"
+    a: "Your application sets a session value after sign in, or maps customers to database roles. The policy reads that value and compares it with each row. The setting must come from trusted server code. Never accept it directly from browser input."
+  - q: "Does row level security replace application checks?"
+    a: "No. It adds a database layer beneath application checks. Keep validating input and authorising actions in your code. Defence in depth means one bug does not expose every row. Test both layers."
+---
+
+Keep the rows of each customer private in PostgreSQL with row level security policies on the orders table. Enable row level security, then create a policy that matches each row customer id to the signed in customer. Queries from that customer then return only their own orders, even hand written ones. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Application filters are easy to forget. One new endpoint missing a customer condition can expose every order. Row level security moves the rule into the database itself. The database then enforces privacy on every query path.
+
+Start with {{link:CRS-0032}} for the SQL course behind this pattern. Then read {{link:BLG-10067}}, {{link:BLG-10065}} and {{link:BLG-10066}} for database choices and relational basics. Extra support sits in {{link:BLG-10032}}, {{link:BLG-10432}}, {{link:BLG-10236}}, {{link:BLG-10033}}, {{link:BLG-10235}}, {{link:BLG-10267}} and {{link:BLG-10464}}.
+
+<KeyFacts facts={[{ label: "Feature", value: "PostgreSQL row level security" }, { label: "Rule home", value: "Policy on the orders table" }, { label: "Match", value: "Row customer id equals session customer" }, { label: "Default", value: "Deny until a policy allows" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Understand the protection model
+
+Row level security attaches rules to a table. Every select, update and delete then checks rows against those rules. Rows failing the policy behave as if they do not exist. The query author cannot opt out by writing clever SQL.
+
+That invisibility is the key property. A forgotten filter in new code no longer leaks other customers orders. The worst case becomes returning the signed in customer rows only. Privacy stops depending on every developer remembering every filter.
+
+Policies are permissive by addition. A row is visible when at least one permissive policy allows it. With no policy at all, nobody sees rows. That default deny stance fails safe while you build the rules.
+
+This workspace has no PostgreSQL server to run against. Statements and behaviour follow the official PostgreSQL documentation linked below, checked on 2026-12-16. Verify with two test customers in your own database before relying on it. No captured server output is claimed here.
+
+## Prepare the table and roles
+
+The orders table needs a customer id on every row. That column is what the policy compares against. Index it as well, because policies filter on it constantly. Privacy rules should not cost a full table scan.
+
+```sql
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY,
+  customer_id INTEGER NOT NULL,
+  item TEXT NOT NULL,
+  total INTEGER NOT NULL
+);
+CREATE INDEX orders_customer_idx ON orders (customer_id);
+```
+
+Roles matter as much as policies. Table owners bypass row level security by default. Your application must connect as a normal role that owns nothing. Admin work uses a separate privileged connection.
+
+Grant that application role only the table rights it needs. Select, insert and update on orders may suffice. Delete rights deserve a separate decision. Least privilege limits damage from any single bug.
+
+Keep customer identity mapping on the server. After sign in, trusted code knows which customer is acting. That knowledge reaches the database as a session setting. Browser supplied customer ids must never set it directly.
+
+## Enable security and write the policy
+
+Two statements turn the protection on. The first enables row level security on the table. The second creates the policy that allows matching rows. Between them, queries return nothing, which is the safe intermediate state.
+
+```sql
+ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY customer_own_orders ON orders
+  USING (customer_id = current_setting('app.customer_id')::integer)
+  WITH CHECK (customer_id = current_setting('app.customer_id')::integer);
+```
+
+The using clause governs which existing rows are visible. The with check clause governs rows being inserted or updated. Setting both prevents a customer writing rows in another customer name. Reading privacy and writing privacy are separate doors.
+
+The policy reads a session setting named app.customer_id. Your application sets it per connection or transaction after sign in. Casting it to integer matches the column type. A missing setting should fail closed, so test that path too.
+
+Force row level security if the owner role must obey policies as well. That closes the owner bypass for shared setups. Many teams simply keep the app role non owner and skip forcing. Decide based on who connects with which role.
+
+<DataTable caption="Policy clauses and their jobs" columns={["Clause", "Governs", "Example effect"]} rows={[["USING", "Rows visible to select, update, delete", "Other customers orders stay hidden"], ["WITH CHECK", "Rows allowed on insert and update", "Cannot create orders for someone else"], ["No policy", "Everything", "Default deny, zero rows returned"]]} />
+
+## Set the customer for each request
+
+The application sets the session value before querying. Setting it inside a transaction scopes it to that unit of work. Connection pools reuse connections, so scoping prevents identity leaking between requests. That detail decides whether the pattern is safe in production.
+
+```sql
+BEGIN;
+SELECT set_config('app.customer_id', '42', true);
+SELECT id, item, total FROM orders;
+COMMIT;
+```
+
+The third argument limits the setting to the current transaction. When the transaction ends, the identity clears. The next request on the same pooled connection starts anonymous. Anonymous queries then match no customer and return nothing.
+
+The value 42 here is sample data for one imaginary customer. Real values come from your sign in system on the server. Never copy a customer id from a form field or address parameter into this setting. Identity must originate from authentication, not from the request body.
+
+Test the failure mode deliberately. Run a query without setting the customer. Confirm it returns zero rows or a clear error, never all rows. A privacy feature must fail closed under confusion.
+
+<Callout type="tip" title="Test as the application role">Policy tests run as the table owner can pass while production leaks, or the reverse. Always verify with the exact role your application connects as. Role context is part of the feature.</Callout>
+
+## Verify customer A cannot see customer B
+
+Create two sample customers with distinct orders. Set the session to customer A and list orders. Only A rows should appear. Then hand write a query asking for B rows by id. It should return nothing.
+
+Repeat with the session set to customer B. The mirror result confirms the policy follows identity. Also try inserting a row carrying B customer id while acting as A. The with check clause should reject it.
+
+Those three checks cover read privacy, targeted probing and write privacy. Run them in a test database with sample data only. Never rehearse privacy tests against real customer rows. Sample identities keep the exercise safe.
+
+Automate the checks if your project has database tests. Policies are code and deserve regression tests. A future migration could disable security by accident. Tests catch that before customers do.
+
+## Plan for staff access and reporting
+
+Support staff sometimes need wider access. Give that access through a separate role and policy, granted deliberately. A staff policy can allow reading all rows for that role only. The customer policy stays narrow beside it.
+
+Reporting jobs raise similar questions. Aggregate reports may run under a reporting role with its own policy. Decide whether reports need row detail or only totals. Totals often suffice and expose less.
+
+Every extra permissive policy widens visibility for someone. Review policies as a set, not one at a time. A row visible through any policy is visible. Keep a short written list of who should see what, and test against it.
+
+Audit changes to policies like changes to authentication code. Review them in pull requests with the same care. Log administrative access where your system supports it. Privacy rules deserve visible stewardship.
+
+## Worked example: two customers, one orders table
+
+Picture a small shop where customers view their order history. Orders for customer A and customer B share one table. The history page queries orders for the signed in customer. Application code includes the customer filter, as it should.
+
+A new export endpoint is added in a hurry. Its query forgets the customer filter. Without row level security, the export would include every customer orders. With the policy active, the database trims results to the signed in customer anyway.
+
+Verification uses sample customers A and B. Acting as A, a hand written query for B order ids returns nothing. Acting as B shows only B rows. An insert naming B while acting as A is rejected. The database holds the line the endpoint forgot.
+
+That layered defence is the point of the tutorial. Application checks remain the first layer. Row level security is the floor beneath them. One missed filter becomes a minor bug instead of a privacy incident.
+
+## Common mistakes
+
+### 1. Enabling security but adding no policy
+
+The table then returns zero rows to everyone. That is default deny working as designed. Create the permissive policy for intended access. Test again as the application role.
+
+### 2. Testing only as the table owner
+
+Owners bypass policies unless forced. Owner tests can hide both leaks and lockouts. Verify with the application role exactly as production connects. Role context changes results.
+
+### 3. Setting identity from browser input
+
+A customer id taken from the request lets anyone impersonate. Identity must come from server side authentication. Set the session value from trusted code only. This boundary is the whole security model.
+
+### 4. Forgetting transaction scoping with pools
+
+A session setting can leak to the next request on a pooled connection. Scope the setting to the transaction. Clear identity when work ends. Pooling plus identity demands this care.
+
+### 5. Writing only the using clause
+
+Reads stay private while writes can forge rows for others. Add with check matching the same condition. Guard both doors. Insert and update paths matter.
+
+## Go deeper
+
+Read the [PostgreSQL row security documentation](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) for the full policy model. Read the [CREATE POLICY reference](https://www.postgresql.org/docs/current/sql-createpolicy.html) for clause details. Then revisit {{link:BLG-10432}} and {{link:CRS-0032}}.
+
+## Frequently asked questions
+
+**What does row level security do?**
+
+Row level security makes PostgreSQL filter rows by policy on every query. A policy can require each row customer id to match the signed in customer. Queries then return only allowed rows. Even a hand written query cannot widen access.
+
+**Why did enabling security return zero rows?**
+
+Enabling row level security without a permissive policy denies access by default. You must create a policy that allows the intended rows. That default deny posture is protective. Add the policy, then test as a normal role.
+
+**Why does the table owner still see everything?**
+
+Table owners bypass row level security unless forced. Application queries should run as a separate non owner role. Force row security on the table if the owner must also obey policies. Test with the role your app actually uses.
+
+**How does the policy know the signed in customer?**
+
+Your application sets a session value after sign in, or maps customers to database roles. The policy reads that value and compares it with each row. The setting must come from trusted server code. Never accept it directly from browser input.
+
+**Does row level security replace application checks?**
+
+No. It adds a database layer beneath application checks. Keep validating input and authorising actions in your code. Defence in depth means one bug does not expose every row. Test both layers.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

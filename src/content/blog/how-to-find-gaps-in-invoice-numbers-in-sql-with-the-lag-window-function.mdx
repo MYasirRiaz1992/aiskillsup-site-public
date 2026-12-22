@@ -1,0 +1,216 @@
+---
+id: BLG-13908
+title: "How to Find Gaps in Invoice Numbers in SQL with the LAG Window Function"
+slug: how-to-find-gaps-in-invoice-numbers-in-sql-with-the-lag-window-function
+description: "Use LAG to compare each invoice number with the previous one, flag jumps larger than one and verify gaps against a hand checked invoice list."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["SQL LAG function", "invoice gaps", "window functions", "data checks"]
+entities: ["SQL", "LAG", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "sql lag find gaps invoice numbers"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "What does LAG return for the first invoice?"
+    a: "It returns null because no previous row exists. That null is expected and should be filtered out. Gap checks only apply from the second invoice onward. Treating null as a gap would create a false alarm."
+  - q: "How do I count how many numbers are missing?"
+    a: "Subtract the previous number from the current number, then subtract one more. A jump from 1005 to 1009 leaves three missing numbers. Those are 1006, 1007 and 1008. The formula gives that count directly."
+  - q: "Does a gap always mean a lost invoice?"
+    a: "No. Cancelled drafts and test invoices also create gaps. Some systems reserve number blocks for different branches. Investigate each gap before raising an alarm. The query finds gaps, humans explain them."
+  - q: "Why order by invoice number inside the over clause?"
+    a: "LAG needs a defined row order to know what previous means. Ordering by invoice number makes previous mean the prior number. Without that order the comparison is arbitrary. Deterministic queries are trustworthy queries."
+  - q: "Can this query list the exact missing numbers?"
+    a: "Yes, with an extra step that generates number ranges. The basic query reports gap size and location. Generating each missing number suits audit reports. Start with sizes, then expand when auditors ask."
+---
+
+Find gaps in invoice numbers in SQL with the LAG window function by comparing each number with the previous one. A jump larger than one flags missing numbers between them. Subtracting one more gives the count of missing invoices. One query audits the whole sequence. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Invoice sequences should usually run without holes. Gaps can mean lost records or quiet deletions. Auditors ask about gaps because money trails matter. SQL can find every gap in seconds.
+
+Start with {{link:CRS-0032}} for the SQL course behind this query. Then read {{link:BLG-10118}}, {{link:BLG-10131}} and {{link:BLG-10035}} for query background. Extra support sits in {{link:BLG-11421}}, {{link:BLG-11703}}, {{link:BLG-11705}}, {{link:BLG-10503}}, {{link:BLG-11229}} and {{link:BLG-10032}}.
+
+<KeyFacts facts={[{ label: "Function", value: "LAG window function" }, { label: "Gap rule", value: "Jump larger than one" }, { label: "Sample gaps", value: "After 1002 and after 1005" }, { label: "Missing count", value: "Jump size minus one" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Build a small invoice table to audit
+
+Sample data keeps the audit easy to verify by hand. Six invented invoices carry numbers from 1001 to 1010. Two gaps hide inside that short sequence. Your eyes should spot them before the query does.
+
+Numbers present are 1001, 1002, 1004, 1005, 1009 and 1010. Missing numbers are 1003, 1006, 1007 and 1008. One gap holds a single number. The other gap holds three numbers in a row.
+
+```sql
+CREATE TABLE invoices (
+  invoice_no INTEGER PRIMARY KEY,
+  customer TEXT,
+  total INTEGER
+);
+INSERT INTO invoices VALUES
+  (1001, 'Asha', 50),
+  (1002, 'Bilal', 70),
+  (1004, 'Chen', 90),
+  (1005, 'Dina', 60),
+  (1009, 'Eli', 80),
+  (1010, 'Fatima', 55);
+```
+
+That setup ran in SQLite for this article. Customer names and totals are invented sample values. Only the invoice numbers matter for gap hunting. Keep the hand checked gap list beside you while reading results.
+
+## Attach the previous number with LAG
+
+The LAG function reaches back one row in the ordered result. Order by invoice number inside the over clause. Previous then means the prior invoice number in sequence. Each row gains a companion column for comparison.
+
+```sql
+SELECT
+  invoice_no,
+  LAG(invoice_no) OVER (ORDER BY invoice_no) AS previous_no
+FROM invoices
+ORDER BY invoice_no;
+```
+
+That query ran here and paired every number with its predecessor. Invoice 1001 pairs with null, as expected. Invoice 1004 pairs with 1002, revealing a jump. Invoice 1009 pairs with 1005, revealing a bigger jump.
+
+Consecutive numbers pair neatly with no surprise. Invoice 1002 follows 1001 and 1005 follows 1004. Invoice 1010 follows 1009 in the same calm way. Only jumps deserve further attention.
+
+## Flag jumps and count the missing numbers
+
+Wrap the pairing step in a common table expression. Then filter for jumps larger than one. Compute missing count as the jump size minus one. Report the numbers on both sides of each gap.
+
+```sql
+WITH ordered AS (
+  SELECT
+    invoice_no,
+    LAG(invoice_no) OVER (ORDER BY invoice_no) AS previous_no
+  FROM invoices
+)
+SELECT
+  previous_no,
+  invoice_no,
+  invoice_no - previous_no - 1 AS missing_count
+FROM ordered
+WHERE previous_no IS NOT NULL
+  AND invoice_no - previous_no > 1
+ORDER BY invoice_no;
+```
+
+That exact query ran in SQLite for this article. It returned two rows, matching the hand checked list. The first gap sits between 1002 and 1004 with one missing number. The second sits between 1005 and 1009 with three missing numbers.
+
+```text
+1002|1004|1
+1005|1009|3
+```
+
+That output is quoted exactly from the run. One missing number after 1002 is 1003. Three missing numbers after 1005 are 1006, 1007 and 1008. Query and hand check agree completely.
+
+<DataTable caption="Gaps found in the sample invoice sequence" columns={["Previous number", "Next number", "Missing count", "Missing numbers"]} rows={[["1002", "1004", "1", "1003"], ["1005", "1009", "3", "1006, 1007, 1008"]]} />
+
+## Handle the null in the first row
+
+The first invoice has no predecessor, so LAG returns null. Arithmetic with null produces null, not a jump size. Filtering null previous values keeps the report clean. Without the filter, odd rows can confuse readers.
+
+Never replace that null with zero to tidy output. Zero would invent a giant false gap before invoice 1001. Honest nulls protect audits from phantom findings. Keep the filter explicit in the query text.
+
+The same care applies at series boundaries. If each branch has its own sequence, partition by branch. LAG then compares within each branch only. Cross branch comparisons would invent false gaps.
+
+<Callout type="tip" title="Partition separate sequences">When branches or years restart numbering, partition the window by that grouping. Each sequence then audits against itself alone.</Callout>
+
+## Interpret gaps before raising alarms
+
+A gap is a question, not a verdict. Cancelled drafts often consume numbers legitimately. Test invoices from system setup leave holes too. Some systems reserve blocks for offline branches.
+
+Ask the billing team what each gap represents. Match gaps against cancellation logs where they exist. Document accepted explanations beside the audit query. Future auditors should not rediscover settled answers.
+
+Patterns in gaps carry extra meaning. Single scattered gaps suggest ordinary cancellations. One long gap suggests a bulk deletion or import fault. Gaps clustered on one date deserve a closer look.
+
+Run the audit on a schedule, not only during crises. Monthly checks catch problems while memories stay fresh. Store results with the run date for trend watching. Growing gap counts signal process drift early.
+
+## Expand gaps into exact missing numbers
+
+Auditors sometimes want each missing number listed. Generate a series of numbers for each gap range. Databases offer recursive queries or series functions for this. The gap query supplies the start and end points.
+
+Keep the simple version as your daily tool. Gap location and size answer most questions. Expand to full lists only when asked. Extra complexity should earn its place.
+
+Duplicates need a separate check as well. Primary keys prevent them in this sample table. Looser tables should group by number and count repeats. Gaps and duplicates together describe sequence health.
+
+Deleted rows at the very end stay invisible here. If the last invoices vanish, no jump appears. Compare the maximum number against an external record. Sequence audits have edges worth remembering.
+
+## Worked example: auditing six sample invoices
+
+Picture a bookkeeper closing the month. Invoices on file run from 1001 to 1010. She suspects some numbers are missing. The LAG query checks the sequence in one run.
+
+Results flag a gap after 1002 and a gap after 1005. Missing numbers are 1003 plus 1006, 1007 and 1008. She checks cancellation notes for those numbers. Two gaps get explained and recorded.
+
+The hand checked list matched the query exactly. That agreement builds trust in the method. Next month she reruns the same query unchanged. Auditing becomes routine instead of archaeology.
+
+Try the query on your own invoice table. Order by number, attach the previous number, flag jumps. Verify one gap by hand before trusting the rest. That single check validates the whole pattern.
+
+## Schedule the audit and keep its history
+
+Run the gap query at every month end close. Fresh gaps are easier to explain than old ones. Staff remember cancellations from recent weeks clearly. Memory fades fast once a quarter has passed.
+
+Save each run result with its date and gap list. History shows whether gaps are growing or shrinking. A sudden rise points to a process change. Steady small gaps suggest ordinary cancellations at work.
+
+Share the report with billing and finance together. Billing explains operational gaps like cancelled drafts. Finance judges whether explanations satisfy audit needs. Both views belong in the same conversation.
+
+Close explained gaps in writing beside the report. Note the reason, the date and who confirmed it. Unexplained gaps stay open until someone answers. That simple discipline keeps the sequence trustworthy.
+
+Review the query itself once a year as well. New branches or series may need fresh partitions. Numbering rules change as systems evolve. An audit query should evolve with the system it watches.
+
+Test the query after any billing system migration. Imported history may restart or renumber sequences. A known sample with planted gaps verifies the logic. Never trust an audit tool that has not been tested.
+
+Keep access to gap reports appropriately narrow. Invoice patterns reveal trading volume to curious readers. Share findings with people who need them for control. Audit value and commercial sensitivity travel together.
+
+## Common mistakes
+
+### 1. Forgetting the order inside the over clause
+
+Previous has no meaning without a defined order. Always order by invoice number in the window. Arbitrary order produces arbitrary gaps. Deterministic queries are trustworthy queries.
+
+### 2. Treating the first null as a gap
+
+The first row has no predecessor by definition. Filter null previous values from the report. Replacing null with zero invents a false gap. Keep the boundary handling explicit.
+
+### 3. Reporting jump size as missing count
+
+A jump from 1005 to 1009 spans four steps. Missing numbers inside number three, not four. Subtract one after computing the jump. Off by one errors erode audit trust.
+
+### 4. Mixing separate numbering series
+
+Branches may each run their own sequence. Comparing across branches invents false gaps. Partition the window by branch or year. Each series audits against itself.
+
+### 5. Assuming every gap means wrongdoing
+
+Cancellations and test records create honest gaps. Investigate before accusing anyone of deletions. Document accepted explanations for each gap. The query finds gaps, humans explain them.
+
+## Go deeper
+
+Read the [PostgreSQL window functions reference](https://www.postgresql.org/docs/current/functions-window.html) for LAG options and partitions. Read the [SQLite window functions page](https://www.sqlite.org/windowfunctions.html) for the engine used in the tested example. Then revisit {{link:BLG-11421}} and {{link:CRS-0032}}.
+
+## Frequently asked questions
+
+**What does LAG return for the first invoice?**
+
+It returns null because no previous row exists. That null is expected and should be filtered out. Gap checks only apply from the second invoice onward. Treating null as a gap would create a false alarm.
+
+**How do I count how many numbers are missing?**
+
+Subtract the previous number from the current number, then subtract one more. A jump from 1005 to 1009 leaves three missing numbers. Those are 1006, 1007 and 1008. The formula gives that count directly.
+
+**Does a gap always mean a lost invoice?**
+
+No. Cancelled drafts and test invoices also create gaps. Some systems reserve number blocks for different branches. Investigate each gap before raising an alarm. The query finds gaps, humans explain them.
+
+**Why order by invoice number inside the over clause?**
+
+LAG needs a defined row order to know what previous means. Ordering by invoice number makes previous mean the prior number. Without that order the comparison is arbitrary. Deterministic queries are trustworthy queries.
+
+**Can this query list the exact missing numbers?**
+
+Yes, with an extra step that generates number ranges. The basic query reports gap size and location. Generating each missing number suits audit reports. Start with sizes, then expand when auditors ask.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

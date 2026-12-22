@@ -1,0 +1,205 @@
+---
+id: BLG-13868
+title: "How to List Every Author of a Book on One Row in PostgreSQL with STRING_AGG"
+slug: how-to-list-every-author-of-a-book-on-one-row-in-postgresql-with-string-agg
+description: "Join books to authors in PostgreSQL and fold names into one comma separated value per book with STRING_AGG, ordered by author position."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["PostgreSQL STRING_AGG", "aggregate functions", "many to many join", "author list"]
+entities: ["PostgreSQL", "STRING_AGG", "SQL"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "postgresql string agg list authors one row book"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "What does STRING_AGG do in PostgreSQL?"
+    a: "STRING_AGG folds values from many rows into one text value with a delimiter you choose. Grouped by book, it turns author rows into one author list. The delimiter is usually a comma and a space. One book then occupies exactly one result row."
+  - q: "How do I control the order of names?"
+    a: "Add an order by clause inside the aggregate call, sorting by author position. Without it, PostgreSQL may return names in any order. Title pages care about author order, so state it. Store a position column when order matters."
+  - q: "What happens to a book with no authors?"
+    a: "An inner join drops that book from the result entirely. A left join keeps the book with a null author list. Choose based on whether the catalogue should show authorless books. Wrap the aggregate with coalesce for a tidy label."
+  - q: "Why did my book appear several times?"
+    a: "Because the grouping key did not match the book identity. Group by the book primary key and title together. Grouping by title alone merges different books sharing a title. One group per book gives one row per book."
+  - q: "Can I use a different separator than a comma?"
+    a: "Yes. The second argument to STRING_AGG is the delimiter text. A semicolon or a slash both work. Pick what your catalogue display needs. Keep the delimiter consistent across pages."
+---
+
+List every author of a book on one row in PostgreSQL with the STRING_AGG aggregate function. Join books to authors through the linking table, group by book, and fold the names into one comma separated value. An order by inside the aggregate keeps names in title page order. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Catalogue pages want one row per book. A plain join gives one row per author instead, repeating the title. Folding names in application code means fetching duplicates and merging by hand. STRING_AGG does the folding where the data lives.
+
+Start with {{link:CRS-0032}} for the SQL course behind this query. Then read {{link:BLG-10066}}, {{link:BLG-10067}} and {{link:BLG-10032}} for relational and filtering background. Extra support sits in {{link:BLG-10033}}, {{link:BLG-10307}}, {{link:BLG-10233}}, {{link:BLG-10305}}, {{link:BLG-10232}}, {{link:BLG-10431}} and {{link:BLG-10236}}.
+
+<KeyFacts facts={[{ label: "Function", value: "STRING_AGG in PostgreSQL" }, { label: "Grouping", value: "One group per book" }, { label: "Order", value: "Order by inside the aggregate" }, { label: "Delimiter", value: "Comma and space" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Model books and authors honestly
+
+Books and authors have a many to many relationship. A book can have several authors, and an author writes several books. A linking table holds the pairs. A position column records title page order.
+
+```sql
+CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT);
+CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT);
+CREATE TABLE book_authors (
+  book_id INTEGER,
+  author_id INTEGER,
+  position INTEGER
+);
+INSERT INTO books VALUES (1, 'Field Notes'), (2, 'Solo Guide');
+INSERT INTO authors VALUES (1, 'Ana Ruiz'), (2, 'Ben Cole'), (3, 'Cara Diaz');
+INSERT INTO book_authors VALUES (1, 2, 2), (1, 1, 1), (1, 3, 3), (2, 2, 1);
+```
+
+This sample data is invented for the lesson. Field Notes has three authors inserted out of order on purpose. Solo Guide has one author. That contrast tests both folding and ordering.
+
+Notice the linking rows arrive shuffled. Ben Cole is inserted before Ana Ruiz despite holding position two. A correct query must still list Ana first. Insertion order must never decide display order.
+
+This workspace has no PostgreSQL server to run against. The PostgreSQL query follows the official aggregate documentation linked below, checked on 2026-12-16. A labelled SQLite mirror of the same logic was run instead, quoted later. No captured PostgreSQL output is claimed here.
+
+## Join first, then fold with STRING_AGG
+
+The join walks from books through the linking table to authors. That produces one row per author pair. Grouping by book then collapses those rows. STRING_AGG collects the names inside each group.
+
+```sql
+SELECT
+  b.title,
+  STRING_AGG(a.name, ', ' ORDER BY ba.position) AS authors
+FROM books b
+JOIN book_authors ba ON ba.book_id = b.id
+JOIN authors a ON a.id = ba.author_id
+GROUP BY b.id, b.title
+ORDER BY b.title;
+```
+
+The first argument is the value to fold. The second argument is the delimiter between names. The order by inside the call sorts names by position before folding. That inner ordering is the detail beginners miss.
+
+Group by the book id and title together. The id guarantees one group per book even when titles repeat. PostgreSQL allows selecting the title because it is grouped. Other engines may demand the same discipline.
+
+The expected result lists Field Notes once with three names in position order. Solo Guide appears once with a single name and no delimiter. Two books, two rows. That is the catalogue shape readers expect.
+
+## The same logic, tested in a SQLite mirror
+
+SQLite has no STRING_AGG, but its group_concat function plays the same role. Ordering there needs a sorted subquery feeding the aggregate. Running that mirror checks the join and grouping logic honestly. Here is the exact output it produced.
+
+```text
+Field Notes|Ana Ruiz, Ben Cole, Cara Diaz
+Solo Guide|Ben Cole
+```
+
+Ana Ruiz leads despite being inserted second, because position decided the order. Three authors folded into one value on one row. The single author book shows no stray delimiter. The logic holds before porting to PostgreSQL syntax.
+
+Treat the mirror as a logic test, not proof of PostgreSQL behaviour. The PostgreSQL form follows the official documentation linked below. Run the real query against your own database to confirm. Sample data this small makes manual checking easy.
+
+<DataTable caption="From join rows to catalogue rows" columns={["Stage", "Rows for Field Notes", "What you see"]} rows={[["After the join", "Three rows", "Title repeated per author"], ["After grouping", "One group", "Names ready to fold"], ["After STRING_AGG", "One row", "All three names in order"]]} />
+
+## Handle books with no authors
+
+An inner join hides books that lack author rows. Sometimes that is correct, such as a public catalogue of finished books. Sometimes it hides data problems, such as imports missing authors. Choose the join that matches the page purpose.
+
+A left join keeps every book. Books without authors get a null author list. Wrapping the aggregate in coalesce can show a label such as Unknown author. That label beats a mysterious blank cell.
+
+```sql
+SELECT
+  b.title,
+  COALESCE(STRING_AGG(a.name, ', ' ORDER BY ba.position), 'Unknown author') AS authors
+FROM books b
+LEFT JOIN book_authors ba ON ba.book_id = b.id
+LEFT JOIN authors a ON a.id = ba.author_id
+GROUP BY b.id, b.title
+ORDER BY b.title;
+```
+
+Both joins become left joins together. Changing only the first still drops rows at the second. Test with an authorless book in sample data. Watching it survive proves the join shape.
+
+## Refine the list for real catalogues
+
+Duplicate names can sneak in through duplicate linking rows. STRING_AGG supports distinct to fold each name once. Use it when data quality is uncertain. Better still, add a uniqueness rule on the linking table.
+
+Filtering inside the aggregate is also possible. A filter clause can fold only authors with a given role, such as editors excluded. That keeps one query serving several displays. Reach for it when roles enter the model.
+
+Long author lists may need truncation for cards and tables. Fold fully in SQL and trim in the display layer. The data stays complete for detail pages. Presentation choices belong near presentation code.
+
+Sorting the final result by title suits catalogue browsing. Sorting by first author suits library shelves. Either way, state the outer order explicitly. Databases promise no order you did not request.
+
+<Callout type="tip" title="Shuffle your sample inserts">Insert linking rows out of position order in test data. If names still list correctly, your inner order by works. Ordered inserts can hide a missing order clause.</Callout>
+
+## Keep the linking table trustworthy
+
+The query is only as good as the linking data. A uniqueness rule on book and author pairs prevents duplicate names. A check that position stays positive prevents odd ordering. Constraints guard the catalogue around the clock.
+
+Positions should be unique within each book. Two authors sharing position one makes order ambiguous. A unique rule on book and position enforces clean ranking. Editors then assign order deliberately.
+
+Foreign keys keep pairs pointing at real books and authors. Deleting an author should not leave orphan pairs behind. Choose cascade or restrict behaviour with intent. Orphans silently distort author lists.
+
+Audit the catalogue occasionally with a count query. Books with many authors or none deserve a human look. Data entry errors hide in aggregates otherwise. A short monthly check keeps lists honest.
+
+Search features can reuse the folded value. A catalogue search matching author names benefits from the combined text. Indexing strategies vary, so measure before optimising. Correctness first, speed second.
+
+Export formats may want authors as separate fields. The folded string suits display, not data exchange. Keep the underlying pairs as the source of truth. Derive display strings at query time.
+
+Keep the small sample tables in your project notes as a fixture. When the real catalogue looks wrong, rerun the sample query first. If three names fold in order there, the pattern is sound and the live data needs attention. That split saves long debugging sessions.
+
+## Worked example: a catalogue page with three author books
+
+Picture a course catalogue listing books with their authors. One featured book has three authors in a set order. The page design allows one line per book. Repeated title rows would break the layout.
+
+The STRING_AGG query returns that book once. Names appear in title page order, separated by commas. Single author books show one name cleanly. The template renders rows without merging logic.
+
+Verify on your own database with shuffled sample data. Confirm the three author book returns one row with names in position order. Add an authorless book and check the left join behaviour. Those two checks cover the pattern end to end.
+
+When the catalogue grows, the query stays the same shape. Indexes on the linking table columns keep joins fast. The folding cost stays trivial beside network time. Simple queries age well.
+
+## Common mistakes
+
+### 1. Forgetting the order by inside the aggregate
+
+Without inner ordering, name order is unspecified. It may look right on small data and shuffle later. Always order by the position column. Title page order is data, not luck.
+
+### 2. Grouping by title alone
+
+Two different books can share a title. Grouping by title merges their authors into one row. Group by the book id as well. Identity beats display text.
+
+### 3. Using an inner join by habit
+
+Authorless books vanish without a trace. Decide whether the page should show them. Use left joins when completeness matters. Test with an authorless sample book.
+
+### 4. Folding in application code instead
+
+Fetching duplicate rows and merging by hand wastes bandwidth and code. The database folds faster and simpler. Keep merging logic in the query. Templates should only render.
+
+### 5. Skipping the delimiter argument
+
+STRING_AGG needs the separator text as its second argument. Omitting it is a syntax error, not a default. Pass comma and space for catalogue display. Choose deliberately per page.
+
+## Go deeper
+
+Read the [PostgreSQL aggregate functions reference](https://www.postgresql.org/docs/current/functions-aggregate.html) for STRING_AGG options including distinct and filter. Read the [PostgreSQL row security overview](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) if catalogue rows later need per reader privacy. Then revisit {{link:BLG-10033}} and {{link:CRS-0032}}.
+
+## Frequently asked questions
+
+**What does STRING_AGG do in PostgreSQL?**
+
+STRING_AGG folds values from many rows into one text value with a delimiter you choose. Grouped by book, it turns author rows into one author list. The delimiter is usually a comma and a space. One book then occupies exactly one result row.
+
+**How do I control the order of names?**
+
+Add an order by clause inside the aggregate call, sorting by author position. Without it, PostgreSQL may return names in any order. Title pages care about author order, so state it. Store a position column when order matters.
+
+**What happens to a book with no authors?**
+
+An inner join drops that book from the result entirely. A left join keeps the book with a null author list. Choose based on whether the catalogue should show authorless books. Wrap the aggregate with coalesce for a tidy label.
+
+**Why did my book appear several times?**
+
+Because the grouping key did not match the book identity. Group by the book primary key and title together. Grouping by title alone merges different books sharing a title. One group per book gives one row per book.
+
+**Can I use a different separator than a comma?**
+
+Yes. The second argument to STRING_AGG is the delimiter text. A semicolon or a slash both work. Pick what your catalogue display needs. Keep the delimiter consistent across pages.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

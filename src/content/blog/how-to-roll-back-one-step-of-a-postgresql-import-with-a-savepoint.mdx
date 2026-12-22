@@ -1,0 +1,180 @@
+---
+id: BLG-13468
+title: "How to Roll Back One Step of a PostgreSQL Import with a SAVEPOINT"
+slug: how-to-roll-back-one-step-of-a-postgresql-import-with-a-savepoint
+description: "Roll back one step of a PostgreSQL import with a SAVEPOINT, so one bad supplier file is undone while the rows imported before it stay safely in place."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "Tutorial"
+topics: ["postgresql savepoint", "rollback to savepoint", "import safety", "transactions"]
+entities: ["PostgreSQL", "SAVEPOINT", "ROLLBACK TO", "transaction", "supplier import"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql savepoint roll back import step transaction"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is a savepoint in PostgreSQL?"
+    a: "It is a named marker inside a transaction. You can roll back to that marker later, undoing only the work done after it, while earlier work stays."
+  - q: "Does rolling back to a savepoint end the transaction?"
+    a: "No. The transaction stays open after a rollback to a savepoint. You can continue with more work and commit everything that remains when you are ready."
+  - q: "Why not use one transaction per supplier file?"
+    a: "You can, and sometimes that is simpler. Savepoints help when one overall import must succeed or fail together, yet single bad files should be skipped."
+  - q: "What happens to savepoints after I roll back to one?"
+    a: "Savepoints created after the target are destroyed. The target savepoint itself remains, so you can roll back to it again if another step fails."
+  - q: "Should I release savepoints after each file?"
+    a: "Releasing a savepoint you no longer need keeps things tidy. It removes the marker without undoing any work, and the transaction continues as normal."
+---
+
+You roll back one step of a PostgreSQL import by setting a `SAVEPOINT` before that step begins. If the step fails, `ROLLBACK TO` the savepoint undoes only that step. Rows imported before it stay in place, inside the same transaction.
+
+Imports fail in pieces. One supplier file holds a duplicate product code. Another holds a price in the wrong format. Without savepoints, one bad file can force you to undo the whole import, including the files that loaded cleanly.
+
+This guide imports supplier files inside one transaction, with a savepoint before each file. A bad file gets rolled back on its own. Good files before and after it survive, and one commit finishes the import.
+
+SQL foundations in {{link:CRS-0032}} support this topic. Table and key basics in {{link:BLG-10066}} explain why duplicate codes fail. Database choice in {{link:BLG-10065}} and the document contrast in {{link:BLG-10067}} set the wider scene.
+
+<KeyFacts facts={[
+  { label: "Marker", value: "SAVEPOINT before each supplier file" },
+  { label: "Undo one step", value: "ROLLBACK TO the savepoint" },
+  { label: "Earlier files", value: "Stay imported in the transaction" },
+  { label: "Transaction", value: "Stays open until final commit" },
+  { label: "Tidy up", value: "RELEASE savepoints you no longer need" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Transactions, and the all or nothing problem
+
+A transaction groups statements into one unit of work. Commit makes every change permanent. Rollback undoes every change. That all or nothing promise protects your data from half finished states.
+
+Imports strain that promise. Suppose five supplier files must load together, because prices and stock only make sense as a set. File three contains a duplicate code and fails. Rolling back everything wastes the clean work from files one and two. Committing anyway is impossible, because the failed statement leaves the transaction in an error state.
+
+Savepoints soften the promise in a controlled way. They mark positions inside the transaction. Rolling back to a marker undoes work after the marker only. The transaction itself survives, ready for the next file.
+
+Think of savepoints as bookmarks in a long job. Each bookmark says, everything up to here is good. When a step goes wrong, you return to the last bookmark instead of the start. Transaction basics in {{link:BLG-10825}} explain the outer unit of work first.
+
+## Setting a savepoint before each file
+
+Place the savepoint before the risky work, not after it. The marker must exist before the failing statement runs. In an import loop, that means one savepoint at the top of each file iteration, with a name you can predict.
+
+Names should say which step they guard. A name built from the supplier or file number reads well in logs. Reusing one name is allowed, and the newer marker shadows the older one. Distinct names are clearer while learning, because each rollback target is unambiguous.
+
+After a file loads cleanly, release its savepoint. Releasing removes the marker without undoing anything. It keeps the transaction tidy and signals that the step is accepted. Skipping the release also works, but tidy markers make long imports easier to reason about.
+
+When a file fails, roll back to its savepoint, then move on to the next file. Log the failure with the file name and the error. Skipping silently is dangerous, because missing supplier data should be a visible decision, not an accident. Undo habits in {{link:BLG-10866}} cover the simpler whole transaction case.
+
+<DataTable caption="Import steps and what happens to each supplier file" columns={["Step", "Action", "Result", "Rows kept"]} rows={[["File one", "Savepoint, then insert rows", "Loads cleanly, release marker", "File one rows"], ["File two", "Savepoint, then insert rows", "Duplicate code error", "File one rows only"], ["Recovery", "Roll back to file two marker", "Bad rows undone, transaction open", "File one rows only"], ["File three", "Savepoint, then insert rows", "Loads cleanly, release marker", "Files one and three"], ["Finish", "Commit the transaction", "Import becomes permanent", "Files one and three"]]} />
+
+Read the table as the story of the import. Only the bad file disappears. Everything else survives, and the final commit makes the surviving work permanent in one moment.
+
+## Worked example: three files, one bad step
+
+Here is the pattern with sample product rows. The first file inserts a keyboard. The second file tries to insert the same product code again and fails. The third file inserts a mouse. Watch where the savepoints sit.
+
+```sql
+BEGIN;
+
+SAVEPOINT supplier_a;
+INSERT INTO products (sku, name) VALUES ('A1', 'Keyboard');
+RELEASE SAVEPOINT supplier_a;
+
+SAVEPOINT supplier_b;
+INSERT INTO products (sku, name) VALUES ('A1', 'Duplicate keyboard');
+-- This insert fails on the duplicate code.
+ROLLBACK TO SAVEPOINT supplier_b;
+RELEASE SAVEPOINT supplier_b;
+
+SAVEPOINT supplier_c;
+INSERT INTO products (sku, name) VALUES ('C3', 'Mouse');
+RELEASE SAVEPOINT supplier_c;
+
+COMMIT;
+
+SELECT sku, name FROM products ORDER BY sku;
+```
+
+Walk through the flow. The transaction opens, and the first savepoint guards the keyboard insert. That step succeeds, so its marker is released. The second savepoint guards the duplicate insert, which fails because the code already exists. Rolling back to that marker clears the error state and undoes the failed step. The third file then loads normally, and the commit finishes the import.
+
+The final select should show two rows. The keyboard from file one and the mouse from file three remain. The duplicate never lands. That is the whole promise of the pattern, visible in one small result.
+
+One honest limit belongs here. This article could not run a PostgreSQL server, so no captured PostgreSQL output is claimed. The same steps were run in SQLite as a labelled stand in. The duplicate insert raised a unique constraint error, the rollback to the savepoint cleared it, and the final select returned the keyboard and mouse rows only. The PostgreSQL syntax above follows the official PostgreSQL documentation checked on 2026-12-15.
+
+In application code, your import loop runs these statements per file. Wrap each file in a try block. On error, roll back to that file savepoint, log the problem, and continue. The database pattern stays identical, whatever language drives it.
+
+<Callout type="warning" title="Log every skipped file">
+  A savepoint makes skipping easy, and easy skipping can hide missing data. Record the file name and error for every rollback. Someone should review skipped supplier files the same day.
+</Callout>
+
+## Savepoints and error recovery
+
+PostgreSQL puts a transaction into an aborted state after an error. Further statements are rejected until you roll back. Rolling back to a savepoint is the way out that preserves earlier work. Without a savepoint set before the error, only a full rollback can clear the state.
+
+That detail decides where markers belong. A savepoint created after the failure is too late. Guard each risky step before it runs. In import loops, the marker at the top of each iteration is exactly right.
+
+Rolling back destroys savepoints created after the target. The target itself remains available. So a second failure in the same step can roll back to the same marker again. In a file loop you will usually release and move on instead.
+
+Keep savepoint names predictable in code. Names built from a counter or supplier code make logs readable. Avoid names from untrusted file content, because savepoint names are identifiers in your SQL. Generate them yourself, the way you would generate any other identifier. Safe row changes in {{link:BLG-10235}} reinforce that caution.
+
+## Designing the import loop around savepoints
+
+The database pattern is only half the job. Your import code decides how files are grouped, named and logged. A clear loop makes the savepoint behaviour predictable for whoever runs the import at midnight.
+
+Process files in a stable order, such as alphabetical by supplier name. Stable order makes logs comparable between runs. When a file fails, the log entry names the file, the error and the savepoint that was rolled back. That trio is enough to reproduce the problem later.
+
+Decide in advance what counts as a skippable failure. A duplicate code might be skippable, while a missing price column might mean the whole file format changed. Some failures should stop the import entirely, because continuing would load nonsense. Write those rules down before the first real run, not during an incident.
+
+Count rows per file as you go. After the commit, compare imported counts with the counts in each supplier file. Matching counts prove the good files landed completely. A mismatch points at the exact file to investigate. Verification after the import is what turns a clever pattern into a trustworthy process.
+
+Keep the transaction as short as the job allows. A long open transaction holds back cleanup work elsewhere in the database. Import promptly, commit promptly, and do slow file preparation before opening the transaction. Preparation outside, guarded steps inside, is the healthy shape.
+
+## Common mistakes
+
+The first mistake is setting the savepoint after the risky statement. The marker then guards nothing, and the error still forces a full rollback. Marker first, risky work second, every time.
+
+The second mistake is forgetting that the transaction stays open. Rolling back to a savepoint is not a commit. Earlier files become permanent only at the final commit. If the program crashes before that commit, everything rolls back, including the good files.
+
+The third mistake is skipping failed files without a log. The import looks successful while a supplier catalogue quietly goes missing. Every rollback deserves a record with the file name and the error message.
+
+The fourth mistake is using savepoints where separate transactions would be clearer. If files are truly independent, one transaction per file is simpler to reason about. Savepoints shine when the whole import must commit together, yet single files may be skipped. Filtering basics in {{link:BLG-10032}} help you verify what actually landed after the import.
+
+## Practice ideas to lock it in
+
+Run the worked example on a test database and predict the final rows first. Then change the duplicate into a fresh code and watch all three files survive. Small predictions make the mechanics stick.
+
+Next, add a fourth file with a different failure, such as a missing required value. Confirm the recovery path handles it the same way. The pattern should not care why a step failed.
+
+Finally, write the import loop in your usual language with a savepoint per file. Log each skipped file with its error. That loop is production shaped, and you built it from one clear idea. Lookup speed work in {{link:BLG-13467}} and cleanup work in {{link:BLG-13469}} complete the table care trio.
+
+## Go deeper
+
+The official PostgreSQL documentation explains markers in the [SAVEPOINT reference](https://www.postgresql.org/docs/current/sql-savepoint.html). The [ROLLBACK TO reference](https://www.postgresql.org/docs/current/sql-rollback-to.html) covers undoing to a marker and what happens to later savepoints. Read both, then test the pattern on a copy of your import.
+
+One bad file should cost you one file, not the whole import. Guard each step, roll back the failures, log what you skipped, and commit the good work together.
+
+## Frequently asked questions
+
+**What is a savepoint in PostgreSQL?**
+
+It is a named marker inside a transaction. You can roll back to that marker later, undoing only the work done after it, while earlier work stays.
+
+**Does rolling back to a savepoint end the transaction?**
+
+No. The transaction stays open after a rollback to a savepoint. You can continue with more work and commit everything that remains when you are ready.
+
+**Why not use one transaction per supplier file?**
+
+You can, and sometimes that is simpler. Savepoints help when one overall import must succeed or fail together, yet single bad files should be skipped.
+
+**What happens to savepoints after I roll back to one?**
+
+Savepoints created after the target are destroyed. The target savepoint itself remains, so you can roll back to it again if another step fails.
+
+**Should I release savepoints after each file?**
+
+Releasing a savepoint you no longer need keeps things tidy. It removes the marker without undoing any work, and the transaction continues as normal.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

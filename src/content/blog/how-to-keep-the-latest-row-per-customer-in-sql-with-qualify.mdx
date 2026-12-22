@@ -1,0 +1,195 @@
+---
+id: BLG-13304
+title: "How to Keep the Latest Row per Customer in SQL with QUALIFY"
+slug: how-to-keep-the-latest-row-per-customer-in-sql-with-qualify
+description: "Keep the latest row per customer in SQL with QUALIFY and ROW_NUMBER, compare the shorter query with a subquery version, and handle same day ties."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["SQL QUALIFY", "latest row per customer", "ROW_NUMBER window", "window filtering"]
+entities: ["SQL", "QUALIFY", "ROW_NUMBER", "Snowflake"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql qualify latest row per customer"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does QUALIFY filter in a SQL query?"
+    a: "It filters rows using the result of a window function. That lets you keep rows where a row number equals one without wrapping the query."
+  - q: "Which databases support the QUALIFY clause?"
+    a: "Snowflake, BigQuery, DuckDB and Teradata support QUALIFY. PostgreSQL, MySQL and SQLite do not, so portable code needs a subquery there."
+  - q: "Why add the order id to the window ordering?"
+    a: "Dates can tie when a customer orders twice in one day. The id breaks the tie so the same latest row wins on every run."
+  - q: "Can QUALIFY keep the latest two rows per customer?"
+    a: "Yes. Change the condition so the row number is at most two. The window ordering still decides which rows count as latest."
+  - q: "Where does QUALIFY sit in the query order?"
+    a: "It sits after WHERE, GROUP BY and HAVING, and before the final ORDER BY. It filters on window results computed over the surviving rows."
+---
+You can keep the latest row per customer in SQL with QUALIFY by numbering rows inside each customer group and keeping number one. QUALIFY filters on that window result directly, so no subquery wrapper is needed. The query stays short enough to read at a glance.
+
+Latest per group is a daily reporting question. Who ordered most recently, what was the total, and which status did it carry? A plain GROUP BY finds the latest date but loses the rest of the winning row. Window functions keep whole rows, and QUALIFY keeps the filtering tidy.
+
+One honest limit comes first. No warehouse database runs in this writing environment, so no server output is quoted here. The same logic ran in SQLite on 2026-12-15 through a labelled stand in, and QUALIFY syntax follows official Snowflake and BigQuery documentation checked on 2026-12-15.
+
+The course {{link:CRS-0032}} builds the SQL thinking used here. Excel cleaning in {{link:BLG-10120}} shows the manual version of latest row hunting. Tool choice reading in {{link:BLG-10125}} and visualisation reading in {{link:BLG-10126}} place the query inside a reporting stack.
+
+<KeyFacts facts={[
+  { label: "Clause", value: "QUALIFY with ROW_NUMBER" },
+  { label: "Partition", value: "One group per customer" },
+  { label: "Window order", value: "Order date descending, id descending" },
+  { label: "Keep rule", value: "Row number equals one" },
+  { label: "Stand in check", value: "SQLite logic run 2026-12-15" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Why window filtering needs its own clause
+
+Window functions compute values across related rows. ROW_NUMBER can number each customer orders from newest to oldest. The trouble is filtering on that number. WHERE runs before window functions, so it cannot see the row number.
+
+The classic workaround wraps the query. An inner query computes the row number, and an outer query keeps number one. That works everywhere, but the wrapper adds nesting and repeats column lists.
+
+QUALIFY exists to remove that wrapper. It filters after window functions are computed, much as HAVING filters after grouping. Databases that support it let you state the keep rule beside the window definition.
+
+Window background in {{link:BLG-10306}} explains numbering and partitioning. Row number reading in {{link:BLG-11903}} solves this same latest record problem with a subquery. Comparing the two shapes shows exactly what QUALIFY saves.
+
+## Worked example: newest order for each customer
+
+The sample orders include a same day tie for Amina. Two orders share 2026-11-02, with ids 2 and 3. The higher id should win, because it was inserted later. Chen has orders in 2025 and 2026, so the 2026 order must win.
+
+```sql
+SELECT id, customer, order_date, total
+FROM orders
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY customer
+  ORDER BY order_date DESC, id DESC
+) = 1
+ORDER BY customer;
+```
+
+Read the window as instructions per customer. Partitioning restarts numbering for each customer. Ordering by date descending puts the newest order first, and id descending breaks same day ties. QUALIFY then keeps only the row numbered one in each partition.
+
+The equivalent logic ran in SQLite as a stand in, since SQLite has window functions but no QUALIFY clause. Attempting QUALIFY there raised a syntax error, which confirms the support boundary honestly. The subquery form returned these exact rows:
+
+```text
+[(3, 'Amina', '2026-11-02', 60.0), (4, 'Bilal', '2026-09-15', 99.0), (5, 'Chen', '2026-08-01', 20.0), (7, 'Dana', '2026-11-10', 33.0)]
+```
+
+Amina kept order 3, the later of her two same day orders. Bilal, Chen and Dana each kept their single newest order. Four customers produced four rows, one latest order each, exactly as intended.
+
+## Comparing with the subquery version
+
+The subquery version expresses identical logic with more scaffolding. An inner select computes the row number for every order. An outer select filters to number one and sorts for display. Column names appear in both layers.
+
+A correlated subquery version also ran in the stand in check. It asked, for each order, whether its id matched the newest order id for that customer. It returned the same four rows, which cross checks the logic from a second direction.
+
+Length is not the only difference. QUALIFY keeps the window definition and its filter together, so editors change them as one unit. In the wrapped version, the filter sits far from the numbering rule, and mismatches creep in during maintenance.
+
+Portability pulls the other way. The subquery version runs on PostgreSQL, MySQL and SQLite today. QUALIFY runs on Snowflake, BigQuery, DuckDB and Teradata. Choose based on where the query must live, not on elegance alone.
+
+Ranking reading in {{link:BLG-10503}} covers RANK and DENSE_RANK beside ROW_NUMBER. Window versus grouping reading in {{link:BLG-11421}} explains when each keeps rows. SQL basics in {{link:BLG-10118}} ground the clause order used here.
+
+<DataTable caption="Ways to keep the latest row per customer" columns={["Approach", "Filter location", "Runs on", "Readability"]} rows={[["QUALIFY", "Same query level", "Snowflake, BigQuery, DuckDB", "Shortest"], ["Subquery wrapper", "Outer query", "Almost every database", "Nested but clear"], ["Correlated subquery", "WHERE clause", "Almost every database", "Hardest to scan"], ["Join on max date", "Join condition", "Almost every database", "Breaks on ties"]]} />
+
+<Callout type="warning" title="Check support before using QUALIFY">
+  QUALIFY is not standard across every database. Confirm your platform supports it, or keep the subquery version for portable reporting code.
+</Callout>
+
+## Filtering before the window runs
+
+WHERE still runs before QUALIFY. That ordering decides which orders compete for latest. Filtering to completed orders first finds the latest completed order per customer. Customers with only pending orders vanish from the result.
+
+Filtering after winner selection answers a different question. The latest order overall wins first, then non completed winners are removed. A customer whose newest order is pending disappears, even with older completed orders behind it.
+
+QUALIFY does not change that distinction. It only removes the wrapper around window filtering. You still choose where status and date filters belong, based on the business question written in plain words first.
+
+Grouping reading in {{link:BLG-10232}} covers GROUP BY with HAVING. Counting reading in {{link:BLG-10305}} shows aggregation beside window logic. Both clarify which clause runs when.
+
+## Keeping more than one row per customer
+
+The keep rule generalises easily. Asking for row numbers up to three returns the three newest orders per customer. Dashboards showing recent activity per account use exactly that shape.
+
+Ties need a decision at the boundary. ROW_NUMBER always picks distinct winners, even when dates tie. RANK would keep every tied row, which can return more rows than requested. Neither behaviour is wrong, but the report must state which one it uses.
+
+Sorting for display stays separate. The window ordering chooses winners, while the final ORDER BY arranges the result for readers. Sorting winners by date descending gives a recent activity list without touching selection logic.
+
+## Testing the query with awkward sample rows
+
+Build sample data that tries to break the query. Include a customer with one order, a customer with same day ties, and a customer whose newest order is pending. Predict every winner before running anything.
+
+Add an order with a null date if your schema allows one. Null ordering differs between databases, and a null dated row might win or lose unexpectedly. Decide the intended behaviour, then add an explicit filter or ordering term to enforce it.
+
+Keep that sample table in your project tests. When someone edits the window ordering or filter placement, the expected winners catch the change. Latest row logic breaks quietly, so a standing test earns its keep.
+
+Document the tie rule and filter placement in a comment above the query. The next editor inherits your reasoning instead of reverse engineering it. Two plain sentences prevent most accidental meaning changes.
+
+## Naming the result for downstream use
+
+Alias the selected columns clearly when the query feeds a dashboard or another table. Names like latest_order_date and latest_total prevent confusion with ordinary order fields. Downstream joins then read as intent rather than guesswork.
+
+If the result becomes a view, document the tie rule in the view comment. Consumers deserve to know that same day ties resolve to the higher id. That one documented rule prevents support questions when a customer shows an unexpected latest order.
+
+## Common mistakes
+
+### 1. Using QUALIFY on a database without support
+
+PostgreSQL, MySQL and SQLite reject the clause. The stand in run hit that syntax error directly. Check platform support, or ship the subquery version.
+
+### 2. Forgetting the tie breaker
+
+Same day orders then resolve unpredictably. End the window ordering with id descending. Stable winners make reports and tests trustworthy.
+
+### 3. Filtering status in the wrong place
+
+Filter placement changes the business question. Decide whether pending newest orders hide customers. Put the filter where the meaning matches.
+
+### 4. Partitioning by the wrong column
+
+Partitioning by order date instead of customer numbers rows across customers. The result looks structured and means nothing. Read the partition clause aloud before running.
+
+### 5. Expecting QUALIFY to replace WHERE
+
+QUALIFY filters window results only. Ordinary row filters still belong in WHERE. Mixing the two jobs produces confusing queries and wrong winners.
+
+## Practice tasks
+
+Write sample orders for three customers, including one same day tie. Predict each winner by hand. Then express the query with QUALIFY and with a subquery wrapper.
+
+Next, change the keep rule to the two newest orders per customer. Check that the tie case still resolves by id. State the tie rule in one sentence for a report reader.
+
+Finally, add a completed status filter in two positions. Compare which customers appear in each version. Explain the difference using the business question, not the syntax.
+
+## Go deeper
+
+Read the official Snowflake reference for this clause: [Snowflake QUALIFY](https://docs.snowflake.com/en/sql-reference/constructs/qualify)
+
+Read the official BigQuery query syntax reference: [BigQuery query syntax](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/query-syntax)
+
+Then revisit {{link:BLG-11903}} for the subquery version and {{link:BLG-10306}} for window foundations. Run the stand in logic in SQLite and compare winners.
+
+## Frequently asked questions
+
+**What does QUALIFY filter in a SQL query?**
+
+It filters rows using the result of a window function. That lets you keep rows where a row number equals one without wrapping the query.
+
+**Which databases support the QUALIFY clause?**
+
+Snowflake, BigQuery, DuckDB and Teradata support QUALIFY. PostgreSQL, MySQL and SQLite do not, so portable code needs a subquery there.
+
+**Why add the order id to the window ordering?**
+
+Dates can tie when a customer orders twice in one day. The id breaks the tie so the same latest row wins on every run.
+
+**Can QUALIFY keep the latest two rows per customer?**
+
+Yes. Change the condition so the row number is at most two. The window ordering still decides which rows count as latest.
+
+**Where does QUALIFY sit in the query order?**
+
+It sits after WHERE, GROUP BY and HAVING, and before the final ORDER BY. It filters on window results computed over the surviving rows.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

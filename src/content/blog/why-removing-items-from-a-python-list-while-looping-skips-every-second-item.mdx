@@ -1,0 +1,229 @@
+---
+id: BLG-13698
+title: "Why Removing Items from a Python List While Looping Skips Every Second Item"
+slug: why-removing-items-from-a-python-list-while-looping-skips-every-second-item
+description: "See why removing items from a Python list while looping skips every second match, and how building a new filtered list fixes the cleanup safely."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+articleType: "Mistakes to avoid"
+topics: ["python remove while looping", "list iteration skip", "filter list", "mutate during iteration"]
+entities: ["Python", "list", "for loop", "list comprehension"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "python removing items list while looping skips"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does removing in a loop skip items?"
+    a: "Removal shifts later items one position earlier. The loop then advances past the item that slid into the vacated slot. That item is never checked."
+  - q: "What is the safest fix?"
+    a: "Build a new list containing only the items to keep. The original is read, not mutated, during iteration. No shifting means no skipping."
+  - q: "Can I loop over a copy instead?"
+    a: "Yes. Iterating a copy while removing from the original works. Filtering is usually clearer and states the keeping rule positively."
+  - q: "How do I update shared references?"
+    a: "Use slice assignment to replace the contents of the original list object. Other references then see the filtered result. Plain reassignment only rebinds your name."
+  - q: "Was the skipping run for real?"
+    a: "Yes. Python produced the quoted output with two expired entries surviving. The filtered version then kept only the correct entry."
+---
+
+Removing items from a list while looping over it shifts later items into earlier positions. The loop then steps past the item that slid into the removed slot. Matches get skipped, often every second one, and expired entries survive your cleanup.
+
+This guide was checked on 2026-12-15. The skipping behaviour and the filtered fix were run for real in Python. Exact output is quoted below.
+
+The safe pattern is to build a new list of items to keep. Filtering reads the original without mutating it. The result is shorter to write and impossible to skip with.
+
+Programming fundamentals in {{link:CRS-0027}} frame loop thinking. Python wrong answers in {{link:BLG-10096}}, Git mistakes in {{link:BLG-10095}} and phone layout in {{link:BLG-10099}} are neighbours. Lists in {{link:BLG-10003}} and comprehensions in {{link:BLG-10205}} go deeper. Empty SQL results in {{link:BLG-10098}} are another silent data surprise.
+
+<KeyFacts facts={[
+  { label: "Cause", value: "Removal shifts later items" },
+  { label: "Symptom", value: "Matches skipped in loop" },
+  { label: "Fix", value: "Build a filtered list" },
+  { label: "Alternative", value: "Loop over a copy" },
+  { label: "Evidence", value: "Real Python output" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## How the loop steps over items
+
+A for loop over a list visits positions in order. It remembers where it is by index, even though you never see that index. Removing the current item shifts every later item one position earlier.
+
+The next step advances to the following index. The item that slid into the just vacated slot sits behind that index now. It never gets visited, so it never gets checked or removed.
+
+With consecutive matches, the pattern looks like every second item surviving. That regularity is the fingerprint of this bug. Random looking leftovers usually have a different cause.
+
+## Why the code looks correct
+
+The logic reads naturally: loop, check, remove. Nothing in the lines announces the shifting problem. Python allows the mutation without complaint, so no error warns you.
+
+Small tests can pass by luck. Matches separated by keepers do not trigger skipping. The bug needs neighbouring matches, which real expired data often provides.
+
+That luck makes the bug intermittent in production. Cleanups mostly work, then a cluster of expired entries survives. Intermittent data bugs erode trust in the whole job.
+
+## Worked example: delete expired entries from a list
+
+The worked example deletes expired entries from a list. Four expired entries sit together, followed by one keeper. The loop removes matches as it goes, which triggers the skipping behaviour.
+
+```python
+entries = ["expired-a", "expired-b", "expired-c", "expired-d", "keep-e"]
+for entry in entries:
+    if entry.startswith("expired"):
+        entries.remove(entry)
+print(entries)
+```
+
+Real output from Python:
+
+```text
+['expired-b', 'expired-d', 'keep-e']
+```
+
+Two expired entries survived, exactly the every second pattern. The loop removed the first, skipped the second, removed the third and skipped the fourth. The keeper was never at risk, which makes the result look half intentional.
+
+The filtered version builds a new list of keepers. The original is only read, never mutated during iteration. Real output for the fix was:
+
+```text
+['keep-e']
+['expired-a', 'expired-b', 'expired-c', 'expired-d', 'keep-e']
+```
+
+Only the keeper remains in the new list, and the original is untouched. Assign the new list back to the same name if the rest of the code expects one variable. Clarity and correctness arrive together.
+
+<DataTable caption="Removal strategies compared" columns={["Strategy", "Mutates during loop", "Skips matches", "Verdict"]} rows={[["Remove inside loop", "Yes", "Yes, neighbouring matches", "The bug itself"], ["Loop over a copy", "No, copy is stable", "No", "Works, extra memory"], ["Build filtered list", "No", "No", "Recommended"], ["Loop backwards by index", "Yes, safely", "No", "Works, less readable"]]} />
+
+## Filtering patterns that read well
+
+A list comprehension states the keeping rule in one line. Readers see the condition positively: keep entries that are not expired. Positive conditions are easier to verify than removal logic.
+
+When the rule is complex, a named helper function keeps the comprehension readable. The filter call form also works with a predicate. Choose the form your team reads fastest.
+
+Assign the result back deliberately. Other references to the old list still see old data. If shared references must update, slice assignment can replace contents in place after filtering.
+
+## When in place removal is required
+
+Sometimes other code holds a reference to the same list and must see updates. Filtering into a new list then leaves those references stale. Slice assignment solves it by replacing the contents of the original list object.
+
+Looping backwards by index also removes safely in place. Removals then affect positions already visited. The pattern works, but readers must reason about indices, so prefer filtering where possible.
+
+Whichever pattern you choose, test with neighbouring matches. That single test case separates correct code from lucky code. Add it permanently to the suite.
+
+<Callout type="tip" title="Filter, do not mutate while looping">
+  Build the list of keepers instead of deleting during iteration. The keeping rule reads positively, nothing shifts under the loop, and no match can be skipped.
+</Callout>
+
+## Test the cluster case
+
+Arrange test data with consecutive matches at the start, middle and end. Each position exercises the shifting differently. A fix that passes all three is genuinely correct.
+
+Include the empty list and the all matches list. Boundary cases catch off by one thinking. They also document expected behaviour for future editors.
+
+Assert the original list state if your pattern promises not to mutate it. Hidden mutation surprises callers. The shallow copy lesson in {{link:BLG-13697}} explains why.
+
+## The same trap in other containers
+
+Removing from a dictionary while iterating its keys raises an error in Python. Lists fail silently instead, which is arguably worse. Silent wrong answers outlive loud crashes.
+
+Sets behave like dictionaries here and complain. The list is the quiet exception. Knowing which containers complain helps you predict failure modes.
+
+List methods in {{link:BLG-11201}} and duplicate removal in {{link:BLG-11403}} extend the toolkit. Index finding in {{link:BLG-12201}} helps when positions truly matter.
+
+## Reading the leftover pattern
+
+Survivors at every second position among matches confirm the diagnosis. Few other bugs produce that rhythm. Recognising the pattern saves a long hunt through innocent condition logic.
+
+If survivors look random, check the matching rule itself. Perhaps entries differ in case or spacing. Data quirks and loop bugs can coexist, so verify both.
+
+Print the list before and after during debugging. The before state shows clustering that triggers skipping. Without it, the after state looks like a filtering rule mistake.
+
+Keep that debug output habit small and temporary. Remove prints before shipping, or route them through logging. Clean code with a good test beats permanent noise.
+
+## Performance and memory notes
+
+Filtering builds one new list, which is usually cheap. The clarity gain dwarfs the memory cost for typical sizes. Optimise only with measurements showing a real problem.
+
+Removing inside a loop is also slow on large lists. Each removal shifts the tail of the list. Repeated removals can turn a linear job quadratic without any warning.
+
+Backwards index removal shares that shifting cost. It fixes correctness, not speed. Filtering wins on both counts for most cleanup jobs.
+
+For very large data, streaming or database side filtering may beat lists entirely. The principle survives the scale change: do not mutate what you are walking.
+
+## A short checklist before you ship
+
+Search new code for removal inside loops over the same list. Replace with filtering where possible. Add the neighbouring matches test before merging.
+
+Check shared references if you reassign the filtered list. Use slice assignment when other holders must see updates. Document the choice in one comment.
+
+Run the cleanup twice in testing. The second run should change nothing. Idempotent cleanups are safe to retry after failures.
+
+## Cleanup jobs and idempotence
+
+Expiry cleanups run on schedules and get retried after failures. A cleanup that skips matches leaves work for the next run, which may also skip. Records can then live far beyond their intended life.
+
+Filtering makes each run complete and repeatable. Running it twice changes nothing the second time. That idempotence is what scheduled jobs need to be safe.
+
+Log counts before and after each cleanup. A sudden change in removal counts signals data or logic shifts. Numbers turn silent skipping into visible evidence.
+
+Test cleanups with clustered matches, as this guide shows. Real expiry data clusters by creation date. Test data should cluster the same way.
+
+## One habit to keep
+
+Whenever you clean a list, write the keeping rule first. Positive rules filter cleanly and test clearly. Removal thinking invites the shifting bug back in.
+
+Share the clustered matches test with your team. One shared case prevents the bug across every cleanup job. Small tests carry long memories, and they keep protecting scheduled jobs long after the original author has moved on to other work in a different part of the codebase entirely by then anyway today, while the cleanup keeps running safely on its schedule without skipping a single expired entry.
+
+## Common mistakes
+
+### 1. Removing inside the loop over the same list
+
+Removal shifts later items and the loop skips the one that slid back. Filter into a new list instead.
+
+### 2. Testing only with separated matches
+
+Separated matches pass by luck. Neighbouring matches expose the skipping every time.
+
+### 3. Reassigning when references are shared
+
+Other holders keep the old list. Use slice assignment when everyone must see the update.
+
+### 4. Writing the condition as a removal rule
+
+Positive keeping rules read and verify better. State what stays, not what goes.
+
+### 5. Assuming other containers behave like lists
+
+Dictionaries and sets raise errors during mutation. Lists fail silently, so they need the most care.
+
+## Go deeper
+
+Read the official Python data structures tutorial: [Python data structures](https://docs.python.org/3/tutorial/datastructures.html)
+
+Read the official Python compound statements reference: [Python for statement](https://docs.python.org/3/reference/compound_stmts.html)
+
+Then compare comprehensions in {{link:BLG-10205}} and duplicate removal in {{link:BLG-11403}}. The shallow copy trap in {{link:BLG-13697}} is the sibling mistake.
+
+## Frequently asked questions
+
+**Why does removing in a loop skip items?**
+
+Removal shifts later items one position earlier. The loop then advances past the item that slid into the vacated slot. That item is never checked.
+
+**What is the safest fix?**
+
+Build a new list containing only the items to keep. The original is read, not mutated, during iteration. No shifting means no skipping.
+
+**Can I loop over a copy instead?**
+
+Yes. Iterating a copy while removing from the original works. Filtering is usually clearer and states the keeping rule positively.
+
+**How do I update shared references?**
+
+Use slice assignment to replace the contents of the original list object. Other references then see the filtered result. Plain reassignment only rebinds your name.
+
+**Was the skipping run for real?**
+
+Yes. Python produced the quoted output with two expired entries surviving. The filtered version then kept only the correct entry.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

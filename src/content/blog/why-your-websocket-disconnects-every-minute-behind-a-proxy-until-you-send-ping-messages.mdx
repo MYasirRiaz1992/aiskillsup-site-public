@@ -1,0 +1,222 @@
+---
+id: BLG-14097
+title: "Why Your WebSocket Disconnects Every Minute Behind a Proxy Until You Send Ping Messages"
+slug: why-your-websocket-disconnects-every-minute-behind-a-proxy-until-you-send-ping-messages
+description: "Your WebSocket drops every minute because a proxy closes idle connections. Send regular ping messages, watch for pongs, and reconnect after real drops."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+articleType: "Mistakes to avoid"
+topics: ["WebSocket heartbeat", "proxy idle timeout", "ping and pong", "reconnection"]
+entities: ["WebSocket", "proxy", "heartbeat"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "websocket disconnects every minute proxy idle timeout ping"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "Why does the connection die at such a regular interval?"
+    a: "A proxy or load balancer enforces an idle timeout. Quiet connections look abandoned, so the proxy closes them. The regular timing is the fingerprint of that timer. Activity before the deadline keeps the connection alive."
+  - q: "How often should ping messages be sent?"
+    a: "Send them well inside the shortest timeout on the path. If drops happen near sixty seconds, pinging every twenty to thirty seconds is sensible. Measure your own drop interval first. Then choose an interval with comfortable margin."
+  - q: "Can browser code send protocol ping frames?"
+    a: "No, the browser WebSocket API exposes no ping method. Servers can send protocol pings, and browsers answer automatically. Browser apps can send small heartbeat messages instead. Both approaches create the needed activity."
+  - q: "Do pings replace reconnection logic?"
+    a: "No, real drops still happen through network changes and restarts. Pings prevent idle timeouts and detect dead peers sooner. Reconnection with backoff handles genuine failures. Healthy apps implement both pieces."
+  - q: "How do I prove the heartbeat fixed it?"
+    a: "Leave the connection idle for several minutes. It should survive well past the old drop interval. Then force a real disconnect and watch reconnection work. Both behaviours together prove the repair."
+---
+
+Your WebSocket disconnects every minute because a proxy between client and server closes connections that stay quiet too long. Regular ping messages prove the connection is alive, so the idle timer never expires. Add a heartbeat, watch for replies, and keep reconnection for genuine drops. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+The pattern is maddeningly regular. Chat works while people type. A quiet minute passes and the socket drops. Reconnecting works instantly, which makes it feel random.
+
+Regular timing points at a timer, not a bug in your messages. Proxies and load balancers guard their resources. Idle connections hold memory and ports. Closing quiet ones is deliberate housekeeping.
+
+Start with {{link:CRS-0035}} for networking foundations. Then read {{link:BLG-10054}}, {{link:BLG-10055}} and {{link:BLG-10089}} for related connection help. Extra support sits in {{link:BLG-10094}}, {{link:BLG-10095}}, {{link:BLG-10096}}, {{link:BLG-10097}}, {{link:BLG-10098}}, {{link:BLG-10099}} and {{link:BLG-10100}}.
+
+<KeyFacts facts={[{ label: "Symptom", value: "Drop after about a quiet minute" }, { label: "Cause", value: "Proxy idle timeout expires" }, { label: "Fix", value: "Ping on a timer, track pongs" }, { label: "Browser limit", value: "No protocol ping method exposed" }, { label: "Also needed", value: "Reconnection with backoff" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Why proxies close quiet connections
+
+A WebSocket starts as an HTTP request that upgrades. After the upgrade, the connection stays open for messages. Proxies forward that long lived connection. They also track how long it sits silent.
+
+Silence is ambiguous from the proxy viewpoint. The client may be reading quietly. The client may have vanished without closing. The proxy cannot tell, so a timeout decides.
+
+When the timeout expires, the proxy closes its side. Your client sees a close event with no application error. The server may notice later, when it next writes. Both sides feel the drop was unprovoked.
+
+Different layers set different timeouts. Cloud load balancers, reverse proxies and firewalls each have values. The shortest one on your path wins. That is why drops arrive at a consistent interval.
+
+Local testing often hides the problem completely. Your laptop talks straight to the dev server. No proxy sits between them enforcing idleness. The bug appears only after deployment, at the worst moment.
+
+<DataTable caption="Heartbeat approaches compared" columns={["Approach", "Who sends it", "Notes"]} rows={[["Protocol ping frames", "Server library", "Browser answers pong automatically"], ["Application heartbeat", "Either side", "Small message your code defines"], ["Regular data traffic", "Your features", "Unreliable during quiet periods"], ["No heartbeat", "Nobody", "Idle timeout will close the socket"]]} />
+
+## Worked example: sixty quiet seconds, then gone
+
+Picture a chat room behind a proxy with a sixty second idle timeout. Two users exchange messages, then read quietly. No frames cross the connection for a minute. The proxy closes it without asking either side.
+
+A compressed simulation ran during checking to model this. Each tick stood for ten seconds of silence. Without pings, the simulated connection closed at sixty seconds. With a ping every thirty seconds, it survived five idle minutes.
+
+```text
+no ping: {"alive":false,"closedAtSecond":60,"pings":0}
+ping every 30s: {"alive":true,"closedAtSecond":null,"pings":10}
+```
+
+That simulation is a model, not a live proxy test. It captures the timer logic faithfully though. Activity resets the idle clock. Silence lets the clock run out.
+
+The server side fix sends protocol ping frames on a timer. Many WebSocket libraries expose a ping method on the socket. Browsers reply with pong frames automatically. Your server tracks whether pongs keep arriving.
+
+```js
+const heartbeat = setInterval(() => {
+  for (const socket of server.clients) {
+    if (socket.isAlive === false) {
+      socket.terminate();
+      continue;
+    }
+    socket.isAlive = false;
+    socket.ping();
+  }
+}, 30000);
+
+server.on("connection", (socket) => {
+  socket.isAlive = true;
+  socket.on("pong", () => {
+    socket.isAlive = true;
+  });
+});
+```
+
+Read the pattern slowly. Each interval marks sockets as unproven. A pong restores the alive flag. A socket still unproven at the next round gets terminated. Dead peers are cleaned up instead of lingering.
+
+Browser clients cannot send protocol pings. The WebSocket API simply has no such method. An application heartbeat fills the gap instead. The client sends a small message and the server replies.
+
+```js
+setInterval(() => {
+  if (socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "ping" }));
+  }
+}, 25000);
+```
+
+Either direction of activity resets proxy timers. Server pings alone often suffice. Client heartbeats help when server changes are hard. Choose one owner to avoid double traffic confusion.
+
+<Callout type="tip" title="Ping inside the shortest timeout">Measure your drop interval first. Then ping at roughly half that interval. Margin absorbs network delays and timer drift on busy machines.</Callout>
+
+## Choosing the ping interval
+
+Start by measuring the failure. Note the time of the last message and the drop. Repeat once or twice to confirm the interval. A consistent number reveals the governing timeout.
+
+Ping at about half the measured timeout. Sixty second drops suggest twenty to thirty second pings. That leaves room for a delayed frame. It also keeps traffic modest for large fleets.
+
+Very frequent pings waste battery and bandwidth. Mobile clients feel every wakeup. Servers with many sockets feel the aggregate load. Balance liveness against cost with real numbers.
+
+Remember that several proxies may chain together. Each enforces its own timeout. Your ping must satisfy the strictest one. Deployment changes can introduce a stricter layer later.
+
+Document the interval choice near the code. Future maintainers deserve the reasoning. A comment naming the observed timeout prevents careless tuning. Mystery constants invite accidental breakage.
+
+## Detecting dead peers, not just idle ones
+
+Heartbeats do double duty. They keep proxies satisfied. They also reveal peers that vanished silently. A laptop closing its lid sends no close frame.
+
+Pong tracking turns silence into a decision. Missing pongs across a full interval means trouble. Terminating frees server resources promptly. Presence lists stop showing ghost users.
+
+Client side detection mirrors this. If expected server messages stop arriving, suspect the path. A heartbeat reply deadline gives a clear signal. Then reconnection can start without waiting forever.
+
+Be gentle with single missed replies. Networks hiccup and devices sleep. One miss is noise, while repeated misses are evidence. Tune tolerance to your product needs.
+
+Clean up timers when sockets close. Intervals that outlive connections leak memory. They also ping dead sockets and log noise. Tie every timer lifecycle to its socket lifecycle.
+
+## Reconnection still matters
+
+Pings prevent idle closures. They cannot prevent network switches or server restarts. Wi-Fi drops and deploys will still sever sockets. Reconnection logic remains essential.
+
+Reconnect with growing delays between attempts. Immediate tight loops hammer a recovering server. Backoff spreads the load politely. Add small random jitter so clients do not synchronise.
+
+Restore state after reconnecting. Rejoin rooms and refetch missed messages. A socket that reconnects without state feels broken. Users notice missing history more than the drop itself.
+
+Show connection status honestly in the interface. A small reconnecting indicator builds trust. Silent failure erodes it quickly. Honest status also helps users report problems accurately.
+
+Test the whole cycle deliberately. Idle past the old timeout and confirm survival. Then kill the server and watch reconnection. Both halves must work before you call it fixed.
+
+## Measuring your real timeout before tuning
+
+Guessing the timeout wastes tuning cycles. Instrument the client to log close times. Compare them with the last message time. The gap pattern names the governing timer.
+
+Test during genuine idleness. Background tabs throttle timers in some browsers. A heartbeat relying on throttled timers may fire late. Server side pings avoid that browser behaviour entirely.
+
+Mobile networks add their own middleboxes. Carrier NAT timeouts can be stricter than your proxy. Users on mobile data may drop sooner. Heartbeat intervals should respect the strictest realistic path.
+
+Record drop intervals across user reports. Clustering around one number confirms a timer. Scattered intervals suggest network instability instead. Different causes deserve different remedies.
+
+## Load balancer settings worth asking about
+
+Managed load balancers expose idle timeout settings. Raising that value is sometimes an option. It trades proxy resources for quieter heartbeats. Platform teams can advise on safe ranges.
+
+Even with a raised timeout, keep heartbeats. Other layers may enforce shorter limits. Dead peer detection still needs the traffic. Belt and braces suits long lived connections.
+
+Ask about connection draining during deploys too. Graceful draining lets sockets close cleanly. Clients then reconnect to fresh instances. Abrupt termination looks like random drops to users.
+
+Document the infrastructure values beside your interval choice. Future platform changes can then be checked against them. A timeout lowered in a migration will not surprise you. Written numbers prevent silent regressions.
+
+## Scaling heartbeats to many connections
+
+Thousands of sockets pinging together create bursts. Stagger intervals with small random offsets. Spread traffic evenly across each minute. Servers and proxies both prefer smooth load.
+
+Each ping is tiny, yet aggregate cost is real. Measure messages per second at peak connection counts. Include pong replies in that arithmetic. Capacity planning should count heartbeat traffic honestly.
+
+Presence systems can piggyback on heartbeats. A pong proves the user is still connected. Last seen timestamps update from the same signal. One mechanism serves reliability and product features.
+
+Tune intervals per client type where sensible. Desktop dashboards tolerate frequent pings. Battery sensitive mobile apps prefer longer gaps. Respecting device constraints keeps users connected longer.
+
+## Common mistakes
+
+### 1. Pinging slower than the timeout
+
+A ninety second ping cannot beat a sixty second timer. The connection dies before the first ping. Measure the drop interval, then ping inside it. Half the interval is a sound starting point.
+
+### 2. Sending pings but ignoring pongs
+
+Traffic alone satisfies proxies, yet dead peers linger. Presence and memory suffer quietly. Track replies and terminate silent sockets. Detection is half the value of heartbeats.
+
+### 3. Expecting browser protocol pings
+
+The browser API offers no ping method to call. Searching for one wastes an afternoon. Use server pings or application heartbeat messages. Both create the activity proxies need.
+
+### 4. Forgetting timer cleanup on close
+
+Orphan intervals accumulate with every reconnect. Memory grows and logs fill with errors. Clear timers in the close handler. Lifecycle discipline prevents slow leaks.
+
+### 5. Dropping reconnection after adding pings
+
+Idle drops stop, so reconnection feels unnecessary. Then a deploy severs every socket at once. Keep backoff reconnection and state restore. Heartbeats and reconnection solve different problems.
+
+## Go deeper
+
+Read the [MDN WebSocket reference](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket) for the browser API surface and its limits. Read the [WebSocket protocol specification](https://www.rfc-editor.org/info/rfc6455/) for ping and pong frame rules. Then revisit {{link:CRS-0035}} and {{link:BLG-10054}}.
+
+## Frequently asked questions
+
+**Why does the connection die at such a regular interval?**
+
+A proxy or load balancer enforces an idle timeout. Quiet connections look abandoned, so the proxy closes them. The regular timing is the fingerprint of that timer. Activity before the deadline keeps the connection alive.
+
+**How often should ping messages be sent?**
+
+Send them well inside the shortest timeout on the path. If drops happen near sixty seconds, pinging every twenty to thirty seconds is sensible. Measure your own drop interval first. Then choose an interval with comfortable margin.
+
+**Can browser code send protocol ping frames?**
+
+No, the browser WebSocket API exposes no ping method. Servers can send protocol pings, and browsers answer automatically. Browser apps can send small heartbeat messages instead. Both approaches create the needed activity.
+
+**Do pings replace reconnection logic?**
+
+No, real drops still happen through network changes and restarts. Pings prevent idle timeouts and detect dead peers sooner. Reconnection with backoff handles genuine failures. Healthy apps implement both pieces.
+
+**How do I prove the heartbeat fixed it?**
+
+Leave the connection idle for several minutes. It should survive well past the old drop interval. Then force a real disconnect and watch reconnection work. Both behaviours together prove the repair.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

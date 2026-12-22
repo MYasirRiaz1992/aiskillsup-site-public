@@ -1,0 +1,249 @@
+---
+id: BLG-13317
+title: "How to Build an Electricity Bill Prediction Project from Usage Records"
+slug: how-to-build-an-electricity-bill-prediction-project-from-usage-records
+description: "Predict next month electricity use from past bills, appliance counts and season, testing only on later months like real forecasting."
+category: "Data and Analytics"
+subcategory: "ML Projects"
+articleType: "Tutorial"
+topics: ["electricity bill prediction", "time based test split", "lag features forecasting", "seasonal usage pattern"]
+entities: ["NumPy", "linear regression", "lag feature", "kilowatt hours"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "electricity bill prediction project usage records"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why test only on later months?"
+    a: "Real forecasting predicts the future from the past. Testing on random months lets the model peek at future patterns and flatters the score."
+  - q: "Which features help most for bill prediction?"
+    a: "Last month usage, same month last year, appliance counts and season usually carry the signal. Start with those before adding weather data."
+  - q: "What error should you compare against?"
+    a: "Compare against naive guesses like repeating last month or last year. Your model must beat those free baselines to justify itself."
+  - q: "Can one household model work for another home?"
+    a: "Usually not directly. Usage levels and habits differ, so retrain or at least recalibrate for each household before trusting predictions."
+  - q: "How far ahead can you predict bills?"
+    a: "One month ahead is realistic with lag features. Longer horizons need recursive forecasts, and errors grow with every extra month."
+---
+You predict next month electricity use from usage records. Past bills, appliance counts and season become features. A linear regression turns them into a forecast.
+
+Testing must respect time order. Train on earlier months and test on later months only. That setup mimics real forecasting, where the future stays unknown.
+
+Honest limits come first. The usage records here are labelled sample data generated in Python on 2026-12-15. The model is hand built with NumPy, because scikit-learn is not installed here.
+
+Project background in {{link:BLG-10133}} sets the evaluation mindset. The time series ideas in {{link:BLG-10116}} and the feature habits in {{link:BLG-10118}} support this build.
+
+<KeyFacts facts={[
+  { label: "Target", value: "Next month usage in kilowatt hours" },
+  { label: "Sample data", value: "48 synthetic monthly records" },
+  { label: "Split", value: "Earlier months train, final year tests" },
+  { label: "Test error", value: "Mean absolute error 15.5 kWh" },
+  { label: "Naive baselines", value: "27.8 and 19.6 kWh error" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Framing a forecasting problem
+
+The target is next month usage, measured in kilowatt hours. Predicting usage beats predicting money directly. Tariffs change, but physical usage patterns stay steadier.
+
+Features must exist before the month begins. Last month usage qualifies, and so does same month last year. This month appliance purchases do not qualify unless known in advance.
+
+Season matters enormously for electricity. Heating and cooling seasons drive usage up and down. Month of year features let the model learn that rhythm.
+
+Appliance counts explain level shifts. A new freezer raises every future month. Recording when big appliances arrive keeps forecasts grounded.
+
+The sheets course {{link:CRS-0049}} covers organising records like these. One row per month, with clean dates and units. Modelling quality starts with tidy history.
+
+## Building lag and season features
+
+Lag features copy past usage into the current row. Previous month usage captures recent habits. Same month last year captures seasonal level for that calendar slot.
+
+Season enters as sine and cosine of month position. Those two numbers place each month on a yearly circle. December and January sit close together, as they should.
+
+Appliance count enters as a plain number. In the sample it rises slowly year by year. Real projects should record actual counts with change dates.
+
+Forty eight months of history yield fewer training rows than expected. Lag features consume the first twelve months. Only 36 predictable months remain for training and testing.
+
+That shrinkage is normal in forecasting. Long lags demand long history. Collect at least two full years before expecting seasonal features to help.
+
+## Worked example: forecasting the final year
+
+The sample usage follows a seasonal wave plus slow growth and noise. Average test year usage reaches 247.4 kilowatt hours monthly. The model trains on 24 predictable months and tests on the final 12.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(5)
+months = np.arange(48)
+season = 55 * np.sin(2 * np.pi * (months % 12) / 12 - 1.2)
+use = 210 + season + 1.1 * months + rng.normal(0, 16, 48)
+appliances = 8 + (months // 12)
+rows, y = [], []
+for t in range(12, 48):
+    rows.append([1, use[t-1], use[t-12], appliances[t],
+                 np.sin(2 * np.pi * (t % 12) / 12),
+                 np.cos(2 * np.pi * (t % 12) / 12)])
+    y.append(use[t])
+X, y = np.array(rows), np.array(y)
+coef, *_ = np.linalg.lstsq(X[:24], y[:24], rcond=None)
+err = y[24:] - X[24:] @ coef
+print(round(np.abs(err).mean(), 1), round(np.sqrt((err**2).mean()), 1))
+print(round(np.abs(y[24:] - X[24:, 1]).mean(), 1))
+print(round(np.abs(y[24:] - X[24:, 2]).mean(), 1))
+```
+
+The exact output appears below. Model error averages 15.5 kilowatt hours, with root mean square error 18.3. Both naive baselines lose clearly.
+
+```text
+15.5 18.3
+27.8
+19.6
+```
+
+Repeating last month gives error 27.8, because seasons shift usage monthly. Repeating same month last year gives 19.6, a stronger free baseline. The model beats it by combining every signal at once.
+
+Typical error near 15.5 on usage near 247 is roughly six percent. That precision supports budgeting conversations. It does not support promising exact bills.
+
+<DataTable caption="Forecast methods compared on the final sample year" columns={["Method", "Mean absolute error", "Verdict"]} rows={[["Linear regression model", "15.5 kWh", "Best in this sample"], ["Repeat same month last year", "19.6 kWh", "Strong free baseline"], ["Repeat last month", "27.8 kWh", "Weak across season changes"], ["Average test usage", "247.4 kWh monthly", "Scale for judging errors"]]} />
+
+<Callout type="warning" title="Never shuffle time series rows">
+  Random train test splits leak future information into training. Always test on later months than training months in forecasting projects.
+</Callout>
+
+## Improving the forecast honestly
+
+Weather data often helps next. Heating degree days explain cold month spikes. Add weather only when forecasts or records exist at prediction time.
+
+Holiday and occupancy features can matter too. A month away from home slashes usage. Known travel plans belong in the feature set.
+
+Try rolling averages as extra lags. The mean of the last three months smooths noise. Test whether it beats single month lags on the final year.
+
+Watch for structural breaks. Moving house or adding solar panels changes everything. Retrain after such changes instead of trusting stale patterns.
+
+Keep the naive baselines in every report. A model that cannot beat last year repeated is decoration. Honest comparison protects users from false confidence.
+
+Evaluation reading in {{link:BLG-10119}} and {{link:BLG-10120}} supports these habits. The regression background in {{link:BLG-10121}} explains the underlying model.
+
+## From usage forecast to bill estimate
+
+Multiply predicted usage by the per unit price. Add standing charges for the days in the month. Taxes and discounts follow your local bill structure.
+
+Price changes then stay separate from usage modelling. Update the tariff numbers without retraining anything. That separation keeps both parts easy to audit.
+
+Show a range around the bill estimate. Usage error of 15.5 kilowatt hours converts directly into money uncertainty. Ranges prevent nasty surprises when weather shifts.
+
+Warn users about unusual months explicitly. Guests, heatwaves and new appliances break patterns. A forecast is a planning aid, never a guarantee.
+
+Related project reading in {{link:BLG-10122}} and {{link:BLG-10123}} covers presentation. The data habits in {{link:BLG-10124}} help maintain the monthly records.
+
+## Preparing real usage records
+
+Real bills arrive with quirks that sample data hides. Estimated readings, corrected bills and missing months all occur. Flag estimated months instead of treating them as truth.
+
+Align records to calendar months carefully. Billing periods rarely match month boundaries exactly. Decide one convention and apply it to every record consistently.
+
+Record household changes with dates. New occupants, babies and home working shifts transform usage. A change log explains forecast failures better than any algorithm.
+
+Smart meter data needs aggregation choices. Daily totals reveal patterns monthly bills hide. Start monthly for billing, then explore daily features once basics work.
+
+Keep units explicit everywhere. Kilowatt hours, currency and days in period must never blur together. Unit confusion is the oldest forecasting bug in the book.
+
+## Monitoring forecasts after launch
+
+Log every forecast beside the eventual actual bill. That log becomes your honest error history. Memory alone remembers successes and forgets misses.
+
+Review errors seasonally, not just annually. Winter heating months may fail while summer months shine. Seasonal review points at the features needing work.
+
+Retrain on a schedule with fresh months included. Usage habits drift as appliances and routines change. A yearly refit keeps lag patterns current.
+
+Watch for tariff changes separately from usage drift. Bill errors can spike while usage forecasts stay accurate. Splitting those causes prevents needless model surgery.
+
+Share forecast accuracy with household members plainly. Typical error in kilowatt hours and money keeps expectations sane. Trust grows when predictions admit their limits.
+
+## Predicting several months ahead
+
+Multi month forecasts need a strategy choice. Recursive forecasting feeds each prediction back as a lag. Errors compound with every extra month.
+
+Direct forecasting trains one model per horizon. A three month model learns its own lag patterns. That costs more models but avoids feeding guesses as facts.
+
+Budget planning rarely needs long horizons. Next month accuracy usually matters most. Perfect the one month forecast before chasing yearly precision.
+
+Report horizon beside every accuracy claim. Error at one month and error at six months are different products. Mixing them misleads planners badly.
+
+Household size changes deserve explicit tracking. A new resident raises baseline usage across every month. Recording occupancy turns mysterious forecast failures into explained shifts.
+
+Solar generation complicates net usage records. Separate consumption from generation where meters allow. Forecasting net figures without that split confuses weather effects with behaviour.
+
+Battery storage adds another layer again. Charging schedules shift usage between hours and sometimes months. Document system changes beside the records they affect.
+
+Start with the simplest model that beats baselines. Complexity earns its place only through measured improvement. That discipline keeps household forecasts trustworthy.
+
+Keep a simple chart of forecast against actual usage. Visual drift is obvious long before statistics confirm it. Review that chart after every bill arrives.
+
+Write down appliance purchase dates as they happen. Memory reconstructs timelines poorly months later. Contemporaneous notes make feature engineering trustworthy.
+
+## Common mistakes
+
+### 1. Shuffling months before splitting
+
+Random splits let future patterns leak into training. Scores look great and forecasts disappoint. Always split by time order.
+
+### 2. Using same month information
+
+Features recorded during the target month cheat. Everything must be known before the month starts. Audit feature timestamps ruthlessly.
+
+### 3. Ignoring seasonality
+
+Electricity usage swings with the calendar. Models without season features chase last month blindly. Month features or yearly lags fix this.
+
+### 4. Skipping naive baselines
+
+Beating nothing proves nothing. Compare against last month and last year repeated. Publish those numbers beside your model error.
+
+### 5. Promising exact bills
+
+Weather and behaviour refuse to be exact. Present ranges with typical error stated. Honest uncertainty builds lasting trust.
+
+## Practice tasks
+
+Regenerate the sample with a different seed. Refit and compare model error against both baselines. Note whether the model still wins comfortably.
+
+Next, remove the season features and refit. Measure the error change on the final year. Explain in one sentence why season matters here.
+
+Finally, convert the forecast error into money using a price you choose. State the bill range for a typical month. Practise presenting uncertainty clearly.
+
+## Go deeper
+
+Read the official scikit-learn time series split reference: [TimeSeriesSplit](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html)
+
+Read the official scikit-learn model evaluation guide: [Model evaluation](https://scikit-learn.org/stable/modules/model_evaluation.html)
+
+Then revisit {{link:BLG-10133}} for evaluation mindset and {{link:BLG-10116}} for time series ideas. Forecast your own household bills with the same discipline.
+
+## Frequently asked questions
+
+**Why test only on later months?**
+
+Real forecasting predicts the future from the past. Testing on random months lets the model peek at future patterns and flatters the score.
+
+**Which features help most for bill prediction?**
+
+Last month usage, same month last year, appliance counts and season usually carry the signal. Start with those before adding weather data.
+
+**What error should you compare against?**
+
+Compare against naive guesses like repeating last month or last year. Your model must beat those free baselines to justify itself.
+
+**Can one household model work for another home?**
+
+Usually not directly. Usage levels and habits differ, so retrain or at least recalibrate for each household before trusting predictions.
+
+**How far ahead can you predict bills?**
+
+One month ahead is realistic with lag features. Longer horizons need recursive forecasts, and errors grow with every extra month.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

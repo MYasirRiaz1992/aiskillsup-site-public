@@ -1,0 +1,207 @@
+---
+id: BLG-13880
+title: "How to Fix \"requests.exceptions.TooManyRedirects: Exceeded 30 redirects\" in Python"
+slug: how-to-fix-requests-exceptions-toomanyredirects-exceeded-30-redirects-in-python
+description: "Fix the Python requests TooManyRedirects error by tracing the redirect loop, checking cookie handling, and confirming the final page loads."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+articleType: "Fix an error"
+topics: ["Python requests", "redirect loop", "TooManyRedirects", "cookies"]
+entities: ["Python", "requests"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "python requests toomanyredirects exceeded 30 redirects loop"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "What does Exceeded 30 redirects mean?"
+    a: "It means requests followed thirty redirect responses and still had no final page. The addresses are bouncing in a loop. Raising the limit rarely helps. Find and break the loop instead."
+  - q: "How do I see where the redirects go?"
+    a: "Call get with allow_redirects set to False and print the status code and Location header. Repeat for the next address. The repeating pair of addresses shows the loop clearly."
+  - q: "Can cookies cause a redirect loop?"
+    a: "Yes. A login page may set a cookie that the client never stores or never sends back. The protected page then sends you to login again. Check the cookie domain and path values."
+  - q: "Should I raise max_redirects to fix it?"
+    a: "No. A higher limit only makes a true loop spin longer before failing. Fix the cookie, address or server rule causing the bounce. Keep the default limit as a safety net."
+  - q: "How do I confirm the fix worked?"
+    a: "Request the original address again and check the final status code. A 200 response with the expected page text proves the loop is gone. Print the redirect history to see a short chain."
+---
+
+The error means requests followed redirect after redirect and never reached a final page. Two addresses are usually bouncing you back and forth, often because a login cookie is not being stored or sent. Trace the chain with redirects turned off, fix the cookie or address problem, and request the page again. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+A redirect is a polite instruction from a server. It says the page you asked for lives at another address. Your client follows that instruction automatically. Trouble starts when the new address sends you straight back again.
+
+Start with {{link:CRS-0029}} for Python foundations. Then read {{link:BLG-10080}}, {{link:BLG-10082}} and {{link:BLG-10083}} for nearby Python errors. Extra support sits in {{link:BLG-10000}}, {{link:BLG-10002}}, {{link:BLG-10204}}, {{link:BLG-10211}}, {{link:BLG-10008}}, {{link:BLG-10209}} and {{link:BLG-10005}}.
+
+<KeyFacts facts={[{ label: "Error", value: "requests.exceptions.TooManyRedirects" }, { label: "Default limit", value: "30 redirects" }, { label: "Usual cause", value: "Two addresses bouncing in a loop" }, { label: "First check", value: "allow_redirects set to False" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## What the error is telling you
+
+The requests library follows redirects for you by default. Each response with a status code in the 300 range can point at a new address. The library follows that address and repeats the process. It stops after thirty hops to protect your program from spinning forever.
+
+When the limit is reached, requests raises TooManyRedirects. The message reads Exceeded 30 redirects. That wording matters. Your program did not fail to connect, and the server did answer. The answers simply never settled on a final page.
+
+Think of two office doors with signs on them. One sign says the form is in the next office. The other sign says the form is back in the first office. You walk in circles until you give up. The error is you giving up after thirty walks.
+
+The most common loop involves a login page. A protected page checks for a session cookie. Without the cookie, it redirects you to the login page. The login page sets a cookie and redirects you back. If that cookie is dropped, the protected page sends you to login again, forever.
+
+## Reproduce the loop on your own machine
+
+You can reproduce this safely with a tiny local server. The test server below guards a dashboard page with a cookie. Its login page sets the cookie with a domain that does not match the local address. That mismatch makes requests drop the cookie, which creates the loop.
+
+```python
+import requests
+
+response = requests.get("http://127.0.0.1:8000/dashboard", timeout=10)
+print(response.status_code)
+```
+
+Run against that local test server, the call raised this exact error:
+
+```text
+requests.exceptions.TooManyRedirects: Exceeded 30 redirects.
+```
+
+Notice the full stop at the end of the message. Notice also that no status code printed. The exception happens before your print statement runs. That is why the traceback is your only evidence at this stage.
+
+Your own site will differ in detail. The shape stays the same though. One address sends you away, another sends you back, and nothing in between changes the outcome. The loop repeats because each pass looks identical to the last.
+
+## Trace the chain one hop at a time
+
+Turn redirect following off and inspect the first response yourself. The status code and the Location header tell you where the server wants you to go next. That single hop is the start of your map.
+
+```python
+import requests
+
+response = requests.get(
+    "http://127.0.0.1:8000/dashboard",
+    allow_redirects=False,
+    timeout=10,
+)
+print(response.status_code)
+print(response.headers.get("Location"))
+```
+
+Against the local test server this printed a 302 status and the login path. Requesting the login address the same way pointed back at the dashboard. Two addresses, each pointing at the other, confirm a loop rather than a long chain.
+
+Write the hops down in order as you go. A healthy chain moves forward and ends at a 200 response. A loop repeats an address you have already seen. The first repeated address is where your investigation should focus.
+
+Check the cookies at each hop as well. Print the Set-Cookie header from the login response. Compare its domain and path values with the address you requested. A cookie scoped to the wrong domain is silently ignored by the client.
+
+## Fix the cookie handling
+
+In the local test, the fix was to set the cookie without the wrong domain. The browser and requests then store it for the host that set it. The next dashboard request carries the cookie, so the guard lets you through.
+
+Use a Session object when your program makes several related requests. A session keeps cookies between calls, just like a browser tab does. Logging in once and reusing the session is the normal pattern for protected pages.
+
+```python
+import requests
+
+session = requests.Session()
+response = session.get("http://127.0.0.1:8000/dashboard", timeout=10)
+print(response.status_code)
+print(response.text)
+print([(hop.status_code, hop.headers.get("Location")) for hop in response.history])
+```
+
+After the cookie domain was corrected, this printed a 200 status and the welcome text. The history list showed two hops, first to the login path and then back to the dashboard. A short history ending in 200 is exactly what a healthy login flow looks like.
+
+If you control the server, fix the cookie settings there. Check the domain value, the path value and any secure flag. A secure cookie will not travel over plain http, which breaks local testing. Match the settings to the address your client actually uses.
+
+If you do not control the server, check the address you are requesting. Mixing a bare domain and a www domain can split cookies between hosts. Pick the host the site itself redirects to and use it consistently. Consistency lets one cookie jar serve every request.
+
+<DataTable caption="Redirect loop causes and checks" columns={["Cause", "What you see", "Check"]} rows={[["Cookie domain mismatch", "Login and dashboard bounce", "Print the Set-Cookie header"], ["Secure cookie over http", "Works live, loops locally", "Compare scheme and cookie flags"], ["Mixed host names", "Bare and www addresses alternate", "Use one host everywhere"], ["Server rule error", "Same two paths repeat", "Read the Location headers"]]} />
+
+<Callout type="tip" title="Never raise the limit first">Setting a larger max_redirects value only delays the same failure. Trace two or three hops by hand instead. The repeating address names the real problem.</Callout>
+
+## Verify the final page loads
+
+Request the original address one more time after your change. Check three things in the result. The status code should be 200, the text should be the page you wanted, and the history should be short.
+
+```python
+print(response.status_code)
+print(len(response.history))
+```
+
+Two hops for a login flow is normal. Thirty hops ending in an exception is the bug. Keep the timeout argument in place too, so a slow server cannot hang your program while you test.
+
+Test with a fresh session as well. A session that already holds a good cookie can hide a broken login flow. Starting clean proves the whole journey works from the first request. That is the journey your users and scripts actually take.
+
+## When the loop sits on a site you do not control
+
+Sometimes the bouncing addresses belong to someone else. Your script is correct and the server rules are broken. You still have options worth trying before giving up.
+
+First, open the same address in a browser. If the browser also loops, the site is broken for everyone. Report it with the two repeating addresses as evidence. That report saves the site owner hours of guessing.
+
+If the browser succeeds, compare what it sends with what your script sends. Browsers carry cookies from earlier visits and send browser headers. Your script starts with an empty jar. A login step your script skips may be the missing piece.
+
+Try logging in through the normal login form with a session. Post the credentials the way the form does, then request the protected page with the same session. Many loops vanish once the session holds a real login cookie.
+
+Check whether the site expects a particular user agent string. Some servers treat unknown clients with suspicion and bounce them to a checking page. Sending an honest user agent that names your script is fair practice. Disguising your script as a browser to dodge access rules is not.
+
+Whatever you try, change one thing at a time. Note the result of each attempt. A loop that changes shape after your change is progress, even before it disappears. The new shape tells you which rule you just touched.
+
+## Worked example: a dashboard that bounced to login
+
+Picture a script that downloads a report from a protected dashboard. It worked last month and now raises TooManyRedirects. Nothing in the script changed. Something on the server side moved.
+
+First, request the dashboard with redirects turned off. The response is a 302 pointing at the login path. That part is expected, because the script has no cookie yet.
+
+Next, request the login path the same way. It answers with a redirect back to the dashboard and a Set-Cookie header. Read that header closely. The cookie domain names a host your script never visits, so requests drops the cookie on the floor.
+
+Now the loop is explained. The dashboard sees no cookie and sends you to login. Login sets a cookie you cannot keep and sends you back. Each pass repeats the same two hops until the limit stops you.
+
+The fix belongs to whoever sets that cookie. Correct the domain value, or remove it so the cookie belongs to the responding host. Then rerun the script with a Session. The dashboard returns 200, the report downloads, and the history shows just the two expected hops.
+
+## Common mistakes
+
+### 1. Raising max_redirects and hoping
+
+A bigger limit cannot break a loop. It only wastes more requests before the same exception. Keep the default and fix the cause.
+
+### 2. Debugging without turning redirects off
+
+With following enabled, you only see the final failure. The intermediate hops stay hidden. Turn following off and read each Location header yourself.
+
+### 3. Ignoring the Set-Cookie header
+
+The cookie details decide whether the next request is recognised. Domain, path and secure flags all matter. Print the header and compare it with your request address.
+
+### 4. Mixing host names between requests
+
+Cookies belong to a host. Switching between the bare domain and the www domain splits your session. Choose one host and use it for every call.
+
+### 5. Catching the exception and retrying blindly
+
+Retrying the same looping request just loops again. Catch the error to log the address, then investigate. A retry only helps after something has changed.
+
+## Go deeper
+
+Read the [requests advanced usage guide](https://requests.readthedocs.io/en/latest/user/advanced/) for sessions and redirect behaviour. Read the [requests API reference](https://requests.readthedocs.io/en/latest/api/) for the exception classes. Then revisit {{link:BLG-10082}} and {{link:CRS-0029}}.
+
+## Frequently asked questions
+
+**What does Exceeded 30 redirects mean?**
+
+It means requests followed thirty redirect responses and still had no final page. The addresses are bouncing in a loop. Raising the limit rarely helps. Find and break the loop instead.
+
+**How do I see where the redirects go?**
+
+Call get with allow_redirects set to False and print the status code and Location header. Repeat for the next address. The repeating pair of addresses shows the loop clearly.
+
+**Can cookies cause a redirect loop?**
+
+Yes. A login page may set a cookie that the client never stores or never sends back. The protected page then sends you to login again. Check the cookie domain and path values.
+
+**Should I raise max_redirects to fix it?**
+
+No. A higher limit only makes a true loop spin longer before failing. Fix the cookie, address or server rule causing the bounce. Keep the default limit as a safety net.
+
+**How do I confirm the fix worked?**
+
+Request the original address again and check the final status code. A 200 response with the expected page text proves the loop is gone. Print the redirect history to see a short chain.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

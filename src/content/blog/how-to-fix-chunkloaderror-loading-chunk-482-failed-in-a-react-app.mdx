@@ -1,0 +1,207 @@
+---
+id: BLG-13685
+title: "How to Fix \"ChunkLoadError: Loading chunk 482 failed\" in a React App"
+slug: how-to-fix-chunkloaderror-loading-chunk-482-failed-in-a-react-app
+description: "Fix ChunkLoadError in a React app when a stale page requests a deleted chunk, by reloading once for fresh assets and guarding against reload loops."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+articleType: "Fix an error"
+topics: ["react chunkloaderror", "loading chunk failed", "stale deploy assets", "reload once guard"]
+entities: ["React", "webpack", "ChunkLoadError", "code splitting"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "react chunkloaderror loading chunk failed stale deploy"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does a chunk fail after a deploy?"
+    a: "The open page still references old chunk file names. The new deploy replaced those files with new names. The browser asks for a file that no longer exists."
+  - q: "Why does reloading fix it?"
+    a: "A reload fetches the fresh page and its fresh asset list. The new page references chunk files that exist. The stale references disappear with the old page."
+  - q: "How do I avoid an endless reload loop?"
+    a: "Record that you already reloaded for this failure. Reload only on the first failure. Show an error message if it fails again after reloading."
+  - q: "Can I prevent the error entirely?"
+    a: "Keeping old chunks available for a while after deploys helps greatly. Long cache lifetimes for hashed files also help. No method removes every stale page case."
+  - q: "Was this reproduced in a real browser?"
+    a: "No. This guide used a labelled logic model in Node, checked on 2026-12-15. The model tests the reload guard, and the browser limit is stated plainly."
+---
+
+You fix this error by reloading the page once to fetch the fresh asset list. The browser is holding an old page that references chunk files from before the deploy. Those files were replaced, so the request fails. A reload replaces the stale references with current ones.
+
+Honesty about evidence comes first. This guide had no browser or bundler available, checked on 2026-12-15. The reload guard logic ran as a labelled model in Node. The bundler behaviour follows the official webpack code splitting documentation. No fake console capture appears anywhere below.
+
+The number in the message, 482 here, is just a chunk identifier. Your app will show its own number or name. The cause and the fix stay the same whatever the identifier says.
+
+Guided study in {{link:CRS-0007}} builds the JavaScript basics behind this fix. Undefined trouble in {{link:BLG-10085}} and syntax trouble in {{link:BLG-10086}} cover nearby errors. Function trouble in {{link:BLG-10087}} completes the beginner set. React basics in {{link:BLG-10058}} explain the component world this error interrupts.
+
+<KeyFacts facts={[
+  { label: "Cause", value: "Stale page, deleted chunk file" },
+  { label: "Usual trigger", value: "Deploy while a tab stayed open" },
+  { label: "Fix", value: "Reload once for fresh assets" },
+  { label: "Guard", value: "Never reload in a loop" },
+  { label: "Evidence", value: "Labelled Node logic model" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## How a stale page asks for a missing file
+
+Modern React apps split code into chunks. The main bundle loads first, and route chunks load on demand. Each chunk file name usually contains a content hash. When the code changes, the hash changes, and the file name changes with it.
+
+Now picture a reader with your app open during a deploy. Their page holds references to the old chunk names. The server now serves new chunk names, and the old files may be deleted. The reader clicks to a lazy route, the browser requests the old chunk, and the server answers not found. The bundler runtime turns that failure into ChunkLoadError.
+
+Notice that nothing is wrong with the new deploy itself. Fresh visitors load the new page and new chunks happily. Only long lived tabs carry the stale map. That is why the error clusters right after deploys and then fades.
+
+Fetch trouble in {{link:BLG-10089}} and CORS trouble in {{link:BLG-10088}} also surface as failed requests. The chunk case differs in one key way. The missing file is your own code, and a reload genuinely repairs the reference list.
+
+## What was actually tested here
+
+The guard logic is plain JavaScript, so Node can test it. A set remembers which chunks already triggered a reload. The first failure asks for a reload. The second failure for the same chunk asks for an error page instead.
+
+```js
+// Labelled logic model: no browser or bundler here.
+const reloaded = new Set();
+
+function handleChunkError(error, chunkId) {
+  if (error.name !== "ChunkLoadError") throw error;
+  if (reloaded.has(chunkId)) return "show error page, do not loop";
+  reloaded.add(chunkId);
+  return "reload once to fetch fresh assets";
+}
+
+const stale = new Error("Loading chunk 482 failed.");
+stale.name = "ChunkLoadError";
+console.log(handleChunkError(stale, "482"));
+console.log(handleChunkError(stale, "482"));
+```
+
+Real output from this Node run:
+
+```text
+reload once to fetch fresh assets
+show error page, do not loop
+```
+
+A related Node check confirms the missing file idea. Importing a chunk file that does not exist fails immediately in Node too, with its own error code. The names differ between environments, but the shape matches: code asked for a file, and the file was not there.
+
+That is the honest boundary of the testing. The model proves the guard decisions. It does not prove browser behaviour, because no browser ran here. Your own staging deploy is the place to watch the real error and the real reload.
+
+## Worked example: reload once when a chunk goes stale
+
+The worked example reproduces the error when a browser holding an old page requests a JavaScript chunk that a new deploy deleted. It then reloads once to fetch the fresh asset list. In a real app, the handler sits where lazy routes load, or in a top level error boundary. Session storage remembers the reload across the page refresh.
+
+```js
+function reloadOnceForChunk(error) {
+  if (error.name !== "ChunkLoadError") throw error;
+  const key = "chunk-reloaded";
+  if (sessionStorage.getItem(key)) {
+    return "show error page, do not loop";
+  }
+  sessionStorage.setItem(key, "1");
+  window.location.reload();
+  return "reloading for fresh assets";
+}
+```
+
+Read the guard carefully. The first failure stores a flag, then reloads. If the fresh page still fails, the flag blocks a second reload. The reader sees an error page with a manual retry instead of an infinite flicker. Clear the flag after a successful load, so a future deploy can use the guard again.
+
+Where you catch matters. Lazy component loading rejects a promise when the chunk fails. An error boundary can catch that failure during rendering. Either place works, as long as the guard flag logic stays identical. One shared helper keeps the policy in one place.
+
+Storage trouble in {{link:BLG-13686}} is relevant here, because session storage can also be denied in odd contexts. Wrap the flag read in a safe helper if your app runs inside frames. The reload guard should never become a new source of crashes.
+
+<DataTable caption="Chunk failure situations and the right response" columns={["Situation", "Likely cause", "Response"]} rows={[["First failure after deploy", "Stale page references", "Reload once"], ["Failure again after reload", "Real missing file or outage", "Show error page"], ["Failure for fresh visitors", "Broken deploy", "Fix the deploy, not the client"], ["Failure on one route only", "That route chunk missing", "Check build output for route"], ["Failure offline", "No network at all", "Show offline message"]]} />
+
+## Preventing the error at deploy time
+
+Client handling is the safety net, not the whole strategy. Keeping old chunk files on the server for a while after each deploy prevents most cases. Stale tabs then find their chunks and keep working. Many hosting setups keep previous assets automatically, and some delete them instantly. Know which yours does.
+
+Cache headers play a supporting role. Hashed chunk files can be cached for a long time, because their names change with content. The main page should be checked fresh often, so new visitors get new references quickly. That pairing shrinks the stale window from both ends.
+
+Deploy timing also matters. Shipping during quiet hours reduces the number of open tabs that meet the change. That is a mitigation, not a solution. Tabs can stay open for days, and your guard must handle them whenever they wake.
+
+React state basics in {{link:BLG-10261}} and props basics in {{link:BLG-10262}} help you place the error boundary well. Boundaries belong near the lazy routes they protect. A boundary at the very top turns one missing route chunk into a whole app failure.
+
+## Testing the guard before you need it
+
+Test the model logic first, as this guide did. First failure reloads, second failure shows an error, other errors pass through untouched. Those three decisions are the heart of the fix.
+
+Then test in a real browser on staging. Load the app, deploy a change that renames chunks, and click a lazy route in the old tab. Watch the network panel for the failed request and the reload that follows. That observation is the proof this guide could not produce locally.
+
+Also test the loop guard in the browser. Block the chunk request deliberately and confirm the page reloads at most once. An error page after one reload is success. A flickering tab is a bug you must catch before readers do.
+
+<Callout type="tip" title="Reload once, then stop and explain">
+  The guard flag is the difference between recovery and a reload loop. Store it before reloading, check it before reloading again, and clear it after a healthy load.
+</Callout>
+
+## Extra practice: rehearse a stale tab deploy on staging
+
+Load your staging app in a browser tab and leave it open. Deploy a small change that renames at least one chunk. Return to the old tab and click through every lazy route. Note which clicks fail, which reload, and what the reader sees at each step.
+
+Repeat the rehearsal with the reload guard disabled, in staging only. The contrast teaches why the guard exists. A flickering tab under a blocked chunk is a memorable lesson. Restore the guard before anyone else uses that environment.
+
+Check what your hosting does with old assets during the rehearsal. Request an old chunk address directly after the deploy. If it still answers, your grace period is real. If it returns not found, your guard is carrying the whole load, and asset retention deserves a ticket.
+
+Record the rehearsal results in your deploy checklist. Future deploys then include one stale tab click through as a standard step. Five minutes of rehearsal beats a support thread full of confused readers.
+
+Share the findings with whoever owns the hosting setup. Asset retention, cache headers and the client guard are one system. Tuning them together, with evidence from the rehearsal, prevents most reader facing failures.
+
+## Common mistakes
+
+### 1. Reloading on every chunk failure
+
+Without a guard, a truly missing chunk reloads forever. The reader sees a flickering tab. One reload, then an error page, is the safe policy.
+
+### 2. Treating fresh visitor failures as stale tabs
+
+If new visitors hit the error, the deploy itself is broken. Reloading cannot fix missing files for everyone. Check the build output and the server instead.
+
+### 3. Deleting old chunks the moment a deploy lands
+
+Instant deletion maximises stale tab failures. Keep previous assets available for a grace period. Your future readers with old tabs will thank you.
+
+### 4. Catching every error as a chunk error
+
+Only ChunkLoadError deserves the reload treatment. Other errors need their own handling. Check the error name before acting, as the model does.
+
+### 5. Forgetting to clear the guard flag
+
+A flag that lives forever blocks recovery after the next deploy. Clear it once the app loads healthily. Each deploy deserves one fresh recovery attempt.
+
+## A short checklist before you ship the fix
+
+Confirm the guard reloads once and only once. Confirm the flag clears after a healthy load. Confirm fresh visitor failures still surface as deploy problems, not reload loops. Confirm old assets survive a grace period after deploys, if your hosting allows it. If all four checks pass, stale tabs recover quietly and real outages stay visible. Rehearse the stale tab scenario on staging after any change to routing or build output.
+
+## Go deeper
+
+Read the official bundler guide: [webpack code splitting](https://webpack.js.org/guides/code-splitting/)
+
+Read how chunk file names are configured: [webpack output options](https://webpack.js.org/configuration/output/)
+
+Then test on your own staging deploy. Guided study in {{link:CRS-0007}}, React basics in {{link:BLG-10058}} and fetch trouble in {{link:BLG-10089}} deepen the skill. The storage guide in {{link:BLG-13686}} covers guarding the flag read.
+
+## Frequently asked questions
+
+**Why does a chunk fail after a deploy?**
+
+The open page still references old chunk file names. The new deploy replaced those files with new names. The browser asks for a file that no longer exists.
+
+**Why does reloading fix it?**
+
+A reload fetches the fresh page and its fresh asset list. The new page references chunk files that exist. The stale references disappear with the old page.
+
+**How do I avoid an endless reload loop?**
+
+Record that you already reloaded for this failure. Reload only on the first failure. Show an error message if it fails again after reloading.
+
+**Can I prevent the error entirely?**
+
+Keeping old chunks available for a while after deploys helps greatly. Long cache lifetimes for hashed files also help. No method removes every stale page case.
+
+**Was this reproduced in a real browser?**
+
+No. This guide used a labelled logic model in Node, checked on 2026-12-15. The model tests the reload guard, and the browser limit is stated plainly.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

@@ -1,0 +1,236 @@
+---
+id: BLG-13855
+title: "How to Write Structured JSON Logs in Express with Pino and a Request Id"
+slug: how-to-write-structured-json-logs-in-express-with-pino-and-a-request-id
+description: "Write structured JSON logs in Express with Pino and a request id, filter lines by id during an incident, and check ids differ per request."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["Express logging", "Pino", "JSON logs", "request id"]
+entities: ["Express", "Pino"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "express pino structured json logs request id tracing"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "Why log JSON instead of plain sentences?"
+    a: "JSON lines carry named fields a tool can filter. You can search by request id, status or path exactly. Plain sentences force fragile text searching. Structured fields win during incidents."
+  - q: "Where does the request id come from?"
+    a: "Your middleware creates one per request, often with a random UUID. A trusted incoming header can supply it instead. Either way, every log line for that request shares it. That sharing enables tracing."
+  - q: "Should logs include request bodies?"
+    a: "Usually no. Bodies can hold passwords and personal data. Log method, path, status and timing instead. Add body fields only with redaction and a clear reason. Safety beats curiosity."
+  - q: "How do I check the setup works?"
+    a: "Send two requests to your app. Read the two JSON lines that appear. Each line should carry a different request id. Then filter the log by one id."
+  - q: "Does Pino slow the app down?"
+    a: "Pino is built for low overhead logging. It writes JSON directly without heavy formatting. Sensible log levels keep volume sane. Measure in your own app if worried."
+---
+
+Write structured JSON logs in Express by adding Pino middleware that stamps every request with a unique request id. Each request then produces one JSON line with method, path, status and response time. During an incident, you filter lines by id and follow one request end to end. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Plain sentence logs collapse under pressure. Searching text for one failed order wastes precious minutes. Fields you can filter turn panic into procedure. A request id is the thread through every line.
+
+Start with {{link:CRS-0036}} for Express foundations. Then read {{link:BLG-10054}} for backend basics and {{link:BLG-10055}} for a first Node server. Extra support sits in {{link:BLG-10056}}, {{link:BLG-10256}}, {{link:BLG-10057}}, {{link:CRS-0035}}, {{link:BLG-10046}} and {{link:BLG-10247}}.
+
+<KeyFacts facts={[{ label: "Logger", value: "Pino with Express middleware" }, { label: "Format", value: "One JSON object per line" }, { label: "Key field", value: "A unique request id" }, { label: "Check", value: "Two requests, two different ids" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Why structured logs beat sentences
+
+A sentence log mixes facts into prose. Tools must guess where each fact sits. Small wording changes break old searches. Incidents expose that fragility fast.
+
+A JSON line names every fact. Status lives in a status field. Path lives in a path field. Filters match fields exactly, with no guessing.
+
+The request id ties lines together. Middleware, route handlers and error handlers share it. One id reconstructs the whole journey. That is the tracing promise.
+
+Pino writes this format natively. It is a JSON logger built for speed. Express middleware wraps it per request. Setup takes a few lines.
+
+Express and Pino are not installed in this writing environment. The JSON line shape below was produced by a labelled stand in script. Library behaviour follows the official Pino and Express documentation linked below. Run the real packages in your project to confirm.
+
+## Install the pieces
+
+You need Express, Pino and its HTTP middleware. Install them in your project folder. Pin versions through your lock file as usual. Nothing else is required to start.
+
+```bash
+npm install express pino pino-http
+```
+
+The middleware package connects Pino to Express. It creates a child logger per request. That child carries the request fields automatically. Your handlers log through it.
+
+Keep one root logger for the app. Startup messages use the root. Request messages use the child. Both write the same JSON shape.
+
+Set the log level through configuration. Development can show debug lines. Production usually shows info and above. Environment variables suit this switch well.
+
+## Add middleware with a request id
+
+Middleware order matters. Register the logger before your routes. Every route then inherits the child logger. Errors in later middleware also get logged.
+
+```js
+const express = require("express");
+const pinoHttp = require("pino-http");
+const crypto = require("node:crypto");
+
+const app = express();
+
+app.use(
+  pinoHttp({
+    genReqId: () => crypto.randomUUID(),
+  })
+);
+```
+
+The genReqId option creates the id. A random UUID needs no coordination. Collisions are practically impossible. Every request gets its own thread.
+
+Some teams accept an incoming id header. Gateways often set one already. Trusting it links logs across services. Only trust headers from your own gateway.
+
+The middleware logs when each response finishes. That line carries status and response time. Slow routes reveal themselves in the timing field. No extra code is needed for that.
+
+<DataTable caption="Fields worth keeping in each log line" columns={["Field", "Example value", "Why it helps"]} rows={[["reqId", "A UUID value", "Traces one request"], ["method", "GET", "Shows the action"], ["path", "/recipes", "Shows the route"], ["status", "200", "Shows the outcome"], ["responseTimeMs", "12", "Shows slowness"]]} />
+
+## Log inside your routes
+
+The child logger rides on the request object. Handlers reach it as req.log. Every line it writes carries the request id. You add only the facts you know.
+
+```js
+app.get("/recipes", (req, res) => {
+  req.log.info({ count: 12 }, "recipes listed");
+  res.json({ recipes: [] });
+});
+```
+
+The object holds structured fields. The string is a short human message. Fields make the line filterable. The message makes it readable.
+
+Log decisions, not noise. A payment retry deserves a line. Every loop iteration does not. Volume hides signal during incidents.
+
+Errors deserve the error level. Include the error object for its stack. The request id still rides along. One filter shows the failure in context.
+
+<Callout type="warning" title="Keep secrets out of logs">Never log passwords, tokens or full request bodies. Logs get copied, shipped and retained. Redact sensitive fields before they reach a line.</Callout>
+
+## Read the JSON lines
+
+A finished request produces one line like the stand in output below. Field order can vary by configuration. The names matter, not the order.
+
+```text
+{"level":30,"time":1765843200000,"reqId":"req-1","method":"GET","path":"/recipes","status":200,"responseTimeMs":12,"msg":"request completed"}
+```
+
+That line came from a small script here, not from Pino itself. It shows the shape your real lines should carry. Your ids will be UUID values. Your times will be real timestamps.
+
+Parse lines with any JSON tool. Filter where status is five hundred or more. Group by path to find failing routes. Sort by response time to find slow ones.
+
+During an incident, start from one bad request. Take its id from an error report or a user complaint. Filter every line with that id. Read the story in order.
+
+## Verify with two requests
+
+Start your app and send two requests. Use a browser or a command line client. Watch the terminal output. Two JSON lines should appear.
+
+Compare the request id fields. They must differ. Same ids would break tracing completely. Different ids prove the generator runs per request.
+
+Then filter the output by one id. Only that request lines should remain. Add a route log line and repeat. Both lines should share the id.
+
+Finally, trigger an error route. Confirm the error line carries the id too. Incidents are exactly when tracing matters. Test that path before you need it.
+
+## Practice the steps in order
+
+Add the middleware to a small app first. Hit one route twice. Read the raw JSON lines slowly. Name every field out loud once.
+
+Next, add a handler log line. Confirm it shares the request id. Then add an error case. Confirm the error line joins the thread.
+
+Finally, filter the collected lines by id. Use a JSON tool or your log platform. The filtered story should read cleanly. That reading skill is the real deliverable.
+
+## Troubleshooting checklist
+
+When no lines appear, check middleware order. Routes registered before the logger bypass it. Move the logger registration earlier. Restart and request again.
+
+When ids repeat, inspect genReqId. A constant return value breaks uniqueness. Use a random UUID generator. Confirm two requests differ after the fix.
+
+When handler lines lack the id, check the logger used. The root logger knows no request. Use req.log inside handlers. Child loggers carry the context.
+
+When volume explodes, raise the log level. Debug lines suit development only. Production info level stays readable. Keep error lines at every level.
+
+## Ship lines to a log platform
+
+Terminal output suits development only. Production lines belong in a log platform. Platforms index fields for fast filtering. Your request id becomes a search box away.
+
+Pino writes to standard output by design. Your platform or container runtime collects that stream. Avoid file writing inside the app itself. Let the platform own storage and rotation.
+
+Keep field names stable over time. Dashboards and alerts depend on them. Renaming a field breaks saved searches. Treat names like a public contract.
+
+Add environment and service fields at the root logger. Multi service searches then separate cleanly. One platform can hold every service safely. Filters do the sorting.
+
+Set retention with intention. Debug heavy services fill storage fast. Info level lines usually deserve weeks, not years. Decide before the first bill arrives.
+
+Alert on error rates, not single lines. One error may be a bad request. A rising rate signals real trouble. Structured fields make rate queries easy.
+
+## Worked example: tracing one slow checkout
+
+Picture a checkout that sometimes crawls. Users complain with order numbers. Your logs hold JSON lines for every request. The hunt starts with fields, not grep guesswork.
+
+Filter lines where path matches checkout. Sort by response time descending. The slowest line shows several seconds. Its request id becomes your thread.
+
+Filter again by that id alone. The handler lines tell the story. A payment retry line appears twice. The delay sits in the payment call, not your code.
+
+That answer took minutes, not hours. The request id did the heavy lifting. Structured fields made each filter exact. This is why the setup pays for itself.
+
+Verify the same flow in your app. Pick any slow route you own. Trace it by id once. The habit sticks after one success.
+
+## Return the id to the caller
+
+Echo the request id in a response header. Users can quote it in support reports. Support then filters logs by that exact id. One header shortens every investigation.
+
+Error pages can display the id too. A short reference code calms frustrated users. It proves the failure was recorded. It also speeds up the first support reply.
+
+Keep the id free of meaning. Random values reveal nothing about your system. Sequential ids leak traffic volume. Randomness is the safer default.
+
+## Common mistakes
+
+### 1. Logging sentences instead of fields
+
+Prose logs resist filtering. Facts hide inside wording. Log named fields with a short message. Tools can then do the searching.
+
+### 2. Registering the logger after routes
+
+Late middleware misses earlier routes. Those requests produce no lines. Register the logger first. Order is part of the setup.
+
+### 3. Reusing one request id
+
+Shared ids merge unrelated stories. Generate a fresh UUID per request. Verify two requests differ. Uniqueness is the whole point.
+
+### 4. Logging secrets and bodies
+
+Bodies hold passwords and personal data. Logs travel far and live long. Log metadata, not payloads. Redact anything sensitive by default.
+
+### 5. Using the root logger in handlers
+
+Root lines lack request context. They cannot join the trace. Use the child logger on the request. Context rides along automatically.
+
+## Go deeper
+
+Read the [Pino project page](https://getpino.io/) for logger options. Read the [Express middleware guide](https://expressjs.com/en/guide/using-middleware/) for registration order. Then revisit {{link:BLG-10256}} and {{link:CRS-0036}}.
+
+## Frequently asked questions
+
+**Why log JSON instead of plain sentences?**
+
+JSON lines carry named fields a tool can filter. You can search by request id, status or path exactly. Plain sentences force fragile text searching. Structured fields win during incidents.
+
+**Where does the request id come from?**
+
+Your middleware creates one per request, often with a random UUID. A trusted incoming header can supply it instead. Either way, every log line for that request shares it. That sharing enables tracing.
+
+**Should logs include request bodies?**
+
+Usually no. Bodies can hold passwords and personal data. Log method, path, status and timing instead. Add body fields only with redaction and a clear reason. Safety beats curiosity.
+
+**How do I check the setup works?**
+
+Send two requests to your app. Read the two JSON lines that appear. Each line should carry a different request id. Then filter the log by one id.
+
+**Does Pino slow the app down?**
+
+Pino is built for low overhead logging. It writes JSON directly without heavy formatting. Sensible log levels keep volume sane. Measure in your own app if worried.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

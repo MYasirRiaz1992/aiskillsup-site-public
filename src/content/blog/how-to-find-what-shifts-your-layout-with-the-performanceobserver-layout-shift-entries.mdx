@@ -1,0 +1,176 @@
+---
+id: BLG-14070
+title: "How to Find What Shifts Your Layout with the PerformanceObserver layout-shift Entries"
+slug: how-to-find-what-shifts-your-layout-with-the-performanceobserver-layout-shift-entries
+description: "Log each layout shift with PerformanceObserver, read the elements that moved, and name the late banner that pushes your article text down."
+category: "Web Development"
+subcategory: "Performance"
+articleType: "How to"
+topics: ["PerformanceObserver", "layout shift", "Cumulative Layout Shift", "CLS", "web performance"]
+entities: ["PerformanceObserver", "LayoutShift", "Chrome DevTools"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "performanceobserver layout-shift entries find shifting elements cls"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-16
+faq:
+  - q: "What does each layout shift entry tell you?"
+    a: "Each entry carries a shift value and a list of sources. The sources name elements that moved and where they moved from and to. That turns a vague jump into a named element. You can then fix the space that element needs."
+  - q: "Why skip entries where hadRecentInput is true?"
+    a: "Those shifts followed a tap, click, or key press within a short window. Readers expect movement after they act, so the metric leaves those shifts out. Counting them would inflate your total. Match the metric rule in your own log."
+  - q: "Why does the observer need buffered set to true?"
+    a: "Buffered delivery hands you entries recorded before your code started listening. Early shifts often happen before a script at the end of the page runs. Without buffering, you would miss the first jump. With buffering, the log covers the whole visit."
+  - q: "What score should you aim for?"
+    a: "Aim for a total under 0.1 on the pages readers use most. That is the good band used by the Core Web Vitals guidance. Treat it as a target, not a promise. Measure on real devices and real networks too."
+  - q: "What fix removes a banner shift?"
+    a: "Reserve space for the banner before it loads. A fixed height or an aspect ratio box holds the layout still. The banner then fills space that was already empty. Text below it never moves."
+---
+
+Find what shifts your layout by listening for layout-shift entries with PerformanceObserver and logging the score plus the elements that moved. The log names the late banner, image, or font swap that pushed your text down, so you fix a named element instead of guessing. This guide was checked on 2026-12-16 and updated on 2026-12-16, following the official browser documentation.
+
+Start with {{link:CRS-0017}} for the DevTools foundations. Then read {{link:BLG-10068}}, {{link:BLG-10069}}, and {{link:BLG-10053}} for the wider speed checks. Keep going with {{link:BLG-11467}}, {{link:BLG-10467}}, {{link:BLG-10070}}, {{link:BLG-10071}}, {{link:BLG-10063}}, {{link:BLG-10428}}, and {{link:BLG-10895}}. Open one slow page of your own beside this guide. You will add a small observer, reload the page, and read the log it prints. Predict first which element you suspect. Then let the entries confirm or correct that guess.
+
+<KeyFacts facts={[{ label: "Entry type", value: "layout-shift" }, { label: "Key fields", value: "value, sources, hadRecentInput" }, { label: "Good total", value: "Under 0.1" }, { label: "Sample total", value: "0.050 from two shifts" }, { label: "Fix pattern", value: "Reserve space early" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## What a layout shift entry contains
+
+Cumulative Layout Shift, shortened to CLS, measures how much visible content moves while a page loads and while a reader uses it. A banner that arrives late and pushes the article down is the classic case. The reader was about to tap a link, and the link moved. That movement is what the metric scores.
+
+The browser records one entry for each shift it detects. Each entry is a LayoutShift object. It carries a value, which is the shift score for that moment. It also carries a sources list. Each source points at an element that moved, with its previous rectangle and its current rectangle. Those rectangles tell you how far the element travelled and in which direction.
+
+One more field matters. The hadRecentInput flag marks shifts that followed a tap, click, or key press within a short window. Movement after a reader action is expected, so those shifts stay out of the CLS total. Your log should skip them for the same reason. Otherwise your number will not match the metric you are trying to improve.
+
+Honest limits first. No browser ran inside this writing environment, so no live page was measured here. The code below follows the documented API, and the summing logic was tested in Node with sample entries shaped like real ones. Sample data is labelled as sample data wherever it appears. Your own page, in your own browser, gives the real numbers.
+
+## Add the observer to a page
+
+PerformanceObserver watches performance entries as the browser records them. You create one observer with a callback, then tell it which entry type to watch. For layout shifts, the type string is layout-shift. Setting buffered to true also delivers entries recorded before your code ran, which covers the earliest jumps on the page.
+
+```js
+let clsTotal = 0;
+
+const observer = new PerformanceObserver((list) => {
+  for (const entry of list.getEntries()) {
+    if (entry.hadRecentInput) continue;
+    clsTotal += entry.value;
+    console.log("shift", entry.value.toFixed(3), "total", clsTotal.toFixed(3));
+    for (const source of entry.sources || []) {
+      const node = source.node;
+      const name = node ? node.nodeName : "unknown element";
+      console.log(
+        " moved:", name,
+        "from y", Math.round(source.previousRect.y),
+        "to y", Math.round(source.currentRect.y)
+      );
+    }
+  }
+});
+
+observer.observe({ type: "layout-shift", buffered: true });
+```
+
+Paste that snippet into the console of the page you are testing, or ship it behind a debug flag during development. Then reload the page and watch the console. Each shift prints its score, the running total, and the elements that moved. A paragraph moving from y 320 to y 380 moved down by sixty pixels. Something above it grew by about that much. That something is your suspect.
+
+Note the guard around the sources list. Some entries arrive with an empty sources list, and older browsers may not fill it in. The guard keeps your logging code from throwing an error. A logger that crashes helps nobody, least of all during a debugging session.
+
+## Read the log and name the culprit
+
+Read the log from the top. The first shift is usually the biggest clue, because early content moves the most text. Look at which element moved and how far. Then ask what sits above that element in the page. A banner slot, an image without dimensions, an embedded frame, or a late web font are the usual answers.
+
+Match the distance to the suspect. If the article text moved down by sixty pixels, look for a block about sixty pixels tall that appeared late. A cookie notice bar fits that size well. An image that loaded without a reserved height also fits. The numbers narrow the search from the whole page to one block.
+
+Check the timing too. Entries arrive in order, so a shift logged right after a slow network request points at that request. The Network panel in DevTools shows when the banner or image finished loading. Line the two views up. When the shift time matches the load time, you have found the cause.
+
+To prove the summing logic before trusting it on a real page, the same filtering and adding steps ran in Node against three sample entries. One sample entry carried hadRecentInput set to true, so it had to be skipped. The run printed the two counted shifts and the total. Here is that real output from the sample run.
+
+```text
+shift 0.040 P moved from y 320 to y 380
+shift 0.010 IMG moved from y 500 to y 520
+total CLS from counted shifts: 0.050
+```
+
+The skipped entry had a value of 0.20, far larger than the counted ones. Leaving it out kept the total at 0.050 instead of 0.250. That difference is exactly why the flag matters. One tap caused movement should not send you hunting for a layout bug that does not exist.
+
+<DataTable caption="Sample entries and how the log treats them" columns={["Sample entry", "Value", "Recent input", "Counted"]} rows={[["Paragraph pushed by banner", "0.040", "No", "Yes"], ["Panel moved after a tap", "0.200", "Yes", "No"], ["Image settled late", "0.010", "No", "Yes"], ["Total", "0.050", "Not applicable", "Sum of counted"]]} />
+
+## Fix the shift by reserving space
+
+Most shifts share one root cause. Space for a late block was not reserved, so the block took space from the content below it. The fix is to reserve that space before the block loads. The layout then stays still while the block fills its own box.
+
+For a banner slot, give the container a minimum height that matches the banner. For images, set width and height attributes so the browser can work out the aspect ratio before the file arrives. For embedded frames, wrap them in a box with a fixed aspect ratio. Each fix tells the browser the final size early.
+
+Fonts need a different touch. A late web font can change line heights and move text. Font display settings and a close fallback font reduce that jump. Preloading the main font file also helps it arrive before first paint. Test each change with the observer still running, one change at a time.
+
+<Callout type="tip" title="Reserve space, then verify">Give every late block its final size before it loads. Then reload with the observer running. The shift entry for that block should disappear, and the total should drop.</Callout>
+
+## Verify the score dropped
+
+Reload the fixed page with the observer in place. The banner still appears, but the paragraph below it no longer moves. No entry prints for that moment, and the running total stays lower. That missing entry is the proof. Compare the new total with the old one and write both numbers down.
+
+Test the states readers actually hit. A logged in header, a dismissed cookie bar, and a slow network all change what loads late. The DevTools network throttling options simulate a slow connection well. A shift that hides on fast office wifi often shows up under throttling. Check mobile widths too, since narrow screens stack blocks differently.
+
+Keep the observer code out of production, or guard it behind a debug flag. Logging every shift for every reader wastes a little work and fills consoles. Some teams send the total to their own analytics instead, which is a fine use of the same code. Either way, the decision should be deliberate, not an accident of a forgotten snippet.
+
+## Worked example: the banner that pushed the article
+
+Picture a news page where the headline jumps down a moment after load. Readers complain, but nobody knows which block causes it. You paste the observer into the console and reload. The log shows one shift of 0.040, with the first paragraph moving from y 320 to y 380.
+
+Sixty pixels of growth above the paragraph points at one suspect. The subscription banner slot sits directly above the article body. Its height matches the movement. The Network panel shows the banner request finishing just before the shift entry time. Three views agree on the same culprit.
+
+You add a minimum height to the banner container, matching the loaded banner. Reload again with the observer running. The banner appears inside its reserved box, the paragraph stays at y 320, and no shift entry prints. The total for the page drops by the full 0.040. The complaint is fixed, and the log proves it.
+
+Record the before and after totals with the date and the page address. That note protects the fix. If a future redesign removes the reserved height, the shift returns and the note explains why it matters. Small numbers, honestly recorded, keep layout work grounded.
+
+## Common mistakes
+
+### 1. Forgetting buffered delivery
+
+Without buffered set to true, you only see shifts after your code starts. The earliest and often largest shift is missed. The log then looks clean while readers still see a jump. Always buffer when debugging load time shifts.
+
+### 2. Counting shifts after reader input
+
+Entries with hadRecentInput set to true follow a tap or click. The metric excludes them, and your log should too. Counting them inflates the total and sends you after false bugs. Skip them before adding to the sum.
+
+### 3. Reading the score but not the sources
+
+A total alone does not name the element that moved. The sources list does that work. Log the element name and both rectangles for every shift. Distance and direction turn a score into a diagnosis.
+
+### 4. Fixing without remeasuring
+
+A reserved height that is too small still lets content move. Reload with the observer after every fix. The entry should vanish, not merely shrink. Trust the log over your eyes, because small shifts are easy to miss visually.
+
+### 5. Testing only on a fast connection
+
+Late blocks arrive quickly on fast wifi, so shifts hide. Throttle the network and test narrow widths as well. Readers on slow phones see the worst version of your page. Measure the page they get, not the page your office gets.
+
+## Go deeper
+
+Read the [PerformanceObserver documentation on MDN](https://developer.mozilla.org/en-US/docs/Web/API/PerformanceObserver). Read the [LayoutShift documentation on MDN](https://developer.mozilla.org/en-US/docs/Web/API/LayoutShift). Read the [Cumulative Layout Shift guide on web.dev](https://web.dev/articles/cls). Then revisit {{link:BLG-11467}} and {{link:CRS-0017}} with your log still open. Change one block at a time, reload, and write down the new total. That habit turns layout debugging into a short, repeatable routine.
+
+## Frequently asked questions
+
+**What does each layout shift entry tell you?**
+
+Each entry carries a shift value and a list of sources. The sources name elements that moved and where they moved from and to. That turns a vague jump into a named element. You can then fix the space that element needs.
+
+**Why skip entries where hadRecentInput is true?**
+
+Those shifts followed a tap, click, or key press within a short window. Readers expect movement after they act, so the metric leaves those shifts out. Counting them would inflate your total. Match the metric rule in your own log.
+
+**Why does the observer need buffered set to true?**
+
+Buffered delivery hands you entries recorded before your code started listening. Early shifts often happen before a script at the end of the page runs. Without buffering, you would miss the first jump. With buffering, the log covers the whole visit.
+
+**What score should you aim for?**
+
+Aim for a total under 0.1 on the pages readers use most. That is the good band used by the Core Web Vitals guidance. Treat it as a target, not a promise. Measure on real devices and real networks too.
+
+**What fix removes a banner shift?**
+
+Reserve space for the banner before it loads. A fixed height or an aspect ratio box holds the layout still. The banner then fills space that was already empty. Text below it never moves.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

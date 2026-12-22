@@ -1,0 +1,230 @@
+---
+id: BLG-13473
+title: "How to Call a Pricing Worker from a Storefront Worker with a Cloudflare Service Binding"
+slug: how-to-call-a-pricing-worker-from-a-storefront-worker-with-a-cloudflare-service-binding
+description: "Call a pricing Worker from a storefront Worker with a Cloudflare service binding. Bind it in config, fetch a price at checkout and handle failures."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+articleType: "Tutorial"
+topics: ["cloudflare service binding", "worker to worker call", "pricing worker", "storefront checkout"]
+entities: ["Cloudflare Workers", "service binding", "Wrangler", "env.PRICING", "fetch"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "cloudflare service binding call another worker pricing"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is a Cloudflare service binding?"
+    a: "It lets one Worker call another Worker directly, without a public address. You declare the binding in the caller config file. The target then appears on the env object in your code."
+  - q: "Which Worker config holds the binding?"
+    a: "The caller holds it. In this tutorial the storefront Worker declares a binding named PRICING. The service value names the pricing Worker on the same account."
+  - q: "Which Worker do I deploy first?"
+    a: "Deploy the pricing Worker first. The storefront deploy fails if its binding points at a Worker that does not exist yet. Later changes should also land in a compatible order."
+  - q: "What happens if pricing is unavailable?"
+    a: "Your checkout code should catch the failure and answer with a clear error. This tutorial returns a 502 style message asking the shopper to retry. Never invent a price when pricing is down."
+  - q: "Can I test service bindings locally?"
+    a: "Yes. Run wrangler dev for each Worker in its own terminal. Wrangler shows whether each service binding is connected. You can also pass several config files to one dev command."
+---
+
+You call a pricing Worker from a storefront Worker by declaring a service binding in the storefront config. The pricing Worker then appears as env.PRICING in your code. At checkout you fetch a price through that binding and handle failure with a clear error.
+
+Splitting pricing into its own Worker has real appeal. Price rules change often and deserve their own deploys. The storefront team can ship pages without touching price logic. One pricing service can serve the shop, an app and a partner feed.
+
+The risk is the seam between the two Workers. Checkout must never guess a price. If pricing is down, the shopper needs an honest message. This tutorial builds the binding, the call and the failure path.
+
+Background on how sites work sits in {{link:CRS-0001}}. The Cloudflare overview in {{link:BLG-10074}} and free deployment guide in {{link:BLG-10073}} set the stage. A fast blog build in {{link:BLG-10063}} shows the publishing side of the same platform.
+
+<KeyFacts facts={[
+  { label: "Binding name", value: "PRICING on the env object" },
+  { label: "Declared in", value: "Storefront Worker config" },
+  { label: "Call style", value: "env.PRICING.fetch with a Request" },
+  { label: "Sample price", value: "2499 PKR for kettle-1" },
+  { label: "Failure answer", value: "502 with a retry message" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why a binding beats a public address
+
+You could call pricing over its public address with normal fetch. That works, but it exposes an internal service to the internet. Anyone could probe your price endpoint. You would need keys, rate limits and constant vigilance.
+
+A service binding skips the public internet entirely. The storefront calls the pricing Worker directly inside Cloudflare. The pricing Worker can stay unreachable from outside. Only Workers with a declared binding can reach it.
+
+Cloudflare documents the call as having no added latency overhead. Both Workers normally run on the same machine for the call. You get separation of concerns without a network hop penalty. That combination is the whole point of the feature.
+
+There are two call styles. The HTTP style forwards a Request and returns a Response. The RPC style calls methods you define on the target Worker. This tutorial uses the HTTP style because price lookup maps neatly to a request.
+
+## Step one: the pricing Worker
+
+The pricing Worker answers one question: what does this product cost. It reads a product id from the query string. Known products return a price as JSON. Unknown products return a 404 error body.
+
+```js
+const prices = {
+  "kettle-1": { price: 2499, currency: "PKR" },
+  "lamp-2": { price: 1750, currency: "PKR" },
+};
+
+export default {
+  async fetch(request) {
+    const id = new URL(request.url).searchParams.get("id");
+    const found = prices[id];
+    if (!found) {
+      return Response.json({ error: "unknown product" }, { status: 404 });
+    }
+    return Response.json({ id, ...found });
+  },
+};
+```
+
+Keep the contract small and explicit. One id in, one price object out. Error bodies carry a short error field. Small contracts are easy to version when rules grow.
+
+Deploy this Worker before the storefront. The binding target must exist on your account first. If you reverse the order, the storefront deploy fails. That failure is annoying but honest, and it protects you from typos.
+
+## Step two: declare the binding in storefront config
+
+The binding lives in the caller config file. For the storefront Worker, add a services entry. The binding field names the env key. The service field names the pricing Worker.
+
+```jsonc
+{
+  "name": "storefront",
+  "main": "src/index.js",
+  "services": [
+    { "binding": "PRICING", "service": "pricing" }
+  ]
+}
+```
+
+The same declaration in TOML config looks like this.
+
+```toml
+name = "storefront"
+main = "src/index.js"
+
+[[services]]
+binding = "PRICING"
+service = "pricing"
+```
+
+Pick one config format for your project and stay with it. Both forms produce the same binding. After deploy, env.PRICING is ready in your handler code. No keys or secrets travel with the call.
+
+Name bindings in clear uppercase words. PRICING tells the next reader exactly what the service does. Vague names like SERVICE1 force a trip to the config file. Clarity here pays off during incidents.
+
+## Worked example: checkout asks pricing for a total
+
+Now the storefront checkout handler uses the binding. It builds a Request with the product id. The host part of that address is a label, not a public route. The binding decides where the request actually goes.
+
+```js
+async function checkout(env, id) {
+  try {
+    const res = await env.PRICING.fetch(
+      new Request(`https://pricing.test/price?id=${id}`)
+    );
+    if (!res.ok) {
+      return { status: 502, body: "Pricing is unavailable. Please try again." };
+    }
+    const data = await res.json();
+    return { status: 200, body: `Total: ${data.price} ${data.currency}` };
+  } catch {
+    return { status: 502, body: "Pricing is unavailable. Please try again." };
+  }
+}
+```
+
+Three paths run through this small function. A known product returns a total the shopper can pay. An unknown product returns the retry message. A thrown error, such as pricing being down, returns the same message.
+
+This logic was tested for this article in Node with a local stand in. The stand in mimicked the binding fetch contract with the same responses. It printed a total of 2499 PKR for kettle-1. Unknown and failing cases both printed the 502 retry message.
+
+That stand in deserves a plain label. No Cloudflare account was used and nothing was deployed. The binding config and call shape follow the official Cloudflare documentation checked on 2026-12-15. Your real deploy adds the platform wiring around the same code.
+
+Notice what the error path refuses to do. It never falls back to a cached or guessed price. A wrong price at checkout creates refunds and anger. An honest retry message creates a short delay. Choose the delay every time.
+
+<Callout type="tip" title="Await the binding call">
+  Always return or await a service binding call that your response needs. Unawaited work can stop when the caller finishes. The shopper would get an answer built on a call that never completed. Await keeps the chain alive until pricing replies.
+</Callout>
+
+## Local development with two Workers
+
+You can run both Workers on your machine. Open one terminal per Worker and start wrangler dev in each. Wrangler reports whether each service binding is connected. A not connected label means the target dev session is missing.
+
+Newer Wrangler also accepts several config files in one command. The first config is the primary Worker exposed over HTTP. The rest stay reachable only through bindings. That mirrors production privacy nicely during development.
+
+Test the failure path locally on purpose. Stop the pricing dev session and run checkout. Your shopper message should appear, not a crash page. Failure drills in development prevent panic in production.
+
+Fetch skills from {{link:BLG-10047}} transfer directly to binding calls. API concepts in {{link:BLG-10046}} explain the request and response contract. Backend structure in {{link:BLG-10054}} shows where a pricing service sits in a bigger system.
+
+## Deploy order and safe changes
+
+First deployment order is strict: pricing first, storefront second. The binding target must exist before the caller deploys. Write this order into your release notes. Future teammates will thank you during a tired Friday deploy.
+
+Later changes need compatible sequencing. Add the new pricing field first, in a way old storefront code tolerates. Then deploy storefront code that uses the field. Remove old fields last, after every caller has moved.
+
+This dance feels slow until it saves you. Independent deploys are the benefit of split Workers. Compatibility discipline is the price. Teams that respect the order ship often and calmly.
+
+When a deploy still goes wrong, recovery exists. Rolling a Worker back in {{link:BLG-13472}} restores the previous version quickly. Know which half of the pair you are rolling back. Restoring storefront alone may revive an old contract expectation.
+
+## Binding pieces in a table
+
+The table below maps each piece of the setup to its job. Use it as a checklist while you wire your own pair. Every row should have a clear answer in your project. Missing rows are where checkout bugs breed.
+
+<DataTable caption="Service binding pieces for the storefront and pricing Workers" columns={["Piece", "Where it lives", "Job"]} rows={[["Pricing Worker", "Its own project and deploy", "Answers price lookups"], ["Binding declaration", "Storefront config file", "Grants access to pricing"], ["env.PRICING", "Storefront handler code", "The callable pricing service"], ["Request with id", "Checkout handler", "Carries the product question"], ["502 retry message", "Checkout error path", "Honest failure for shoppers"]]} />
+
+Read the table from top to bottom during setup. Deploy order follows the same direction. Pricing exists first, access is declared second, calls happen third. The error path is designed before launch, not improvised after.
+
+## Common mistakes
+
+The first mistake is declaring the binding in the wrong config. It belongs to the caller, the storefront. Putting it in the pricing config grants access in the wrong direction. Your code then finds env.PRICING missing at runtime.
+
+The second mistake is deploying the storefront first. The deploy fails because the target Worker does not exist. The error can look mysterious under time pressure. Remember the order: target first, caller second.
+
+The third mistake is trusting the response blindly. Pricing can return an error status or malformed data. Check the status before reading the body as a price. Validate the fields your checkout depends on.
+
+The fourth mistake is leaking internal errors to shoppers. Raw exception text confuses customers and may expose internals. Log the detail for your team and show a short retry message. CORS pain in {{link:BLG-10088}} is a cousin of this boundary care. A REST API build in {{link:BLG-10056}} shows the same contract thinking on a server.
+
+## When RPC fits better than HTTP
+
+The HTTP style used here suits request shaped questions. A price lookup is naturally a small request with a small answer. Many internal services share that shape. Start with HTTP when the contract looks like an endpoint.
+
+RPC suits method shaped services instead. You define methods on the pricing Worker and call them like local functions. Arguments and return values travel without manual request building. Cloudflare recommends RPC for most new internal APIs.
+
+Either style uses the same binding declaration. The config does not change when you switch call styles. That stability lets you start simple and evolve. Choose based on the contract shape, not fashion.
+
+## Limits and costs to know
+
+Each service binding call counts toward your subrequest limit. Checkout making one pricing call is comfortably fine. A page fanning out to fifty bound services needs counting. Design calls as deliberately as database queries.
+
+A single request allows a limited chain of Worker invocations. Deep chains of Workers calling Workers hit that ceiling. Keep your call graph shallow and purposeful. Pricing at depth one is the healthy pattern.
+
+Cloudflare documents service bindings as adding no extra cost of their own. You pay for the Workers themselves as usual. Splitting pricing out does not create a binding tax. Architecture decisions can follow clarity, not billing fear.
+
+## Go deeper
+
+The official [Cloudflare service bindings guide](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/) covers HTTP, RPC and local development. The [Wrangler configuration reference](https://developers.cloudflare.com/workers/wrangler/configuration/) documents every config field. Read the binding lifecycle section before your first production pair.
+
+Start with one small internal service, like pricing. Keep the contract tiny and the failure path honest. Deploy in order and drill the outage case. Soon split Workers will feel like one calm system.
+
+## Frequently asked questions
+
+**What is a Cloudflare service binding?**
+
+It lets one Worker call another Worker directly, without a public address. You declare the binding in the caller config file. The target then appears on the env object in your code.
+
+**Which Worker config holds the binding?**
+
+The caller holds it. In this tutorial the storefront Worker declares a binding named PRICING. The service value names the pricing Worker on the same account.
+
+**Which Worker do I deploy first?**
+
+Deploy the pricing Worker first. The storefront deploy fails if its binding points at a Worker that does not exist yet. Later changes should also land in a compatible order.
+
+**What happens if pricing is unavailable?**
+
+Your checkout code should catch the failure and answer with a clear error. This tutorial returns a 502 style message asking the shopper to retry. Never invent a price when pricing is down.
+
+**Can I test service bindings locally?**
+
+Yes. Run wrangler dev for each Worker in its own terminal. Wrangler shows whether each service binding is connected. You can also pass several config files to one dev command.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

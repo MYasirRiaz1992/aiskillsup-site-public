@@ -1,0 +1,226 @@
+---
+id: BLG-13673
+title: "How to Keep a Live Counter Consistent with a Cloudflare Durable Object"
+slug: how-to-keep-a-live-counter-consistent-with-a-cloudflare-durable-object
+description: "Keep a live counter consistent with a Cloudflare Durable Object by routing every increment to one instance so simultaneous visits cannot overwrite."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+articleType: "Tutorial"
+topics: ["cloudflare durable objects", "live counter", "consistent state", "workers"]
+entities: ["Cloudflare", "Durable Objects", "Workers", "counter"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "cloudflare durable object live counter consistent state"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does a plain key value counter lose visits?"
+    a: "Two visits can read the same value at the same time. Both write back the same next number. One increment overwrites the other silently. Serial handling prevents that race."
+  - q: "What makes a Durable Object consistent for counting?"
+    a: "Every increment goes to one named instance. That instance processes updates in order with its own storage. No rival update interleaves mid step. Each visit adds exactly one."
+  - q: "Was this counter deployed for the article?"
+    a: "No, no Cloudflare account was available during writing. Serial logic was checked with a labelled Node model. Steps follow official documentation checked on 2026-12-15. Test concurrency in your own account."
+  - q: "Can one object count many pages?"
+    a: "Separate named instances suit separate pages better. Each page counter then stays independent. Names such as page slugs keep mapping clear. One instance per counter is the rule."
+  - q: "When should you shard a counter?"
+    a: "Shard only when measured traffic strains one instance. Shards split increments across several objects. Totals then sum every shard. Most counters never need this complexity."
+---
+
+You can keep a live counter consistent with a Cloudflare Durable Object by routing every increment to one named instance. That instance handles updates one at a time, so simultaneous visits cannot overwrite each other. This article was checked on 2026-12-15.
+
+A plain key value store struggles with counters. Two visits can read the same value at once. Both then write back the same next number. One visit silently disappears from the total.
+
+Durable Objects solve that coordination problem. Each object is a single instance with its own storage. Requests for that object go to the same place. Order replaces races.
+
+Start with {{link:CRS-0001}} for request basics, then {{link:BLG-10074}} and {{link:BLG-10073}} for Cloudflare and deploying. Settings in KV in {{link:BLG-13672}} show the contrasting tool. A lean site from {{link:BLG-10063}} can call the counter. Async practice in {{link:BLG-10215}} and fetch practice in {{link:BLG-10047}} support the code.
+
+<KeyFacts facts={[
+  { label: "Pattern", value: "One Durable Object instance" },
+  { label: "Job", value: "Serialise every increment" },
+  { label: "Storage", value: "Object storage per instance" },
+  { label: "Avoid", value: "Plain key value tallies" },
+  { label: "Checked", value: "2026-12-15" },
+  { label: "Limit", value: "No account test here" },
+]} />
+
+## Why counters break in plain key value stores
+
+Counting looks trivial until visits overlap. Read the value, add one, write it back. That sequence has a gap between read and write. Another visit can slip into the gap.
+
+Imagine the counter sits at forty one. Two visits read forty one together. Both compute forty two. Both write forty two, and one visit is lost.
+
+Eventual consistency widens the gap further. Different locations may hold different values briefly. Writes can overwrite fresher writes. Totals drift without any error message.
+
+For a banner, brief drift is harmless. For a counter, drift is the whole product failing. Billing, quotas and inventory need exact order. Coordination is not optional there.
+
+## What a Durable Object gives you
+
+A Durable Object class defines behaviour and state. Each instance has a unique identity and its own storage. Requests addressed to that instance reach the same object. That single meeting point creates order.
+
+Inside the instance, increments run one after another. Each update reads the stored value, adds one and saves it. No rival update interleaves mid step. The total stays exact.
+
+An honest limit applies to this tutorial. No Cloudflare account was available in the writing environment. Nothing was deployed and no live counter was tested on Cloudflare. Steps follow official documentation checked on 2026-12-15.
+
+One instance per counter is the key design choice. A page view counter for one page uses one name. Many pages can each have their own instance. Sharding by page spreads load naturally.
+
+<DataTable caption="KV settings versus Durable Object counters" columns={["Need", "Better tool", "Why"]} rows={[["Banner text", "Workers KV", "Read heavy and tolerant of delay"], ["Feature flags", "Workers KV", "Small settings with rare writes"], ["Page view counter", "Durable Object", "Every increment must count once"], ["Quota tracking", "Durable Object", "Order and accuracy matter"], ["Chat room state", "Durable Object", "One place coordinates members"]]} />
+
+Read the table as a tool choice guide. Settings and counters look similar but behave differently. Matching the tool to the consistency need prevents silent data loss.
+
+## Design the counter object
+
+Give the object two jobs only. Increment and return the new total, or read the current total. Small surfaces are easier to secure and test. Extra jobs invite extra bugs.
+
+Store the count in the object storage. Read it with a default of zero for new counters. Save after every increment before replying. Replies should reflect saved truth.
+
+Name instances with stable identifiers. A page slug makes a readable counter name. Renaming a page then needs a migration plan. Choose names you can keep.
+
+Decide who may increment. Public page views may increment freely. Quota counters need authenticated callers. Design abuse limits before launch, not after.
+
+<Callout type="tip" title="One name, one counter, one order">Route every increment for a counter to the same named instance. Splitting visits across instances recreates the race you came here to fix.</Callout>
+
+## Worked example: one counter for page views
+
+This example routes every increment of a page view counter to one Durable Object instance. Simultaneous visits queue through that instance instead of racing. The Worker forwards requests and returns the total.
+
+```javascript
+export class Counter {
+  constructor(state) {
+    this.state = state;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    let count = (await this.state.storage.get("count")) || 0;
+
+    if (url.pathname === "/increment") {
+      count += 1;
+      await this.state.storage.put("count", count);
+    }
+
+    return new Response(String(count));
+  }
+}
+```
+
+The class holds the counting logic in one place. Storage reads and writes happen inside the instance. Because one instance handles requests in order, increments cannot overwrite each other.
+
+The Worker side resolves the named instance and forwards the request. A stable name such as the page slug keeps visits together. Different names would create different counters. Naming discipline is correctness here.
+
+```javascript
+export default {
+  async fetch(request, env) {
+    const id = env.COUNTER.idFromName("home-page");
+    const stub = env.COUNTER.get(id);
+    return stub.fetch("https://counter.test/increment");
+  },
+};
+```
+
+The serial logic was verified with a small Node model. Three increments were queued and processed one at a time. The model returned one, two and three in order. It is a logic model, not a Cloudflare deployment test.
+
+Compare that with the racy version in your head. Parallel read and write steps can collapse three visits into fewer counts. Serial handling preserves every visit. Order is the feature you are buying.
+
+## Scaling and sharding counters
+
+One instance serialises work, which caps throughput for that counter. A single page counter rarely hits that cap. Viral pages might need a different design. Measure before redesigning.
+
+Sharding splits one hot counter into several instances. Each shard counts part of the traffic. Totals then sum the shards. Accuracy stays, but reading totals gets slower.
+
+Choose shard counts from measured traffic. Guessing wastes complexity on quiet pages. Most counters need exactly one instance. Simple designs fail in simpler ways.
+
+Keep historical reporting separate from live counting. Periodic snapshots can feed charts and reports. The live object stays small and fast. Reporting queries never block increments.
+
+## Testing and checking your work
+
+Test concurrent increments in your own account. Fire many requests at once and compare the final total. Every request should add exactly one. Repeat the test several times.
+
+Test a fresh counter with no stored value. The first increment should return one. Reading before any increment should return zero. Defaults hide bugs when untested.
+
+Test that different names stay separate. Increment one page counter and read another. Totals must not bleed across instances. Naming mistakes show up here.
+
+Test restart behaviour by waiting and reading again. Stored counts should survive quiet periods. Durable storage is the point of the design. Confirm it in your account before launch.
+
+## Reading totals and handling abuse
+
+Reading a counter should not change it. Separate increment and read paths clearly in the object. Dashboards can then poll totals safely. Accidental increments from reads destroy trust in numbers.
+
+Cache displayed totals briefly on busy pages. A page view count rarely needs second level freshness. Short caching reduces calls to the object. Accuracy of stored increments remains exact.
+
+Think about abuse before launch day. Bots can inflate public counters quickly. Rate limits and bot checks reduce fake increments. Decide how much accuracy the display truly needs.
+
+Quota counters need stricter protection than view counters. Authenticate callers and validate request shapes. Log rejected attempts for review. Money adjacent numbers deserve audit trails.
+
+Plan counter resets as explicit operations. Monthly quotas reset on a schedule with records kept. Silent resets confuse support investigations. Record reset time and previous total.
+
+Export periodic snapshots for reporting. Charts should read snapshots, not hammer the live object. Snapshots also survive accidental counter damage. Reporting and counting stay separate concerns.
+
+## Failure modes and honest limits
+
+A single instance is also a single point of coordination. That is the design bargain for consistency. Cloudflare runs the object where needed. Your job is correct naming and logic.
+
+Storage writes should complete before replies. Replying early risks totals that never saved. Sequential code inside the object helps here. Await each storage step deliberately.
+
+Input validation protects the counter from nonsense. Reject unknown paths and malformed requests. Public endpoints attract curious traffic. Strict shapes keep state clean.
+
+Idempotency matters for retrying clients. A retried increment might count twice. Request identifiers can deduplicate retries. Decide whether your counter needs that care.
+
+Time based resets need explicit scheduling logic. Do not rely on someone remembering monthly resets. Automate with records of each reset. Audit trails explain total changes.
+
+Test in your own account before trusting totals. Concurrency behaviour is the whole point of the design. Local models prove logic, not platform behaviour. Honest limits keep expectations correct.
+
+## Common mistakes
+
+### 1. Counting in a plain key value store
+
+Overlapping visits read the same value and overwrite each other. Totals drift silently with no errors. Use a Durable Object for counters. Save KV for settings.
+
+### 2. Using random instance names
+
+Random names create many separate counters. Each holds part of the truth. Totals become meaningless. Use one stable name per counter.
+
+### 3. Replying before saving the new count
+
+A crash after replying can lose the increment. Readers saw a total that storage never kept. Save first, then reply. Order protects truth.
+
+### 4. Letting anyone increment a quota counter
+
+Public increments invite abuse and fake totals. Authenticate callers for sensitive counters. Add rate limits where needed. Design abuse controls early.
+
+### 5. Sharding before measuring traffic
+
+Shards add summing complexity and slower reads. Quiet counters gain nothing from them. Measure real traffic first. Add shards only under proven pressure.
+
+## Go deeper
+
+Official references are [Cloudflare Durable Objects](https://developers.cloudflare.com/durable-objects/) and the [Durable Objects get started guide](https://developers.cloudflare.com/durable-objects/get-started/). Worker basics live at [Cloudflare Workers](https://developers.cloudflare.com/workers/).
+
+Then compare settings in {{link:BLG-13672}} and revisit {{link:BLG-10074}}. Deploy practice in {{link:BLG-10073}} completes the path.
+
+## Frequently asked questions
+
+**Why does a plain key value counter lose visits?**
+
+Two visits can read the same value at the same time. Both write back the same next number. One increment overwrites the other silently. Serial handling prevents that race.
+
+**What makes a Durable Object consistent for counting?**
+
+Every increment goes to one named instance. That instance processes updates in order with its own storage. No rival update interleaves mid step. Each visit adds exactly one.
+
+**Was this counter deployed for the article?**
+
+No, no Cloudflare account was available during writing. Serial logic was checked with a labelled Node model. Steps follow official documentation checked on 2026-12-15. Test concurrency in your own account.
+
+**Can one object count many pages?**
+
+Separate named instances suit separate pages better. Each page counter then stays independent. Names such as page slugs keep mapping clear. One instance per counter is the rule.
+
+**When should you shard a counter?**
+
+Shard only when measured traffic strains one instance. Shards split increments across several objects. Totals then sum every shard. Most counters never need this complexity.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

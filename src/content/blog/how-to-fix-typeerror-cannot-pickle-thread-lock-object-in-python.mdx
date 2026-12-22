@@ -1,0 +1,213 @@
+---
+id: BLG-13681
+title: "How to Fix \"TypeError: cannot pickle '_thread.lock' object\" in Python"
+slug: how-to-fix-typeerror-cannot-pickle-thread-lock-object-in-python
+description: "Fix the Python cannot pickle thread lock error by creating the lock inside each worker process and sending only plain data across the boundary."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+articleType: "Fix an error"
+topics: ["python pickle lock", "multiprocessing worker", "thread lock object", "process boundary"]
+entities: ["Python", "pickle", "multiprocessing", "threading"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "python cannot pickle thread lock object multiprocessing"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why can a lock not be pickled?"
+    a: "A lock is live operating system state, not plain data. Pickle can only rebuild values from stored bytes. A copied lock would guard nothing in the new process."
+  - q: "Where should the lock be created instead?"
+    a: "Create it inside each worker, for example in a pool initializer. Only plain data such as numbers, text and lists should cross between processes. The lock then guards work inside that one process."
+  - q: "What if my class holds a lock and data together?"
+    a: "Split the two concerns before sending. Send the data fields and rebuild the object in the worker. Custom state methods can also drop the lock during pickling and recreate it after."
+  - q: "Does this affect threads as well as processes?"
+    a: "Threads share one process, so no pickling happens between them. The error appears when data crosses a process boundary. Multiprocessing pools and queues are the usual triggers."
+  - q: "Was this error reproduced for this guide?"
+    a: "Yes. Pickling a class with a lock failed in Python 3.12, and a pool with a worker side lock then ran, checked on 2026-12-15. Exact output appears beside the code."
+---
+
+You fix this error by keeping the lock out of anything that crosses a process boundary. Create the lock inside each worker instead. Send only plain data, such as numbers and lists, between processes. A lock is live state, and pickle cannot copy live state.
+
+This guide reproduced the error for real in Python 3.12, checked on 2026-12-15. A small class holding a thread lock goes into pickle, exactly as a multiprocessing pool would do. You will see the exact error, then a working pool that creates its lock on the worker side.
+
+The message is short and honest. It names the object that cannot travel, a thread lock. Your job is to find which object carries that lock. Then you decide where the lock should be born instead.
+
+Guided study in {{link:CRS-0029}} builds the Python basics behind this fix. Indentation trouble in {{link:BLG-10081}} and module trouble in {{link:BLG-10083}} cover nearby errors. Syntax trouble in {{link:BLG-10080}} completes the beginner set. Class basics in {{link:BLG-10206}} explain the object shape used below.
+
+<KeyFacts facts={[
+  { label: "Cause", value: "A lock was sent through pickle" },
+  { label: "Usual trigger", value: "Multiprocessing pool or queue" },
+  { label: "Fix", value: "Create the lock inside the worker" },
+  { label: "What may travel", value: "Plain data such as lists" },
+  { label: "Evidence", value: "Error and pool run in Python 3.12" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why pickle refuses a lock
+
+Pickle turns an object into bytes so another process can rebuild it. Numbers, text, lists and dictionaries rebuild cleanly from bytes. A lock is different. It is a live guard tied to threads in one running process. Bytes cannot capture which thread holds it or who is waiting.
+
+Even if pickle could copy a lock, the copy would be useless. The new process would hold a separate guard that no other process can see. Two guards cannot protect one shared resource. Python refuses early, with a clear error, instead of letting that silent failure happen.
+
+The same refusal applies to other live objects. Open files, network connections, database cursors and generators all resist pickling. When you meet this family of errors, ask one question. Is this thing data, or is it a live connection to the outside world? Data travels. Live things must be recreated where they are used.
+
+Error handling in {{link:BLG-10204}} shows how to read these tracebacks. The regex type error in {{link:BLG-13680}} is a cousin of this one. Both complain that a value cannot do what the code asked.
+
+## Reproducing the error on purpose
+
+Here is the smallest failing program. A counter class creates a lock in its constructor. That design is normal for threaded code. The failure starts only when the object is pickled.
+
+```python
+import pickle, threading
+
+class Counter:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.total = 0
+
+pickle.dumps(Counter())
+```
+
+Real output from this run, trimmed to the useful line:
+
+```text
+TypeError: cannot pickle '_thread.lock' object
+```
+
+Notice that creating the counter worked. Using the lock inside one process would also work. Only the pickle step failed. In a real program, that step hides inside pool machinery, so the traceback may look longer. The final line still names the lock.
+
+This hidden step surprises many people. Calling pool map with a bound method pickles the whole object, lock included. Passing a class instance as an argument does the same. The error then points at multiprocessing internals, far from your class definition.
+
+## Worked example: move the lock inside the worker
+
+The worked example sends a class holding a thread lock toward a multiprocessing worker. It then moves lock creation inside the worker, so only plain data crosses the boundary. A pool initializer creates one lock per worker process. Each task receives a simple list of numbers.
+
+```python
+import multiprocessing as mp, threading
+
+_lock = None
+
+def init_worker():
+    global _lock
+    _lock = threading.Lock()
+
+def add_batch(values):
+    with _lock:
+        return sum(values)
+
+if __name__ == "__main__":
+    with mp.Pool(2, initializer=init_worker) as pool:
+        print(pool.map(add_batch, [[1, 2, 3], [10, 20]]))
+```
+
+Real output from this run:
+
+```text
+[6, 30]
+```
+
+Two workers each summed one batch. The lists travelled through pickle without trouble. The lock never travelled, because each worker created its own. That is the whole pattern: data crosses, live objects are born on arrival.
+
+Be honest about what this lock protects. It guards threads inside one worker process. It does not coordinate between the two workers. If workers must share one counter, you need a multiprocessing lock or a manager, created for that purpose. A thread lock copied per worker cannot do that job, and now you know why Python stops you from trying.
+
+<DataTable caption="Objects and whether pickle can send them to a worker" columns={["Object", "Pickles well", "What to do"]} rows={[["List of numbers", "Yes", "Send it directly"], ["Dictionary of text", "Yes", "Send it directly"], ["Thread lock", "No", "Create it in the worker"], ["Open file", "No", "Open it in the worker"], ["Database connection", "No", "Connect in the worker"]]} />
+
+## Other shapes of the same fix
+
+Sometimes the class itself must travel, because the worker needs its methods. Then teach the class how to pickle without the lock. A getstate method can drop the lock from the saved state. A setstate method can create a fresh lock after rebuilding. The data survives the trip, and the guard is born again on arrival.
+
+That approach suits classes where the lock only protects internal fields. It fails when the lock must be shared with the parent process. No pickle trick can share a thread lock across processes. Sharing needs multiprocessing primitives, which are built for that job.
+
+Another shape avoids the class entirely. Extract the plain fields into a tuple or dictionary. Send that simple bundle to a plain function. Rebuild whatever object you need inside the worker. Simple data plus plain functions is the most reliable multiprocessing style.
+
+Queue based designs hit the same wall. Putting an object with a lock onto a multiprocessing queue pickles it. The error then appears at the put call. The fix is identical: send data, recreate live objects on the far side.
+
+Timeout trouble in {{link:BLG-13682}} and connection trouble in {{link:BLG-13684}} often appear in the same worker code. Reading those guides together builds a full picture of process boundaries.
+
+## Testing the fix properly
+
+Start with a direct pickle test of everything you plan to send. If pickle dumps succeeds on the arguments, the pool will accept them. This ten second check finds hidden locks before the pool traceback buries the clue.
+
+Then run the pool with small known inputs. Check the results by hand, as the worked example does with sums of 6 and 30. Small inputs make wrong answers obvious. Grow the batches only after the small case passes.
+
+Also test worker startup on its own. An initializer that fails can hang or crash the pool in confusing ways. Keep initializers short: create locks, open connections, load read only data. Heavy work belongs in tasks, not in setup.
+
+Finally, test with the real class if you kept one. Send it, use it in the worker, and confirm the rebuilt lock actually guards. A lock that exists but is never used is decoration, not protection.
+
+<Callout type="tip" title="Data crosses, live objects are born on arrival">
+  Before sending anything to a worker, ask whether it is data or a live connection. Send the data. Recreate locks, files and connections inside the worker that will use them.
+</Callout>
+
+## Extra practice: pickle test everything before the pool
+
+Write a tiny script that imports your task arguments and pickles them. Run it before starting any pool. If pickle refuses, the error appears in isolation, with your object named plainly. That is far kinder than a traceback threaded through pool machinery.
+
+Apply the test to return values as well. Workers send results back through the same pickle path. A result object holding a lock, a file or a connection fails on the return trip. The failure then looks like a worker crash, which sends debugging in the wrong direction.
+
+Keep a short list of what your tasks send and receive. Plain numbers, text, lists and dictionaries belong on the safe side. Anything with a lock, a socket or an open file belongs on the recreate side. Review the list whenever a task signature changes.
+
+Try the exercise with a class you already own. Pickle an instance and read the result honestly. If it fails, find the live object inside and decide where it should be born instead. That single experiment teaches the boundary better than any diagram.
+
+Teams benefit from making the pickle test part of code review. A new task argument gets the test before merge. The boundary stays clean because someone checks it on purpose, every time.
+
+## Common mistakes
+
+### 1. Blaming the pool instead of the object
+
+The pool only reports what pickle refused. The real cause is a live object inside your arguments. Test pickle on the arguments directly to see it plainly.
+
+### 2. Expecting a copied lock to coordinate processes
+
+A per worker lock guards only that worker. Cross process sharing needs multiprocessing primitives. Decide which kind of sharing your design truly needs.
+
+### 3. Hiding the lock deep in a nested object
+
+The lock may sit inside a helper object inside your main object. Pickle still finds it. Search the whole object graph, not just the top level fields.
+
+### 4. Sending bound methods of lock holding objects
+
+A bound method pickles its whole object. Prefer plain functions plus plain data. That style keeps the boundary clean and obvious.
+
+### 5. Forgetting files and connections have the same rule
+
+Locks are only the famous case. Open files and sockets refuse pickle too. Recreate every live resource inside the worker.
+
+## A short checklist before you ship the fix
+
+Confirm every task argument pickles cleanly in isolation. Confirm every return value does the same. Confirm locks, files and connections are created inside workers, never sent to them. Confirm the pool still produces correct results on small known inputs. If all four checks pass, the boundary is clean and the error cannot return through this path. Keep the checklist beside the pool code, where the next editor will see it before adding a new argument type.
+
+## Go deeper
+
+Read the official reference: [Python pickle module](https://docs.python.org/3/library/pickle.html)
+
+Read the worker pool reference: [Python multiprocessing](https://docs.python.org/3/library/multiprocessing.html)
+
+Then practise with your own class. Guided study in {{link:CRS-0029}}, class basics in {{link:BLG-10206}} and error handling in {{link:BLG-10204}} deepen the skill. The timeout guide in {{link:BLG-13682}} covers the next worker trap.
+
+## Frequently asked questions
+
+**Why can a lock not be pickled?**
+
+A lock is live operating system state, not plain data. Pickle can only rebuild values from stored bytes. A copied lock would guard nothing in the new process.
+
+**Where should the lock be created instead?**
+
+Create it inside each worker, for example in a pool initializer. Only plain data such as numbers, text and lists should cross between processes. The lock then guards work inside that one process.
+
+**What if my class holds a lock and data together?**
+
+Split the two concerns before sending. Send the data fields and rebuild the object in the worker. Custom state methods can also drop the lock during pickling and recreate it after.
+
+**Does this affect threads as well as processes?**
+
+Threads share one process, so no pickling happens between them. The error appears when data crosses a process boundary. Multiprocessing pools and queues are the usual triggers.
+
+**Was this error reproduced for this guide?**
+
+Yes. Pickling a class with a lock failed in Python 3.12, and a pool with a worker side lock then ran, checked on 2026-12-15. Exact output appears beside the code.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

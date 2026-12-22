@@ -1,0 +1,241 @@
+---
+id: BLG-13318
+title: "What Is Probability Calibration and How Does Platt Scaling Fix Scores?"
+slug: what-is-probability-calibration-and-how-does-platt-scaling-fix-scores
+description: "Calibration checks whether seventy percent scores happen seventy percent of the time, and Platt scaling pulls overconfident scores back."
+category: "AI Concepts"
+subcategory: "Machine Learning"
+articleType: "What is"
+topics: ["probability calibration", "Platt scaling method", "overconfident model scores", "Brier score check"]
+entities: ["Platt scaling", "logistic regression", "Brier score", "reliability diagram"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "probability calibration platt scaling fix scores"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does a calibrated seventy percent score mean?"
+    a: "Among many events scored near seventy percent, about seventy percent actually happen. The score matches the real frequency."
+  - q: "Does calibration change which cases rank highest?"
+    a: "Platt scaling preserves ranking, because it applies a smooth increasing curve. Order stays identical while the probability values become honest."
+  - q: "How much data does Platt scaling need?"
+    a: "A few hundred held out cases with known outcomes usually suffice. More data gives a steadier curve, especially at extreme scores."
+  - q: "What is the Brier score?"
+    a: "It averages squared gaps between predicted probability and the actual outcome. Lower is better, and calibration usually improves it."
+  - q: "When is Platt scaling a poor choice?"
+    a: "When the miscalibration shape is not smooth and S shaped. Isotonic regression then fits more flexible corrections with enough data."
+---
+Probability calibration asks whether scores mean what they say. Events scored at seventy percent should happen about seventy percent of the time. Many models fail that simple test badly.
+
+Platt scaling fixes overconfident or underconfident scores. It fits a small logistic curve mapping raw scores to honest probabilities. Ranking stays identical, but the numbers become trustworthy.
+
+Honest limits come first. Scores here are labelled sample data generated in Python on 2026-12-15. Platt scaling was fitted by hand with NumPy, because scikit-learn is not installed here.
+
+Model scoring background in {{link:BLG-10164}} sets the scene. The evaluation ideas in {{link:BLG-10165}} and the classification habits in {{link:BLG-10166}} support this topic.
+
+<KeyFacts facts={[
+  { label: "Calibrated means", value: "Score matches real frequency" },
+  { label: "Sample data", value: "2000 synthetic scored events" },
+  { label: "Raw problem", value: "Strong overconfidence at extremes" },
+  { label: "Platt fix", value: "Logistic curve on raw scores" },
+  { label: "Brier improvement", value: "0.2292 down to 0.2121 on test data" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Accuracy is not calibration
+
+A model can rank cases perfectly and still lie about probability. Imagine every event that happens scores above every event that does not. Ranking is flawless, yet scores may cluster near 0.99 and 0.01 absurdly.
+
+Decisions often need honest probabilities, not just ranking. Pricing risk, triaging patients and setting alert thresholds all depend on real frequencies. Overconfident scores distort every such decision.
+
+Calibration checks group scores into bins. Each bin compares average score against actual event rate. A reliability diagram plots those pairs against the perfect diagonal.
+
+Bins below the diagonal mean overconfidence. Scores promise more than reality delivers. Bins above the diagonal mean underconfidence, where events happen more often than promised.
+
+The beginners course {{link:CRS-0018}} introduces model outputs gently. Scores feel like probabilities by default. Calibration is the discipline of verifying that feeling.
+
+## Worked example: checking ten score bins
+
+The sample contains 2000 synthetic events with deliberately overconfident scores. True probabilities were stretched toward extremes before outcomes were drawn. Binning exposes the damage clearly.
+
+Events scored between 0.9 and 1.0 average 0.954. Only 83.5 percent of them actually happen. The model promises near certainty and delivers noticeably less.
+
+At the low end, scores between 0.0 and 0.1 average 0.049. Yet 20.9 percent of those events happen. The model dismisses cases that occur one time in five.
+
+Middle bins behave better. Scores near 0.45 see events 48.2 percent of the time. Overconfidence mainly poisons the extremes, which is exactly where decisions feel safest.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(3)
+true_p = rng.beta(2, 2, 2000)
+y = (rng.random(2000) < true_p).astype(float)
+logit = np.log(true_p / (1 - true_p))
+score = 1 / (1 + np.exp(-1.9 * logit))
+for lo in np.arange(0, 1, 0.1):
+    m = (score >= lo) & (score < lo + 0.1)
+    print(round(lo, 1), int(m.sum()),
+          round(score[m].mean(), 3), round(y[m].mean(), 3))
+```
+
+Selected exact output rows appear below. Every extreme bin shows score and rate far apart. That gap is miscalibration measured, not guessed.
+
+```text
+0.0 287 0.049 0.209
+0.4 166 0.451 0.482
+0.9 291 0.954 0.835
+```
+
+<DataTable caption="Sample calibration bins before any fix" columns={["Score bin", "Events", "Average score", "Actual rate"]} rows={[["0.0 to 0.1", "287", "0.049", "0.209"], ["0.2 to 0.3", "175", "0.250", "0.366"], ["0.4 to 0.5", "166", "0.451", "0.482"], ["0.6 to 0.7", "183", "0.650", "0.585"], ["0.8 to 0.9", "217", "0.851", "0.705"], ["0.9 to 1.0", "291", "0.954", "0.835"]]} />
+
+<Callout type="warning" title="Calibrate on held out data">
+  Fit the calibration curve on cases the model never trained on. Training scores look artificially good and teach the curve the wrong lesson.
+</Callout>
+
+## How Platt scaling repairs scores
+
+Platt scaling fits logistic regression with one input. That input is the raw model score, usually on a logit scale. The output is a corrected probability.
+
+Two parameters shape the curve. One shifts scores up or down overall. The other stretches or compresses confidence toward the middle.
+
+In the sample, the fitted slope is 0.482. Values below one pull extreme scores inward. A raw score of 0.9 becomes a calibrated 0.743.
+
+A raw 0.7 becomes 0.602 after scaling. A raw 0.3 rises to 0.401. Every score moves toward honest middle ground, matching the bin evidence.
+
+Ranking survives untouched. Higher raw scores always map to higher calibrated scores. Any threshold decision can be re-expressed on the new scale.
+
+Fitting used the first 1000 sample events. Testing used the remaining 1000 events. That separation keeps the improvement claim honest.
+
+## Measuring the improvement
+
+The Brier score averages squared probability errors. Perfect confident correctness scores zero. Confident wrongness scores near one per case.
+
+Raw scores earn a test Brier score of 0.2292. Calibrated scores improve it to 0.2121. The fix removes a meaningful chunk of probability error.
+
+Recheck the bins after scaling as well. Calibrated bin averages should hug actual rates closely. One summary number never replaces the reliability diagram.
+
+Calibration can drift over time. User behaviour and data pipelines change underneath models. Recheck bins on fresh outcomes regularly, and refit when gaps reopen.
+
+Background in {{link:BLG-10167}} and {{link:BLG-10168}} covers model monitoring. The threshold reading in {{link:BLG-10169}} shows why honest scores matter for decisions.
+
+## Platt scaling or isotonic regression
+
+Platt scaling assumes a smooth S shaped correction. That assumption suits many overconfident models, especially margin based ones. Two parameters also resist overfitting on modest data.
+
+Isotonic regression fits a flexible staircase instead. It can capture odd correction shapes that Platt scaling misses. The price is hunger for more calibration data.
+
+Choose Platt scaling first for small calibration sets. Choose isotonic when thousands of held out cases exist. Validate either choice on data the calibrator never saw.
+
+Neither method fixes a model that ranks badly. Calibration repairs probability meaning, not discrimination. A useless ranking stays useless at any scale.
+
+Related reading in {{link:BLG-10170}} and {{link:BLG-10171}} covers model quality broadly. The probability basics in {{link:BLG-10172}} underpin every claim here.
+
+## Calibration in real decision systems
+
+Threshold policies depend on honest probabilities. Alerting above seventy percent only makes sense when seventy means seventy. Miscalibration silently rewrites your intended policy.
+
+Expected value calculations suffer even more. Multiplying payoffs by inflated probabilities overstates every opportunity. Budgets built on overconfidence bleed money quietly.
+
+Human reviewers also anchor on displayed scores. A 0.95 label discourages scrutiny that 0.74 would invite. Calibrated displays support better human judgement, not just better maths.
+
+Subgroup calibration deserves separate checks. Overall bins can hide miscalibration inside one region or demographic. Fair systems verify honesty where decisions actually land.
+
+Document calibration data and dates beside the model. Scores mean something specific, fitted on specific outcomes. That provenance belongs in every model card.
+
+## Choosing bin counts wisely
+
+Ten bins suit a few thousand cases comfortably. Each sample bin here holds well over one hundred events. Rates inside such bins are stable enough to judge.
+
+Small datasets need fewer bins. Five bins with adequate counts beat twenty bins of noise. Empty or tiny bins produce dramatic but meaningless rates.
+
+Equal count bins offer an alternative. Each bin holds the same number of cases, so rate precision stays even. Score ranges then vary, which captions must explain.
+
+Plot bin counts under the reliability diagram. Readers should see where evidence is thick or thin. A wild point from twelve cases deserves little weight.
+
+Always pair the diagram with a numeric score. Brier score summarises overall probability quality. Diagram plus number together prevent cherry picked storytelling.
+
+## Why models become overconfident
+
+Training rewards confident correctness on seen data. Flexible models memorise quirks and push scores toward extremes. Unseen cases then receive certainty the evidence cannot support.
+
+Margin based models produce scores that were never probabilities. Their distances from a boundary need mapping before probability language applies. Platt scaling was designed for exactly that situation.
+
+Class imbalance also distorts score meaning. Rare event models trained on resampled data inherit shifted base rates. Calibration on natural frequencies repairs that shift.
+
+Even well built models drift as the world changes. Calibration checks belong in routine monitoring. Honest probabilities are maintenance, not a one time achievement.
+
+Calibration plots belong in stakeholder reviews. A reliability diagram communicates honesty faster than tables of metrics. Decision makers grasp the diagonal gap instantly.
+
+Keep the raw scores stored alongside calibrated ones. Auditors may need to reconstruct decisions later. Version both the model and its calibration curve together.
+
+Recalibration is cheap compared with retraining. A fresh curve on recent outcomes restores honesty quickly. Schedule it whenever outcome data refreshes.
+
+Test calibration after every model change. New features and retraining reshape score distributions. Yesterday honest probabilities can drift without any warning.
+
+Store outcome data with the same care as features. Calibration quality can never exceed outcome quality. Delayed or missing labels quietly poison the curve.
+
+## Common mistakes
+
+### 1. Trusting scores as probabilities blindly
+
+Output numbers between zero and one invite false confidence. Bin them against real outcomes first. Evidence beats formatting every time.
+
+### 2. Calibrating on training data
+
+Training scores are optimistically separated. The fitted curve learns that fantasy. Always calibrate on held out cases with known outcomes.
+
+### 3. Judging by accuracy alone
+
+Accuracy ignores probability quality completely. A calibrated model and a reckless one can share accuracy. Brier score and bins reveal the difference.
+
+### 4. Calibrating once and forgetting
+
+Data drift breaks calibration quietly. Recheck bins on recent outcomes on a schedule. Refit the curve when gaps grow.
+
+### 5. Expecting calibration to fix ranking
+
+Scaling preserves order exactly. Bad ranking needs better features or a better model. Calibration only makes the numbers honest.
+
+## Practice tasks
+
+Regenerate the sample and print all ten bins. Mark which bins sit above or below the diagonal. Describe the miscalibration shape in one sentence.
+
+Next, apply the fitted mapping to scores 0.2, 0.5 and 0.8 by hand. Use slope 0.482 and intercept near zero on the logit scale. Confirm extremes move inward most.
+
+Finally, split the sample differently and refit. Compare Brier improvement across splits. Stable gains mean the method, not luck, deserves credit.
+
+## Go deeper
+
+Read the official scikit-learn calibration guide: [Probability calibration](https://scikit-learn.org/stable/modules/calibration.html)
+
+Read the official CalibratedClassifierCV reference: [CalibratedClassifierCV](https://scikit-learn.org/stable/modules/generated/sklearn.calibration.CalibratedClassifierCV.html)
+
+Then revisit {{link:BLG-10164}} for scoring basics and {{link:BLG-10165}} for evaluation. Bin your own model scores before trusting a single probability.
+
+## Frequently asked questions
+
+**What does a calibrated seventy percent score mean?**
+
+Among many events scored near seventy percent, about seventy percent actually happen. The score matches the real frequency.
+
+**Does calibration change which cases rank highest?**
+
+Platt scaling preserves ranking, because it applies a smooth increasing curve. Order stays identical while the probability values become honest.
+
+**How much data does Platt scaling need?**
+
+A few hundred held out cases with known outcomes usually suffice. More data gives a steadier curve, especially at extreme scores.
+
+**What is the Brier score?**
+
+It averages squared gaps between predicted probability and the actual outcome. Lower is better, and calibration usually improves it.
+
+**When is Platt scaling a poor choice?**
+
+When the miscalibration shape is not smooth and S shaped. Isotonic regression then fits more flexible corrections with enough data.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

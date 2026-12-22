@@ -1,0 +1,166 @@
+---
+id: BLG-14073
+title: "How to Rate Limit a Login Endpoint at the Edge with Cloudflare Rate Limiting Rules"
+slug: how-to-rate-limit-a-login-endpoint-at-the-edge-with-cloudflare-rate-limiting-rules
+description: "Add a Cloudflare rate limiting rule for repeated login posts, test that normal sign in still works, and check rapid failures get blocked."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+articleType: "How to"
+topics: ["rate limiting", "Cloudflare WAF", "login security", "edge rules"]
+entities: ["Cloudflare", "WAF", "HTTP 429"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "cloudflare rate limiting rules login endpoint edge block"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-16
+faq:
+  - q: "What does a rate limiting rule actually count?"
+    a: "It counts matching requests from one counting key, usually the visitor IP address, inside a time window. Login posts to your sign in path are the match here. Crossing the count triggers the action. Normal browsing stays outside the match."
+  - q: "Why limit at the edge instead of the origin?"
+    a: "Edge rules stop repeat attempts before they reach your server. Your origin then spends its effort on real readers. The rule also works even when the app itself is busy. Origin checks still matter as a second layer."
+  - q: "Can the rule block your own office?"
+    a: "Yes, if many staff share one public IP address and sign in often. Shared addresses pool their counts together. Test with your office address in mind and set the limit with headroom. An allow rule can exempt trusted addresses."
+  - q: "What should a blocked attempt receive?"
+    a: "A clear block response, commonly a 429 status, tells honest clients to slow down. Cloudflare block actions return their own response page or status depending on settings. Keep the message plain and free of account details. Never reveal whether an account exists."
+  - q: "Does rate limiting replace strong passwords?"
+    a: "No, it only slows guessing down. Strong unique passwords and multi factor authentication still do the heavy lifting. Rate limits buy time and cut noise. Layer the defences instead of picking one."
+---
+
+Rate limit a login endpoint at the edge by adding a Cloudflare rate limiting rule that counts repeated login posts from one address and blocks them for a short period once they cross a limit you choose. Normal sign in keeps working, while rapid failed attempts get stopped before they reach your origin server. This guide was checked on 2026-12-16 and updated on 2026-12-16, following the official Cloudflare documentation.
+
+Start with {{link:CRS-0001}} for the internet foundations. Then read {{link:BLG-10074}}, {{link:BLG-10073}}, and {{link:BLG-10054}} for the Cloudflare and backend background. Keep going with {{link:BLG-10257}}, {{link:BLG-10260}}, {{link:BLG-10855}}, {{link:BLG-11256}}, {{link:BLG-11873}}, {{link:BLG-10071}}, and {{link:BLG-11658}}. Open your Cloudflare dashboard beside this guide, but change nothing yet. First you will find your exact login path and decide a fair limit. Those two facts make the rule safe to enable.
+
+<KeyFacts facts={[{ label: "Match", value: "POST to the login path" }, { label: "Counted by", value: "Visitor IP address" }, { label: "Sample limit", value: "5 posts, then block" }, { label: "Blocked reply", value: "429 or block page" }, { label: "Main risk", value: "Shared office address" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Why the login endpoint needs a limit
+
+A login form is a guessing machine if nothing slows it down. Attackers try passwords from leaked lists against known email addresses. Each attempt costs your server a password hash check, which is deliberately expensive work. Thousands of attempts can crowd out real readers while hunting for one weak account.
+
+Rate limiting changes the maths. A human who mistypes a password tries a handful of times, then resets it. A guessing script wants hundreds or thousands of tries. A rule that allows a small number of posts per address per window, then blocks for a while, fits the human pattern and frustrates the script pattern. The gap between those patterns is where your limit belongs.
+
+Putting the rule at the Cloudflare edge adds one more advantage. Blocked attempts never reach your origin server at all. Your app keeps its capacity for real sign ins and real pages. The rule also holds during a traffic spike, when origin based checks might be too busy to run well.
+
+Honest limits first. No Cloudflare account was opened and no rule was created inside this writing environment. The steps follow the official Cloudflare rate limiting documentation checked on 2026-12-16. Available periods, counting options, and actions vary by plan, so check your own dashboard against the docs. A small counting simulation ran in Node and is labelled as a simulation. Your dashboard events and your own test sign ins give the real proof. This guide is defensive only. It slows attacks on your own site and teaches nothing about attacking anyone else.
+
+## Find the exact login request
+
+Open your site and watch a real sign in in the browser Network panel. Note the path the form posts to and the method it uses. Many apps post to a path like /login, while others use an API path such as /api/auth/login. Your rule must match the real path, or it will count nothing while looking correct.
+
+Match the POST method as well as the path. Loading the login page is a GET request, and readers may reload it freely. Counting page loads would punish normal browsing. Counting only posts targets the guessing behaviour. If your app posts to the same path for other actions, narrow the match further with the tools your plan offers.
+
+Decide the limit with your real readers in mind. A common starting shape allows a small burst of attempts in a minute, then blocks that address for a short period. Shared addresses need headroom. An office, a school, or a mobile carrier can put many people behind one public address. Their counts pool together, so a limit tuned for one person can block a whole building.
+
+## Build the rule in Cloudflare
+
+In the Cloudflare dashboard, open your domain and find the security rules area, where rate limiting rules live under the WAF. Create a new rate limiting rule and give it a clear name, such as Login post limit. A name that states the path and purpose saves confusion months later.
+
+Set the match expression to your login path with the POST method. In expression terms, that is a URI path equal to your login path, combined with a request method equal to POST. Use the expression builder if raw expressions feel new. Then set the counting characteristic to the visitor IP address, the period, and the request count that triggers the rule. Choose the block action and the mitigation timeout, which is how long a blocked address stays blocked.
+
+Where your plan offers a log or simulate style action, start there. Logging shows what the rule would have caught, without blocking anyone. Read a few days of events and confirm the matches are login posts, not normal traffic. Then switch the action to block. If your plan has no log action, start with a generous limit and tighten it after watching events.
+
+<Callout type="warning" title="Test the office address problem">Many staff behind one public address share one counter. Set the limit with headroom, or add an allow rule for trusted addresses. A rule that locks out your own team on Monday morning teaches the wrong lesson.</Callout>
+
+Keep the blocked response plain. A 429 status with a short message tells honest clients to wait and retry. Do not reveal whether an account exists, whether the password was close, or how many attempts remain. Those details help guessers and hurt nobody else. Plain and boring is the right tone for a block page.
+
+## Simulate the counting before you trust it
+
+A tiny Node simulation shows the counting shape. It allows five login posts from one address, then answers 429. A second address keeps its own counter and is unaffected. The addresses below are documentation ranges, safe to print and never real visitors. This is a simulation of the logic, not a Cloudflare test, and the output is real.
+
+```js
+const limit = 5;
+const counts = new Map();
+function loginPost(address) {
+  const next = (counts.get(address) || 0) + 1;
+  counts.set(address, next);
+  return next > limit ? 429 : 401;
+}
+```
+
+```text
+attempt 1 from 203.0.113.10 -> 401
+attempt 2 from 203.0.113.10 -> 401
+attempt 3 from 203.0.113.10 -> 401
+attempt 4 from 203.0.113.10 -> 401
+attempt 5 from 203.0.113.10 -> 401
+attempt 6 from 203.0.113.10 -> 429
+attempt 7 from 203.0.113.10 -> 429
+attempt 1 from 198.51.100.7 -> 401
+```
+
+Read the pattern, not just the numbers. The first five attempts reach the app and fail as wrong passwords, shown here as 401. Attempt six never reaches the app. The edge answers 429 instead. Meanwhile the second address signs in normally, because counters are per address. That separation is the whole point of counting by address.
+
+Real Cloudflare rules add the time window and the mitigation timeout on top of this shape. Counts reset as the window passes. A blocked address becomes unblocked after the timeout. Your chosen numbers decide how patient the rule is with a forgetful human and how stubborn it is with a script.
+
+<DataTable caption="What each attempt meets with the sample limit" columns={["Attempt", "From one address", "Result"]} rows={[["1 to 5", "Within the limit", "Reaches the app, wrong password reply"], ["6 and later", "Over the limit", "Blocked at the edge with 429"], ["Any", "Different address", "Own counter, normal handling"], ["After timeout", "Block expired", "Attempts allowed again"]]} />
+
+## Test like a reader, then like a script
+
+Test in a safe order. First, sign in normally with correct details and confirm nothing changed. Then sign out and mistype your password a few times, staying under the limit. Each failure should look like the usual wrong password page. Normal readers must feel no difference.
+
+Next, cross the limit on purpose with your own test account. Keep posting wrong passwords until the block appears. Confirm the response is the plain block or 429 you configured. Note how long the block lasts, and confirm sign in works again after the timeout. Use only your own account on your own site for this test.
+
+Check the Cloudflare security events view as well. The blocked requests should appear there, matched by your rule name. If events show page loads or asset requests, your match is too broad. Fix the expression before trusting the rule. Events are the ground truth for what a rule actually catches.
+
+Finally, think about the shared address case again. Ask whether staff, students, or customers share a public address. If they do, raise the limit, lengthen the window maths, or allow trusted addresses. Write the chosen numbers and the reason in a note beside the rule name. Future changes then start from knowledge, not guesswork.
+
+## Worked example: a course site slows password guessing
+
+Picture a small course site with a login page at /login. Logs show bursts of failed sign ins overnight, hundreds from single addresses. Real students mistype once or twice, then use the reset link. The gap between student behaviour and script behaviour is wide, so a limit fits well.
+
+The owner creates a rate limiting rule matching POST requests to /login, counted by IP address. The starting limit allows a modest burst per minute, then blocks the address for a short timeout. The rule runs in log style first, where the plan allows it. Events confirm the matches are login posts only, and the overnight bursts stand out clearly.
+
+The action switches to block. The next burst stops at the edge after a handful of attempts, and the origin logs go quiet. Students sign in as before, including a class sharing one school address, because the limit had headroom for shared use. The owner keeps strong password guidance and multi factor options in place. The edge rule slows guessing, and the account defences handle the rest.
+
+## Common mistakes
+
+### 1. Matching the whole site instead of the login post
+
+A broad match counts page loads and asset requests. Readers then get blocked for browsing. Match the login path and the POST method. Check events to confirm only login posts are counted.
+
+### 2. Setting the limit for one person only
+
+Shared addresses pool many people into one counter. Offices and schools hit tight limits fast. Set headroom, or allow trusted addresses. Test with your own team in mind.
+
+### 3. Blocking with no log stage or test
+
+A wrong expression can lock out real readers at once. Log first where your plan allows, or start generous. Test normal sign in, a few failures, then the block. In that order, every time.
+
+### 4. Revealing account details in the block reply
+
+Messages about existing accounts help guessers narrow their lists. Keep the block response plain. A short wait and retry message is enough. Silence about accounts is a feature.
+
+### 5. Treating the limit as the only defence
+
+Rate limiting slows guessing but does not fix weak passwords. Keep strong password rules and multi factor authentication. Watch events for new patterns. Layers hold when one layer bends.
+
+## Go deeper
+
+Read the [Cloudflare rate limiting rules documentation](https://developers.cloudflare.com/waf/rate-limiting-rules/). Read the [Cloudflare email records guide](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/) for the DNS side of account safety. Then revisit {{link:BLG-10260}} and {{link:CRS-0001}} before you enable any rule. Change one number at a time, watch the events view, and keep notes with dates. That care keeps the rule protective instead of disruptive.
+
+## Frequently asked questions
+
+**What does a rate limiting rule actually count?**
+
+It counts matching requests from one counting key, usually the visitor IP address, inside a time window. Login posts to your sign in path are the match here. Crossing the count triggers the action. Normal browsing stays outside the match.
+
+**Why limit at the edge instead of the origin?**
+
+Edge rules stop repeat attempts before they reach your server. Your origin then spends its effort on real readers. The rule also works even when the app itself is busy. Origin checks still matter as a second layer.
+
+**Can the rule block your own office?**
+
+Yes, if many staff share one public IP address and sign in often. Shared addresses pool their counts together. Test with your office address in mind and set the limit with headroom. An allow rule can exempt trusted addresses.
+
+**What should a blocked attempt receive?**
+
+A clear block response, commonly a 429 status, tells honest clients to slow down. Cloudflare block actions return their own response page or status depending on settings. Keep the message plain and free of account details. Never reveal whether an account exists.
+
+**Does rate limiting replace strong passwords?**
+
+No, it only slows guessing down. Strong unique passwords and multi factor authentication still do the heavy lifting. Rate limits buy time and cut noise. Layer the defences instead of picking one.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

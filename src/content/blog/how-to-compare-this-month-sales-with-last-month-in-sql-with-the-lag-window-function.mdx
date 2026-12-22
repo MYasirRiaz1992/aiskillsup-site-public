@@ -1,0 +1,196 @@
+---
+id: BLG-13867
+title: "How to Compare This Month Sales with Last Month in SQL with the LAG Window Function"
+slug: how-to-compare-this-month-sales-with-last-month-in-sql-with-the-lag-window-function
+description: "Group orders by month in SQL and use the LAG window function to place last month sales beside this month so the change computes in one query."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["SQL LAG function", "window functions", "monthly sales", "month comparison"]
+entities: ["SQL", "LAG"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "sql lag window function compare monthly sales previous month"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "What does the LAG function return?"
+    a: "LAG returns a value from a previous row in the ordered result. With monthly rows ordered by month, it returns last month sales. The first row has no previous row, so it returns null. That null is correct, not an error."
+  - q: "Why group orders by month before using LAG?"
+    a: "LAG works across result rows, so each row must represent one month. Grouping first turns many orders into one total per month. Then LAG steps between months. Skipping the grouping compares single orders instead."
+  - q: "How do I calculate the change between months?"
+    a: "Subtract the LAG value from the current month total in the same select list. The first month change is null because the previous value is null. Wrap with a case expression if you need a label. Keep null visible rather than faking zero."
+  - q: "What if a month has no orders at all?"
+    a: "That month produces no grouped row, so LAG skips to the last month with sales. The comparison then spans two months silently. Generate a month list and join totals onto it to expose gaps. Decide based on how your report should treat empty months."
+  - q: "Does LAG work in PostgreSQL and SQLite?"
+    a: "Yes. Both support window functions including LAG with an over clause. The example here was run in SQLite and the shape matches PostgreSQL. Date grouping syntax differs between engines. Check your engine docs for month truncation."
+---
+
+Compare this month sales with last month in SQL by grouping orders into monthly totals, then applying the LAG window function. LAG places the previous row value beside the current row. Subtracting gives the change in one query, with no self join needed. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Monthly comparison is the first question every sales report answers. Are we up or down against last month. Doing it in application code means fetching totals and pairing them by hand. SQL can pair them where the data already lives.
+
+Start with {{link:CRS-0032}} for the SQL course behind this query. Then read {{link:BLG-10065}}, {{link:BLG-10066}} and {{link:BLG-10033}} for database and join background. Extra support sits in {{link:BLG-10306}}, {{link:BLG-10232}}, {{link:BLG-10305}}, {{link:BLG-10505}}, {{link:BLG-10032}}, {{link:BLG-10465}} and {{link:BLG-10626}}.
+
+<KeyFacts facts={[{ label: "Function", value: "LAG window function" }, { label: "First step", value: "Group orders by month" }, { label: "Ordering", value: "Over clause sorted by month" }, { label: "First month", value: "Previous value is null" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Build the monthly totals first
+
+LAG compares rows, so rows must mean months. Start by grouping orders into one total per month. A common table expression keeps that step readable. The window function then works on the grouped result.
+
+```sql
+CREATE TABLE orders (id INTEGER PRIMARY KEY, ordered_on TEXT, total INTEGER);
+INSERT INTO orders VALUES
+  (1, '2026-09-03', 120),
+  (2, '2026-09-20', 80),
+  (3, '2026-10-05', 150),
+  (4, '2026-10-11', 100),
+  (5, '2026-11-02', 300);
+```
+
+This sample data is invented for the lesson and small enough to check by hand. September totals 200 from two orders. October totals 250, and November totals 300. Keep those three numbers in mind while reading the result.
+
+In SQLite, the first seven characters of an ISO date give the month. PostgreSQL users would truncate the date to month instead. The grouping idea is identical across engines. Only the date expression changes spelling.
+
+## Add LAG to fetch the previous month
+
+The LAG function takes the column to look back at. The over clause defines the row order for looking back. Ordering by month makes previous mean last month. Without that order, previous has no meaning.
+
+```sql
+WITH monthly AS (
+  SELECT substr(ordered_on, 1, 7) AS month, SUM(total) AS sales
+  FROM orders
+  GROUP BY month
+)
+SELECT
+  month,
+  sales,
+  LAG(sales) OVER (ORDER BY month) AS previous_month,
+  sales - LAG(sales) OVER (ORDER BY month) AS change_amount
+FROM monthly
+ORDER BY month;
+```
+
+That exact query was run in SQLite for this article. Here is the output it produced, with empty fields where values are null. Read it against the hand checked totals above.
+
+```text
+2026-09|200||
+2026-10|250|200|50
+2026-11|300|250|50
+```
+
+October shows previous sales of 200 and a change of 50. November shows previous sales of 250 and a change of 50. The pairing works exactly as intended. One query produced totals, previous values and changes together.
+
+## Respect the null in the first month
+
+September has no previous month in the data. LAG returns null, and the subtraction stays null. That emptiness is honest reporting. Inventing a zero would claim sales grew from nothing.
+
+Reports sometimes need a label instead of a blank. A case expression can show text such as no previous month. Keep the numeric column null and add the label beside it. Mixing text into a numeric column breaks later maths.
+
+Percentage change needs the same care. Dividing by the previous value fails when that value is null or zero. Guard the division with a case check. A missing percentage beats a crashed report.
+
+Remember that null is not zero in comparisons either. Filtering rows where change is greater than zero quietly drops the first month. That may be exactly what a growth report wants. Just make the choice on purpose.
+
+<DataTable caption="Reading the monthly comparison result" columns={["Month", "Sales", "Previous month", "Change"]} rows={[["2026-09", "200", "null", "null"], ["2026-10", "250", "200", "50"], ["2026-11", "300", "250", "50"]]} />
+
+## Watch for missing months
+
+Grouping only creates rows for months that have orders. A month with zero orders vanishes from the result. LAG then reaches back to the last month with sales. The comparison silently spans a gap.
+
+Whether that matters depends on the report. A shop that closed for a month should show that hole. Generate a list of months and left join the totals onto it. Empty months then appear with null or zero sales, as you choose.
+
+The generated month list also stabilises charts. Every month occupies its slot on the axis. Gaps become visible dips instead of compressed timelines. Readers trust charts that show their holes.
+
+Decide the empty month policy with the report owner. Finance and marketing may want different treatments. Write the choice beside the query as a comment. Future editors should not guess why months appear or vanish.
+
+<Callout type="tip" title="Check totals by hand once">Pick one month and sum its orders manually. Compare with the grouped total in the result. That single check catches grouping and date mistakes early.</Callout>
+
+## Extend the pattern carefully
+
+LAG accepts an offset for looking further back. An offset of twelve compares against the same month last year. That seasonal view suits retail and tourism data. The over clause ordering stays the same.
+
+A default value can replace the null for the first row. Supplying zero is tempting for tidy output. Resist it unless the report truly means zero. Honest nulls prevent false growth claims.
+
+Partitioning splits the lookback into groups. With several stores, partition by store so each store compares with its own past. Without partitioning, one store month would compare against another store. Partitions are where window functions earn their keep.
+
+Keep the query in layers as it grows. Group first, then window, then format. Each layer stays easy to test alone. A single giant select hides which step went wrong.
+
+## Add percentage change with care
+
+Owners often ask for percentage growth beside the raw change. Divide the change by the previous month sales and multiply by one hundred. Round the result for display. Keep full precision in the stored value if later maths needs it.
+
+Guard the division as noted earlier. A previous value of zero makes percentage meaningless. Show a dash or a label in that cell instead. The raw change still tells the story.
+
+Small bases produce dramatic percentages. Growth from 10 to 30 reads as two hundred percent. Present raw change and percentage together. Readers then judge scale and rate at once.
+
+Sort order stays by month for trend reading. Sorting by change answers a different question about best months. Keep the trend table chronological. Offer a separate ranking if the owner wants one.
+
+Label the columns in plain words for the report. Previous month and change beat cryptic abbreviations. Month labels should read as dates, not raw text keys. Formatting belongs in the final select layer.
+
+Export needs differ from screen needs. Spreadsheet users prefer raw numbers over formatted text. Keep a numeric version of the query for export. One query shape can serve both with a formatting switch.
+
+Keep the tested sample query in your project notes. When the real report misbehaves, rerun the sample first. If the sample still returns three clean rows, the pattern is sound and the real data holds the problem. That quick split saves hours of guessing today.
+
+## Worked example: three months of shop sales
+
+Picture a small shop reviewing autumn sales. September brought 200, October brought 250 and November brought 300. The owner asks how each month compares with the one before. The LAG query answers in one run.
+
+The result shows October up 50 on September. November is up 50 on October. September shows no previous value, because the data starts there. The owner sees steady growth and an honest starting point.
+
+Verify the same shape on your own orders table. Group by month, add LAG ordered by month, and subtract. Check one month total by hand and confirm the first month previous value is empty. Those two checks validate the whole pattern.
+
+If your engine is PostgreSQL, swap the month expression for date truncation. The window part stays identical. That portability is a quiet strength of standard window functions. Learn the shape once and reuse it everywhere.
+
+## Common mistakes
+
+### 1. Applying LAG before grouping
+
+LAG over raw orders compares single orders, not months. Group into monthly totals first. Then apply the window function to grouped rows. Order of operations decides meaning.
+
+### 2. Forgetting the over clause order
+
+Window functions need an explicit row order. Without ordering by month, previous is arbitrary. Always state the order inside the over clause. Deterministic queries are trustworthy queries.
+
+### 3. Replacing the first null with zero
+
+Zero claims sales grew from nothing in month one. Null says there is no previous month. Keep null unless the business defines otherwise. Honest blanks beat false growth.
+
+### 4. Ignoring months with no orders
+
+Missing months make LAG skip across gaps. Generate a month list when gaps must show. Join totals onto that list before windowing. Visible holes prevent silent span errors.
+
+### 5. Dividing by the previous value unchecked
+
+Percentage change divides by last month sales. Null or zero there breaks the maths. Guard with a case expression. Show no percentage when none exists.
+
+## Go deeper
+
+Read the [PostgreSQL window functions reference](https://www.postgresql.org/docs/current/functions-window.html) for LAG options and offsets. Read the [SQLite window functions page](https://www.sqlite.org/windowfunctions.html) for the engine used in the tested example. Then revisit {{link:BLG-10306}} and {{link:CRS-0032}}.
+
+## Frequently asked questions
+
+**What does the LAG function return?**
+
+LAG returns a value from a previous row in the ordered result. With monthly rows ordered by month, it returns last month sales. The first row has no previous row, so it returns null. That null is correct, not an error.
+
+**Why group orders by month before using LAG?**
+
+LAG works across result rows, so each row must represent one month. Grouping first turns many orders into one total per month. Then LAG steps between months. Skipping the grouping compares single orders instead.
+
+**How do I calculate the change between months?**
+
+Subtract the LAG value from the current month total in the same select list. The first month change is null because the previous value is null. Wrap with a case expression if you need a label. Keep null visible rather than faking zero.
+
+**What if a month has no orders at all?**
+
+That month produces no grouped row, so LAG skips to the last month with sales. The comparison then spans two months silently. Generate a month list and join totals onto it to expose gaps. Decide based on how your report should treat empty months.
+
+**Does LAG work in PostgreSQL and SQLite?**
+
+Yes. Both support window functions including LAG with an over clause. The example here was run in SQLite and the shape matches PostgreSQL. Date grouping syntax differs between engines. Check your engine docs for month truncation.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

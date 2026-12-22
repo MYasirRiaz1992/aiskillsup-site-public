@@ -1,0 +1,221 @@
+---
+id: BLG-13854
+title: "How to Log Out Every Open Tab at Once with the BroadcastChannel API"
+slug: how-to-log-out-every-open-tab-at-once-with-the-broadcastchannel-api
+description: "Log out every open tab at once with the BroadcastChannel API, send one logout message, and verify both tabs show the signed out state."
+category: "Web Development"
+subcategory: "Frontend"
+articleType: "Tutorial"
+topics: ["BroadcastChannel API", "logout sync", "JavaScript tabs", "session handling"]
+entities: ["BroadcastChannel", "postMessage"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "broadcastchannel api logout all tabs sync javascript"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "Does the sending tab receive its own message?"
+    a: "No. A channel never delivers a message back to its sender. Other tabs on the same channel receive it. The sending tab handles its own logout directly. That split is by design."
+  - q: "Do tabs need the same channel name?"
+    a: "Yes. Only channels with the identical name hear each other. Pick one clear name like auth. Every tab of your site should use it. A typo creates a silent separate channel."
+  - q: "Does this replace server side session ending?"
+    a: "No. The broadcast only updates open tabs. Your server must still end the session properly. Tabs showing a login screen is presentation. Real security lives on the server."
+  - q: "What about tabs on a different subdomain?"
+    a: "BroadcastChannel stays within one origin. A different subdomain is a different origin. Those tabs will not hear the message. Plan separate handling if that matters."
+  - q: "How do I test the logout sync quickly?"
+    a: "Open your account page in two tabs. Sign out in the first tab. Watch the second tab return to login. Both tabs should agree within a moment."
+---
+
+Log out every open tab at once by broadcasting a logout message on a named BroadcastChannel when a reader signs out. Other tabs hear the message and return to the login screen. One sign out then covers the whole browser. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+People open account pages in several tabs. Signing out in one tab leaves the others looking logged in. That stale screen confuses readers and worries them. A tiny broadcast fixes the mismatch.
+
+Start with {{link:CRS-0008}} for DOM and event basics. Then read {{link:BLG-10050}} for frontend foundations and {{link:BLG-10053}} for DevTools checks. Extra support sits in {{link:BLG-10051}}, {{link:BLG-10012}}, {{link:BLG-10217}}, {{link:BLG-10222}}, {{link:BLG-10215}} and {{link:CRS-0003}}.
+
+<KeyFacts facts={[{ label: "API", value: "BroadcastChannel" }, { label: "Channel name", value: "One shared name, such as auth" }, { label: "Message", value: "A small object with a type field" }, { label: "Scope", value: "Same origin tabs only" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## How BroadcastChannel messaging works
+
+A BroadcastChannel is a named message bus. Tabs create a channel with the same name. Any tab can post a message to it. Every other tab on that channel receives it.
+
+The sender never hears its own message. That rule prevents echo loops. The sending tab already knows what happened. Only listeners need the news.
+
+Messages can be simple objects. A type field names the event. Extra fields can carry small details. Keep payloads tiny and free of secrets.
+
+Channels live within one origin. Your site tabs hear each other. Other sites never hear your channel. The browser enforces that boundary.
+
+Node also ships BroadcastChannel, so the message flow was tested there for this guide. Tab behaviour follows the MDN documentation linked below. Verify in two real browser tabs before shipping.
+
+## Create the channel in every tab
+
+Each page that cares about auth creates the channel. Use the exact same name everywhere. Store it in one shared module if you can. Consistency prevents silent mismatches.
+
+```js
+const authChannel = new BroadcastChannel("auth");
+```
+
+One line is the whole setup. No server connection is involved. No polling timer runs in the background. The browser routes messages internally.
+
+Guard for older browsers if needed. Check that BroadcastChannel exists before creating it. Unsupported browsers simply skip the sync. Logout still works in the active tab.
+
+Name the channel after its job. Auth describes this channel well. Future message types can share it. Login and session refresh events fit naturally.
+
+## Send the logout message
+
+Your sign out handler does three things. It ends the session with the server. It updates the current tab. It broadcasts the news to other tabs.
+
+```js
+async function signOut() {
+  await fetch("/api/logout", { method: "POST" });
+  authChannel.postMessage({ type: "logout" });
+  window.location.href = "/login";
+}
+```
+
+Order matters here. End the server session first. Then tell the other tabs. A tab should never show logged out while the session lives.
+
+The message object stays minimal. A type field is enough for logout. Never include tokens or passwords in broadcasts. Other tabs do not need secrets to react.
+
+Redirect the current tab last. The broadcast already left before navigation. Other tabs react while this tab reloads. Everyone lands on the login screen together.
+
+<DataTable caption="Logout flow across tabs" columns={["Step", "Where", "What happens"]} rows={[["1", "Active tab", "Server session ends"], ["2", "Active tab", "Logout message broadcasts"], ["3", "Other tabs", "Message received, redirect to login"], ["4", "Active tab", "Redirect to login"]]} />
+
+## Listen and react in other tabs
+
+Every tab also registers a message listener. The listener checks the message type. A logout type triggers the same redirect. Unknown types get ignored safely.
+
+```js
+authChannel.onmessage = (event) => {
+  if (event.data.type === "logout") {
+    window.location.href = "/login";
+  }
+};
+```
+
+Keep the reaction simple and total. Clear any local user state first if you store it. Then redirect to the login page. Partial updates leave stale names on screen.
+
+The tested Node run showed the same shape. One channel posted a logout object. The second channel received it and read the type. Browser tabs follow the same contract.
+
+Add a login message type later if useful. Tabs stuck on login could refresh after sign in elsewhere. That symmetry feels polished. Start with logout, since it protects people.
+
+<Callout type="warning" title="Broadcast is not security">The message only updates screens. Ending the server session is the real logout. Always call your logout endpoint first, then broadcast.</Callout>
+
+## Handle edge cases calmly
+
+A tab may sit on a public page. Redirecting it to login could annoy readers. Only react on pages that show account data. A page flag can gate the redirect.
+
+A tab may hold unsaved form work. A sudden redirect loses that work. Warn or save drafts where forms matter. Account settings pages deserve that care.
+
+Close the channel when a page unloads if you manage many channels. One channel per page rarely needs it. Long lived single page apps should tidy up. The close method ends listening cleanly.
+
+Multiple accounts complicate the picture. A logout for one account should not kick another. Include an account identifier in the message if needed. Compare it before redirecting.
+
+Keep the identifier non sensitive. An internal user id is fine. Tokens and emails do not belong in broadcasts. Minimal data is safer data.
+
+## Practice the steps in order
+
+Build a tiny two page test first. One page has a sign out button. The other page just listens and logs. Open both in separate tabs.
+
+Click sign out in the first tab. Watch the second tab react. Confirm the message type arrives intact. That small loop proves the channel wiring.
+
+Then wire the real redirect. Test with the account page open twice. Sign out in one tab. Both tabs should show the login screen.
+
+Finally, test a public page tab. It should stay put during logout. Gating by page type proves itself there. Edge cases deserve the same proof as the main path.
+
+## Troubleshooting checklist
+
+When nothing arrives, compare channel names. One different letter splits the bus. Search your code for every channel creation. All names must match exactly.
+
+When the sender reacts twice, check your listener. The sender should not receive its own message. Double reactions mean duplicate handlers. Register the listener once per page.
+
+When tabs on another subdomain stay logged in, remember origin scope. BroadcastChannel cannot cross origins. That limit is a security feature. Handle subdomains with server checks instead.
+
+When logout feels slow, check the server call order. The broadcast waits for the session endpoint. A slow endpoint delays every tab. Profile that endpoint before blaming the channel.
+
+## Add a login message for symmetry
+
+Logout sync solves the scary direction. Login sync solves the annoying one. A tab stuck on the login page can refresh itself. Readers stop wondering why they look signed out.
+
+Broadcast a login type after successful sign in. Listening tabs check their current page. Login pages reload into the account view. Other pages ignore the message quietly.
+
+Keep the same channel for both types. One bus, two message kinds. The listener switch stays small. Future session events join the same place.
+
+Session expiry deserves a message too. When an API call returns unauthorised, broadcast it. Every tab then lands on login together. One expiry, one consistent story.
+
+Test each message type in two tabs. Logout, login and expiry paths all matter. A minute of clicking prevents support tickets. Write the three checks into your release routine.
+
+Resist broadcasting ordinary navigation. Tabs should stay independent for browsing. Sync only account state changes. Restraint keeps the feature trustworthy.
+
+## Worked example: an account page in two tabs
+
+Picture a reader checking orders. The account page sits open in two tabs. They sign out in the first tab before lending the laptop. The second tab must not stay exposed.
+
+The sign out handler calls the logout endpoint. The server ends the session. The handler broadcasts the logout message. The first tab redirects to login.
+
+The second tab receives the message instantly. Its listener reads the logout type. It clears local user state. It redirects to the login screen too.
+
+The reader glances at both tabs. Both show the signed out state. The laptop changes hands safely. One click protected every tab.
+
+Verify with your own two tabs. That ten second test is the real proof. Repeat it after any auth refactor. Sync regressions hide easily.
+
+## Name channels for future growth
+
+One auth channel may not stay alone forever. Theme changes and cart updates also suit broadcasts. Give each concern its own channel name. Separate buses prevent message cross talk.
+
+Document the names in one module. Export constants instead of repeating strings. A renamed channel then updates everywhere at once. Typos become import errors instead of silence.
+
+Keep message types in the same module. A shared list prevents spelling drift. Listeners and senders agree by construction. Small structure, large reliability.
+
+## Common mistakes
+
+### 1. Broadcasting before ending the session
+
+Tabs would show logged out while the session lives. Call the logout endpoint first. Broadcast only after success. Order protects honesty.
+
+### 2. Using different channel names
+
+Mismatched names create separate buses. Messages vanish silently. Define the name once and share it. Search the codebase to confirm.
+
+### 3. Putting secrets in the message
+
+Broadcasts reach every tab of the origin. Tokens never belong there. Send a type and nothing sensitive. Minimal payloads stay safe.
+
+### 4. Redirecting public pages too
+
+Readers on public pages did nothing wrong. Gate the reaction to account pages. Respect the page the reader chose. Logout sync should not hijack browsing.
+
+### 5. Treating the broadcast as security
+
+Screens updating is presentation only. The server session decides real access. Always end the session server side. Then let tabs follow.
+
+## Go deeper
+
+Read the [MDN BroadcastChannel reference](https://developer.mozilla.org/en-US/docs/Web/API/BroadcastChannel) for the full interface. Read the [MDN postMessage reference](https://developer.mozilla.org/en-US/docs/Web/API/BroadcastChannel/postMessage) for sending rules. Then revisit {{link:BLG-10222}} and {{link:CRS-0008}}.
+
+## Frequently asked questions
+
+**Does the sending tab receive its own message?**
+
+No. A channel never delivers a message back to its sender. Other tabs on the same channel receive it. The sending tab handles its own logout directly. That split is by design.
+
+**Do tabs need the same channel name?**
+
+Yes. Only channels with the identical name hear each other. Pick one clear name like auth. Every tab of your site should use it. A typo creates a silent separate channel.
+
+**Does this replace server side session ending?**
+
+No. The broadcast only updates open tabs. Your server must still end the session properly. Tabs showing a login screen is presentation. Real security lives on the server.
+
+**What about tabs on a different subdomain?**
+
+BroadcastChannel stays within one origin. A different subdomain is a different origin. Those tabs will not hear the message. Plan separate handling if that matters.
+
+**How do I test the logout sync quickly?**
+
+Open your account page in two tabs. Sign out in the first tab. Watch the second tab return to login. Both tabs should agree within a moment.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

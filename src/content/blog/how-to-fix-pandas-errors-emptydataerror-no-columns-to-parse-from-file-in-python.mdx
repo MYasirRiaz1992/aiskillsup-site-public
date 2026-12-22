@@ -1,0 +1,244 @@
+---
+id: BLG-13884
+title: "How to Fix \"pandas.errors.EmptyDataError: No columns to parse from file\" in Python"
+slug: how-to-fix-pandas-errors-emptydataerror-no-columns-to-parse-from-file-in-python
+description: "Fix the pandas EmptyDataError by checking the file size and header row before parsing, so an empty export reports clearly instead of crashing."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+articleType: "Fix an error"
+topics: ["pandas read_csv", "EmptyDataError", "empty CSV file", "data import"]
+entities: ["Python", "pandas"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "pandas emptydataerror no columns parse file empty csv"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "What causes No columns to parse from file?"
+    a: "The file contains no readable rows, so pandas finds no header and no columns. A zero byte export is the usual cause. Check the file size before parsing."
+  - q: "Is a header only file also an error?"
+    a: "No. A file with a header row and no data rows parses into an empty table with named columns. Only a file with nothing parseable raises this error."
+  - q: "How do I check the file before reading it?"
+    a: "Use the os module to get the file size and reject zero bytes with a clear message. You can also read the first line to confirm a header exists."
+  - q: "Should I catch EmptyDataError in code?"
+    a: "Yes, when empty exports are a known possibility. Catch it and report the file name clearly. Let other errors still crash so real problems stay visible."
+  - q: "How do I confirm the fix worked?"
+    a: "Run the import on the empty file and on a good file. The empty one should print your clear message. The good one should load rows and totals as before."
+---
+
+The error means pandas opened your file and found nothing to turn into columns. A zero byte export is the usual cause. Check the file size and header row before parsing, and an empty export reports a clear message instead of crashing the import. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Data imports fail at the worst moments, usually right before a report is due. This particular failure is honest and simple though. The file is empty, and pandas refuses to invent columns for it. Your job is to detect that case early and say so plainly.
+
+Start with {{link:CRS-0029}} for Python foundations. Then read {{link:BLG-10084}}, {{link:BLG-10082}} and {{link:BLG-10083}} for nearby Python errors. Extra support sits in {{link:BLG-10117}}, {{link:BLG-10203}}, {{link:BLG-10204}}, {{link:BLG-10000}}, {{link:BLG-10002}}, {{link:BLG-10103}} and {{link:BLG-10008}}.
+
+<KeyFacts facts={[{ label: "Error", value: "pandas.errors.EmptyDataError" }, { label: "Usual cause", value: "A zero byte file" }, { label: "Header only file", value: "Parses as an empty table" }, { label: "Fix", value: "Check size and header before parsing" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## What pandas needs from a CSV file
+
+The read_csv function expects at least a header row. The header names become the column names of your table. Data rows then fill those columns. Without a header, pandas has no structure to build.
+
+An empty file offers nothing at all. There is no header, no rows and no separator to detect. Pandas raises EmptyDataError with the message No columns to parse from file. The message describes the file, not your code.
+
+A header only file is different. It parses into a table with named columns and zero rows. That result is valid and often useful. Knowing the difference saves you from fixing a case that was never broken.
+
+## Reproduce the error with an empty export
+
+Create a zero byte file and hand it to read_csv. This mirrors a sales export that produced nothing overnight.
+
+```python
+import pandas as pd
+
+df = pd.read_csv("sales.csv")
+print(df.shape)
+```
+
+Running that code against a zero byte file produced this exact error:
+
+```text
+pandas.errors.EmptyDataError: No columns to parse from file
+```
+
+Check the file size to confirm the diagnosis. The os module reports the size in bytes.
+
+```python
+import os
+
+print(os.path.getsize("sales.csv"))
+```
+
+That printed 0 for the empty export. Zero bytes means the export step produced nothing. Your import code is the messenger, not the culprit. The real investigation moves upstream to whoever writes the file.
+
+## Check the file before parsing
+
+Guard the import with a size check. Reject zero byte files with a message that names the file. Clear messages turn a midnight crash into a one line explanation.
+
+```python
+import os
+import pandas as pd
+
+path = "sales.csv"
+if os.path.getsize(path) == 0:
+    print(f"{path} is empty. Nothing to import.")
+else:
+    df = pd.read_csv(path)
+    print(df.shape)
+```
+
+The empty export now prints your message and the program continues. A good file flows into read_csv as before. One check separates a known case from a crash.
+
+Also peek at the first line when size alone is not enough. A file full of spaces has size but no header. Reading one line and stripping it reveals whether real content exists.
+
+```python
+with open(path, encoding="utf-8") as handle:
+    first_line = handle.readline().strip()
+print(repr(first_line))
+```
+
+An empty first line in a nonempty file means blank lines or spaces. Treat that like the empty case. Your message can say the header row is missing, which points at the export format.
+
+## Catch the error as a safety net
+
+Checks cover the cases you predict. A try block covers the rest. Catch EmptyDataError specifically and report the file name. Other errors should still surface loudly.
+
+```python
+from pandas.errors import EmptyDataError
+
+try:
+    df = pd.read_csv(path)
+except EmptyDataError:
+    print(f"{path} has no columns to parse. Check the export.")
+    df = None
+```
+
+Setting df to None marks the import as skipped. Later code can test for None before using the table. That pattern keeps one bad file from poisoning the whole run.
+
+Combine both defences. The size check gives the friendliest message for the common case. The except block catches odd files that slip past. Belt and braces is reasonable for imports that run unattended.
+
+<DataTable caption="File shapes and pandas behaviour" columns={["File content", "read_csv result", "Your action"]} rows={[["Zero bytes", "EmptyDataError raised", "Report empty export"], ["Header row only", "Empty table with columns", "Treat as no sales yet"], ["Header plus rows", "Normal table", "Continue as usual"], ["Spaces and blank lines", "EmptyDataError raised", "Report missing header"]]} />
+
+<Callout type="tip" title="Name the file in your message">An import folder may hold dozens of files. A message without the file name forces a hunt. Always include the path that failed.</Callout>
+
+## Tell empty apart from merely quiet
+
+A header only file deserves its own handling. It parsed successfully, so the export ran. There simply were no sales in the period. Report that as information, not failure.
+
+```python
+open("header.csv", "w").write("date,amount\n")
+df = pd.read_csv("header.csv")
+print(df.shape)
+print(list(df.columns))
+```
+
+That printed a shape of zero rows and two columns, with the column names listed. Your code can check the row count and print a calm no data message. Distinguishing quiet days from broken exports keeps trust in your reports.
+
+A good file proves the normal path still works. One data row is enough for a smoke test.
+
+```python
+open("good.csv", "w").write("date,amount\n2026-12-16,120\n")
+df = pd.read_csv("good.csv")
+print(df.shape)
+print(df["amount"].sum())
+```
+
+That printed one row, two columns and a total of 120. Keep a tiny known good file for testing imports. It separates file problems from code problems in seconds.
+
+## Hunt the upstream cause
+
+An empty export has a cause worth finding. The export job may have crashed before writing. A filter may have matched no records and written nothing at all. A disk may have filled at the wrong moment.
+
+Check timestamps first. A file modified at the usual export time with zero bytes suggests the job ran and wrote nothing. An old timestamp suggests the job never ran. Those are different problems with different owners.
+
+Ask for a header even when there is no data. A well behaved export writes the header row always. Then quiet days parse cleanly and only true failures raise errors. That one change makes your import far calmer.
+
+Log every empty file you skip. A pattern of empty Mondays tells a story. Single events are accidents, repeated events are systems. Your log turns anecdotes into evidence.
+
+## Importing many files safely
+
+Real imports rarely read one file. A folder holds daily exports, and one empty file should not kill the rest. Loop over the files and guard each one separately. Collect the successes and report the failures by name.
+
+Keep a list of skipped files with reasons. Empty, missing header and unreadable are different reasons. Your summary at the end should separate them. A single failed count hides which problem to fix first.
+
+Decide whether partial success is acceptable. A weekly report may tolerate one missing day with a warning. A billing import may not. That decision belongs to the report owner, not to your exception handler. Ask, then encode the answer.
+
+Sort file names before processing. Chronological order makes logs readable and gaps obvious. A missing date in a sorted sequence stands out. Order is a free debugging aid.
+
+After combining tables, check the total row count against expectations. A sudden drop signals trouble even when no file crashed. Imports deserve sanity checks at both ends. Files in, rows out, numbers compared.
+
+## What to log for every import
+
+Log the file name, its size and the rows loaded. Three numbers per file build a history you can trust. When a report looks wrong, that history answers the first questions.
+
+Log skipped files at warning level with the reason. Warnings that nobody reads still help during investigations. Keep them short and factual. Future you is the audience.
+
+Record the header names you found. A renamed column upstream then shows up in the log before it breaks a report. Schema drift is quiet until it is expensive. Header logging makes it visible early.
+
+Timestamp every import run. Export problems correlate with schedules, deployments and holidays. Timestamps let you line your log up with theirs. Correlation is the first step toward cause.
+
+Review the log on a calm day, not only during incidents. Patterns you spot early are cheap to fix. The empty file that appears every Monday is telling you something. Listen before it becomes the empty file that appears during an audit.
+
+## Worked example: the morning sales import
+
+Picture a script that imports yesterday sales each morning. Today it crashes with EmptyDataError. The report is due in an hour and the traceback names no file.
+
+First, check the size of the export. It is zero bytes. The import code is innocent. The overnight export produced an empty file.
+
+Add the size guard and the specific except block. Rerun the import. It now prints a clear message naming the empty file and finishes without crashing. The rest of the morning jobs proceed.
+
+Then chase the upstream cause with evidence in hand. The export job log shows it started and wrote nothing. A date filter excluded every record. Fixing that filter restores tomorrow file.
+
+Finally, test all three file shapes. Empty file, header only file and good file each produce their designed outcome. The import is now boring, which is the highest praise for import code.
+
+## Common mistakes
+
+### 1. Blaming read_csv for an empty file
+
+The library is reporting the file honestly. Check the size before changing parsing options. No option invents columns from nothing.
+
+### 2. Catching every exception around the import
+
+A broad except hides encoding errors and permission problems. Catch EmptyDataError by name. Let unfamiliar failures stay loud.
+
+### 3. Treating header only as a crash
+
+That file parsed fine and means no data yet. Handle zero rows as information. Only missing structure is an error.
+
+### 4. Forgetting to name the file in messages
+
+Folders hold many exports. Name the path that failed. Future you at midnight will be grateful.
+
+### 5. Skipping the upstream investigation
+
+A guard stops the crash but not the cause. Empty exports repeat until the writer is fixed. Log, investigate and repair the source.
+
+## Go deeper
+
+Read the [pandas read_csv reference](https://pandas.pydata.org/docs/reference/api/pandas.read_csv.html) for its options. Read the [pandas input and output guide](https://pandas.pydata.org/docs/user_guide/io.html) for file handling patterns. Then revisit {{link:BLG-10117}} and {{link:CRS-0029}}.
+
+## Frequently asked questions
+
+**What causes No columns to parse from file?**
+
+The file contains no readable rows, so pandas finds no header and no columns. A zero byte export is the usual cause. Check the file size before parsing.
+
+**Is a header only file also an error?**
+
+No. A file with a header row and no data rows parses into an empty table with named columns. Only a file with nothing parseable raises this error.
+
+**How do I check the file before reading it?**
+
+Use the os module to get the file size and reject zero bytes with a clear message. You can also read the first line to confirm a header exists.
+
+**Should I catch EmptyDataError in code?**
+
+Yes, when empty exports are a known possibility. Catch it and report the file name clearly. Let other errors still crash so real problems stay visible.
+
+**How do I confirm the fix worked?**
+
+Run the import on the empty file and on a good file. The empty one should print your clear message. The good one should load rows and totals as before.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

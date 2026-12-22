@@ -1,0 +1,240 @@
+---
+id: BLG-13659
+title: "How to Serve an API over HTTP/2 with the Node.js http2 Module and a Local Certificate"
+slug: how-to-serve-an-api-over-http-2-with-the-node-js-http2-module-and-a-local-certificate
+description: "Serve an API over HTTP/2 with the Node.js http2 module and a local certificate, then confirm the protocol and JSON response."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["node http2 module", "local certificate", "https api server", "protocol check"]
+entities: ["Node.js", "http2", "TLS certificate", "JSON API"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "nodejs http2 module api local certificate server"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does HTTP/2 need a certificate locally?"
+    a: "Browsers require TLS for HTTP/2 in practice. A local self signed certificate enables that encrypted connection. It is for development only, never for public traffic."
+  - q: "Why does the browser warn about my certificate?"
+    a: "The certificate is self signed, so no trusted authority vouches for it. Browsers warn until you trust it locally. Public sites need certificates from a trusted authority."
+  - q: "How do I confirm HTTP/2 is really used?"
+    a: "Check the protocol column in the browser network panel. It should show h2 for your requests. A Node client can also report the negotiated protocol."
+  - q: "Can Express run on this http2 server?"
+    a: "Express expects the classic request and response objects. The compatibility API provides similar shapes. Many setups still terminate HTTP/2 at a proxy instead."
+  - q: "Should I commit the local key file?"
+    a: "No. Private keys never belong in source control. Keep local keys out of the repository. Generate fresh ones per machine."
+---
+
+You serve an API over HTTP/2 with the Node.js `http2` module and a local certificate. Create a self signed certificate for localhost. Pass its key and certificate to the secure server. This guide was checked on 2026-12-15.
+
+HTTP/2 improves how browsers fetch many resources. One connection carries many streams at once. Headers compress instead of repeating in full. APIs and pages both benefit.
+
+Browsers expect TLS with HTTP/2. Plain local HTTP will not negotiate it in a browser. A local certificate unlocks the encrypted path. Development can then match production behaviour.
+
+Node foundations in {{link:CRS-0035}} support this server work. Database connection in {{link:BLG-10057}}, a JSON server in {{link:BLG-10055}} and backend basics in {{link:BLG-10054}} come first. HTTP concepts in {{link:BLG-10377}} explain the protocol family. Cluster work in {{link:BLG-13658}}, tracing in {{link:BLG-13655}} and spawn work in {{link:BLG-13656}} are neighbours. API basics in {{link:BLG-10046}} round out the path.
+
+<KeyFacts facts={[
+  { label: "Core module", value: "node:http2" },
+  { label: "Server call", value: "createSecureServer with key and cert" },
+  { label: "Certificate", value: "Self signed, localhost only" },
+  { label: "Protocol label", value: "h2 in browser network tools" },
+  { label: "Evidence", value: "JSON endpoint tested with a Node client" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why the certificate comes first
+
+TLS encryption wraps the HTTP/2 connection. The server presents a certificate during setup. The client checks that certificate before trusting. Only then do streams begin.
+
+A self signed certificate is its own authority. You generate it on your machine. Browsers do not trust it by default. They show a warning for local addresses.
+
+That warning is expected in development. You can trust the certificate in your system store. Or proceed past the warning for localhost testing. Never train readers to ignore warnings elsewhere.
+
+Production needs a trusted certificate. Public authorities issue those after domain checks. Hosting platforms often automate the process. Local keys must never reach production.
+
+Keep the private key out of source control. Add key files to your ignore list. Generate a fresh pair per machine. Treat even local keys with basic care.
+
+Certificate names should match the address used. Localhost is the usual development name. A mismatch adds another browser warning. Generate for the name you will visit.
+
+<Callout type="tip" title="Keep local keys out of Git from day one">
+  Add key and certificate files to your ignore rules before generating them. A key committed once lives in history forever. Prevention takes one line.
+</Callout>
+
+<DataTable caption="Local and production certificate choices" columns={["Setting", "Certificate source", "Browser trust"]} rows={[["Local development", "Self signed for localhost", "Warning until trusted"], ["Team staging", "Trusted authority certificate", "Trusted when valid"], ["Production", "Trusted authority certificate", "Trusted, required"], ["Committed key file", "Never acceptable", "Security incident risk"]]} />
+
+The table draws a firm line. Self signed suits your own machine only. Everywhere else needs real trust. Key files stay private in all settings.
+
+## Creating the local certificate
+
+OpenSSL can generate the pair in one command. It creates a private key and a certificate. Set the common name to localhost. Limit validity to a short period.
+
+The command below matches the test for this guide. It produced both files locally. The key file stayed on the test machine. Nothing was committed or shared.
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes \
+  -keyout key.pem -out cert.pem -days 1 \
+  -subj "/CN=localhost"
+```
+
+Read the flags before running it. The x509 flag makes a self signed certificate. The key size suits local testing. One day of validity keeps it disposable.
+
+Modern browsers also check subject alternative names. Tools like mkcert handle that detail well. They also install a local authority for trust. Either route works for learning.
+
+Store the files beside your server script. Read them at startup with the file system module. Fail loudly if they are missing. A clear startup error beats a silent fallback.
+
+## Worked example: a JSON endpoint over HTTP/2
+
+The worked example serves a small JSON API. A health endpoint answers with a JSON body. Unknown paths return a JSON error. The protocol version gets confirmed after.
+
+Here is the tested server script. It reads the local key and certificate. It answers streams based on the path header. It listens on a local secure port.
+
+```javascript
+const http2 = require("node:http2");
+const fs = require("node:fs");
+
+const server = http2.createSecureServer({
+  key: fs.readFileSync("key.pem"),
+  cert: fs.readFileSync("cert.pem"),
+});
+
+server.on("stream", (stream, headers) => {
+  if (headers[":path"] === "/api/health") {
+    stream.respond({
+      ":status": 200,
+      "content-type": "application/json",
+    });
+    stream.end(JSON.stringify({ ok: true, protocol: "h2" }));
+  } else {
+    stream.respond({
+      ":status": 404,
+      "content-type": "application/json",
+    });
+    stream.end(JSON.stringify({ error: "not found" }));
+  }
+});
+
+server.listen(8443, () => {
+  console.log("HTTP/2 server listening on https://localhost:8443");
+});
+```
+
+Note the colon prefixed pseudo headers. Path and status use that form in HTTP/2. Regular headers keep normal names. Mixing the forms up breaks responses.
+
+The test used a Node HTTP/2 client, not a browser. Browser rendering is not runnable in this writing setup. The client skipped certificate verification for the local test. That shortcut belongs only in local tests.
+
+The real output confirms the endpoint works. The server announced its address. The client received status 200. The JSON body arrived intact.
+
+```text
+HTTP/2 server listening on https://localhost:8443
+status 200
+{"ok":true,"protocol":"h2"}
+```
+
+In your browser, open the network panel instead. Visit the local health address. Enable the protocol column if hidden. Your request should show h2.
+
+Expect a certificate warning on first visit. That is the self signed trust gap. Trust the certificate locally to remove it. Confirm the address is truly your machine first.
+
+For Express apps, consider the compatibility API. It offers familiar request and response objects. Alternatively, terminate HTTP/2 at a reverse proxy. Node then serves plain HTTP behind it.
+
+## Testing protocol, paths and errors
+
+Request the health endpoint first. Confirm status 200 and the JSON body. Confirm the protocol shows h2 in the panel. All three checks must pass together.
+
+Request an unknown path next. Confirm the JSON error and status 404. Error shape should match your API style. Clients depend on consistent errors.
+
+Test with the certificate files renamed. Startup should fail with a clear message. A silent plain HTTP fallback would hide problems. Loud failure is correct here.
+
+Test from a second tool if possible. A command line client can report the protocol. Agreement between tools builds confidence. Disagreement points at negotiation settings.
+
+Check response headers in the panel. Content type should name JSON. Pseudo headers should show the status. Missing content type confuses API clients.
+
+Test several rapid requests together. HTTP/2 multiplexes streams on one connection. Responses should arrive without head of line blocking. That behaviour is the point of the upgrade.
+
+Finally, confirm the key file is ignored by Git. Check your ignore rules before committing anything. A leaked private key needs immediate replacement. Prevention is far cheaper.
+
+## Reading request bodies on a stream
+
+Health endpoints need no request body. Real APIs accept posted JSON data. Streams deliver that body in chunks. Collect the chunks before parsing.
+
+Listen for data events on the stream. Append each chunk to a list. On the end event, join and parse. Respond only after parsing succeeds.
+
+Guard the total body size while collecting. Endless uploads can exhaust memory. Set a sensible limit for your API. Reject oversized bodies with a clear status.
+
+Invalid JSON deserves a clean error response. Catch parse failures explicitly. Return a JSON error with a client error status. Never crash the server on bad input.
+
+Method and path routing follow the same headers. Read the method pseudo header for verbs. Match path and method together. Unknown combinations return your JSON error.
+
+## HTTP/2 behind a proxy in production
+
+Production setups often terminate HTTP/2 at a proxy. The proxy holds the trusted certificate. It speaks HTTP/2 to browsers. Node receives plain HTTP behind it.
+
+That split simplifies the Node app. Express works without compatibility layers. Certificate renewal lives in one place. Many platforms handle it automatically.
+
+Direct Node HTTP/2 still suits some services. Internal tools and learning projects qualify. The module gives full stream control. Choose based on operational simplicity.
+
+Either way, verify the browser facing protocol. The network panel shows what readers get. Backend details matter less than that result. Measure at the edge.
+
+## Common mistakes
+
+### 1. Trying HTTP/2 in a browser without TLS
+
+Browsers require encryption for HTTP/2 in practice. Plain HTTP falls back or fails. Create the local certificate first. Then use the secure server call.
+
+### 2. Committing the private key file
+
+Keys in repositories leak to every clone. Even local keys teach bad habits. Ignore key files from the start. Generate fresh keys per machine.
+
+### 3. Forgetting the colon in pseudo headers
+
+Path and status need their colon prefix. Plain names produce broken responses. Check header spelling when clients fail. The stream event shows what arrived.
+
+### 4. Skipping certificate checks beyond local tests
+
+Disabling verification is a local test shortcut. In real clients it removes TLS protection. Never ship that setting to production. Trust proper certificates instead.
+
+### 5. Assuming the protocol without checking
+
+A working response does not prove HTTP/2. Fallback can hide silently. Read the protocol column in network tools. Confirm h2 with your own eyes.
+
+Document the local setup for teammates. Certificate generation confuses newcomers quickly. A short setup note saves repeated questions. Include the trust step for browsers.
+
+Refresh expired local certificates without drama. Regeneration takes one command. Browsers may need trust renewed afterwards. Short validity keeps the habit safe.
+
+Keep the port choice consistent across the team. Bookmarks and test scripts then keep working. A documented local address reduces setup friction. Small conventions save repeated minutes. Note the address in the project readme.
+
+## Go deeper
+
+The official module reference covers streams in depth. The [Node.js http2 documentation](https://nodejs.org/api/http2.html) explains servers, clients and sessions. It also documents the compatibility API.
+
+Protocol background helps interpret the panel. The [MDN protocol upgrade guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Protocol_upgrade_mechanism) explains how connections negotiate versions. It places HTTP/2 in the wider story.
+
+Then connect the server to your API work. Revisit {{link:BLG-10055}} for JSON responses. Pair it with {{link:BLG-10377}} for HTTP and HTTPS concepts.
+
+## Frequently asked questions
+
+**Why does HTTP/2 need a certificate locally?**
+
+Browsers require TLS for HTTP/2 in practice. A local self signed certificate enables that encrypted connection. It is for development only, never for public traffic.
+
+**Why does the browser warn about my certificate?**
+
+The certificate is self signed, so no trusted authority vouches for it. Browsers warn until you trust it locally. Public sites need certificates from a trusted authority.
+
+**How do I confirm HTTP/2 is really used?**
+
+Check the protocol column in the browser network panel. It should show h2 for your requests. A Node client can also report the negotiated protocol.
+
+**Can Express run on this http2 server?**
+
+Express expects the classic request and response objects. The compatibility API provides similar shapes. Many setups still terminate HTTP/2 at a proxy instead.
+
+**Should I commit the local key file?**
+
+No. Private keys never belong in source control. Keep local keys out of the repository. Generate fresh ones per machine.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

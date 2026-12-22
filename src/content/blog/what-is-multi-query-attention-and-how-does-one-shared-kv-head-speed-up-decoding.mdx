@@ -1,0 +1,194 @@
+---
+id: BLG-13922
+title: "What Is Multi Query Attention and How Does One Shared KV Head Speed Up Decoding?"
+slug: what-is-multi-query-attention-and-how-does-one-shared-kv-head-speed-up-decoding
+description: "Multi query attention lets many query heads share one key and value head, shrinking the KV cache that decoding must read each step."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["multi query attention", "KV cache", "decoding speed", "attention heads"]
+entities: ["multi query attention", "KV cache"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "multi query attention shared kv head decoding"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "What is multi query attention?"
+    a: "Multi query attention keeps many query heads but only one key head and one value head. Every query head shares that single pair. The sharing shrinks the KV cache a great deal. Decoding then reads far less memory per token."
+  - q: "Why does a smaller KV cache speed up decoding?"
+    a: "Decoding reads the whole cache for each new token. A smaller cache means less data moved from memory. Memory movement is often the slow part of decoding. Less movement usually means faster tokens."
+  - q: "What does multi query attention give up?"
+    a: "Sharing one key and value head removes some model capacity. Each query head sees the same keys and values. Quality can dip compared with full multi head attention. The trade buys speed and memory savings."
+  - q: "How does grouped query attention differ?"
+    a: "Grouped query attention shares one key and value head across a group of query heads. It sits between full sharing and no sharing. Several groups keep more capacity than one shared head. Many current models choose this middle path."
+  - q: "Can you convert a trained model to multi query attention?"
+    a: "Not by a simple switch, since the architecture is fixed during training. Some research converts models with extra training steps. A plain setting change will not work. Choose the design before training or pick a model that has it."
+---
+
+Multi query attention keeps many query heads but shares one key head and one value head across all of them. That single shared pair makes the KV cache far smaller. A smaller cache means decoding reads less memory for every new token. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Generating text happens one token at a time. Each step attends over every earlier token. The keys and values of those tokens sit in a cache. Reading that cache dominates the cost of each step.
+
+Start with {{link:CRS-0022}} for the language model course. Then read {{link:BLG-10168}}, {{link:BLG-10166}} and {{link:BLG-10167}} for model and token basics. Extra support sits in {{link:BLG-12125}}, {{link:BLG-13523}}, {{link:BLG-12923}}, {{link:BLG-13723}}, {{link:BLG-10325}}, {{link:BLG-10324}} and {{link:BLG-10326}}.
+
+<KeyFacts facts={[{ label: "Query heads", value: "Many, as usual" }, { label: "Key and value heads", value: "One shared pair" }, { label: "Main gain", value: "Much smaller KV cache" }, { label: "Main cost", value: "Some model capacity" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Recall how standard attention stores keys and values
+
+Each token produces a query, a key and a value. The query asks what to look for. Keys advertise what each token offers. Values carry the content that gets mixed in.
+
+In standard multi head attention, every head has its own set. Thirty two heads means thirty two key sets. Each set covers every token in the sequence. The cache stores all of them, layer by layer.
+
+During decoding, only one new token arrives per step. Its query must score against all cached keys. The weighted values then shape the next prediction. The cache is read again at every single step.
+
+That repeated reading is the bottleneck. The maths per token is modest. Moving gigabytes from memory is not. Hardware spends much of its time waiting on data.
+
+## What sharing one KV head changes
+
+Multi query attention keeps all the query heads. Each query head still asks its own question. But there is only one key head and one value head. Every query head shares that same pair.
+
+The cache now stores one key set per layer. It stores one value set per layer too. Head count no longer multiplies cache size. The saving grows with the number of heads.
+
+Queries are cheap because only one token is new. The new token makes one query per head. Those queries are computed fresh, not cached. Sharing keys and values attacks the stored part.
+
+The original paper proposed this for faster decoding. Its title promises fast transformer decoding. The idea targets inference speed, not training speed. Training processes whole sequences in parallel anyway.
+
+## Worked example: cache size arithmetic
+
+Take a model shape chosen for this lesson. It has 32 layers and 32 query heads. Each head has dimension 128. The sequence holds 4096 tokens, stored at 2 bytes per number.
+
+Compare three designs on that shape. Standard attention keeps 32 key and value heads. Grouped query attention keeps 8 shared pairs. Multi query attention keeps just 1 shared pair.
+
+The code below was run with plain Python for this article. It multiplies layers, heads, dimension, length and bytes. The factor of two covers keys plus values. Results print in mebibytes per sequence.
+
+```python
+layers, head_dim, seq, bytes_per = 32, 128, 4096, 2
+for name, kv_heads in [("MHA", 32), ("GQA8", 8), ("MQA", 1)]:
+    total = 2 * layers * kv_heads * head_dim * seq * bytes_per
+    print(name, total, total / 1024**2, "MiB per sequence")
+```
+
+```text
+MHA 2147483648 2048.0 MiB per sequence
+GQA8 536870912 512.0 MiB per sequence
+MQA 67108864 64.0 MiB per sequence
+```
+
+Standard attention needs 2048 mebibytes for one sequence. That is two gibibytes of cache alone. Multi query attention needs 64 mebibytes. The cache shrinks by a factor of 32 here.
+
+That factor equals the head count in this example. Sharing replaces 32 copies with 1 copy. Longer sequences widen the absolute saving. Batch serving multiplies it across users too.
+
+<DataTable caption="KV cache size for one sample sequence" columns={["Design", "KV heads", "Cache size", "Relative size"]} rows={[["Multi head attention", "32", "2048 MiB", "32 times"], ["Grouped query attention", "8", "512 MiB", "8 times"], ["Multi query attention", "1", "64 MiB", "1 time"]]} />
+
+## Why less memory traffic means faster tokens
+
+Each decoding step reads the full cache. Two gibibytes read per token is heavy traffic. Sixty four mebibytes is far lighter. The step finishes sooner when data arrives sooner.
+
+Smaller caches also allow larger batches. More users can share one graphics processor. Throughput rises even if single user speed barely moves. Serving economics often care about throughput most.
+
+Longer context becomes cheaper too. Cache size grows in a straight line with length. Cutting the constant makes long prompts practical. Memory saved on cache can hold longer sequences.
+
+Be clear about the evidence limit. This article ran size arithmetic only. No live model or graphics processor was timed here. Real speed gains depend on hardware and software.
+
+<Callout type="tip" title="Count cache before blaming the model">When decoding feels slow, estimate cache size from layers, heads, dimension and length. The arithmetic often explains the slowdown without any profiling.</Callout>
+
+## The quality trade you accept
+
+Sharing removes expressive power. Every query head reads the same keys and values. Heads can still ask different questions. They cannot store different views of past tokens.
+
+The original paper reported a small quality cost. Speed gains were large in its setting. That balance suited production decoding. Research since then explored middle options.
+
+Grouped query attention is that middle option. Query heads split into groups. Each group shares one key and value pair. Eight groups keep more capacity than one.
+
+Many current open models use grouped sharing. It keeps most of the cache saving. It also keeps more quality than full sharing. Model cards state the head counts plainly.
+
+## Where multi query attention fits today
+
+Full sharing still appears in some models. It suits latency sensitive serving. It also suits very long context designs. The cache saving is simply hard to beat.
+
+Grouped sharing dominates many recent releases. Designers tuned the group count per model. The choice is baked into trained weights. Users pick a model, not a sharing setting.
+
+Serving software must support the design. Cache layout differs between sharing schemes. Modern inference engines handle all three schemes. Check engine support before deploying a model.
+
+Quantising the cache is a separate lever. It stores cached numbers in fewer bytes. Sharing cuts how many numbers exist. The two ideas can combine for more saving.
+
+## Prefill and decoding feel the change differently
+
+Processing the prompt is called prefill. Prefill handles many tokens in parallel. Compute dominates that phase. Cache sharing helps prefill far less.
+
+Decoding then generates one token at a time. Each step reads the growing cache. Memory movement dominates that phase. Sharing keys and values attacks exactly that cost.
+
+This split explains mixed benchmark results. Short prompts with long answers gain most. Long prompts with short answers gain less. Report both phases when you benchmark serving.
+
+## Batching, memory and user experience
+
+Serving systems batch many users together. Each user owns a separate cache. Cache memory therefore limits batch size. Smaller caches admit more simultaneous users.
+
+More users per device lowers cost per answer. It can also smooth out idle gaps. Throughput rises even when single user speed barely moves. Finance teams notice that difference quickly.
+
+Latency still matters to each user. Time to first token depends on prefill. Token rate depends on decoding reads. Measure both from the user side, not only server side.
+
+## Reading model configs for head counts
+
+Model configs list query head count directly. Key and value head count appears as its own field. Equal counts mean standard attention. One key value head means multi query attention.
+
+Grouped designs show a count between the two. Divide query heads by key value heads for group size. That ratio predicts cache saving versus standard attention. It also hints at the quality trade chosen.
+
+Serving engines read these fields automatically. Mismatched engine versions may misread newer configs. Pin engine and model versions together. Test with a short generation before opening traffic.
+
+Capacity planning should use the config numbers. Layers, head dimension and head counts set cache size. Multiply by expected length and batch size. Leave headroom for fragmentation and spikes.
+
+## Common mistakes
+
+### 1. Thinking queries are shared too
+
+Query heads stay separate and numerous. Only keys and values are shared. Each head still asks its own question. The saving comes from stored data.
+
+### 2. Expecting faster training
+
+Training processes sequences in parallel. Cache reading is a decoding cost. Sharing mainly helps generation speed. Judge it as an inference design.
+
+### 3. Ignoring the quality cost
+
+Capacity loss is real, if often small. Compare quality on your own tasks. Speed without acceptable answers helps nobody. Measure both sides of the trade.
+
+### 4. Confusing grouped and multi query designs
+
+Grouped sharing keeps several key and value pairs. Multi query sharing keeps exactly one. Cache maths differs by the group count. Read head counts in the model config.
+
+### 5. Forgetting batch and length scaling
+
+Cache size scales with users and length. A small per sequence saving grows fast. Plan memory for peak load, not average load. Headroom prevents out of memory failures.
+
+## Go deeper
+
+Read the [multi query attention paper on arXiv](https://arxiv.org/abs/1911.02150) for the original fast decoding argument. Read the [grouped query attention paper on arXiv](https://arxiv.org/abs/2305.13245) for the middle path many models now use. Then revisit {{link:BLG-13523}} and {{link:CRS-0022}}.
+
+## Frequently asked questions
+
+**What is multi query attention?**
+
+Multi query attention keeps many query heads but only one key head and one value head. Every query head shares that single pair. The sharing shrinks the KV cache a great deal. Decoding then reads far less memory per token.
+
+**Why does a smaller KV cache speed up decoding?**
+
+Decoding reads the whole cache for each new token. A smaller cache means less data moved from memory. Memory movement is often the slow part of decoding. Less movement usually means faster tokens.
+
+**What does multi query attention give up?**
+
+Sharing one key and value head removes some model capacity. Each query head sees the same keys and values. Quality can dip compared with full multi head attention. The trade buys speed and memory savings.
+
+**How does grouped query attention differ?**
+
+Grouped query attention shares one key and value head across a group of query heads. It sits between full sharing and no sharing. Several groups keep more capacity than one shared head. Many current models choose this middle path.
+
+**Can you convert a trained model to multi query attention?**
+
+Not by a simple switch, since the architecture is fixed during training. Some research converts models with extra training steps. A plain setting change will not work. Choose the design before training or pick a model that has it.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

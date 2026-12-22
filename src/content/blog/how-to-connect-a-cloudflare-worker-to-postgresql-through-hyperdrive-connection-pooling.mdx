@@ -1,0 +1,206 @@
+---
+id: BLG-13872
+title: "How to Connect a Cloudflare Worker to PostgreSQL Through Hyperdrive Connection Pooling"
+slug: how-to-connect-a-cloudflare-worker-to-postgresql-through-hyperdrive-connection-pooling
+description: "Connect a Cloudflare Worker to PostgreSQL through Hyperdrive connection pooling, bind it in Wrangler, and run a first product query."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+articleType: "Tutorial"
+topics: ["Cloudflare Hyperdrive", "Workers", "PostgreSQL", "connection pooling"]
+entities: ["Cloudflare", "Hyperdrive", "PostgreSQL", "Wrangler"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "cloudflare hyperdrive worker postgresql connection pooling"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "Why does a Worker need connection pooling?"
+    a: "Workers handle many short lived requests around the world. Opening a fresh database connection for each one is slow and wasteful. Hyperdrive keeps a pool of ready connections near your database. Requests borrow from the pool instead of starting from zero."
+  - q: "Does Hyperdrive replace my database?"
+    a: "No, your PostgreSQL database stays where it is. Hyperdrive sits between the Worker and that database. It pools connections and can cache common read queries. Your tables, data and backups remain your responsibility."
+  - q: "Where do my database credentials live?"
+    a: "You give them to Hyperdrive when creating the configuration. The Worker receives a connection string through its binding. Your code never hard codes the real password. Keep the original credentials out of source control."
+  - q: "Which driver should the Worker use?"
+    a: "Cloudflare documents the pg driver for PostgreSQL in Workers. Install a current version and enable Node compatibility. Create a client per request using the binding connection string. Hyperdrive keeps the underlying pool warm."
+  - q: "How do I know pooling is working?"
+    a: "Run the Worker query several times and watch it return rows. Then check the connection count on your database. It should stay low and steady under repeated calls. Spikes per request mean something bypasses the pool."
+---
+
+Create a Hyperdrive configuration for your PostgreSQL database, bind it to your Worker, and query through the binding connection string. Hyperdrive keeps pooled connections ready, so short lived Worker requests stop opening a fresh connection every time. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+A Worker request lives for a moment, then vanishes. A database connection takes several round trips to open, covering the network handshake, encryption setup and sign in. Paying that cost on every request makes pages feel slow. It also floods your database with connection churn.
+
+Hyperdrive solves this by holding a pool of connections inside the Cloudflare network. Your Worker connects to Hyperdrive quickly. Hyperdrive reuses warm connections to your database. Cloudflare also notes that common read queries can be cached, which reduces load further.
+
+Start with {{link:CRS-0001}} for how requests travel. Then read {{link:BLG-10073}}, {{link:BLG-10074}} and {{link:BLG-10063}} for deployment basics. Extra support sits in {{link:BLG-10474}}, {{link:BLG-10674}}, {{link:BLG-10065}}, {{link:BLG-10066}} and {{link:BLG-10068}}.
+
+<KeyFacts facts={[{ label: "Service", value: "Cloudflare Hyperdrive" }, { label: "Database", value: "Existing PostgreSQL server" }, { label: "Binding name", value: "HYPERDRIVE in this guide" }, { label: "Driver", value: "pg with Node compatibility" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## What you need before starting
+
+You need a Cloudflare account and a Worker project. You also need a PostgreSQL database that Cloudflare can reach. The official guide assumes a publicly accessible database. Private network databases need the separate Workers VPC path Cloudflare documents.
+
+Gather four connection details before running commands. You need the host name or address, the port, the database name and a user with its password. The usual PostgreSQL port is 5432. Create a dedicated database user for the Worker where you can.
+
+A dedicated user limits the damage if credentials leak. Grant it only the tables and actions the Worker needs. A product listing Worker may only need to read one table. Least privilege is boring and valuable.
+
+No Cloudflare account or PostgreSQL server was available in the drafting environment. Nothing in this guide claims a captured live result. Steps and code follow the official Hyperdrive documentation checked on 2026-12-16. Run every command against your own account and database.
+
+## Create the Hyperdrive configuration
+
+Log in with Wrangler first, then create the configuration. The create command takes a name and a connection string. Replace every placeholder with your real values. Treat the password like a secret from this moment on.
+
+```bash
+npx wrangler login
+npx wrangler hyperdrive create products-db --connection-string="postgres://user:password@HOSTNAME:5432/database_name"
+```
+
+Use clearly fake values when writing notes or asking for help. Never paste a real connection string into a chat, ticket or screenshot. If a real password ever leaks, rotate it at the database. Then update the Hyperdrive configuration with the new secret.
+
+A successful command prints the new configuration, including its id. Copy that id carefully. The binding step needs the exact value. A wrong id points your Worker at nothing, or at the wrong database.
+
+Name configurations after their job, not their server. A name like products-db survives a database move. Future teammates will thank you. Keep one configuration per database and environment.
+
+## Bind the configuration to your Worker
+
+Bindings connect Worker code to Cloudflare resources. Add a Hyperdrive binding to your Wrangler configuration file. The binding name becomes a property on the environment object in code. This guide uses the name HYPERDRIVE throughout.
+
+```toml
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "<YOUR_HYPERDRIVE_ID>"
+```
+
+The binding name must be a valid JavaScript variable name. Short upper case names read well in code. Whatever you choose, use the same spelling everywhere. A mismatch gives you an undefined binding at runtime.
+
+Database drivers need Node compatibility in Workers. Newer projects may enable it by default depending on compatibility date. Older projects add the nodejs_compat flag to the Wrangler configuration. Check the official guide if the driver fails to load.
+
+For local development, Wrangler supports a local connection string on the binding. That lets local runs reach a development database directly. Keep local and production databases separate. Test data should never share a home with real orders.
+
+## Install the driver and write the query
+
+Install the pg driver in your Worker project. Cloudflare recommends a current pg release for Hyperdrive use. TypeScript projects also install the matching type definitions. Pin versions your team has tested.
+
+```bash
+npm i pg
+```
+
+The Worker code creates a client per request. That sounds wasteful until you remember where pooling lives. Hyperdrive maintains the real pool behind the binding. A fresh lightweight client per request is the documented pattern.
+
+```js
+import { Client } from "pg";
+
+export default {
+  async fetch(request, env, ctx) {
+    const sql = new Client({
+      connectionString: env.HYPERDRIVE.connectionString,
+    });
+    try {
+      await sql.connect();
+      const results = await sql.query(
+        "SELECT id, name, price_cents FROM products ORDER BY id LIMIT 20"
+      );
+      return Response.json(results.rows);
+    } catch (e) {
+      console.error(e);
+      return Response.json({ error: "Database query failed" }, { status: 500 });
+    }
+  },
+};
+```
+
+Notice what the code never contains. There is no host name, user name or password in source. The binding supplies a connection string at runtime. That separation keeps secrets out of your repository.
+
+Return a plain error message to callers on failure. Log the detailed error for yourself. Raw database errors can reveal table names and structure. Readers need a status code, not your schema.
+
+Limit every list query, as the example does with twenty rows. An unbounded select grows slower and heavier as tables fill. Pagination is a kindness to your database and your readers. Add it before traffic forces the lesson.
+
+<DataTable caption="Where each piece of the setup lives" columns={["Piece", "Lives in", "Your job"]} rows={[["Database credentials", "Hyperdrive configuration", "Create a least privilege user"], ["Binding name and id", "Wrangler configuration", "Match the spelling in code"], ["Connection string", "Environment at runtime", "Read it from the binding"], ["Query code", "Worker source", "Limit rows and handle errors"]]} />
+
+## Verify rows and connection count
+
+Deploy the Worker, then call its address. A healthy setup returns product rows as JSON. Empty rows with no error means the query ran against an empty table. That is still proof the path works end to end.
+
+Call the Worker many times in a row. Watch the active connection count on your database while you do. With pooling, the count should stay low and steady. Without pooling, each burst of requests opens fresh connections.
+
+Check response time across those calls too. The first call may warm things up. Later calls should feel consistent. Wild swings point at database load or network distance, not your query alone.
+
+If the Worker returns errors, read the logs first. Binding name mismatches and missing Node compatibility are common causes. Wrong ids and unreachable database hosts come next. Fix one cause at a time and redeploy.
+
+<Callout type="warning" title="Protect the connection string">The create command contains your real database password. Keep it out of shell history sharing, screenshots and source control. Rotate the password at once if it ever appears in public.</Callout>
+
+## Plan for reads, writes and caching
+
+Hyperdrive understands the difference between read and write queries. Cloudflare documents caching for common read queries. That helps product pages that many readers request. Writes still go to your database as expected.
+
+Design queries with caching in mind. Stable read queries with clear parameters cache better than random ones. Personalised data needs more care. Never let one reader receive another reader private rows.
+
+Keep transactions deliberate and short. Long open transactions hold pooled connections hostage. Other requests then wait for a free connection. Small, quick units of work suit pooled systems.
+
+Watch your database connection limits as traffic grows. Pooling reduces waste, but the pool still has a size. Your database plan and settings decide the ceiling. Raise limits before a launch, not during one.
+
+## Worked example: a product list endpoint
+
+Picture a small shop site moving its product list into a Worker. The products already live in a PostgreSQL table. The old server opened a new connection for every page view. Busy moments pushed the database connection count sharply upward.
+
+Create a read only database user for the Worker. Create the Hyperdrive configuration with that user. Bind it as HYPERDRIVE in the Wrangler configuration. Install the pg driver and enable Node compatibility if needed.
+
+Write the Worker with the limited product query above. Deploy it and call the address. Confirm the JSON rows match the products table. Call it repeatedly and watch the database connection count stay calm.
+
+Point the shop page at the Worker endpoint. Keep the old path ready until the new one proves itself. Compare response times across a busy hour. Then retire the old connection code with confidence.
+
+Write the binding name, configuration name and database user into your runbook. Future incidents go faster with those facts recorded. Keep passwords out of the runbook itself. Names help responders, secrets endanger everyone.
+
+## Common mistakes
+
+### 1. Hard coding the database password
+
+Secrets in source code leak through copies and history. Let Hyperdrive hold the credentials instead. Read the connection string from the binding. Rotate any password that was ever committed.
+
+### 2. Mismatching the binding name
+
+The Wrangler name and the code property must match exactly. A small spelling drift yields an undefined binding. Pick one name and search for it after edits. HYPERDRIVE in both places is the pattern here.
+
+### 3. Forgetting Node compatibility
+
+Database drivers expect Node style APIs. Without the compatibility flag, imports can fail at runtime. Check your compatibility date and flags. The official guide shows the exact setting.
+
+### 4. Expecting plain fetch to fix a private database
+
+Hyperdrive must be able to reach your database. A server hidden on a private network needs the documented private path. Test reachability before blaming your query. Network facts beat code guesses.
+
+### 5. Returning raw database errors
+
+Detailed errors expose schema details to strangers. Log details privately and return a plain message. Readers get a clean failure state. Attackers get nothing useful.
+
+## Go deeper
+
+Read the [Cloudflare Hyperdrive getting started guide](https://developers.cloudflare.com/hyperdrive/get-started/) for the full documented flow. Read the [Hyperdrive overview](https://developers.cloudflare.com/hyperdrive/) for pooling and caching background. Then revisit {{link:BLG-10074}} and {{link:CRS-0001}}.
+
+## Frequently asked questions
+
+**Why does a Worker need connection pooling?**
+
+Workers handle many short lived requests around the world. Opening a fresh database connection for each one is slow and wasteful. Hyperdrive keeps a pool of ready connections near your database. Requests borrow from the pool instead of starting from zero.
+
+**Does Hyperdrive replace my database?**
+
+No, your PostgreSQL database stays where it is. Hyperdrive sits between the Worker and that database. It pools connections and can cache common read queries. Your tables, data and backups remain your responsibility.
+
+**Where do my database credentials live?**
+
+You give them to Hyperdrive when creating the configuration. The Worker receives a connection string through its binding. Your code never hard codes the real password. Keep the original credentials out of source control.
+
+**Which driver should the Worker use?**
+
+Cloudflare documents the pg driver for PostgreSQL in Workers. Install a current version and enable Node compatibility. Create a client per request using the binding connection string. Hyperdrive keeps the underlying pool warm.
+
+**How do I know pooling is working?**
+
+Run the Worker query several times and watch it return rows. Then check the connection count on your database. It should stay low and steady under repeated calls. Spikes per request mean something bypasses the pool.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

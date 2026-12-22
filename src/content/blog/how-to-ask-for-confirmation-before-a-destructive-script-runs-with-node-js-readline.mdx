@@ -1,0 +1,234 @@
+---
+id: BLG-13657
+title: "How to Ask for Confirmation Before a Destructive Script Runs with Node.js readline"
+slug: how-to-ask-for-confirmation-before-a-destructive-script-runs-with-node-js-readline
+description: "Ask for confirmation before a destructive script runs with Node.js readline, require the database name, and cancel on mismatch."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["readline confirmation", "destructive script safety", "node prompt", "operator check"]
+entities: ["Node.js", "readline", "confirmation prompt", "cleanup script"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "nodejs readline confirmation prompt destructive script"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why type the database name instead of yes?"
+    a: "Typing the name forces the operator to read it. A reflex yes is too easy under pressure. The name also proves they targeted the right database."
+  - q: "What should happen on a wrong answer?"
+    a: "The script should cancel and delete nothing. It should print a clear cancelled message. A non zero exit code helps calling scripts notice."
+  - q: "Can automated jobs skip the prompt?"
+    a: "Only through an explicit flag you design carefully. Scheduled jobs cannot answer prompts. Guard that flag so humans cannot use it by accident."
+  - q: "Should the comparison ignore capital letters?"
+    a: "Exact matching is safer for destructive work. It makes the operator copy the name precisely. Trim surrounding spaces, then compare exactly."
+  - q: "Where does readline read from?"
+    a: "It reads lines from an input stream, usually the terminal. Tests can pipe answers through standard input. That is how this guide verified both paths."
+---
+
+You ask for confirmation before a destructive script runs with Node.js `readline`. Prompt the operator to type the database name. Cancel safely when the answer does not match. This guide was checked on 2026-12-15.
+
+Cleanup scripts delete real records. One wrong target can erase production data. The dangerous moment is pressing Enter on autopilot. A typed confirmation breaks that autopilot.
+
+A simple yes prompt is weak protection. Fingers learn to type yes without reading. Typing the database name forces attention. It also proves the target is the intended one.
+
+Express foundations in {{link:CRS-0036}} support backend scripting. Backend basics in {{link:BLG-10056}}, a JSON server in {{link:BLG-10055}} and database connection in {{link:BLG-10057}} come first. Spawn work in {{link:BLG-13656}} and tracing in {{link:BLG-13655}} are neighbours. Error handling in {{link:BLG-10655}} and deployment in {{link:BLG-10473}} help next. Node basics in {{link:BLG-10854}} round out the path.
+
+<KeyFacts facts={[
+  { label: "Core module", value: "node:readline/promises" },
+  { label: "Prompt asks for", value: "The exact database name" },
+  { label: "Wrong answer result", value: "Cancel, delete nothing" },
+  { label: "Exit code on cancel", value: "Non zero, so callers notice" },
+  { label: "Evidence", value: "Both answers piped through Node" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why a typed name beats a yes prompt
+
+Destructive scripts usually run under pressure. An operator is cleaning space or fixing data. Speed feels more important than caution. Reflex answers slip through.
+
+Typing a name cannot be a reflex. The operator must read the target first. They must reproduce it character by character. That pause is the safety feature.
+
+The name also carries information. It states which database will lose records. A staging name and a production name look different. The mismatch becomes visible before damage.
+
+Compare that with a generic warning. Warnings blur together after repeated runs. The specific name stays concrete every time. Concrete prompts resist habituation better.
+
+This pattern appears in serious tools. Cloud consoles ask for resource names before deletion. Database tools ask for confirmation strings. Your script can borrow that discipline cheaply.
+
+The cost is a few seconds per run. That trade favours safety overwhelmingly. Deletions are hard to undo. Prompts are trivial to answer.
+
+<DataTable caption="Confirmation styles for destructive scripts" columns={["Style", "Operator effort", "Protection level"]} rows={[["No prompt", "None", "None, autopilot wins"], ["Yes or no", "One keystroke habit", "Weak, reflex answers"], ["Type DELETE", "Short fixed word", "Medium, still generic"], ["Type database name", "Read and copy target", "Strong, proves target"]]} />
+
+The table ranks effort against protection. The typed name asks slightly more. It returns much stronger assurance. Choose it for anything irreversible.
+
+## Building the prompt with readline
+
+Import the promise based readline module. It gives an async question method. That fits modern script structure. No callback nesting is needed.
+
+Create an interface over standard input and output. The terminal becomes the conversation channel. Tests can pipe answers instead. Both paths exercise the same code.
+
+Write the prompt to state the stakes. Name the database and the action. Say what will be deleted and how much. Vague prompts produce vague attention.
+
+Show a count before asking when possible. Deleting twelve records differs from twelve thousand. A dry run count informs the operator. Surprising counts should stop the run.
+
+Compare the trimmed answer with the expected name. Exact matching is the safe default. Any difference cancels the script. Print that nothing was deleted.
+
+Close the interface in every path. An open interface can hold the process alive. Closing after the answer prevents hangs. Structure the code so close always runs.
+
+<Callout type="tip" title="Print a dry run count first">
+  Count the records before prompting for confirmation. A surprising count warns the operator before typing. The prompt then confirms an informed decision.
+</Callout>
+
+## Worked example: confirm the database before cleanup
+
+The worked example is a cleanup script. It deletes old records from a named database. The operator must type that name to proceed. A mismatch cancels with nothing deleted.
+
+Here is the tested script. The expected name sits in one constant. The prompt asks for that exact name. Confirmation gates the destructive step.
+
+```javascript
+const readline = require("node:readline/promises");
+
+async function main() {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+  const expected = "shop_archive";
+  const answer = await rl.question(
+    "Type " + expected + " to delete old records: "
+  );
+  rl.close();
+  if (answer.trim() !== expected) {
+    console.log("Cancelled. Nothing was deleted.");
+    process.exitCode = 1;
+    return;
+  }
+  console.log("Confirmed. Cleanup would run here.");
+}
+
+main();
+```
+
+The script was tested by piping answers through standard input. A wrong name cancelled the run. The exit code reported the cancellation. Nothing reached the destructive step.
+
+```text
+Type shop_archive to delete old records: Cancelled. Nothing was deleted.
+```
+
+The correct name confirmed the run. The cleanup step would execute at that point. In this test it only prints its placeholder line. No real database was touched.
+
+```text
+Type shop_archive to delete old records: Confirmed. Cleanup would run here.
+```
+
+Read the guard structure closely. The destructive code sits after the comparison. Every mismatch returns before reaching it. There is no path around the check.
+
+Exit codes carry the result to callers. Cancellation sets a non zero code. Wrapper scripts can stop on that signal. Success keeps the default zero code.
+
+In a real script, replace the placeholder with deletion. Log how many records were removed. Log who ran it and when. Audit trails matter after destructive work.
+
+Also print the target environment in the prompt. Production should look different from staging. Colour or capital warnings can help. Keep the typed name as the real gate.
+
+## Testing both answers and the edges
+
+Test the wrong answer first. Pipe a different name into the script. Confirm the cancelled message appears. Confirm the exit code is non zero.
+
+Test the correct answer next. Pipe the exact database name. Confirm the confirmed message appears. Confirm the exit code stays zero.
+
+Test an empty answer by pressing Enter. Empty input must cancel like any mismatch. Operators hitting Enter by reflex stay safe. That is the autopilot case covered.
+
+Test extra spaces around the name. Trimming should accept a pasted name with spaces. Internal differences should still cancel. Decide that policy deliberately.
+
+Test capital letter differences. Exact matching cancels them by design. That strictness is a feature here. Document it so operators are not confused.
+
+Test interruption with Ctrl C at the prompt. The script should stop without deleting. No partial cleanup should begin. The destructive step stays behind confirmation.
+
+Finally, test in a scheduled context. A job with no terminal cannot answer. It should fail rather than hang forever. Add a timeout or an explicit flag design.
+
+## Showing exactly what will be deleted
+
+Confirmation works best with full information. Print the target database and table names. Print the record count from a dry run. Print the date range the cleanup covers.
+
+That summary lets the operator sanity check. A count far above expectation signals trouble. A wrong table name stands out in text. Reading takes seconds and saves hours.
+
+Offer a dry run mode as the default. The script reports what it would delete. A separate flag enables real deletion. Confirmation still gates the real run.
+
+Two layers of protection beat one. Dry run catches wrong targets early. Typed confirmation catches autopilot at the end. Together they cover different failure modes.
+
+Keep the summary in the final log too. Record count, target and operator together. Later questions get factual answers. Memory alone will not serve.
+
+## Confirming in two steps for the riskiest work
+
+Some deletions deserve a second gate. Dropping a whole database is one example. Two different confirmations slow the operator further. That friction is deliberate.
+
+Step one can ask for the database name. Step two can ask for the record count shown. Copying the count proves the summary was read. Mismatch at either step cancels.
+
+Reserve double confirmation for rare catastrophes. Everyday cleanups need one strong gate. Overusing friction teaches workarounds. Match the gate to the blast radius.
+
+Never let the second prompt repeat the first. Identical prompts invite identical reflexes. Different questions force fresh reading. That variety is the protection.
+
+## Common mistakes
+
+### 1. Asking a plain yes or no question
+
+Reflex yes answers defeat the purpose. Operators confirm without reading the target. Ask for the database name instead. Attention is the protection.
+
+### 2. Deleting before the comparison finishes
+
+Order is everything in this pattern. The check must complete before any deletion. Keep destructive code after the guard. Review the flow like a security boundary.
+
+### 3. Forgetting to close the interface
+
+An open readline interface can hang the process. Scripts then appear stuck after finishing. Close it right after the answer. Cover error paths as well.
+
+### 4. Exiting zero after cancellation
+
+Callers read exit codes to judge success. A cancelled run is not a success. Set a non zero code on mismatch. Wrapper scripts can then stop safely.
+
+### 5. Adding a casual skip flag
+
+A force flag becomes the new autopilot. Humans will use it to save seconds. Guard it for automation only. Log loudly whenever it is used.
+
+Document the confirmation in the script help text. New operators should learn the gate before running anything. Surprise prompts cause hesitation and mistakes. Expected prompts cause careful reading.
+
+Runbooks should mention the typed name step. Incident procedures often copy commands under stress. A documented prompt prevents confusion mid incident. The operator then trusts the pause.
+
+Review confirmation behaviour after every incident. Ask whether the gate helped or hindered. Tune wording based on real experience. Safety tools improve through feedback.
+
+Keep the prompt wording stable between runs. Familiar wording lets operators focus on values. Changing text every release adds reading load. Stability and specificity work together.
+
+## Go deeper
+
+The official module reference covers the full API. The [Node.js readline documentation](https://nodejs.org/api/readline.html) explains interfaces and questions. It also covers line events and history.
+
+Command running pairs with confirmation prompts. The [Node.js child_process documentation](https://nodejs.org/api/child_process.html) shows how to run tools after confirming. Confirm first, then spawn the work.
+
+Then strengthen the scripts around the prompt. Revisit {{link:BLG-13656}} for streamed command output. Pair it with {{link:BLG-10655}} for error handling.
+
+## Frequently asked questions
+
+**Why type the database name instead of yes?**
+
+Typing the name forces the operator to read it. A reflex yes is too easy under pressure. The name also proves they targeted the right database.
+
+**What should happen on a wrong answer?**
+
+The script should cancel and delete nothing. It should print a clear cancelled message. A non zero exit code helps calling scripts notice.
+
+**Can automated jobs skip the prompt?**
+
+Only through an explicit flag you design carefully. Scheduled jobs cannot answer prompts. Guard that flag so humans cannot use it by accident.
+
+**Should the comparison ignore capital letters?**
+
+Exact matching is safer for destructive work. It makes the operator copy the name precisely. Trim surrounding spaces, then compare exactly.
+
+**Where does readline read from?**
+
+It reads lines from an input stream, usually the terminal. Tests can pipe answers through standard input. That is how this guide verified both paths.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

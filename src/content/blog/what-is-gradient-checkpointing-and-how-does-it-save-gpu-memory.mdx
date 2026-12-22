@@ -1,0 +1,210 @@
+---
+id: BLG-13321
+title: "What Is Gradient Checkpointing and How Does It Save GPU Memory?"
+slug: what-is-gradient-checkpointing-and-how-does-it-save-gpu-memory
+description: "Gradient checkpointing stores only some activations and recomputes the rest in the backward pass, trading extra compute time for much lower GPU memory use."
+category: "AI Concepts"
+subcategory: "Deep Learning"
+articleType: "What is"
+topics: ["gradient checkpointing", "GPU memory training", "activation recomputation", "deep learning training"]
+entities: ["PyTorch", "activations", "backward pass", "GPU memory"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "gradient checkpointing save gpu memory training"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does gradient checkpointing store?"
+    a: "It stores activations only at chosen checkpoint layers. Activations between checkpoints are discarded and recomputed during the backward pass when gradients need them."
+  - q: "How much memory does checkpointing save?"
+    a: "Savings depend on model shape and checkpoint placement. Activation memory can drop from growing with every layer to growing with roughly the square root of layer count."
+  - q: "What is the cost of gradient checkpointing?"
+    a: "Training runs slower because parts of the forward pass run twice. You trade extra compute time for memory headroom and larger batches or models."
+  - q: "Does checkpointing change the final model quality?"
+    a: "The maths stays the same, so gradients match a normal run in exact arithmetic. Random layers such as dropout need careful handling to stay consistent."
+  - q: "When should you turn checkpointing on?"
+    a: "Turn it on when activation memory blocks your batch size or model size. Leave it off when memory is plentiful and speed matters more."
+---
+Gradient checkpointing saves GPU memory by storing only some activations during training. The rest are thrown away and recomputed during the backward pass when gradients need them. You pay extra compute time, and in return you can train larger models or larger batches on the same card.
+
+Training memory surprises many beginners. The model weights are only one part of the bill. Activations from the forward pass often dominate, especially with long sequences and big batches.
+
+One honest limit comes first. No GPU training ran in this writing environment. The memory arithmetic below ran in Python on 2026-12-15, and framework behaviour follows official PyTorch and Hugging Face documentation checked on 2026-12-15.
+
+The course {{link:CRS-0018}} covers the beginner path into these ideas. Tokens in {{link:BLG-10167}} explain why sequence length drives activation size. Fine tuning in {{link:BLG-10172}} is a common setting where memory runs out first.
+
+<KeyFacts facts={[
+  { label: "Stored", value: "Activations at checkpoint layers only" },
+  { label: "Recomputed", value: "Activations between checkpoints, in backward pass" },
+  { label: "Trade", value: "Extra compute time for lower memory" },
+  { label: "Typical use", value: "Large transformers and long sequences" },
+  { label: "Maths change", value: "None in exact arithmetic" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Why activations eat your memory
+
+A forward pass pushes data through every layer. Each layer produces intermediate values called activations. The backward pass needs many of those values to compute gradients for the weights.
+
+So the framework keeps them. For a deep network, that means storing outputs from dozens or hundreds of layers. Batch size multiplies every one of those stored tensors.
+
+Sequence length multiplies them again in transformers. Double the tokens and most activation tensors double too. Attention related tensors can grow even faster in naive implementations.
+
+Weights and optimiser state also take space, but they stay fixed for a given model. Activations are the part that explodes when you raise batch size. That is why a run can fit at batch size four and crash at batch size eight.
+
+Deep learning basics in {{link:BLG-10165}} and neural networks in {{link:BLG-10320}} explain layers and activations. Backpropagation in {{link:BLG-10521}} explains why the backward pass needs stored values at all.
+
+## How checkpointing changes the bargain
+
+Checkpointing divides the network into segments. Only the input activation of each segment is stored. Everything inside the segment is discarded after the forward pass.
+
+During the backward pass, each segment runs its forward computation again. That rerun rebuilds the missing activations just in time. Gradients then flow through the segment as usual, and the rebuilt values are freed.
+
+The classic result is elegant. With well chosen checkpoints, activation memory grows with roughly the square root of the number of layers. The price is roughly one extra forward pass worth of compute.
+
+In practice, frameworks checkpoint whole transformer blocks. Each block stores its input and recomputes its internals. That granularity is simple to enable and works well for language models.
+
+Randomness needs care inside segments. Dropout masks must match between the first run and the recomputation. Modern frameworks handle this by saving the random state, but you should know the trap exists.
+
+Transformers in {{link:BLG-10324}} and attention in {{link:BLG-10325}} show the block structure being checkpointed. Retrieval versus fine tuning in {{link:BLG-10171}} helps you decide whether training is even the right tool.
+
+## Worked example: counting activation memory
+
+Use a toy model so the arithmetic stays visible. Imagine 24 layers, and each layer stores 400 megabytes of activations for your batch. Storing everything costs 24 times 400, which is 9,600 megabytes.
+
+Now checkpoint with about five stored segment inputs. The square root of 24 is just under five, so five checkpoints is the classic choice. Stored activation memory falls to about five times 400, which is 2,000 megabytes.
+
+```python
+import math
+
+layers = 24
+per_layer_mb = 400
+stored_all = layers * per_layer_mb
+checkpoints = math.ceil(math.sqrt(layers))
+stored_ckpt = checkpoints * per_layer_mb
+print(stored_all, checkpoints, stored_ckpt)
+```
+
+Running that code in Python printed exactly 9600, 5, and 2000. The toy saving is 7,600 megabytes of activation memory. Real models differ in detail, yet the shape of the trade is the same.
+
+That freed space buys options. You might raise the batch size, lengthen sequences, or fit a bigger model. Each option spends the saved memory on something training actually needs.
+
+The cost shows up in wall clock time. Segments run their forward maths twice, so each step takes longer. Whether the trade wins depends on what memory was blocking.
+
+<DataTable caption="Toy activation memory with and without checkpointing" columns={["Setting", "Stored activations", "Extra forward compute"]} rows={[["Store everything", "9600 megabytes", "None"], ["Five checkpoints", "2000 megabytes", "About one extra forward pass"], ["Checkpoint every layer", "400 megabytes", "Most segments recomputed"], ["No checkpointing, half batch", "4800 megabytes", "More steps for same data"]]} />
+
+<Callout type="tip" title="Spend saved memory deliberately">
+  Checkpointing only helps if the freed memory buys a larger batch, longer sequences, or a bigger model. If nothing was blocked, you paid compute for headroom you never used.
+</Callout>
+
+## Turning it on in real frameworks
+
+PyTorch exposes checkpointing through its checkpoint utility. You wrap a function or module segment, and the framework handles storage and recomputation. The official documentation checked on 2026-12-15 describes the current interface and its options.
+
+Hugging Face training tools expose a simple switch for gradient checkpointing. Many fine tuning recipes enable it by default for large models. The switch exists because activation memory is the usual wall.
+
+Expect interactions with other features. Distributed training, mixed precision, and compilation each add their own rules. Read the framework notes for your exact combination before a long run.
+
+Also watch the use of cache settings in language models. During training with checkpointing, the key value cache is usually disabled. Leaving it on can waste memory or trigger warnings.
+
+LoRA settings in {{link:BLG-10528}} shrink trainable weights, while checkpointing shrinks activations. The two tricks attack different parts of the memory bill. Small budget training in {{link:BLG-10728}} often combines both.
+
+## When checkpointing is the wrong tool
+
+If your run already fits with room to spare, checkpointing only slows you down. Speed matters when you iterate on data or hyperparameters. Memory tricks should solve a real block, not decorate a config.
+
+Small models rarely need it. Their activations are tiny next to framework overhead. The recomputation cost can dominate and stretch every experiment.
+
+Inference does not need it either. Checkpointing serves the backward pass, and inference has none. Serving memory problems need different tools, such as quantisation or smaller batches.
+
+Profile before you guess. Measure where memory actually goes in your run. If optimiser state dominates, checkpointing will disappoint you. If activations dominate, it is exactly the right lever.
+
+Data preparation in {{link:BLG-10529}} and improvement checks in {{link:BLG-10729}} matter as much as fitting the run. A model that fits but learns from poor data still fails the real test.
+
+## A quick decision routine before you enable it
+
+Measure first. Record peak memory and step time for a short run at your target batch size. Those two numbers tell you whether memory or speed is your real constraint.
+
+If the run crashes with out of memory errors, checkpointing is a strong candidate. Enable it and rerun the same short test. Compare step time honestly, because recomputation always costs something.
+
+If the run fits but slowly, checkpointing will not help. Your bottleneck lies elsewhere, perhaps data loading or an undersized batch. Spend effort on the measured bottleneck instead.
+
+If the run fits with generous headroom, consider raising batch size first. Larger batches use the card better and may shorten total training. Checkpointing then becomes useful only if the larger batch overflows memory.
+
+Keep notes from each test beside the config. Memory behaviour changes with sequence length, precision, and model size. Yesterday's setting may be wrong for today's run, and notes stop you relearning that lesson.
+
+## Common mistakes
+
+### 1. Enabling it when memory is already fine
+
+You pay recomputation cost for nothing. Check actual memory headroom first. Turn it on to unblock batch size, sequence length, or model size.
+
+### 2. Forgetting dropout consistency
+
+Recomputed segments must reuse the same random masks. Frameworks handle this when used as documented. Custom code that resamples randomness can corrupt gradients silently.
+
+### 3. Leaving the key value cache on in training
+
+The cache serves generation, not training. It wastes memory beside checkpointing. Follow framework guidance and disable it for training runs.
+
+### 4. Checkpointing tiny segments everywhere
+
+Overly fine segments add overhead and bookkeeping. Block level checkpointing suits transformers well. Match segment size to the architecture you train.
+
+### 5. Blaming checkpointing for optimiser memory
+
+Checkpointing shrinks activations only. Weights and optimiser state stay put. Profile the memory split before choosing your fix.
+
+## Practice tasks
+
+Redo the toy arithmetic with 48 layers and 300 megabytes per layer. Compute stored memory with and without square root checkpointing. State the saving in megabytes.
+
+Next, list the memory consumers in a training run you know. Rank weights, optimiser state, gradients, and activations by size. Decide whether checkpointing attacks the biggest item.
+
+Finally, write one sentence describing when you would disable checkpointing. Name the condition in measurable terms, such as free memory headroom. Keep that sentence with your training config.
+
+## What to record for the next run
+
+Write down batch size, sequence length, peak memory, and step time for every configuration you test. Those four numbers make the next decision fast. Without them, each new model size restarts the guessing game.
+
+Note whether checkpointing was on, and at what granularity. Block level and finer settings behave differently under memory pressure. Future comparisons need that detail to mean anything.
+
+Record the failure mode when a run crashes. Out of memory during the forward pass points at activations. Crashes later can implicate optimiser state or fragmentation instead.
+
+Share these notes with anyone sharing the hardware. One person's measured settings save another person a day of trial runs. Memory knowledge compounds when a team writes it down.
+
+## Go deeper
+
+Read the official PyTorch checkpoint documentation: [PyTorch gradient checkpointing](https://docs.pytorch.org/docs/stable/checkpoint.html)
+
+Read the Hugging Face optimisation overview: [Hugging Face training optimisation](https://huggingface.co/docs/transformers/v5.27.0/optimization_overview)
+
+Then revisit {{link:BLG-10172}} for fine tuning basics and {{link:CRS-0018}} for the beginner course. Measure your activation memory, then decide whether recomputation earns its cost.
+
+## Frequently asked questions
+
+**What does gradient checkpointing store?**
+
+It stores activations only at chosen checkpoint layers. Activations between checkpoints are discarded and recomputed during the backward pass when gradients need them.
+
+**How much memory does checkpointing save?**
+
+Savings depend on model shape and checkpoint placement. Activation memory can drop from growing with every layer to growing with roughly the square root of layer count.
+
+**What is the cost of gradient checkpointing?**
+
+Training runs slower because parts of the forward pass run twice. You trade extra compute time for memory headroom and larger batches or models.
+
+**Does checkpointing change the final model quality?**
+
+The maths stays the same, so gradients match a normal run in exact arithmetic. Random layers such as dropout need careful handling to stay consistent.
+
+**When should you turn checkpointing on?**
+
+Turn it on when activation memory blocks your batch size or model size. Leave it off when memory is plentiful and speed matters more.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

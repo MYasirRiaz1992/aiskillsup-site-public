@@ -1,0 +1,209 @@
+---
+id: BLG-13927
+title: "What Is Product Quantization and How Does It Compress Embedding Vectors into Short Codes?"
+slug: what-is-product-quantization-and-how-does-it-compress-embedding-vectors-into-short-codes
+description: "Product quantization splits each embedding into sections and stores a short centroid code per section, shrinking vector indexes greatly."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+articleType: "What is"
+topics: ["product quantization", "embedding compression", "vector search", "centroid codes"]
+entities: ["product quantization", "FAISS"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "product quantization compress embedding vectors short codes"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "What is product quantization?"
+    a: "Product quantization compresses vectors into short codes. It splits each vector into equal sections. Each section is replaced by the code of its nearest centroid. The codes together approximate the original vector."
+  - q: "How much space does product quantization save?"
+    a: "Savings depend on section count and vector size. In the sample here, 512 bytes became 16 bytes. That is a thirty two fold reduction. Real settings choose their own trade between size and accuracy."
+  - q: "Does compression hurt search quality?"
+    a: "Some accuracy loss is normal because codes approximate vectors. Distances become estimates rather than exact values. Recall usually drops a little at strong compression. Measure recall on your own data before adopting it."
+  - q: "What is a codebook in product quantization?"
+    a: "A codebook holds the learned centroids for one section. Each centroid has a short code, often one byte. Encoding stores the nearest centroid code per section. Decoding looks the centroids back up."
+  - q: "Where is product quantization used?"
+    a: "Large vector indexes use it to fit memory budgets. Libraries such as FAISS provide product quantization indexes. Image and embedding search at scale rely on it. Small indexes rarely need this compression."
+---
+
+Product quantization compresses an embedding vector into a short code. It splits the vector into sections and replaces each section with the nearest learned centroid code. Search then works on codes instead of full vectors. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Embedding indexes grow fast at scale. Millions of vectors at hundreds of dimensions fill memory. Full precision storage becomes the bottleneck. Compression trades a little accuracy for large savings.
+
+Start with {{link:CRS-0022}} for the language model course. Then read {{link:BLG-10169}}, {{link:BLG-10175}} and {{link:BLG-10170}} for embedding and retrieval basics. Extra support sits in {{link:BLG-10527}}, {{link:BLG-11129}}, {{link:BLG-11726}}, {{link:BLG-13327}}, {{link:BLG-13727}}, {{link:BLG-12929}} and {{link:BLG-11128}}.
+
+<KeyFacts facts={[{ label: "Core idea", value: "Section codes replace full vectors" }, { label: "Codebook", value: "Learned centroids per section" }, { label: "Sample saving", value: "512 bytes down to 16 bytes" }, { label: "Main cost", value: "Approximate distances" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Why full vectors get expensive
+
+An embedding is a list of numbers. A 128 dimension vector at 4 bytes each needs 512 bytes. That sounds tiny for one document. Ten million documents need about 5.12 gigabytes.
+
+Memory is only part of the cost. Search scans or traverses those vectors constantly. Bigger indexes mean more data movement. Latency and hardware bills grow together.
+
+Many applications cannot hold full vectors in memory. They still need fast nearest neighbour search. Compression keeps the index resident and quick. Disk based exact search is usually slower.
+
+Product quantization is a classic answer. It comes from image retrieval research. Vector libraries adopted it widely. FAISS is a well known implementation.
+
+## Splitting vectors into sections
+
+Take a vector with 128 dimensions. Split it into 16 sections of 8 dimensions each. Each section is a small subvector. Sections are handled independently from here.
+
+For each section position, learn a codebook. Clustering training subvectors gives 256 centroids. Each centroid receives a one byte code. Sixteen codebooks cover the sixteen positions.
+
+Encoding a new vector is then simple. For each section, find the nearest centroid. Store that centroid code. Sixteen sections produce a 16 byte code.
+
+Decoding reverses the lookup. Each code fetches its centroid subvector. Joining centroids rebuilds an approximate vector. The rebuild differs slightly from the original.
+
+## Searching with codes
+
+Search rarely rebuilds every vector. Instead it estimates distances from codes. Precomputed tables speed this up greatly. The query compares against centroids once per section.
+
+Those table values combine per stored code. Summing section estimates gives total distance. Millions of codes score very quickly. The best candidates rise to the top.
+
+Some systems then rerank top candidates exactly. Full vectors for a shortlist may sit on disk. Exact rescoring restores much lost accuracy. The compressed index does the heavy filtering.
+
+Recall measures what compression costs. Compare compressed results against exact search. Recall at ten counts shared top results. Tune section count until recall satisfies you.
+
+## Worked example: code size arithmetic
+
+Use the sample shape from earlier. Vectors have 128 dimensions stored as 4 byte floats. Product quantization uses 16 sections. Each section code takes 1 byte.
+
+The code below was run with plain Python for this article. It computes code size and codebook size. It also scales storage to one and ten million vectors. Units use plain megabytes for readability.
+
+```python
+dim, sections, centroids = 128, 16, 256
+print("PQ bytes", sections, "float32 bytes", dim * 4,
+      "ratio", dim * 4 // sections, "subdim", dim // sections)
+print("codebook floats", sections * centroids * (dim // sections),
+      "codebook KiB", sections * centroids * (dim // sections) * 4 // 1024)
+for n in [1_000_000, 10_000_000]:
+    print(n, "vectors PQ MB", n * sections / 1e6,
+          "float MB", n * dim * 4 / 1e6)
+```
+
+```text
+PQ bytes 16 float32 bytes 512 ratio 32 subdim 8
+codebook floats 32768 codebook KiB 128
+1000000 vectors PQ MB 16.0 float MB 512.0
+10000000 vectors PQ MB 160.0 float MB 5120.0
+```
+
+One vector shrinks from 512 bytes to 16 bytes. That is a thirty two fold reduction. Ten million vectors drop from 5120 megabytes to 160. The codebooks add only 128 kibibytes total.
+
+Codebook cost stays fixed as data grows. It depends on sections and centroids only. That makes the method scale gracefully. Bigger collections save proportionally more.
+
+<DataTable caption="Storage before and after product quantization" columns={["Collection size", "Full vectors", "PQ codes", "Saving"]} rows={[["1 million vectors", "512 MB", "16 MB", "32 times smaller"], ["10 million vectors", "5120 MB", "160 MB", "32 times smaller"], ["Codebooks", "Not needed", "128 KiB", "Fixed cost"]]} />
+
+## Training the codebooks well
+
+Codebooks learn from sample vectors. Clustering finds centroids that represent the data. Samples should match production embeddings. A skewed sample yields skewed centroids.
+
+Retrain when the embedding model changes. New models produce different vector spaces. Old codebooks describe the old space. Mixing them corrupts distances silently.
+
+Section count is the main tuning dial. More sections mean longer codes and better accuracy. Fewer sections mean smaller codes and rougher estimates. Test recall at several settings.
+
+Rotation methods can improve results further. Optimised product quantization rotates vectors first. Rotation spreads information across sections evenly. Libraries may offer it as an option.
+
+Be clear about the evidence limit. This article ran size arithmetic only. No recall experiment ran on real embeddings here. Measure recall on your data before adopting settings.
+
+<Callout type="tip" title="Keep exact vectors for reranking">Store full vectors on cheaper storage and rerank a shortlist exactly. Compressed search filters fast, and reranking restores precision.</Callout>
+
+## Product quantization beside neighbours
+
+Scalar quantization stores each number in fewer bits. It is simpler but saves less space. Binary quantization keeps one bit per dimension. It saves more but loses more accuracy.
+
+Graph indexes take another path. They link vectors into a navigable graph. Search walks the graph toward neighbours. Graphs often store full vectors, though compression can join.
+
+Inverted indexes partition the collection. Search scans only promising partitions. Product quantization often pairs with partitioning. FAISS combines both in common index types.
+
+Choice depends on size and recall targets. Small collections should stay exact. Huge collections need compression, partitioning or both. Benchmarks on your data decide honestly.
+
+## Choosing section count with data
+
+Start from a recall target, not a size target. Try several section counts on sample data. Measure recall and index size at each setting. Pick the smallest code that meets the target.
+
+Embedding dimension constrains choices. Sections must divide the dimension evenly in classic setups. A 768 dimension vector allows many section counts. More sections mean longer codes and better recall.
+
+Query patterns matter as well. Exact duplicate hunting needs high recall. Recommendation browsing tolerates rougher results. Match compression strength to the cost of misses.
+
+## Operational care for compressed indexes
+
+Version codebooks beside embedding models. Store training sample details with the index. Rebuilds should reproduce or deliberately replace codebooks. Silent codebook swaps corrupt search quality.
+
+Monitor recall after data growth. New document types may fit centroids poorly. Drift in embeddings degrades codes gradually. Periodic recall checks catch that decay.
+
+Keep a rollback path to exact search. Compressed indexes can misbehave after updates. A tested fallback protects users. Switching back beats debugging under pressure.
+
+## A small recall test you can run
+
+Take a sample of real embeddings and queries. Run exact search to get reference results. Encode the sample with your chosen settings. Run compressed search on the same queries.
+
+Compare top ten lists between both methods. Count shared results per query and average. That average is recall at ten. Repeat for several section counts.
+
+Record index size and query time beside recall. The best setting balances all three numbers. Stakeholders can then choose with eyes open. Guesswork leaves the trade invisible.
+
+Use queries that resemble production traffic. Random vectors produce misleading recall figures. Real query distribution shapes real performance. Representative tests prevent expensive surprises.
+
+Repeat the test after embedding model changes. New vectors need new codebooks and new measurements. Old recall figures expire with the old model. Treat recall as a monitored metric.
+
+## A quick self check for readers
+
+Take your current embedding dimension and collection size. Compute full storage with simple multiplication. Then choose a section count and compute code storage. The gap shows whether compression is worth pursuing.
+
+Next, ask what recall loss your users would notice. Recommendation browsing forgives small losses. Exact document hunting forgives far less. That answer sets your section count target.
+
+Write both numbers into your design notes. Size without recall is half a decision. Recall without size is the other half. Together they justify the design.
+
+## Common mistakes
+
+### 1. Compressing a small index anyway
+
+Small indexes fit memory easily. Compression then adds error for no gain. Keep exact search while it is affordable. Compress when scale forces the trade.
+
+### 2. Training codebooks on odd samples
+
+Centroids must represent production vectors. Samples from another model mislead encoding. Draw training samples from real embeddings. Refresh them when data shifts.
+
+### 3. Reporting speed without recall
+
+Fast wrong answers are still wrong. Always pair latency with recall figures. Compare against exact search results. Stakeholders need both numbers together.
+
+### 4. Reusing codebooks after model changes
+
+New embedding models change the vector space. Old centroids no longer fit. Rebuild codebooks and encode again everything. Version codebooks with the model.
+
+### 5. Forgetting reranking options
+
+Shortlist reranking recovers much accuracy. Skipping it leaves quality on the table. Exact vectors on disk are cheap. Use them for final ordering.
+
+## Go deeper
+
+Read the [FAISS indexes guide](https://github.com/facebookresearch/faiss/wiki/Faiss-indexes) for product quantization index types and options. Read the [billion scale similarity search paper on arXiv](https://arxiv.org/abs/1702.08734) for large scale index design. Then revisit {{link:BLG-10175}} and {{link:CRS-0022}}.
+
+## Frequently asked questions
+
+**What is product quantization?**
+
+Product quantization compresses vectors into short codes. It splits each vector into equal sections. Each section is replaced by the code of its nearest centroid. The codes together approximate the original vector.
+
+**How much space does product quantization save?**
+
+Savings depend on section count and vector size. In the sample here, 512 bytes became 16 bytes. That is a thirty two fold reduction. Real settings choose their own trade between size and accuracy.
+
+**Does compression hurt search quality?**
+
+Some accuracy loss is normal because codes approximate vectors. Distances become estimates rather than exact values. Recall usually drops a little at strong compression. Measure recall on your own data before adopting it.
+
+**What is a codebook in product quantization?**
+
+A codebook holds the learned centroids for one section. Each centroid has a short code, often one byte. Encoding stores the nearest centroid code per section. Decoding looks the centroids back up.
+
+**Where is product quantization used?**
+
+Large vector indexes use it to fit memory budgets. Libraries such as FAISS provide product quantization indexes. Image and embedding search at scale rely on it. Small indexes rarely need this compression.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

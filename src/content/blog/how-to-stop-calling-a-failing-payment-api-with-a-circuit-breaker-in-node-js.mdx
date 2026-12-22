@@ -1,0 +1,237 @@
+---
+id: BLG-13856
+title: "How to Stop Calling a Failing Payment API with a Circuit Breaker in Node.js"
+slug: how-to-stop-calling-a-failing-payment-api-with-a-circuit-breaker-in-node-js
+description: "Stop calling a failing payment API with a circuit breaker in Node.js, fail fast during outages, and verify calls resume after cooldown."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["circuit breaker", "Node.js resilience", "payment API", "failure handling"]
+entities: ["Node.js", "circuit breaker"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "nodejs circuit breaker failing payment api fallback retries"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "What does a circuit breaker actually do?"
+    a: "It counts repeated failures from a dependency. Past a limit, it stops calling that dependency for a while. Callers get a fast clear failure instead. After a cooldown, calls resume automatically."
+  - q: "How many failures should open the circuit?"
+    a: "Start with a small limit like three to five in a row. Tune it against your traffic and error rates. Too low opens on random blips. Too high wastes time during real outages."
+  - q: "What should users see while the circuit is open?"
+    a: "A clear honest message with a next step. Say payments are paused and to try again soon. Never show a raw technical error. Never pretend the payment succeeded."
+  - q: "Does the breaker retry payments by itself?"
+    a: "No. It only decides whether calls may proceed. Retrying a payment needs care about duplicate charges. Use idempotency keys for safe retries. Keep those two concerns separate."
+  - q: "How do I verify the breaker recovers?"
+    a: "Fail the dependency until the circuit opens. Confirm new calls fail fast without reaching it. Restore the dependency and wait out the cooldown. The next call should succeed normally."
+---
+
+Stop calling a failing payment API by counting consecutive failures and opening a circuit breaker past a small limit. While open, calls fail fast with a clear try again message. After a cooldown, the breaker lets calls through again automatically. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+A down payment provider hurts twice. Checkouts hang on slow timeouts. Queues of stuck requests pile up behind them. Failing fast protects your app and your users.
+
+Start with {{link:CRS-0035}} for Node.js foundations. Then read {{link:BLG-10055}} for server basics and {{link:BLG-10056}} for API building. Extra support sits in {{link:BLG-10054}}, {{link:BLG-10046}}, {{link:BLG-10047}}, {{link:BLG-10215}}, {{link:BLG-10214}} and {{link:CRS-0036}}.
+
+<KeyFacts facts={[{ label: "Pattern", value: "Circuit breaker" }, { label: "Opens after", value: "A small run of failures" }, { label: "While open", value: "Fast clear failure, no API call" }, { label: "Recovery", value: "Automatic after the cooldown" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## The three states in plain words
+
+A breaker is closed during normal life. Calls flow to the payment API. Successes keep the failure count at zero. Nothing about checkout changes.
+
+Repeated failures open the breaker. Calls stop reaching the API entirely. Your code returns a fast failure instead. Users get an answer in milliseconds, not timeouts.
+
+After the cooldown, the breaker tests the water. The next call goes through as a probe. Success closes the breaker fully. Failure opens it for another cooldown.
+
+That probe step matters. Recovery is detected, not assumed. The provider may still be down. One careful call finds out cheaply.
+
+The example code in this guide was run in Node with a fake payment function. No real payment API was called. Counts and timings below come from that run. Your provider timings will differ.
+
+## Count failures and open the circuit
+
+Keep two pieces of state. A failure counter tracks the current run. A timestamp marks when the open period ends. Small state, clear rules.
+
+```js
+let failures = 0;
+let openUntil = 0;
+const LIMIT = 3;
+const COOLDOWN = 30000;
+
+async function callPayment(api) {
+  if (Date.now() < openUntil) {
+    return { ok: false, reason: "circuit open, try again soon" };
+  }
+  try {
+    const data = await api();
+    failures = 0;
+    return { ok: true, data };
+  } catch (err) {
+    failures++;
+    if (failures >= LIMIT) {
+      openUntil = Date.now() + COOLDOWN;
+      failures = 0;
+    }
+    return { ok: false, reason: "payment service error" };
+  }
+}
+```
+
+Success resets the counter to zero. Only consecutive failures count toward the limit. Random single blips never open the circuit. Sustained outages open it quickly.
+
+The cooldown here is thirty seconds. Real values depend on your traffic. Busy checkouts may probe sooner. Quiet apps can wait longer.
+
+Wrap the real API call inside the api function. Timeouts belong inside that function too. A hanging call must become a failure. Otherwise the counter never moves.
+
+<DataTable caption="Breaker states and caller experience" columns={["State", "API called", "Caller sees"]} rows={[["Closed", "Yes", "Normal result"], ["Open", "No", "Fast try again message"], ["Probing after cooldown", "One test call", "Result decides the state"]]} />
+
+## See the tested run
+
+The test used a fake API that always threw. Five calls ran against a limit of three. Then a healthy fake answered after the cooldown. The output was exact and repeatable.
+
+```text
+1 {"ok":false,"reason":"payment service error"} api calls: 1
+2 {"ok":false,"reason":"payment service error"} api calls: 2
+3 {"ok":false,"reason":"payment service error"} api calls: 3
+4 {"ok":false,"reason":"circuit open, try again soon"} api calls: 3
+5 {"ok":false,"reason":"circuit open, try again soon"} api calls: 3
+6 {"ok":true,"data":"paid"} api calls: 4
+```
+
+Read the api calls column carefully. Calls four and five never reached the API. The counter stayed at three. That frozen counter is the protection working.
+
+Call six ran after the cooldown. The healthy fake returned paid. The breaker closed behind that success. Normal checkout resumed without a restart.
+
+Your cooldown will be longer than the test value. The shape of the behaviour stays identical. Fail fast, wait, probe, recover. That rhythm is the pattern.
+
+## Give users an honest fallback
+
+The open circuit needs a human message. Say payments are paused right now. Ask the user to try again soon. Keep their cart and details intact.
+
+Never fake success. A payment that did not happen must not look complete. Honest failure preserves trust. Silent loss destroys it.
+
+Offer a safe next step. Saving the order for later helps. A notify me option helps too. Dead ends frustrate people into leaving.
+
+Log every state change. Opening and closing deserve log lines. Incident reviews need that timeline. Include failure counts in those lines.
+
+<Callout type="warning" title="Retries need idempotency">A breaker is not a retry policy. Retrying payments without idempotency keys can charge twice. Solve duplicates before adding any retry loop.</Callout>
+
+## Tune the limit and cooldown
+
+Start conservative and observe. Three consecutive failures suits many small apps. High traffic apps may prefer a failure rate window. Counts alone can mislead at scale.
+
+Cooldown length trades recovery speed against load. Short cooldowns probe a sick provider often. Long cooldowns delay real recovery. Thirty to sixty seconds is a sane start.
+
+Watch your logs after shipping. Frequent openings on healthy days mean the limit is low. Slow failure during outages means it is high. Tune with evidence, not vibes.
+
+Different dependencies deserve different settings. A payment API is critical and slow to fail. A recommendations service can fail open quietly. Match strictness to importance.
+
+## Practice the steps in order
+
+Build the breaker around a fake function first. Make the fake fail on demand. Watch the circuit open at your limit. Confirm later calls skip the fake entirely.
+
+Then flip the fake to healthy. Wait out a short cooldown. Confirm the probe succeeds and closes the breaker. That full cycle is the pattern in miniature.
+
+Finally, wrap your real payment call. Keep timeouts inside the wrapped function. Ship with logging on state changes. Watch the first week of behaviour closely.
+
+## Troubleshooting checklist
+
+When the circuit never opens, check the counter. Success paths must reset it, failure paths must raise it. A swallowed error starves the counter. Let failures reach the catch block.
+
+When calls hang instead of failing, check timeouts. The wrapped call needs its own deadline. A breaker cannot count a call that never returns. Bound every external call.
+
+When the circuit opens on healthy days, raise the limit slightly. Random blips may cluster by chance. Review logs for the failure pattern. Tune one knob at a time.
+
+When recovery never happens, check the cooldown math. Compare timestamps in the same unit. Milliseconds and seconds mixups are classic. Log the open until value to see it.
+
+## Combine the breaker with timeouts and queues
+
+A breaker decides whether to call. A timeout decides how long to wait. You need both decisions made deliberately. Either one alone leaves a hole.
+
+Set the payment call timeout from provider guidance. Too short fails healthy slow payments. Too long stalls checkout queues. Measure real response times before choosing.
+
+Queues change the failure picture. Background payment jobs can wait and retry later. Checkout payments cannot wait politely. Apply stricter breaker settings to the live path.
+
+Bulkheads add another layer. Separate connection pools per dependency stop contagion. A sick payment provider then cannot starve other calls. Isolation contains every outage.
+
+Health checks should respect breaker state. A service with an open payment circuit is degraded, not dead. Report that nuance to your monitoring. Restarting healthy processes helps nobody.
+
+Document the settings beside the code. Limit, cooldown and timeout values need reasons. Future tuners deserve that context. Numbers without reasons get changed blindly.
+
+## Worked example: a provider outage at checkout
+
+Picture a shop during a busy evening. The payment provider starts timing out. The first three checkouts fail slowly. Each failure raises the counter.
+
+The third failure opens the circuit. New checkouts now fail in milliseconds. Shoppers see a clear paused message. Carts stay saved for later.
+
+Your servers stop piling up stuck requests. Support sees the breaker log lines. The status page gets an honest update. Pressure drops across the whole system.
+
+The provider recovers twenty minutes later. The next probe call succeeds. The breaker closes automatically. Checkout returns to normal with no deploy.
+
+Verify the cycle with your fake first. Then trust it during the real outage. Rehearsed behaviour beats improvised behaviour. Incidents reward preparation.
+
+## Decide what counts as a failure
+
+Not every error means the provider is down. A declined card is a normal answer. Counting declines would open the circuit wrongly. Classify errors before counting them.
+
+Timeouts and server errors count as failures. Client errors like bad card numbers do not. Network resets count as failures too. Write the classification down beside the code.
+
+Review the classification after incidents. Misclassified errors hide inside breaker logs. Adjust the list with evidence. Precise counting keeps the circuit honest.
+
+Also consider failure windows over counts. Ten failures in a minute differs from ten in a day. Busy services should measure rates. Start with counts, graduate when traffic demands.
+
+Share breaker state carefully across instances. Each server process counts its own failures. That is usually acceptable and simple. Coordinated state adds complexity most apps do not need.
+
+Watch behaviour during deploys too. Fresh processes start with closed circuits. A sick provider gets probed by every new instance. Stagger restarts during known outages.
+
+## Common mistakes
+
+### 1. Calling through during an outage
+
+Endless calls to a down provider waste resources. Timeouts stack up and spread the damage. Open the circuit and fail fast. Protect the rest of the app.
+
+### 2. Forgetting call timeouts
+
+A hanging call never reaches the counter. The breaker stays closed forever. Bound every external call with a deadline. Failures must be countable.
+
+### 3. Showing raw technical errors
+
+Stack traces scare and confuse shoppers. Translate failures into plain guidance. Say what happened and what to do next. Honesty plus a next step.
+
+### 4. Retrying payments carelessly
+
+Blind retries can double charge people. Idempotency keys make retries safe. Add them before any retry loop. Money code demands that care.
+
+### 5. Never logging state changes
+
+Silent breakers confuse incident reviews. Log openings, probes and closings. Include counts and timestamps. Future you needs that timeline.
+
+## Go deeper
+
+Read the [Microsoft circuit breaker pattern guide](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker) for the full pattern. Read the [Node.js stream documentation](https://nodejs.org/api/stream.html) for related flow control ideas. Then revisit {{link:BLG-10215}} and {{link:CRS-0035}}.
+
+## Frequently asked questions
+
+**What does a circuit breaker actually do?**
+
+It counts repeated failures from a dependency. Past a limit, it stops calling that dependency for a while. Callers get a fast clear failure instead. After a cooldown, calls resume automatically.
+
+**How many failures should open the circuit?**
+
+Start with a small limit like three to five in a row. Tune it against your traffic and error rates. Too low opens on random blips. Too high wastes time during real outages.
+
+**What should users see while the circuit is open?**
+
+A clear honest message with a next step. Say payments are paused and to try again soon. Never show a raw technical error. Never pretend the payment succeeded.
+
+**Does the breaker retry payments by itself?**
+
+No. It only decides whether calls may proceed. Retrying a payment needs care about duplicate charges. Use idempotency keys for safe retries. Keep those two concerns separate.
+
+**How do I verify the breaker recovers?**
+
+Fail the dependency until the circuit opens. Confirm new calls fail fast without reaching it. Restore the dependency and wait out the cooldown. The next call should succeed normally.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

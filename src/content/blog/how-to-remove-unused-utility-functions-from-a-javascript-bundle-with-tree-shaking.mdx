@@ -1,0 +1,190 @@
+---
+id: BLG-13871
+title: "How to Remove Unused Utility Functions from a JavaScript Bundle with Tree Shaking"
+slug: how-to-remove-unused-utility-functions-from-a-javascript-bundle-with-tree-shaking
+description: "Remove unused utility functions from a JavaScript bundle with named imports and tree shaking, then prove the output file shrank."
+category: "Web Development"
+subcategory: "Performance"
+articleType: "How to"
+topics: ["tree shaking", "JavaScript bundle", "ES modules", "named imports"]
+entities: ["JavaScript", "ES modules", "esbuild"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "javascript tree shaking remove unused utility functions bundle"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-16
+faq:
+  - q: "What does tree shaking actually remove?"
+    a: "It removes exported code that nothing imports or uses. The bundler follows your imports and keeps only reachable functions. Unused helpers never reach the output file. Readers download less JavaScript as a result."
+  - q: "Why do named imports help the bundler?"
+    a: "Named imports state exactly which functions a page needs. The bundler can prove the rest are unused and drop them. Vague access patterns hide that information. Clear imports make small bundles possible."
+  - q: "Does tree shaking work with CommonJS require?"
+    a: "It works poorly there because require is dynamic. The bundler often cannot prove which properties get used. ES module imports and exports give static structure instead. Prefer modules for code you ship to browsers."
+  - q: "How do I prove unused code is gone?"
+    a: "Search the output bundle for a unique marker from an unused helper. No match means the helper was removed. Compare the bundle size before and after too. Both checks together give strong proof."
+  - q: "Can tree shaking break my page?"
+    a: "It can remove code that only runs for side effects. Mark such modules carefully or import them for their effect. Test the page after every bundle change. Small output must still behave correctly."
+---
+
+Import only the helpers a page needs, using named ES module imports. A bundler with tree shaking then drops every unused export from the output. Your checkout page ships two small functions instead of a whole utility library. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Utility modules grow quietly over time. One file ends up holding price formatting, slug building, chart helpers and report builders. Every page that touches the file risks downloading all of it. Readers pay for code their page never runs.
+
+Start with {{link:CRS-0017}} for measuring page weight. Then read {{link:BLG-10069}}, {{link:BLG-10068}} and {{link:BLG-10070}} for the wider speed picture. Extra support sits in {{link:BLG-10063}}, {{link:BLG-10468}}, {{link:BLG-10663}}, {{link:BLG-10071}} and {{link:CRS-0002}}.
+
+<KeyFacts facts={[{ label: "Technique", value: "Tree shaking unused exports" }, { label: "Import style", value: "Named ES module imports" }, { label: "Test bundler", value: "esbuild 0.28.2, minified" }, { label: "Measured result", value: "169 bytes against 470 bytes" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## What tree shaking means
+
+Tree shaking is dead code removal at bundle time. The bundler builds a map of your modules and their exports. It marks everything reachable from the entry file. Anything unmarked is left out of the output.
+
+The name comes from shaking a tree so dead leaves fall. Your import statements decide which branches stay attached. A function nobody imports is a dead leaf. The bundler drops it before readers download anything.
+
+This only works when the bundler can see the structure. ES modules declare imports and exports in a static form. The bundler reads them without running your code. That static view is what makes safe removal possible.
+
+Production mode matters too. Many bundlers shake harder when building for production. Development builds keep extra code for debugging. Always measure the file you actually ship.
+
+## Write utilities as named exports
+
+Give each helper its own named export. Avoid one giant default object holding every function. Named exports let pages pick exactly what they need. They also let the bundler track each function separately.
+
+The small module below was used for the real test in this guide. It holds two helpers a checkout page needs. It also holds two helpers the checkout page never touches. Each unused helper carries a unique marker string.
+
+```js
+export function formatPrice(cents) { return "$" + (cents / 100).toFixed(2); }
+export function slugifyTitle(title) { return title.toLowerCase().replaceAll(" ", "-"); }
+export function unusedReportHelper(rows) { return "UNUSED_REPORT_MARKER " + rows.length; }
+export function unusedChartHelper(points) { return "UNUSED_CHART_MARKER " + points.length; }
+```
+
+Marker strings make verification easy. If a marker survives into the bundle, that helper survived too. Real projects can search for a distinctive function name or message. Pick something that cannot appear by accident.
+
+Keep helper functions free of side effects where you can. A pure function only returns a value. The bundler can drop it safely when unused. Code that runs on import needs more care, covered later.
+
+## Import only what the page uses
+
+The checkout entry file imports two named helpers. It formats a price and builds a slug. Nothing references the report or chart helpers. That is the exact shape tree shaking rewards.
+
+```js
+import { formatPrice, slugifyTitle } from "./utils.mjs";
+console.log(formatPrice(2599));
+console.log(slugifyTitle("Spring Sale Guide"));
+```
+
+Running this file with Node printed the price and the slug. The output was 25.99 dollars with a dollar sign, then spring-sale-guide. Both helpers behave as expected before bundling. Test behaviour first, then measure size.
+
+Now bundle the entry file for production with minification. The test here used esbuild 0.28.2, already present in the drafting environment. The command bundles, minifies and writes one output file. Your own bundler flags will differ in spelling, not in idea.
+
+```bash
+esbuild checkout.mjs --bundle --minify --outfile=checkout.bundle.js
+```
+
+The resulting bundle was 169 bytes. Searching it for the marker text found zero matches. The unused report and chart helpers are simply not there. Running the bundle printed the same price and slug as before.
+
+## The pattern that defeats shaking
+
+Dynamic property access hides usage from the bundler. If code picks a method name at runtime, any export might be needed. The bundler must keep them all to stay correct. One vague line can undo careful imports elsewhere.
+
+The test proved this with a second entry file. It imported the whole module as a namespace. It then called whichever method name arrived as an argument. That is a realistic shape for plugin style code.
+
+```js
+import * as utils from "./utils.mjs";
+const method = process.argv[2] || "formatPrice";
+console.log(utils[method](2599));
+```
+
+Bundling that entry produced a 470 byte file. Both unused marker strings were present in the output. The bundler kept every helper because any of them could be called. Same module, same bundler, nearly three times the size.
+
+A plain namespace import is not always a problem. When every access is a fixed property name, modern bundlers can still shake. The danger is computed access and passing the whole object around. Once the object escapes, the bundler plays safe.
+
+CommonJS require calls create a similar fog. The bundler often cannot prove which properties a page uses. Whole modules then ride along into the bundle. Prefer ES modules for browser code you control.
+
+<DataTable caption="Measured bundle results from the local test" columns={["Entry style", "Bundle size", "Unused markers found"]} rows={[["Named imports, two helpers", "169 bytes", "None"], ["Dynamic namespace access", "470 bytes", "Both markers present"]]} />
+
+## Verify your own bundle
+
+Build for production and note the output size. Search the bundle for a marker from an unused helper. A search tool returning no match is good news here. In the local test, that search exited with code 1, meaning no lines matched.
+
+Compare against a build from before your import cleanup. Size should drop, or at worst stay flat. If nothing changed, your bundler settings may block shaking. Check production mode and module format first.
+
+Run the page after the change. Click through the flows that use the kept helpers. Tree shaking removes code, so behaviour testing is not optional. A smaller bundle that breaks checkout helps nobody.
+
+Repeat the marker search in your build checks if you can. A future vague import can quietly regrow the bundle. Automated size budgets catch that drift early. Performance work needs guardrails to last.
+
+<Callout type="warning" title="Side effects need a flag">Some modules run code just by being imported, such as registering a polyfill. Tell your bundler about side effects honestly in package metadata. Lying to shrink the bundle can remove code your page needs.</Callout>
+
+## Audit other pages the same way
+
+Start with your heaviest pages, not your favourite ones. Bundle reports and network panels rank pages by JavaScript weight. The biggest pages usually hide the broadest imports. Fixing them first gives readers the largest gain.
+
+For each page, list the helpers it truly calls. Search the page code for every exported name. Rewrite broad imports as named imports. Rebuild, search for markers, and compare sizes.
+
+Watch for shared chunks while you work. Bundlers may move common helpers into a shared file. Page bundles can shrink while the shared chunk grows. Judge the total download per page, not one file alone.
+
+Set a simple size budget once pages are lean. A budget turns quiet regrowth into a visible failure. Review budget breaches like test failures. Performance stays a habit instead of a one time cleanup.
+
+## Worked example: trimming a checkout bundle
+
+Picture a checkout page importing a shared utility module. The page formats prices and builds slugs for order links. The same module also holds report and chart helpers for an admin area. Shoppers download admin code they will never run.
+
+List what the checkout page actually calls. Search the page code for each helper name. Keep the two real uses and note the rest. That list becomes your import statement.
+
+Replace the broad import with named imports for the two helpers. Build the production bundle and record its size. Search the output for a marker from an unused helper. In the measured test, the bundle was 169 bytes with no markers.
+
+Run the bundled file and check the output. The price and slug printed exactly as before. Then load the real page and complete a test order flow. Behaviour plus size together close the task.
+
+Share the before and after sizes with your team. Concrete numbers keep the habit alive. Apply the same audit to other heavy pages. Each page should ship only the helpers it calls.
+
+## Common mistakes
+
+### 1. Importing the whole module for two helpers
+
+A namespace import with dynamic access keeps everything. Name the helpers you need in the import statement. Let the bundler prove the rest unused. Small imports make small bundles.
+
+### 2. Measuring the development build
+
+Development bundles keep debugging code and skip hard optimisation. Their size tells you little about production. Always measure the production output file. That is the file readers download.
+
+### 3. Shipping CommonJS to the browser
+
+Require style modules hide their structure from bundlers. Tree shaking then removes little or nothing. Write ES modules with named exports for browser code. Save require for server scripts if needed.
+
+### 4. Forgetting side effect modules
+
+Code that runs on import can vanish when marked side effect free. Polyfills and registrations are classic victims. Declare side effects honestly in package metadata. Test the page after every shake.
+
+### 5. Trusting size without searching
+
+A smaller bundle might still contain the helper you targeted. Search the output for a unique marker string. No match is direct proof of removal. Pair the search with the size comparison.
+
+## Go deeper
+
+Read the [MDN glossary page on tree shaking](https://developer.mozilla.org/en-US/docs/Glossary/Tree_shaking) for the core definition. Read the [webpack guide to tree shaking](https://webpack.js.org/guides/tree-shaking/) for production mode details. Then revisit {{link:BLG-10068}} and {{link:CRS-0017}}.
+
+## Frequently asked questions
+
+**What does tree shaking actually remove?**
+
+It removes exported code that nothing imports or uses. The bundler follows your imports and keeps only reachable functions. Unused helpers never reach the output file. Readers download less JavaScript as a result.
+
+**Why do named imports help the bundler?**
+
+Named imports state exactly which functions a page needs. The bundler can prove the rest are unused and drop them. Vague access patterns hide that information. Clear imports make small bundles possible.
+
+**Does tree shaking work with CommonJS require?**
+
+It works poorly there because require is dynamic. The bundler often cannot prove which properties get used. ES module imports and exports give static structure instead. Prefer modules for code you ship to browsers.
+
+**How do I prove unused code is gone?**
+
+Search the output bundle for a unique marker from an unused helper. No match means the helper was removed. Compare the bundle size before and after too. Both checks together give strong proof.
+
+**Can tree shaking break my page?**
+
+It can remove code that only runs for side effects. Mark such modules carefully or import them for their effect. Test the page after every bundle change. Small output must still behave correctly.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

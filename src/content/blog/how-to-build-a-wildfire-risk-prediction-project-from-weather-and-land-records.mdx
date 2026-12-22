@@ -1,0 +1,214 @@
+---
+id: BLG-13916
+title: "How to Build a Wildfire Risk Prediction Project from Weather and Land Records"
+slug: how-to-build-a-wildfire-risk-prediction-project-from-weather-and-land-records
+description: "Build a wildfire risk prediction project on labelled synthetic weather and land records, then test on a hotter later season and inspect missed days."
+category: "Data and Analytics"
+subcategory: "ML Projects"
+articleType: "Tutorial"
+topics: ["wildfire risk prediction", "logistic regression project", "weather records", "model evaluation"]
+entities: ["Python", "NumPy", "logistic regression"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "wildfire risk prediction project weather land records"
+level: Intermediate
+readingMinutes: 11
+checkedOn: 2026-12-16
+faq:
+  - q: "What data does a wildfire risk prediction project need?"
+    a: "It needs daily records with weather and land features, such as temperature, humidity, wind speed and vegetation dryness. Each record also needs a label saying whether a fire started that day. This tutorial uses labelled synthetic records. Real projects need verified official data."
+  - q: "Why test on a later dry season instead of a random split?"
+    a: "Random splits let similar days appear on both sides, which flatters the score. A later hotter season tests whether the model survives changed conditions. That is closer to real use, where the future differs from the past. Honest tests look harder and teach more."
+  - q: "Why is accuracy not enough for fire risk?"
+    a: "Missing a high risk day costs far more than a false alarm. Accuracy hides that difference inside one number. Recall shows how many fire days the model caught. Precision shows how many alarms were real. Report all three together."
+  - q: "Can this tutorial model predict real wildfires?"
+    a: "No. The data is synthetic, the features are simplified, and the model is a teaching exercise. Real fire risk work belongs with official agencies and verified data. Treat this project as machine learning practice only. Never use it for safety decisions."
+  - q: "Why standardize features before logistic regression?"
+    a: "Temperature, humidity, wind and vegetation dryness live on different scales. Standardizing puts each feature in units of its own spread. Gradient steps then treat features fairly, and weights become comparable. The same training means and spreads must transform the test data."
+---
+
+Build a wildfire risk prediction project by training a simple classifier on weather and land records, then testing it on a later, hotter season it has never seen. Temperature, humidity, wind and vegetation dryness become the features, and a fire day label becomes the target. Inspecting the missed high risk days matters as much as the headline score. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+This is an educational project on labelled synthetic data. The records were generated with NumPy for this article, with a known rule plus noise, so every number below can be reproduced. Nothing here estimates real fire risk for any real place. Real wildfire work belongs with official agencies, verified observations and far richer data.
+
+Start with {{link:CRS-0414}} for the Python for AI course behind this project. Then read {{link:BLG-10130}}, {{link:BLG-10164}} and {{link:BLG-10123}} for first project structure and exploration habits. Extra support sits in {{link:BLG-11716}}, {{link:BLG-10916}}, {{link:BLG-10519}}, {{link:BLG-10516}}, {{link:BLG-13516}}, {{link:BLG-12917}}, {{link:BLG-11518}} and {{link:BLG-10322}}.
+
+<KeyFacts facts={[{ label: "Data", value: "Synthetic labelled daily records" }, { label: "Features", value: "Temperature, humidity, wind, vegetation" }, { label: "Model", value: "Hand built logistic regression" }, { label: "Test", value: "Later hotter dry season" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Frame the problem before touching code
+
+Prediction projects fail early when the question stays vague. Here the question is narrow. Given one day of weather and land records, estimate the probability that a fire starts that day. The output is a probability between zero and one, not a promise. A threshold then turns probability into a flagged or unflagged day.
+
+That framing decides the evaluation. Missing a fire day is the expensive error, because preparation time is lost. Flagging a safe day costs attention and resources, but less. So recall, the share of fire days caught, deserves headline space beside accuracy. Precision, the share of flags that were real fire days, keeps alarm fatigue visible.
+
+The framing also decides the test design. Shuffling all days and splitting randomly would mix similar weather across train and test. The model would look better than it deserves. Testing on a later season with hotter and drier conditions asks the harder question. Can patterns learned in milder seasons survive a harsher one.
+
+Finally, the framing sets the honesty boundary. Synthetic data teaches workflow, not fire science. The generating rule in this tutorial is invented, so learned weights describe that rule, not nature. Saying so plainly protects readers from over trusting a classroom model. Every project report should carry the same clarity about data origin.
+
+## Generate labelled synthetic records
+
+Each record holds four features. Temperature is measured in degrees, humidity as a percentage, wind speed in kilometres per hour, and vegetation dryness as a score from zero to one. Training records centre near 31 degrees with humidity near 38 percent. The later test season shifts hotter and drier, centring near 33.6 degrees with humidity near 34.5 percent.
+
+The label comes from a hidden score. Hotter, windier and drier vegetation raise the score, while higher humidity lowers it. Random noise is added so the boundary stays imperfect, as real boundaries are. Days scoring above zero are labelled fire days. In the training seasons, 27.8 percent of days carry the fire label. In the hotter test season, that share rises to 49.5 percent.
+
+That shift is deliberate. A model tuned on mild seasons meets a season where fire days are almost half of all days. Base rates change, and scores that looked calm can mislead. Watching performance under shift is the central lesson of this project. Many real model failures are shift failures in disguise.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(11)
+
+def make_days(n, heat_shift):
+    temp = rng.normal(31 + heat_shift, 4, n)
+    humidity = np.clip(rng.normal(38 - heat_shift * 1.5, 11, n), 5, 95)
+    wind = np.clip(rng.normal(17, 6, n), 2, 45)
+    vegetation = np.clip(rng.normal(0.55 + heat_shift * 0.02, 0.18, n), 0, 1)
+    score = (-6 + 0.16 * temp - 0.055 * humidity
+             + 0.05 * wind + 2.6 * vegetation
+             + rng.normal(0, 0.7, n))
+    label = (score > 0).astype(int)
+    return np.column_stack([temp, humidity, wind, vegetation]), label
+
+X_train, y_train = make_days(400, 0)
+X_test, y_test = make_days(200, 2.5)
+print("train fire rate", round(float(y_train.mean()), 3))
+print("test fire rate", round(float(y_test.mean()), 3))
+```
+
+Running that code prints a training fire rate of 0.278 and a test fire rate of 0.495. The fixed seed makes the dataset identical on every run. Reproducibility is not a nicety in project work. Without it, nobody can check your numbers, including future you.
+
+## Standardize features and train logistic regression
+
+Scikit learn is not installed in the environment used for this article, so the model is built by hand with NumPy. That constraint is stated openly, and it has a teaching benefit. Every step stays visible. Logistic regression here means learning one weight per feature plus a bias, then passing the weighted sum through a sigmoid curve to get a probability.
+
+Standardizing comes first. Subtract each feature training mean and divide by its training spread. Temperature and humidity then speak in comparable units. Gradient descent steps treat features fairly, and the learned weights can be compared with each other. The test season must be transformed with training statistics, never its own, or information leaks across the split.
+
+Training runs three thousand small gradient steps with a modest penalty on large weights. The penalty keeps weights from exploding on separable patterns. After training, the weights in standardized units are about 1.26 for temperature, minus 1.07 for humidity, 0.53 for wind and 0.68 for vegetation dryness. Signs match the generating rule, which is a good sanity check.
+
+```python
+mean, spread = X_train.mean(0), X_train.std(0)
+Z_train = (X_train - mean) / spread
+Z_test = (X_test - mean) / spread
+
+weights = np.zeros(4)
+bias = 0.0
+for step in range(3000):
+    p = 1 / (1 + np.exp(-(Z_train @ weights + bias)))
+    grad_w = Z_train.T @ (p - y_train) / len(y_train) + 0.01 * weights
+    grad_b = (p - y_train).mean()
+    weights -= 0.5 * grad_w
+    bias -= 0.5 * grad_b
+print("weights", np.round(weights, 3), "bias", round(float(bias), 3))
+```
+
+That code prints weights of 1.264, minus 1.071, 0.533 and 0.681, with a bias of minus 1.474. Temperature pushes risk up most strongly per standard deviation. Humidity pushes it down almost as strongly. Wind and vegetation dryness contribute smaller but real pushes. A model whose signs contradicted domain sense would deserve suspicion, even with a good score.
+
+<Callout type="warning" title="Synthetic data, teaching model">The records and the risk rule in this project are invented for learning. The model must never guide real fire safety decisions. Official agencies own real risk assessment.</Callout>
+
+## Test on the later dry season
+
+Now score the untouched test season. Flag days whose predicted probability reaches at least one half. Out of 200 test days, 99 are fire days and 101 are not. The model flags 97 days in total. Of those flags, 76 are true fire days and 21 are false alarms. It misses 23 fire days and correctly clears 80 safe days.
+
+Accuracy lands at 78.0 percent. Compare that with the lazy baseline of always predicting no fire, which scores 50.5 percent on this test season. The model clearly beats doing nothing. Recall is 76.8 percent, meaning roughly three quarters of fire days were caught. Precision is 78.4 percent, meaning roughly four fifths of flags were real.
+
+Training accuracy was higher, at 83.5 percent, on milder seasons. The drop to 78.0 percent under hotter conditions is the shift penalty made visible. Reporting only the training score would overpromise. Reporting the later season score tells the truth a user would actually experience.
+
+```python
+p_test = 1 / (1 + np.exp(-(Z_test @ weights + bias)))
+pred = (p_test >= 0.5).astype(int)
+tp = int(((pred == 1) & (y_test == 1)).sum())
+fp = int(((pred == 1) & (y_test == 0)).sum())
+fn = int(((pred == 0) & (y_test == 1)).sum())
+tn = int(((pred == 0) & (y_test == 0)).sum())
+print("tp fp fn tn", tp, fp, fn, tn)
+print("accuracy", round(float((pred == y_test).mean()), 3))
+print("recall", round(tp / (tp + fn), 3))
+print("precision", round(tp / (tp + fp), 3))
+```
+
+That code prints 76, 21, 23 and 80 for the four confusion counts. Accuracy prints as 0.78, recall as 0.768 and precision as 0.784. Keep the raw counts beside every rate in your own reports. Rates without counts hide sample size, and small samples make rates jumpy.
+
+<DataTable caption="Test season results on 200 synthetic days" columns={["Outcome", "Days", "Meaning"]} rows={[["True positives", "76", "Fire days correctly flagged"], ["False positives", "21", "Safe days flagged as risky"], ["False negatives", "23", "Fire days missed"], ["True negatives", "80", "Safe days correctly cleared"]]} />
+
+## Inspect the missed high risk days
+
+The 23 missed fire days deserve individual attention. Look at three of them. One missed day had temperature 28.0 degrees, humidity 23 percent, wind 19 and vegetation dryness 0.64, with predicted probability 0.37. Another had 33.5 degrees, humidity 39 percent, wind 15 and dryness 0.44, scoring only 0.20. A third had 29.3 degrees, humidity 37 percent, wind 24 and dryness 0.57, scoring 0.22.
+
+Those misses share a pattern. None looks extreme on every feature at once. Moderate temperature with low humidity, or high temperature with moderate humidity, slipped under the threshold. The hidden noise in the generating rule also means some fire days were partly luck. No model can catch luck, and chasing it leads to overfitting.
+
+Threshold choice trades misses against false alarms. Lowering the flag threshold below one half would catch more fire days and raise recall. It would also flag more safe days and lower precision. The right balance depends on response costs, which belong to domain owners, not to the model builder alone. Present the trade off curve and let owners choose.
+
+Probability quality matters beyond the threshold. A day scored 0.49 and a day scored 0.05 both count as unflagged, yet they carry different urgency. Ranking days by probability helps teams prioritise watch lists. Calibration checks, comparing predicted rates with observed rates in bins, tell whether 0.8 really means about eight in ten. Add those checks before trusting scores operationally, even in practice projects.
+
+## Improve the project honestly
+
+Better features usually beat fancier models. Days since rain, soil moisture and lightning counts would enrich a real version of this project. Each new feature needs a leakage check. A feature recorded after ignition, such as smoke reports, would inflate scores while helping nobody beforehand.
+
+Model choice can grow after the baseline. Tree ensembles capture interactions, such as heat mattering more when humidity is low. Keep the logistic baseline in the report for comparison. Improvements should beat a stated baseline on the same later season test, not on a friendlier split.
+
+Validation design can also mature. Rolling origin tests train on earlier seasons and test on the next, repeatedly. That mimics deployment over time better than one split. Report the spread of scores across seasons, not just the average. A model that collapses in the hottest season is a liability, whatever its average says.
+
+Documentation completes the project. Record data origin, seed, feature definitions, split rule, threshold and confusion counts. Note the synthetic boundary in bold terms. A reader should be able to rerun the code and land on the same numbers. That reproducibility is the portfolio value of the work.
+
+## Worked example: scoring one hot dry day by hand
+
+Take a single synthetic day with temperature 36 degrees, humidity 20 percent, wind 25 and vegetation dryness 0.8. Standardize each feature with training means and spreads. Temperature sits a little above one spread over its mean. Humidity sits well below its mean, which raises risk because its weight is negative. Wind and dryness both sit above their means.
+
+Multiply each standardized value by its weight and add the bias. The temperature term contributes strongly upward. The humidity term also contributes upward, since a negative weight meets a below average value. Wind and dryness add smaller upward terms. The weighted sum lands well above zero, so the sigmoid probability sits near the top of the scale. The day gets flagged, as intuition demands.
+
+Now cool the day down and raise humidity, keeping wind and dryness fixed. The temperature and humidity terms shrink or reverse. The probability falls through the threshold region. Watching one feature move the score teaches more than staring at aggregate accuracy. Sensitivity checks like this belong in every model report.
+
+Verify the direction of each feature once more against the weights. Hotter raises the score, drier air raises it, stronger wind raises it, and drier vegetation raises it. All four directions match the generating rule and common sense. A sign flip anywhere would signal a bug or a data problem worth hunting before any celebration.
+
+## Common mistakes
+
+### 1. Testing on a random split of pooled days
+
+Random splits leak similar weather into both sides and flatter the score. Test on a later season instead. Future facing tests match deployment reality. Expect lower, honester numbers.
+
+### 2. Reporting accuracy alone
+
+Accuracy hides the cost difference between misses and false alarms. Report recall, precision and the four confusion counts. Decision makers need the trade off, not one blended number.
+
+### 3. Standardizing test data with its own statistics
+
+Test statistics leak future information into preprocessing. Always transform test data with training means and spreads. The same rule applies to imputation and encoding steps.
+
+### 4. Treating synthetic results as real risk evidence
+
+Invented data cannot support claims about real places or seasons. Label synthetic work clearly in every chart and report. Real risk assessment needs official data and domain experts.
+
+### 5. Tuning the threshold on the test season
+
+Choosing the threshold to maximise test recall overfits the test. Pick thresholds on validation data or from stated response costs. Keep the final test untouched until reporting.
+
+## Go deeper
+
+Read the [scikit learn model evaluation guide](https://scikit-learn.org/stable/modules/model_evaluation.html) for confusion counts, recall and precision definitions. Read the [NumPy random generator documentation](https://numpy.org/doc/stable/reference/random/generator.html) for seeded synthetic data generation. Then revisit {{link:BLG-11716}} and {{link:CRS-0414}} for another classification project and course practice.
+
+## Frequently asked questions
+
+**What data does a wildfire risk prediction project need?**
+
+It needs daily records with weather and land features, such as temperature, humidity, wind speed and vegetation dryness. Each record also needs a label saying whether a fire started that day. This tutorial uses labelled synthetic records. Real projects need verified official data.
+
+**Why test on a later dry season instead of a random split?**
+
+Random splits let similar days appear on both sides, which flatters the score. A later hotter season tests whether the model survives changed conditions. That is closer to real use, where the future differs from the past. Honest tests look harder and teach more.
+
+**Why is accuracy not enough for fire risk?**
+
+Missing a high risk day costs far more than a false alarm. Accuracy hides that difference inside one number. Recall shows how many fire days the model caught. Precision shows how many alarms were real. Report all three together.
+
+**Can this tutorial model predict real wildfires?**
+
+No. The data is synthetic, the features are simplified, and the model is a teaching exercise. Real fire risk work belongs with official agencies and verified data. Treat this project as machine learning practice only. Never use it for safety decisions.
+
+**Why standardize features before logistic regression?**
+
+Temperature, humidity, wind and vegetation dryness live on different scales. Standardizing puts each feature in units of its own spread. Gradient steps then treat features fairly, and weights become comparable. The same training means and spreads must transform the test data.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

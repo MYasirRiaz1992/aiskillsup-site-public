@@ -1,0 +1,209 @@
+---
+id: BLG-13324
+title: "What Is Constrained Decoding and How Do Grammars Force Valid JSON?"
+slug: what-is-constrained-decoding-and-how-do-grammars-force-valid-json
+description: "Constrained decoding masks out tokens that would break your grammar or JSON schema during generation, so the finished output parses cleanly every time."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["constrained decoding", "grammar guided generation", "valid JSON output", "structured outputs"]
+entities: ["JSON schema", "grammar", "token mask", "Outlines"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "constrained decoding grammar valid json output"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "How does constrained decoding force valid JSON?"
+    a: "At each step it computes which tokens keep the output valid under your grammar or schema. Invalid tokens get masked out before sampling, so only legal continuations can be chosen."
+  - q: "Does constrained decoding guarantee correct values?"
+    a: "No. It guarantees shape, not truth. A field can hold a well formed number that is still the wrong number for your question."
+  - q: "What is the difference between a grammar and a schema?"
+    a: "A grammar describes legal text patterns directly. A JSON schema describes the structure and types of a JSON value, and tools compile it into generation constraints."
+  - q: "Can constrained decoding slow generation down?"
+    a: "It adds mask computation at each step, though efficient engines precompute much of it. The cost is usually small beside the model forward pass."
+  - q: "When is prompting for JSON enough on its own?"
+    a: "Prompting suffices when occasional parse failures are cheap and you validate with retries. Constraints earn their keep when downstream code needs reliability on every call."
+---
+Constrained decoding forces a language model to produce output that follows a grammar or schema. At each generation step, tokens that would break the rules are blocked before sampling. For JSON, that means the finished answer parses cleanly instead of needing repair code after every call.
+
+Anyone who has parsed model output knows the failure modes. A trailing comma here, a missing quote there, a friendly sentence wrapped around the data. Prompting reduces these errors but never removes them.
+
+One honest limit comes first. No live language model ran in this writing environment. The masking arithmetic below ran in Python on 2026-12-15, and the method follows the Outlines documentation and grammar constrained decoding research checked on 2026-12-15.
+
+The course {{link:CRS-0022}} covers large language models. Retrieval in {{link:BLG-10170}} supplies facts for answers. Guardrails in {{link:BLG-10177}} cover the wider safety layer around outputs.
+
+<KeyFacts facts={[
+  { label: "Mechanism", value: "Mask invalid tokens before sampling each step" },
+  { label: "Rules from", value: "Grammar or JSON schema" },
+  { label: "Guarantee", value: "Valid shape, not true values" },
+  { label: "Replaces", value: "Fragile parsing and repair code" },
+  { label: "Cost", value: "Mask computation at every step" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Why prompting alone keeps breaking parsers
+
+A language model predicts likely tokens, not legal ones. JSON syntax is a strict contract, and likelihood does not respect contracts. One unlikely token choice can invalidate the whole document.
+
+Temperature makes this worse. Sampling adds variety that helps prose and hurts syntax. Lowering temperature helps, yet a single bad token still ruins the parse.
+
+Repair code becomes a second system to maintain. You strip code fences, fix commas, and guess at missing brackets. Every new failure shape adds another patch.
+
+Retries waste money and time. Each failed parse means another full generation. At scale, a small failure rate becomes a steady tax on every feature.
+
+Beginner terms in {{link:BLG-10178}} and model basics in {{link:BLG-10166}} set the vocabulary. Constrained decoding starts where prompting stops being reliable enough.
+
+## How the mask works step by step
+
+Generation proceeds one token at a time. Before choosing each token, the engine asks a simple question. Which tokens could legally come next, given the text so far and the rules?
+
+A grammar engine tracks the parse state. Inside a JSON string, many tokens are legal. After a complete value inside an object, only a comma or a closing brace can follow.
+
+Tokens that break the rules receive a mask. Their scores are set so sampling can never pick them. The model still ranks the legal tokens by likelihood, so quality choices remain with the model.
+
+The state then advances with the chosen token. The next step recomputes the legal set from the new state. This loop continues until the document is complete and valid by construction.
+
+Schemas compile into the same machinery. A JSON schema naming required fields and types becomes constraints on keys, values, and structure. Tools such as Outlines perform that compilation for you.
+
+Tokens in {{link:BLG-10167}} explain why one visible character may span token boundaries. Serious engines handle tokens that contain partial syntax, such as a quote fused with letters.
+
+## Worked example: three legal tokens out of thousands
+
+Picture a toy vocabulary of 32,000 tokens. The model has just finished a value inside a JSON object. The grammar now allows only a comma, a closing brace, or whitespace before either symbol.
+
+Suppose exactly three tokens in the vocabulary satisfy those options at this state. The mask blocks the other 31,997 tokens. Sampling then chooses among the three legal continuations using model scores.
+
+```python
+vocab = 32000
+allowed = 3
+print(vocab - allowed)
+```
+
+Running that code in Python printed exactly 31997. The number is toy arithmetic, yet it shows the shape of the intervention. Constraint is mostly elimination, applied at every step.
+
+Earlier steps allow far more freedom. Inside a string value, thousands of tokens may be legal. The mask tightens exactly where syntax is fragile and loosens where content belongs.
+
+That balance is the elegance of the method. The model writes the content it wants. The grammar guards the punctuation and structure around that content.
+
+The final document therefore parses on the first try. Your code reads fields directly instead of negotiating with free text. Failure handling shifts from syntax repair to value validation, where it belongs.
+
+<DataTable caption="How constraint tightness varies by position" columns={["Position in JSON", "Legal continuations", "Mask effect"]} rows={[["Inside a string value", "Thousands of tokens", "Light touch"], ["After a complete value", "Comma or closing brace", "Almost everything blocked"], ["At an object key", "Quoted key text only", "Bare words blocked"], ["After the final brace", "End of output", "Generation stops cleanly"]]} />
+
+<Callout type="warning" title="Valid shape is not true content">
+  Constrained decoding guarantees parseable output, never correct facts. Validate values, ranges, and references in your own code after parsing. Shape checks and truth checks are separate jobs.
+</Callout>
+
+## Grammars, schemas, and regular expressions
+
+Grammars describe legal text directly. They suit formats such as JSON, SQL fragments, or small domain languages. Writing one gives precise control over every symbol.
+
+JSON schemas describe data shape instead. You declare fields, types, required keys, and allowed values. The tooling derives token constraints from that declaration.
+
+Regular expressions cover simpler patterns. Dates, codes, and fixed formats fit regex constraints well. Complex nested structure outgrows regex quickly, which is where grammars take over.
+
+Choose the weakest tool that expresses your rules. Simpler constraints compile faster and fail in clearer ways. Reach for full grammars when nesting and recursion appear.
+
+Checking answers in {{link:BLG-10176}} pairs well with constraints. The grammar ensures you can read the answer. Your checks decide whether to believe it.
+
+## Costs, limits, and design habits
+
+Mask computation adds work at each step. Efficient engines precompute transitions and cache masks. Even so, very complex schemas can slow generation measurably.
+
+Overly tight constraints can hurt content quality. Forcing an early structural choice may block the model from a better plan. Looser schemas with required fields only often read better.
+
+Enum fields deserve care. A long list of allowed values becomes a hard menu for the model. That is right for categories and wrong for open ended text.
+
+Always keep a validation layer. Parse the output, check types and ranges, and handle refusal or truncation cases. Constraints shrink the failure surface; they do not delete it.
+
+Agents in {{link:BLG-10173}} call tools with structured arguments. Constrained decoding is one way those arguments arrive well formed. Reliable tool calls start with reliable shapes.
+
+## Designing schemas the model can succeed with
+
+Field order matters more than most people expect. Ask for reasoning friendly fields before final answer fields when the task needs thought. A schema that demands the verdict first forces the model to commit before it has worked.
+
+Keep field names descriptive. Names like total_price_after_tax guide the model better than opaque codes. The schema is part of the prompt, even when it travels as a separate parameter.
+
+Prefer flat structures where possible. Deeply nested objects multiply the places where content can go wrong. Nest only when the data genuinely has hierarchy that downstream code needs.
+
+Set sensible limits on strings and arrays. Maximum lengths prevent runaway generation inside a valid shape. Minimum items stop empty lists where your code expects at least one entry.
+
+Test the schema against awkward inputs. Empty documents, contradictory facts, and missing values should still produce valid, honest output. A schema with no way to say unknown invites invented values.
+
+Version your schemas like APIs. Downstream code depends on field names and types. Changing them silently breaks consumers in ways parse success will never reveal.
+
+## Common mistakes
+
+### 1. Treating valid JSON as correct data
+
+Shape guarantees say nothing about truth. Validate values against your own rules and sources. Keep fact checking as its own step.
+
+### 2. Writing schemas tighter than needed
+
+Every constraint removes model freedom. Require the fields you truly need. Leave optional detail optional.
+
+### 3. Forgetting token boundary effects
+
+Tokens can fuse quotes with letters. Naive character level thinking misses this. Use engines built for token level constraints.
+
+### 4. Skipping timeouts and length limits
+
+A constrained model can still ramble inside a long string. Cap output length and handle truncation. Validity needs a completed document.
+
+### 5. Repairing instead of constraining
+
+Growing repair code signals a missing constraint layer. Move syntax rules into generation. Keep repair only as a last resort.
+
+## Practice tasks
+
+Write a small JSON schema for a book record with title, year, and rating fields. Mark which fields are required. Note the type rule for each field.
+
+Next, list the legal continuations after a complete value inside an object. Compare your list with the worked example. Explain why so few tokens qualify.
+
+Finally, find one place in your code that repairs model output. Sketch the schema that would prevent those repairs. Estimate which failure shapes would disappear.
+
+## Handling refusals and empty results inside a schema
+
+Real data sometimes has no valid answer. Your schema needs an honest escape hatch for that case. A status field with values such as found and not found gives the model a legal way to decline.
+
+Without that hatch, constraint becomes pressure to invent. The model must fill required fields with something, and something becomes fabricated data. Shape validity then hides a truth failure.
+
+Nullable fields serve the same purpose at smaller scale. Allow null where a value may genuinely be absent. Downstream code then handles absence explicitly instead of parsing invented placeholders.
+
+Test these paths deliberately. Feed inputs with missing facts and confirm the model uses the escape hatch. A schema is only as honest as its emptiest allowed answer.
+
+## Go deeper
+
+Read the Outlines documentation: [Outlines structured generation](https://dottxt-ai.github.io/outlines/)
+
+Read the grammar constrained decoding paper: [Grammar constrained decoding on arXiv](https://arxiv.org/abs/2307.09702)
+
+Then revisit {{link:BLG-10177}} for guardrails and {{link:CRS-0022}} for the language model course. Replace one repair routine with a schema and measure parse failures before and after.
+
+## Frequently asked questions
+
+**How does constrained decoding force valid JSON?**
+
+At each step it computes which tokens keep the output valid under your grammar or schema. Invalid tokens get masked out before sampling, so only legal continuations can be chosen.
+
+**Does constrained decoding guarantee correct values?**
+
+No. It guarantees shape, not truth. A field can hold a well formed number that is still the wrong number for your question.
+
+**What is the difference between a grammar and a schema?**
+
+A grammar describes legal text patterns directly. A JSON schema describes the structure and types of a JSON value, and tools compile it into generation constraints.
+
+**Can constrained decoding slow generation down?**
+
+It adds mask computation at each step, though efficient engines precompute much of it. The cost is usually small beside the model forward pass.
+
+**When is prompting for JSON enough on its own?**
+
+Prompting suffices when occasional parse failures are cheap and you validate with retries. Constraints earn their keep when downstream code needs reliability on every call.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

@@ -1,0 +1,233 @@
+---
+id: BLG-13910
+title: "How to Find Customers Who Ordered in Consecutive Months in SQL"
+slug: how-to-find-customers-who-ordered-in-consecutive-months-in-sql
+description: "Find customers who ordered in consecutive months in SQL by listing distinct customer months, comparing each month with the previous one using LAG."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["SQL consecutive months", "customer streaks", "LAG window function", "retention queries"]
+entities: ["SQL", "LAG", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "sql customers ordered consecutive months streak"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-16
+faq:
+  - q: "How do I find customers who ordered in consecutive months in SQL?"
+    a: "First list one row per customer and month with distinct. Then use LAG over each customer to bring the previous order month beside the current month. Keep rows where the month numbers differ by exactly one. Those rows prove back to back ordering."
+  - q: "Why convert months to a month index number?"
+    a: "Month text such as 2026-01 does not subtract cleanly across a year boundary. A month index multiplies the year by twelve and adds the month number. December and the next January then differ by one. That makes the consecutive test simple arithmetic."
+  - q: "Why use distinct before applying LAG?"
+    a: "A customer can order several times inside one month. Without distinct, LAG compares orders inside the same month and the streak logic breaks. Distinct collapses each customer month to one row. Then every step between rows is a step between months."
+  - q: "How do I measure the longest streak instead of pairs?"
+    a: "Subtract a row number from the month index for each customer. Rows in one unbroken streak share the same difference value. Group by customer and that difference, then count rows per group. The largest count is the longest streak."
+  - q: "Does this query work in PostgreSQL as well as SQLite?"
+    a: "Yes, the window function shape is the same in both engines. The example here was run in SQLite, so it reads the month from ISO date text. PostgreSQL users usually truncate the date to month instead. The LAG and grouping logic stays unchanged."
+---
+
+Find customers who ordered in consecutive months in SQL by listing each customer month once, then comparing every month with the month before it. The LAG window function does that comparison inside one query. Rows where the two months sit exactly one month apart prove a back to back streak. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+Repeat ordering is a core health signal for any shop or subscription service. A customer who buys in January, February and March behaves very differently from one who buys once and vanishes. Counting orders alone hides that pattern. You need to look at the spacing between order months, customer by customer.
+
+Start with {{link:CRS-0032}} for the SQL course behind this query. Then read {{link:BLG-10118}}, {{link:BLG-10131}} and {{link:BLG-10033}} for analysis and join background. Extra support sits in {{link:BLG-13867}}, {{link:BLG-10306}}, {{link:BLG-11421}}, {{link:BLG-12103}}, {{link:BLG-12905}}, {{link:BLG-11304}}, {{link:BLG-11619}} and {{link:BLG-10298}}.
+
+<KeyFacts facts={[{ label: "First step", value: "One row per customer month" }, { label: "Comparison", value: "LAG within each customer" }, { label: "Consecutive test", value: "Month index differs by one" }, { label: "Streak length", value: "Group by index minus row number" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## Start with sample orders you can check by hand
+
+Small sample data makes streak logic easy to verify. The table below holds thirteen invented orders from four customers. Amara orders twice in January, then in February, March and May. Bilal orders in February, March and April. Chen orders in January, March and May, always skipping a month. Dana orders in December and then January, which crosses a year boundary on purpose.
+
+```sql
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer TEXT, ordered_on TEXT);
+INSERT INTO orders VALUES
+  (1, 'Amara', '2026-01-05'), (2, 'Amara', '2026-01-20'),
+  (3, 'Amara', '2026-02-10'), (4, 'Amara', '2026-03-02'),
+  (5, 'Amara', '2026-05-01'), (6, 'Bilal', '2026-02-03'),
+  (7, 'Bilal', '2026-03-15'), (8, 'Bilal', '2026-04-01'),
+  (9, 'Chen', '2026-01-10'), (10, 'Chen', '2026-03-10'),
+  (11, 'Chen', '2026-05-10'), (12, 'Dana', '2025-12-15'),
+  (13, 'Dana', '2026-01-05');
+```
+
+Before writing any window function, predict the answer by eye. Amara has a streak from January to March. Bilal has a streak from February to April. Dana has a streak from December to January. Chen has no streak at all, because every gap spans two months. If the query returns anything else, the query is wrong.
+
+Notice the trap inside Amara rows. She ordered twice in January, so raw order rows would compare January with January. That comparison says nothing about consecutive months. The first job is always to collapse orders into customer months.
+
+## Collapse orders into one row per customer month
+
+A common table expression keeps the first step readable. Select distinct customer and month pairs from the orders table. In SQLite, the first seven characters of an ISO date give the year and month text. Thirteen orders collapse into twelve customer months, because Amara January orders merge into one row.
+
+Text months look tidy, but they subtract badly. January 2026 minus December 2025 is not simple arithmetic on text. So the query also builds a month index. Multiply the year by twelve and add the month number. December 2025 becomes 24312, and January 2026 becomes 24313. Their difference is exactly one, which is the fact the whole query depends on.
+
+```sql
+WITH months AS (
+  SELECT DISTINCT
+    customer,
+    substr(ordered_on, 1, 7) AS month,
+    CAST(substr(ordered_on, 1, 4) AS INTEGER) * 12
+      + CAST(substr(ordered_on, 6, 2) AS INTEGER) AS month_index
+  FROM orders
+)
+SELECT COUNT(*) FROM months;
+```
+
+That count query returned 12 when run in SQLite for this article. Twelve rows from thirteen orders confirms the duplicate January order merged correctly. Always sanity check this intermediate count on real data. A wrong count here poisons every later step.
+
+PostgreSQL users would build the month with date truncation instead of text slicing. The month index idea still applies. Extract the year and month parts and combine them the same way. Only the date spelling changes between engines.
+
+## Compare each month with the previous month using LAG
+
+Now LAG can do its work. Partition by customer so each customer history stays separate. Order by month index so previous truly means the earlier month. LAG then returns the previous month text and the previous month index for every row. The first month for each customer gets null, because nothing came before it.
+
+The consecutive test is one subtraction. Current month index minus previous month index must equal one. Amara February minus January equals one, so the pair qualifies. Amara May minus March equals two, so that pair fails. Chen rows always differ by two, so Chen never appears in the result.
+
+```sql
+WITH months AS (
+  SELECT DISTINCT customer, substr(ordered_on, 1, 7) AS month,
+    CAST(substr(ordered_on, 1, 4) AS INTEGER) * 12
+      + CAST(substr(ordered_on, 6, 2) AS INTEGER) AS month_index
+  FROM orders
+),
+paired AS (
+  SELECT customer, month, month_index,
+    LAG(month) OVER (PARTITION BY customer ORDER BY month_index) AS previous_month,
+    LAG(month_index) OVER (PARTITION BY customer ORDER BY month_index) AS previous_index
+  FROM months
+)
+SELECT customer, previous_month, month FROM paired
+WHERE month_index - previous_index = 1
+ORDER BY customer, month;
+```
+
+That exact query was run in SQLite for this article. It returned five rows, shown here as pipe separated output. Each row is one proven back to back pair.
+
+```text
+Amara|2026-01|2026-02
+Amara|2026-02|2026-03
+Bilal|2026-02|2026-03
+Bilal|2026-03|2026-04
+Dana|2025-12|2026-01
+```
+
+Read the output against your hand prediction. Amara contributes two pairs, Bilal contributes two pairs, and Dana contributes one pair across the year boundary. Chen is absent, exactly as expected. The year boundary case is the one most hand written queries get wrong, so it earns its place in the sample.
+
+<DataTable caption="Consecutive month pairs found in the sample orders" columns={["Customer", "Previous month", "Current month", "Index difference"]} rows={[["Amara", "2026-01", "2026-02", "1"], ["Amara", "2026-02", "2026-03", "1"], ["Bilal", "2026-02", "2026-03", "1"], ["Bilal", "2026-03", "2026-04", "1"], ["Dana", "2025-12", "2026-01", "1"]]} />
+
+## Turn pairs into streak lengths
+
+Pairs answer who ordered back to back at least once. Managers often ask a harder question about streak length. How many months in a row did each customer keep ordering. A classic trick answers this without loops or self joins.
+
+Number each customer months in order with ROW_NUMBER. Then subtract that row number from the month index. Inside an unbroken streak, both values rise together, so the difference stays constant. When a month is skipped, the index jumps ahead and the difference changes. Each constant difference therefore marks one streak.
+
+Group by customer and that difference, then count rows and take the earliest and latest month. Keep groups with more than one row, because a single month is not a streak. The query below adds that layer on top of the same months step.
+
+```sql
+WITH months AS (
+  SELECT DISTINCT customer, substr(ordered_on, 1, 7) AS month,
+    CAST(substr(ordered_on, 1, 4) AS INTEGER) * 12
+      + CAST(substr(ordered_on, 6, 2) AS INTEGER) AS month_index
+  FROM orders
+),
+grouped AS (
+  SELECT customer, month, month_index,
+    month_index - ROW_NUMBER() OVER (
+      PARTITION BY customer ORDER BY month_index
+    ) AS streak_group
+  FROM months
+)
+SELECT customer, MIN(month) AS streak_start,
+  MAX(month) AS streak_end, COUNT(*) AS streak_months
+FROM grouped
+GROUP BY customer, streak_group
+HAVING COUNT(*) > 1
+ORDER BY customer, streak_start;
+```
+
+Run in SQLite, that query returned three streaks. Amara streaks for three months from January to March 2026. Bilal streaks for three months from February to April 2026. Dana streaks for two months from December 2025 to January 2026. Amara lonely May order forms a group of one and is filtered out, which is correct behaviour.
+
+```text
+Amara|2026-01|2026-03|3
+Bilal|2026-02|2026-04|3
+Dana|2025-12|2026-01|2
+```
+
+This grouping trick is often called gaps and islands. The islands are the streaks, and the gaps are the skipped months. Once you see the pattern, it solves many similar problems. Consecutive login days, consecutive working days and consecutive billing months all yield to the same subtraction.
+
+<Callout type="tip" title="Verify one streak by hand">Pick one customer from the result and list their order dates from the raw table. Confirm every month in the streak really has an order. That single check catches grouping and date mistakes early.</Callout>
+
+## Adapt the pattern to real tables
+
+Real order tables carry customer ids instead of names. Partition by the id, and join names back only for display. Names can repeat or change spelling, while ids stay stable. Streak logic built on names quietly merges different people.
+
+Cancelled and refunded orders need a policy decision. Many teams count only paid or shipped orders toward a buying streak. Filter those statuses before the distinct step. Write the choice in a comment beside the query, because the next reader will ask.
+
+Time zones can move an order across a month boundary. An order placed late on the last day of a month may store as the next month in UTC. Decide which clock the business reports in, and convert dates before slicing months. Small boundary shifts create or destroy streaks at the edges.
+
+Large tables deserve an index on customer and order date. The distinct step and the window sort both benefit. Test the query on a copied slice of production data first. Compare a few known customers against the raw orders before trusting the full output.
+
+You can also ask for the current streak only. Filter streaks whose end month equals the latest month in the data, or the current calendar month. That turns the query into a loyalty watch list. Customers whose long streak just ended are often the ones worth contacting.
+
+## Worked example: verifying Amara streak from raw dates
+
+Take Amara and ignore the query for a moment. Her raw order dates are 5 January, 20 January, 10 February, 2 March and 1 May 2026. Distinct months are January, February, March and May. January to February is consecutive, February to March is consecutive, and March to May skips April.
+
+So Amara longest streak is three months, running January to March. The pairs query returned exactly the January to February and February to March pairs for her. The streak query returned one Amara row with three months. Hand check and query agree, which is the standard every report query should meet.
+
+Repeat the same exercise for Chen to test the negative case. His months are January, March and May, each two apart. No pair qualifies and no streak survives the count filter. A query that invents a Chen streak would be visibly wrong against the raw dates.
+
+Keep this tiny dataset in your project notes. When the production query misbehaves, rerun it against the sample first. If the sample still returns five pairs and three streaks, the pattern is sound and the real data holds the problem. That split saves hours of guessing.
+
+## Common mistakes
+
+### 1. Applying LAG to raw orders
+
+Raw orders repeat months whenever a customer buys twice. LAG then compares orders, not months. Collapse to distinct customer months first. Every later step depends on that shape.
+
+### 2. Subtracting month text or month numbers only
+
+Month numbers wrap at December, so January minus December gives a nonsense result. Build a month index from year and month together. Then consecutive months always differ by one, even across years.
+
+### 3. Forgetting to partition by customer
+
+Without a partition, LAG crosses from one customer into the next. The last month of one person becomes the previous month of another. Always partition by customer id. Order by month index inside the partition.
+
+### 4. Counting cancelled orders as buying months
+
+A cancelled order is not evidence of repeat buying. Filter order status before the distinct step, using the rule your business reports with. Document that rule beside the query. Silent status choices cause arguments later.
+
+### 5. Reporting pairs when the question asked for streaks
+
+Five pairs do not mean five streaks. Amara two pairs belong to one three month streak. Use the grouping trick when length matters. Match the output shape to the actual question.
+
+## Go deeper
+
+Read the [SQLite window functions page](https://www.sqlite.org/windowfunctions.html) for LAG, ROW_NUMBER and partition syntax in the engine used here. Read the [PostgreSQL window functions reference](https://www.postgresql.org/docs/current/functions-window.html) for the same functions in PostgreSQL. Then revisit {{link:BLG-13867}} and {{link:CRS-0032}} for more monthly query practice.
+
+## Frequently asked questions
+
+**How do I find customers who ordered in consecutive months in SQL?**
+
+First list one row per customer and month with distinct. Then use LAG over each customer to bring the previous order month beside the current month. Keep rows where the month numbers differ by exactly one. Those rows prove back to back ordering.
+
+**Why convert months to a month index number?**
+
+Month text such as 2026-01 does not subtract cleanly across a year boundary. A month index multiplies the year by twelve and adds the month number. December and the next January then differ by one. That makes the consecutive test simple arithmetic.
+
+**Why use distinct before applying LAG?**
+
+A customer can order several times inside one month. Without distinct, LAG compares orders inside the same month and the streak logic breaks. Distinct collapses each customer month to one row. Then every step between rows is a step between months.
+
+**How do I measure the longest streak instead of pairs?**
+
+Subtract a row number from the month index for each customer. Rows in one unbroken streak share the same difference value. Group by customer and that difference, then count rows per group. The largest count is the longest streak.
+
+**Does this query work in PostgreSQL as well as SQLite?**
+
+Yes, the window function shape is the same in both engines. The example here was run in SQLite, so it reads the month from ISO date text. PostgreSQL users usually truncate the date to month instead. The LAG and grouping logic stays unchanged.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

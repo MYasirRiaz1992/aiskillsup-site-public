@@ -1,0 +1,162 @@
+---
+id: BLG-13931
+title: "What Is Agent Tracing and How Does It Record Every Step for Debugging?"
+slug: what-is-agent-tracing-and-how-does-it-record-every-step-for-debugging
+description: "Agent tracing records every thought, tool call and result an agent makes, so you can replay a run and find the exact step where an answer went wrong."
+category: "AI Concepts"
+subcategory: "AI Agents Explained"
+articleType: "What is"
+topics: ["agent tracing", "AI debugging", "observability", "tool calls"]
+entities: ["OpenTelemetry", "AI agents"]
+priority: P1
+status: published
+datePublished: 2026-12-16
+dateModified: 2026-12-16
+author: Quill
+mainPhrase: "agent tracing record every step debugging"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-16
+faq:
+  - q: "What is agent tracing in plain words?"
+    a: "Agent tracing records every step of an agent run in order. It captures the goal, model decisions, tool calls, tool results and the final answer. When an answer is wrong, you replay the record. The trace shows the exact step where things went wrong."
+  - q: "How is a trace different from a log file?"
+    a: "A log is usually flat lines of text. A trace is structured, with timed steps arranged in a tree. Structure lets tools draw timelines and search across runs. It also keeps tool inputs paired with their results."
+  - q: "What should each trace step record?"
+    a: "Record the step kind, its timing and its details. Model steps need the messages sent and the reply received. Tool steps need the exact inputs and the full result. The final step should hold the answer for comparison with evidence."
+  - q: "How does a trace help fix a wrong answer?"
+    a: "You walk the steps from the start and find the earliest wrong turn. That step is usually the real cause. Later steps often only inherit bad input. You then fix that cause and replay the saved goal to confirm."
+  - q: "Are traces safe to store?"
+    a: "Traces can contain personal data and secrets from prompts and results. Mask sensitive fields before storage and limit who can read them. Set a retention period in advance. Treat trace storage with the same care as the underlying data."
+---
+
+Agent tracing is the practice of recording every step an AI agent takes during a run, in order, so the run can be inspected afterwards. The record covers the goal, each model decision, each tool call with its inputs, each result that came back, and the final answer. When an answer is wrong, the trace shows where the wrong turn happened instead of leaving you to guess. This guide was checked on 2026-12-16 and updated on 2026-12-16.
+
+An agent run is not one step. It is a chain of small steps, and errors enter at specific links in that chain. A search may return a weak source. A tool may receive a malformed input. The model may read a correct result and still summarise it badly. Without a record, all three failures look identical from the outside. With a trace, they look completely different.
+
+Start with {{link:CRS-0019}} for the generative AI background. Then read {{link:BLG-10173}} and {{link:BLG-10174}} for what agents are and how they differ from chatbots. Checking answers by hand is covered in {{link:BLG-10176}}, and {{link:BLG-10332}} explains tool use. Extra support sits in {{link:BLG-10730}}, {{link:BLG-10731}}, {{link:BLG-10531}}, {{link:BLG-10181}} and {{link:BLG-10329}}.
+
+<KeyFacts facts={[{ label: "What it records", value: "Goal, decisions, tool calls, results, answer" }, { label: "Shape", value: "A tree of timed steps called spans" }, { label: "Main use", value: "Finding the exact step where a run went wrong" }, { label: "Also measures", value: "Time, tokens and cost per step" }, { label: "Checked", value: "2026-12-16" }]} />
+
+## What a trace contains
+
+A trace is a structured record of one run. At the top sits the run itself, with its goal, its start time and its final outcome. Under it sit the steps, often called spans in tracing tools. Each span has a name, a start and end time, and details about what happened inside it.
+
+Model steps record what was sent to the model and what came back. That includes the prompt or messages, the reply, and counts such as tokens used. Tool steps record the tool name, the exact inputs, and the exact result. Keeping inputs and results together is what makes a step checkable later.
+
+Steps can nest. An agent may call a helper agent, which calls two tools of its own. The trace shows this as a tree, with child steps indented under their parent. The tree shape answers a key question fast: which part of the system produced this piece of the answer.
+
+Timing is part of the record too. Each span knows how long it took. A slow run can then be blamed on the right step, such as one slow search among many fast ones. Cost can ride along in the same way, step by step.
+
+<DataTable caption="What each kind of trace step should record" columns={["Step kind", "Record this", "Why it helps"]} rows={[["Goal", "The task as given", "Shows what the agent was asked to do"], ["Model decision", "Messages sent and reply received", "Shows why the next action was chosen"], ["Tool call", "Tool name and exact inputs", "Shows whether the request was well formed"], ["Tool result", "The full result returned", "Shows what evidence the model actually saw"], ["Answer", "The final output", "Lets you compare claims against evidence"]]} />
+
+## Why traces beat plain logs
+
+Plain text logs are better than nothing, but they flatten a run into lines. Lines lose the tree shape, and they make timing and cost hard to total. A trace keeps structure, so tools can draw the run as a timeline and let you expand any step.
+
+Structure also makes search possible. You can ask for every run where a certain tool failed. You can ask for runs that took longer than a limit. You can compare a good run with a bad run step by step. These questions are painful with loose text and easy with structured spans.
+
+Tracing ideas come from wider software practice. Systems that span many services have used traces for years to follow one request across machines. Agent tracing applies the same idea to model decisions and tool calls. The vocabulary of spans and trees carries over directly.
+
+## Worked example: finding where a wrong source entered
+
+Picture a research agent asked for a product launch date. The agent searches, reads results, searches again, and answers March. The correct answer is April, from the official announcement. The final answer alone cannot tell you why March won. The trace can.
+
+Here is a small labelled stand in trace, written as plain Python data. It is not output from a real tracing tool. It shows the same information a real trace would hold, in a shape you can read at a glance.
+
+```python
+trace = [
+    {"step": 1, "kind": "thought", "detail": "Find the launch date in official sources"},
+    {"step": 2, "kind": "tool_call", "detail": "search query: product launch date"},
+    {"step": 3, "kind": "tool_result", "detail": "blog post dated 2024 says March"},
+    {"step": 4, "kind": "tool_call", "detail": "search query: official announcement"},
+    {"step": 5, "kind": "tool_result", "detail": "press release says April"},
+    {"step": 6, "kind": "answer", "detail": "The launch was in March"},
+]
+for event in trace:
+    print(event["step"], event["kind"], "-", event["detail"])
+```
+
+That code was run for this article. It prints the six steps in order, from the opening thought to the final answer. Reading the printed trace, the failure is visible at once. Step 5 brought back the correct source, and step 6 ignored it.
+
+Now the fix becomes specific. The problem is not search, because search found both sources. The problem is how the agent weighs sources when they disagree. You might instruct it to prefer official announcements over blog posts. You might make it quote the source behind each date claim.
+
+Compare that with debugging without a trace. You would rerun the agent and hope the failure repeats. Agent runs vary, so the rerun might answer April and teach you nothing. The trace preserves the failing run exactly as it happened. That preservation is the whole value.
+
+<Callout type="tip" title="Keep the failing run">Save traces for runs that went wrong, not only for runs that went well. A preserved failure is a test case you can replay after every change.</Callout>
+
+## What to do with a trace once you have it
+
+First, find the earliest step that went wrong. Later steps often look bad only because they inherited bad input. In the example, the answer step looks like the culprit, but the real weakness is source weighing. Fixing the earliest cause fixes the chain.
+
+Second, turn the failure into a repeatable check. Save the goal and the expected behaviour. After changing instructions or tools, run the same goal again and compare traces. The new trace should show the better source being used, not just a better final answer.
+
+Third, watch cost and time across many traces. One run shows correctness. Many runs show patterns, such as a tool that often retries or a step that burns tokens. Those patterns point to the highest value fixes.
+
+Traces also help people who did not build the agent. A support worker can see what the agent actually did for a user. An auditor can check which data was accessed. Clear records build trust in systems that act on their own.
+
+## Privacy and care with trace data
+
+Traces can contain sensitive material. Prompts may include personal data, and tool results may include private records. Treat trace storage with the same care as the data itself. Limit who can read traces, and decide how long they are kept.
+
+Redaction helps. Many tracing setups can mask secrets and personal fields before storage. Decide the masking rules before launch, not after an incident. A trace that leaks a password has turned a debugging aid into a liability.
+
+Sampling is another choice. Storing every trace forever can be costly for busy systems. Some teams keep all failing traces and a sample of successful ones. Whatever the policy, write it down so gaps in the record are understood.
+
+## Tracing during development and in production
+
+During development, traces shorten the loop between a bad answer and a fix. You run the agent on a failing case, open the trace, and read the steps in order. The wrong tool input or weak source usually stands out within a minute. Compare that with adding print statements and rerunning a nondeterministic agent, hoping the failure repeats.
+
+In production, traces serve a different master. You cannot watch every run, so you sample traces and alert on patterns. A rising rate of tool errors, a step that suddenly takes ten times longer, or a cost spike per run all show up in trace aggregates. The same records that debug one run also monitor the whole fleet.
+
+Keep trace identifiers attached to user reports. When a user says the agent gave a wrong answer, support should be able to pull the exact run. Asking the user to reproduce an agent failure from memory rarely works. The trace id turns a vague complaint into an inspectable record.
+
+## Common mistakes
+
+### 1. Recording only the final answer
+
+An answer without steps cannot be debugged. Record decisions, calls and results as they happen. The extra storage is small beside the time saved on the first hard failure.
+
+### 2. Logging tool calls without their results
+
+A call shows intent, but the result shows evidence. Many failures live in the gap between the two. Always store inputs and outputs as a pair.
+
+### 3. Fixing the last step instead of the earliest cause
+
+The final step often inherits earlier damage. Walk the trace from the start and find where reality first diverged from the goal. Fix there, then verify the whole chain improves.
+
+### 4. Letting traces collect secrets
+
+Keys and personal data slip into prompts easily. Mask sensitive fields before storage and restrict access. Review a sample trace by eye to confirm the masking works.
+
+### 5. Never comparing traces after a change
+
+A fix without a replay is a hope. Rerun saved failing goals and diff the new traces against the old. Confirm the behaviour changed at the step you meant to change.
+
+## Go deeper
+
+Read the [OpenTelemetry traces concepts page](https://opentelemetry.io/docs/concepts/signals/traces/) for spans and trace structure. Read the [OpenAI Agents tracing guide](https://openai.github.io/openai-agents-python/tracing/) for agent specific tracing in practice. The [OpenTelemetry observability primer](https://opentelemetry.io/docs/concepts/observability-primer/) explains why structured records beat loose logs. Then revisit {{link:BLG-10176}} and {{link:CRS-0019}}.
+
+## Frequently asked questions
+
+**What is agent tracing in plain words?**
+
+Agent tracing records every step of an agent run in order. It captures the goal, model decisions, tool calls, tool results and the final answer. When an answer is wrong, you replay the record. The trace shows the exact step where things went wrong.
+
+**How is a trace different from a log file?**
+
+A log is usually flat lines of text. A trace is structured, with timed steps arranged in a tree. Structure lets tools draw timelines and search across runs. It also keeps tool inputs paired with their results.
+
+**What should each trace step record?**
+
+Record the step kind, its timing and its details. Model steps need the messages sent and the reply received. Tool steps need the exact inputs and the full result. The final step should hold the answer for comparison with evidence.
+
+**How does a trace help fix a wrong answer?**
+
+You walk the steps from the start and find the earliest wrong turn. That step is usually the real cause. Later steps often only inherit bad input. You then fix that cause and replay the saved goal to confirm.
+
+**Are traces safe to store?**
+
+Traces can contain personal data and secrets from prompts and results. Mask sensitive fields before storage and limit who can read them. Set a retention period in advance. Treat trace storage with the same care as the underlying data.
+
+Checked on 2026-12-16. Updated on 2026-12-16.

@@ -1,0 +1,228 @@
+---
+id: BLG-13699
+title: "Why a React Effect Reads a Stale Count from an Old Closure"
+slug: why-a-react-effect-reads-a-stale-count-from-an-old-closure
+description: "See why a React effect with a missing dependency reads a stale count forever, and how fixing the dependency list keeps the effect current."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+articleType: "Mistakes to avoid"
+topics: ["react stale closure", "effect dependency list", "useEffect count", "old closure value"]
+entities: ["React", "useEffect", "closure", "state"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "react effect stale count old closure value"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does the effect keep logging the first count?"
+    a: "The effect captured the count from the render that created it. With the count missing from dependencies, React never recreated the effect. The old closure kept its old value."
+  - q: "What fix keeps the effect current?"
+    a: "Add the count to the dependency list. React then cleans up and recreates the effect when the count changes. The new closure reads the current value."
+  - q: "When are functional updates better?"
+    a: "When the effect only computes new state from previous state. The updater receives the latest value from React. No captured count is needed at all."
+  - q: "Does cleanup matter for this bug?"
+    a: "Yes. Recreating the effect without clearing the old timer stacks timers. Cleanup keeps exactly one timer alive with fresh values."
+  - q: "Was React rendered for this guide?"
+    a: "No. React rendering was not available here. A labelled closure model ran in Node.js, and the fix follows official React docs checked on 2026-12-15."
+---
+
+A React effect captures the values from the render when it was created. If the dependency list omits the count, the effect is never recreated, so it keeps reading the first count forever. Adding the count to the dependencies recreates the effect with fresh values.
+
+This guide was checked on 2026-12-15. No React rendering was available here, so no component output is claimed. A labelled closure model ran in Node.js to show the capture mechanism, and official React docs ground the fix.
+
+The bug feels haunted: state updates, the screen shows new numbers, yet the timer logs the old one. Nothing is haunted. A closure is faithfully remembering the render that created it.
+
+Programming fundamentals in {{link:CRS-0027}} frame closure thinking. Python mistakes in {{link:BLG-10099}}, SQL empty results in {{link:BLG-10098}} and CSS changes in {{link:BLG-10097}} are neighbours. Effects in {{link:BLG-10263}} and closures in {{link:BLG-10411}} go deeper.
+
+<KeyFacts facts={[
+  { label: "Cause", value: "Effect captures old render values" },
+  { label: "Symptom", value: "Stale count in timer log" },
+  { label: "Fix", value: "Add count to dependencies" },
+  { label: "Alternative", value: "Functional state updates" },
+  { label: "Evidence", value: "Labelled closure model" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Every render has its own values
+
+React components are functions that run again on each render. Local variables, including state values, belong to that specific run. An effect created during a render closes over that run values.
+
+When state changes, the component function runs again with new values. New effects can be created from the new run. Old effects still hold their old captured values until cleanup replaces them.
+
+The dependency list tells React when to replace an effect. Omit a value the effect reads, and React keeps the old effect. The old closure then answers with old data, forever if nothing else triggers replacement.
+
+## Why timers expose it
+
+A timer effect set up once keeps calling the function it was given. That function reads the captured count from its creation render. Clicks update state and the screen, but the timer callback never refreshes.
+
+Logging makes the staleness visible. The screen says three, the log says zero. Two views of the same state disagree because they come from different renders.
+
+Event handlers rarely show this bug because they are recreated each render. Long lived callbacks are the risk: timers, subscriptions and listeners. Anything that outlives a render needs dependency care.
+
+## Worked example: log a counter from a timer effect
+
+The worked example logs a counter inside a timer effect. The dependency list is empty, so the effect is created once with the first count. Clicks raise the count, but the log keeps printing the starting value.
+
+React rendering is not available in this workspace, so a labelled closure model stands in. It captures a count at creation, like an effect closure does. Real output from that Node.js model was:
+
+```text
+effect sees 0
+effect sees 0
+effect sees 3
+effect sees 4
+```
+
+The first two lines are the stale callback firing after the count reached three. It still sees zero, the value from its creation. Recreating the callback with the current count fixes the reading, as the later lines show.
+
+In React, recreation happens through the dependency list. Including the count tells React to clean up and recreate the effect when the count changes. The timer then always logs the current value.
+
+```jsx
+useEffect(() => {
+  const id = setInterval(() => {
+    console.log(count);
+  }, 1000);
+  return () => clearInterval(id);
+}, [count]);
+```
+
+Cleanup matters as much as dependencies. Each recreation clears the previous timer. Without cleanup, timers accumulate and logs multiply, trading one bug for another.
+
+<DataTable caption="Effect dependency choices compared" columns={["Dependency list", "Effect recreated", "Count read", "Verdict"]} rows={[["Empty list", "Once only", "First render value", "Stale closure bug"], ["Includes count", "When count changes", "Current value", "Recommended fix"], ["No list at all", "Every render", "Current value", "Works, often wasteful"]]} />
+
+## Fixes beyond the dependency list
+
+Functional updates help when the effect only sets state from previous state. The updater receives the latest value from React. No captured count is needed, so no staleness can occur.
+
+Refs can hold the latest value for callbacks that must stay stable. Updating a ref each render gives long lived callbacks a current reading. Use this pattern deliberately, since refs bypass the usual data flow.
+
+Restructuring can remove the effect entirely. Values derived during render rarely need effects. The official React docs urge checking whether an effect is needed at all.
+
+## Lint rules are your safety net
+
+The exhaustive dependencies lint rule flags values an effect reads but does not declare. It would catch the missing count immediately. Treat its warnings as bug reports, not style opinions.
+
+Silencing the rule with a disable comment reopens the stale closure door. Occasionally a deliberate omission is correct, but it deserves a comment explaining why. Unexplained disables age into bugs.
+
+Enable the rule in continuous integration as well as editors. Warnings nobody sees protect nobody. A failing check forces the dependency conversation at review time.
+
+<Callout type="tip" title="Declare what the effect reads">
+  List every reactive value the effect uses in its dependency list. React then recreates the effect with fresh values, and stale closures never form.
+</Callout>
+
+## Test the behaviour, not the implementation
+
+Click the counter several times and watch the log. Each tick should print the current count. Testing through the interface catches staleness regardless of internal structure.
+
+Also test unmounting. Timers and subscriptions must clean up when the component leaves. Leaked timers keep logging after navigation, which users experience as ghost behaviour.
+
+Rapid changes deserve a check too. Fast clicks recreate the effect repeatedly. Cleanup must keep exactly one timer alive through the churn.
+
+## Related React state traps
+
+State updates are not immediate reads, as {{link:BLG-11698}} explains. Mutating state objects fails to trigger renders, as {{link:BLG-12899}} shows. Each trap comes from treating render values as live variables.
+
+Hooks basics in {{link:BLG-10060}} and state in {{link:BLG-10261}} build the mental model. Closures in {{link:BLG-10411}} explain the capture mechanism underneath.
+
+Once renders as snapshots clicks, several React mysteries dissolve together. Values belong to renders. Effects belong to renders. Dependencies decide when effects move to newer renders.
+
+## Subscriptions and listeners share the trap
+
+A window resize listener registered once reads stale state the same way. The handler was created in an early render and never replaced. Dependencies or refs must refresh what it reads.
+
+WebSocket message handlers are another classic case. Messages arrive long after creation, carrying news to an old closure. State read inside the handler may be ancient.
+
+Cleanup symmetry protects all of these. Every registration needs a matching removal in the effect cleanup. Asymmetry leaks handlers that keep firing with stale values.
+
+When a callback misbehaves, ask which render created it. That single question diagnoses most stale closure reports. Then check the dependency list that should have replaced it.
+
+## Design effects to need fewer values
+
+Effects that read many values need long dependency lists and recreate often. Splitting one effect into focused effects can help. Each then depends only on what it truly uses.
+
+Moving logic into event handlers removes effects entirely where possible. User actions already know their values at click time. Effects are for synchronising with outside systems.
+
+Deriving values during render avoids synchronising state with state. Fewer effects means fewer closures to go stale. Simplicity is a correctness strategy here.
+
+Review effects with one question: what outside system does this synchronise? Effects without a clear answer often hide stale value bugs. The official docs frame the same test.
+
+## A short checklist before you ship
+
+Read each effect and list the reactive values it uses. Compare with the dependency list. Resolve every mismatch by fixing code, not by silencing lint.
+
+Exercise timers and subscriptions through several state changes. Confirm logs and handlers use current values. Then unmount and confirm silence.
+
+Leave comments on any deliberate dependency omission. Explain why stale values are safe there. Future editors deserve that reasoning in place.
+
+## Effects that synchronise with outside systems
+
+Timers, subscriptions and network connections live outside React. Effects exist to synchronise those systems with render values. Stale closures are synchronisation failures, plain and simple.
+
+Each synchronisation needs a setup and a teardown. Setup uses current values, teardown undoes setup. Dependencies decide when the pair reruns with newer values.
+
+Thinking in setup and teardown pairs clarifies dependency lists. Whatever setup reads, dependencies must declare. The list then writes itself from the setup code.
+
+When an outside system misbehaves, inspect the last setup values. They reveal which render the system still believes in. That evidence points straight at the missing dependency.
+
+## One habit to keep
+
+Whenever you write an effect, list what it reads before finishing. Compare that list with the dependencies immediately. The comparison takes seconds and prevents haunted logs.
+
+Share the setup and teardown framing with your team. Consistent language makes reviews faster. Stale closures then get caught in discussion, not production.
+
+## Common mistakes
+
+### 1. Empty dependency list with state reads inside
+
+The effect never recreates, so captured values freeze at the first render. Declare what the effect reads.
+
+### 2. Silencing the dependency lint rule
+
+The warning was naming this exact bug. Fix the list or document a deliberate omission.
+
+### 3. Forgetting cleanup for timers
+
+Recreated effects stack timers without cleanup. Clear the old timer in the cleanup function.
+
+### 4. Reading state right after setting it
+
+The current render value does not change mid function. Use the new value directly or a functional update.
+
+### 5. Using refs to dodge every dependency
+
+Refs have valid uses but bypass data flow. Prefer honest dependencies unless stability is required.
+
+## Go deeper
+
+Read the official React effects guide: [Synchronizing with effects](https://react.dev/learn/synchronizing-with-effects)
+
+Read the official useEffect reference: [React useEffect](https://react.dev/reference/react/useEffect)
+
+Then revisit effects in {{link:BLG-10263}} and closures in {{link:BLG-10411}}. State timing in {{link:BLG-11698}} covers the neighbouring trap.
+
+## Frequently asked questions
+
+**Why does the effect keep logging the first count?**
+
+The effect captured the count from the render that created it. With the count missing from dependencies, React never recreated the effect. The old closure kept its old value.
+
+**What fix keeps the effect current?**
+
+Add the count to the dependency list. React then cleans up and recreates the effect when the count changes. The new closure reads the current value.
+
+**When are functional updates better?**
+
+When the effect only computes new state from previous state. The updater receives the latest value from React. No captured count is needed at all.
+
+**Does cleanup matter for this bug?**
+
+Yes. Recreating the effect without clearing the old timer stacks timers. Cleanup keeps exactly one timer alive with fresh values.
+
+**Was React rendered for this guide?**
+
+No. React rendering was not available here. A labelled closure model ran in Node.js, and the fix follows official React docs checked on 2026-12-15.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

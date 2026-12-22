@@ -1,0 +1,224 @@
+---
+id: BLG-13693
+title: "How to Fix \"A worker process has failed to exit gracefully\" in Jest"
+slug: how-to-fix-a-worker-process-has-failed-to-exit-gracefully-in-jest
+description: "Fix the Jest worker process failed to exit gracefully warning by closing timers and connections in teardown, instead of forcing workers to exit."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+articleType: "Fix an error"
+topics: ["jest worker exit", "open handles", "test teardown", "force exit"]
+entities: ["Jest", "Node.js", "timers", "database connection"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "jest worker process failed exit gracefully force exited"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Do passing tests with this warning count as success?"
+    a: "The assertions passed, but cleanup failed. A resource outlived the tests. Treat the warning as a defect to fix, not as noise to ignore."
+  - q: "What usually keeps a Jest worker alive?"
+    a: "Open timers, database connections, servers and sockets are the usual causes. Node.js stays alive while such handles remain open. Close them in teardown."
+  - q: "How do I find which handle is open?"
+    a: "Run the suspect file with the detect open handles flag from the official Jest CLI docs. Narrow by file first. Then match opens to closes in setup."
+  - q: "Is force exit ever acceptable?"
+    a: "Briefly, to unblock a pipeline while you hunt the leak. As a permanent setting it hides real cleanup bugs. Remove it once handles close properly."
+  - q: "Was Jest installed for this guide?"
+    a: "No. No Jest install was run or faked here. A plain Node.js timer model ran for real, and the Jest guidance follows official docs fetched on 2026-12-15."
+---
+
+Jest prints this warning when a worker still holds open work after tests finish. A timer, a server or a database connection is usually still alive. Close those handles in teardown so workers exit cleanly, without force.
+
+This guide was checked on 2026-12-15 against the official Jest documentation. No Jest install was run or faked here. A plain Node.js timer model was run for real to show why open handles keep a process alive, and that limit is stated plainly.
+
+Force exit hides the leak. The warning is Jest telling you a resource outlived the test. Finding and closing it makes the suite faster and more honest.
+
+Editor setup in {{link:CRS-0016}} helps you run single test files. Missing node in {{link:BLG-10091}}, install trouble in {{link:BLG-10090}} and the module fix in {{link:BLG-13690}} are neighbours. A related Jest exit problem appears in {{link:BLG-12294}}. Editor trouble finding Python in {{link:BLG-10093}} is another tool setup neighbour.
+
+<KeyFacts facts={[
+  { label: "Warning", value: "Worker failed to exit gracefully" },
+  { label: "Usual cause", value: "Timer or connection left open" },
+  { label: "Fix", value: "Close handles in teardown" },
+  { label: "Diagnosis", value: "Detect open handles flag" },
+  { label: "Evidence", value: "Node timer model run for real" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why workers hang after passing tests
+
+Jest runs test files in worker processes. When tests finish, each worker should exit. Node.js processes stay alive while timers, sockets or servers remain open, so the worker cannot exit.
+
+Jest waits, then force exits the worker and prints the warning. Your tests may all pass. The warning is about cleanup, not assertions, which is why it confuses people.
+
+Common culprits are intervals started at import time, database pools opened in setup, and HTTP servers started for integration tests. Each needs a matching close.
+
+## Find the open handle first
+
+The official Jest CLI documentation describes a detect open handles flag. Run the suspect test file with it to get a report of what remains open. Treat the report as a starting point, since it can slow the run.
+
+Narrow by file before narrowing by line. Run halves of the suite until the warning follows one file. That file owns the leak, even if the handle was opened by shared setup.
+
+Check setup and teardown pairs while you search. Every open in setup deserves a close in teardown. Asymmetry in that pair is the usual story.
+
+## Worked example: close a timer and a connection in teardown
+
+The worked example is a test file that opens a database connection and starts a repeating timer. Tests pass, but both handles stay open. Jest then force exits the worker with the graceful exit warning.
+
+No Jest install exists in this workspace, so the mechanism is shown with a labelled plain Node.js model. An interval timer keeps the process alive after the work prints. The model was run with a two second timeout, and real output was:
+
+```text
+test work done, timer still open
+exit:124
+```
+
+Exit code 124 means the timeout had to kill the process. Clearing the interval lets the same script finish on its own. Real output for the fixed model was:
+
+```text
+test work done, timer still open
+timer cleared
+exit:0
+```
+
+In the real test file, the same principle becomes teardown code. Clear the timer and close the connection after the tests, following the patterns in the official Jest docs fetched today.
+
+```js
+afterAll(async () => {
+  clearInterval(timer);
+  await db.close();
+});
+```
+
+Run the file again without any force flag. A clean exit with no warning is the proof. If the warning remains, another handle is still open and the search continues.
+
+<DataTable caption="Open handles and their matching close" columns={["Handle", "Opened by", "Close it with"]} rows={[["Interval timer", "Polling or heartbeat code", "Clear the interval"], ["Database pool", "Setup or import time", "Close the pool in teardown"], ["HTTP server", "Integration test setup", "Close the server after tests"], ["Socket connection", "Client created in test", "Disconnect in teardown"], ["File watcher", "Build tool in test", "Stop the watcher"]]} />
+
+## Teardown patterns that work
+
+Keep references to everything you open. A timer without a stored id cannot be cleared. A server without a variable cannot be closed. Naming handles at creation time is half the fix.
+
+Use afterAll for suite level resources and afterEach for per test resources. Matching the scope of the close to the scope of the open prevents both leaks and double closes.
+
+Await asynchronous closes. A database close that returns a promise must finish before the worker exits. Fire and forget teardown races the exit and loses sometimes.
+
+## About the force exit flag
+
+The official CLI docs describe a force exit option. It tells Jest to exit after tests complete, whatever remains open. That can unblock a pipeline today while you hunt the leak.
+
+Treat it as a temporary measure with a ticket attached. Permanent force exit hides growing leaks and can cut off async work mid flight. The warning exists to be fixed, not muted.
+
+If you inherit a suite already using force exit, remove it locally and see what surfaces. The open handles report then gives you a concrete cleanup list.
+
+<Callout type="tip" title="Every open deserves a close">
+  List what your setup opens: timers, servers, pools, sockets. Give each one a stored reference and a teardown close. Symmetry ends the warning.
+</Callout>
+
+## Test the fix properly
+
+Run the single file first, then the full suite. A file can pass alone and still leak in combination through shared setup. Both runs should exit without the warning and without force flags.
+
+Watch the total suite time as well. Clean exits usually make the suite faster, because Jest stops waiting on stuck workers. A slower suite after cleanup suggests a close is hanging.
+
+Repeat the run a few times. Timing leaks can be intermittent. Three clean runs give more confidence than one lucky run.
+
+## Prevent the next leak
+
+Review new setup code for opens without closes. That one review question catches most future warnings. It is cheaper than debugging a hanging CI job later.
+
+Prefer fakes for timers and connections in unit tests. A fake cannot hold a real handle open. Reserve real resources for the integration tests that truly need them.
+
+The Prisma generate fix in {{link:BLG-13694}} and the Browserslist fix in {{link:BLG-13692}} are sibling tool problems. Script failures in {{link:BLG-11290}} cover the CI side of hanging jobs.
+
+## Hunting leaks in a large suite
+
+Start from the warning and work backwards. Which worker reported it, and which files ran there? Test runners usually name the file, which narrows the search before you read any code.
+
+Run that file alone with the open handles report. Shared setup may still be involved, so read setup files with the same suspicion as the test itself. Leaks love shared code.
+
+If the file passes alone, suspect interaction between files. Global state, shared servers and reused connections can leak across boundaries. Order dependence is a clue worth chasing.
+
+Keep a short log of suspects cleared. Large suites punish repeated guessing. A written trail turns a frustrating hunt into a narrowing search.
+
+## Design tests that clean up after themselves
+
+Create resources inside the test scope that closes them. A server started for one file should close in that file. Ownership stays visible, and reviewers can check the pair.
+
+Prefer dependency injection for connections. A test that receives a fake pool cannot leak a real one. Production code that accepts its dependencies is easier to test at every level.
+
+Fake timers remove a whole class of leaks in unit tests. Real timers belong in the few tests that verify timing itself. The rest should run instantly and exit cleanly.
+
+Treat teardown as part of the test, not an afterthought. A test that leaves the world changed is unfinished. Clean exits are part of a green suite.
+
+## When CI hangs but local runs pass
+
+CI machines run with different timing and fewer resources. A handle that closes slowly locally may hang there. Treat CI-only hangs as real signals, not flaky noise.
+
+Check whether CI uses force exit while local runs do not. Different flags hide different leaks. Align the commands so both environments test the same cleanup behaviour.
+
+Resource limits can also stall teardown. A database close waiting on a busy server looks like a leak. Logs with timestamps around teardown separate slow closes from missing ones.
+
+Give the suite a sensible timeout in CI. A hanging job that fails clearly beats one that burns an hour. The failure message should point at the last file that ran.
+
+## A short checklist before you ship
+
+Run the file alone and the full suite, both without force flags. Watch for the warning and for total run time. Clean and faster is the expected pair.
+
+Repeat the run to rule out timing luck. Intermittent leaks hide behind single green runs. Three calm runs build real confidence.
+
+Note the culprit handle in the commit message. Future leaks then start from evidence. Teams learn faster when fixes carry their stories.
+
+## Common mistakes
+
+### 1. Adding force exit and moving on
+
+Force exit mutes the warning while the leak stays. Use it briefly, with a plan to remove it.
+
+### 2. Opening resources at import time
+
+Imports run before teardown exists. Open resources in setup where their close can be registered.
+
+### 3. Forgetting to await the close
+
+An unawaited close races worker exit. Await it so cleanup actually completes.
+
+### 4. Losing the timer reference
+
+An interval without a stored id cannot be cleared. Keep the reference from creation.
+
+### 5. Only testing the single file
+
+Shared setup leaks may need the full suite to appear. Verify both scopes before finishing.
+
+## Go deeper
+
+Read the official Jest CLI reference: [Jest CLI options](https://jestjs.io/docs/cli)
+
+Read the official Jest troubleshooting guide: [Jest troubleshooting](https://jestjs.io/docs/troubleshooting)
+
+Then compare the related exit problem in {{link:BLG-12294}} and script failures in {{link:BLG-11290}}. The null guard fix in {{link:BLG-13691}} shows the same fix the cause habit.
+
+## Frequently asked questions
+
+**Do passing tests with this warning count as success?**
+
+The assertions passed, but cleanup failed. A resource outlived the tests. Treat the warning as a defect to fix, not as noise to ignore.
+
+**What usually keeps a Jest worker alive?**
+
+Open timers, database connections, servers and sockets are the usual causes. Node.js stays alive while such handles remain open. Close them in teardown.
+
+**How do I find which handle is open?**
+
+Run the suspect file with the detect open handles flag from the official Jest CLI docs. Narrow by file first. Then match opens to closes in setup.
+
+**Is force exit ever acceptable?**
+
+Briefly, to unblock a pipeline while you hunt the leak. As a permanent setting it hides real cleanup bugs. Remove it once handles close properly.
+
+**Was Jest installed for this guide?**
+
+No. No Jest install was run or faked here. A plain Node.js timer model ran for real, and the Jest guidance follows official docs fetched on 2026-12-15.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

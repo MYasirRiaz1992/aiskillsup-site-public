@@ -1,0 +1,184 @@
+---
+id: BLG-13455
+title: "How to Build a Live Chat Room with WebSockets and the ws Library in Node.js"
+slug: how-to-build-a-live-chat-room-with-websockets-and-the-ws-library-in-node-js
+description: "Build a live chat room with a WebSocket server beside your Node.js HTTP server, broadcasting messages and cleaning up sockets on tab close."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["websocket chat room", "ws library nodejs", "realtime messaging", "node http server"]
+entities: ["Node.js", "WebSocket", "ws", "HTTP server"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "websocket live chat room ws library nodejs"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why use WebSockets for chat instead of normal requests?"
+    a: "Normal HTTP requests start from the browser, so the server cannot push a new message on its own. A WebSocket stays open in both directions. The server can send each chat message the moment it arrives."
+  - q: "Does the WebSocket server need its own port?"
+    a: "No. The ws library can attach to your existing HTTP server and share its port. Browsers open the page over HTTP, then upgrade the connection for chat. One port keeps deployment simple."
+  - q: "How does broadcasting skip the sender?"
+    a: "The server loops over connected clients and checks each socket against the sender socket. Matching sockets are skipped, and open sockets receive the message. The sender already sees their own text in the page."
+  - q: "What happens when a reader closes the tab?"
+    a: "The socket emits a close event on the server. Your handler removes that socket from the client set. Later broadcasts then skip the dead connection instead of writing to it."
+  - q: "Is this chat room safe to publish as shown?"
+    a: "Treat it as a learning sample, not a production service. A public room needs message length limits, rate limits, user identity and moderation. Add those layers before real readers depend on it."
+---
+
+You build a live chat room by attaching a WebSocket server to your Node.js HTTP server with the `ws` library. Each browser opens one lasting connection. When a reader sends a message, the server broadcasts it to every other connected browser.
+
+Normal web pages follow a request and reply rhythm. The browser asks, the server answers, and the connection closes. Chat breaks that rhythm, because messages arrive at any moment. The server must push new messages without waiting to be asked.
+
+WebSockets solve this with a connection that stays open in both directions. Either side can send at any time. That single idea powers live chat, shared cursors and realtime dashboards. This tutorial builds the smallest honest version.
+
+Node basics in {{link:CRS-0035}} ground the server code. A first JSON server in {{link:BLG-10055}} and backend ideas in {{link:BLG-10054}} set the scene. Express work in {{link:BLG-10056}} and database steps in {{link:BLG-10057}} show where chat data might live later.
+
+<KeyFacts facts={[
+  { label: "Library", value: "ws attached to the HTTP server" },
+  { label: "Port", value: "Shared with the web page" },
+  { label: "Broadcast", value: "All open sockets except sender" },
+  { label: "Cleanup", value: "Close event removes the socket" },
+  { label: "Sample room", value: "Three named readers" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## How a WebSocket connection starts
+
+The browser first loads the page over normal HTTP. Then page JavaScript opens a WebSocket to the same server. The opening handshake upgrades the connection from HTTP to the WebSocket protocol. After that upgrade, messages flow both ways over the one connection.
+
+On the server, the `ws` library listens for that upgrade. Each successful connection gives you a socket object for that browser. You store the socket in a set of connected clients. That set is your chat room membership list.
+
+Messages arrive as events on each socket. A message event carries the text the reader sent. Your handler decides who should receive it. For a simple room, the answer is everyone else who is connected and open.
+
+Promise skills in {{link:BLG-10214}} and async skills in {{link:BLG-10215}} help when chat grows features like saving history. The core broadcast loop stays simple either way. Keep the first version small enough to reason about.
+
+## Setting up the project
+
+Create a folder and install the `ws` package from npm. The library is small and focused on the WebSocket protocol. It does not try to be a full realtime framework. That focus makes it a good learning tool, because every moving part is visible.
+
+Your server file creates an HTTP server first. That server can reply with a simple page or plain text for now. Then you pass the HTTP server into the WebSocket server constructor. Both share one port, which keeps local testing and deployment simple.
+
+An honest limit belongs here. Server processes are not runnable in the writing environment for this article, so no captured server or browser output is claimed. The broadcast logic was tested as a plain JavaScript simulation, described below. The library calls follow the official project documentation checked today.
+
+## Worked example: broadcast to the room
+
+Here is the server core. Read it as three duties. Accept connections, broadcast messages, and clean up closed sockets. Each duty gets a small handler, and nothing else hides in the file.
+
+```js
+const http = require("http");
+const { WebSocketServer, WebSocket } = require("ws");
+
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { "Content-Type": "text/plain" });
+  res.end("Chat server is running");
+});
+
+const wss = new WebSocketServer({ server });
+const clients = new Set();
+
+wss.on("connection", (socket) => {
+  clients.add(socket);
+  socket.on("message", (data) => {
+    const text = data.toString();
+    for (const client of clients) {
+      if (client !== socket && client.readyState === WebSocket.OPEN) {
+        client.send(text);
+      }
+    }
+  });
+  socket.on("close", () => {
+    clients.delete(socket);
+  });
+});
+
+server.listen(3000);
+```
+
+The connection handler adds each new socket to the set. The message handler loops over the set and sends to every open socket except the sender. The close handler deletes the socket when its tab closes. Those three handlers are the whole room.
+
+To verify the broadcast logic without a live server, the same rule was run as a simulation in Node for this article. Three sample readers named Amina, Bilal and Chen joined a set. When Amina sent the text Hello room, the simulation printed Bilal receives and Chen receives, and Amina received nothing. After Chen was removed, the remaining members were Amina and Bilal. That matches the skip sender and cleanup rules in the server code.
+
+The browser side is equally small. Page JavaScript opens a WebSocket, sends the input value on form submit, and appends incoming messages to a list. The sender page shows its own message locally, which is why the server skips the sender. Fetch skills in {{link:BLG-10047}} contrast nicely here, because fetch cannot receive pushes.
+
+<Callout type="warning" title="Check the socket state before sending">
+  A socket can be closing while you loop over clients. Sending to a closed socket wastes effort and can throw in some setups. The ready state check keeps broadcasts aimed at open connections only.
+</Callout>
+
+## The browser side in brief
+
+The page needs a message list, a text input and a send button. On submit, the page prevents the form reload, sends the text over the socket and clears the input. It also appends the sent text to its own list, marked as yours.
+
+Incoming messages append to the list as they arrive. Use text content assignment rather than HTML insertion for message text. That choice stops a sender from injecting markup into other readers pages. Treating chat text as plain text is a basic safety habit.
+
+When the socket closes, show a short notice in the page. Readers should know the room disconnected instead of typing into silence. A reconnect button can open a fresh socket. Automatic reconnect with growing delays is a later refinement.
+
+API ideas in {{link:BLG-10046}} help you see how chat differs from request based APIs. A REST endpoint answers questions. A chat socket holds a conversation. Choosing between them starts with who needs to speak first.
+
+## Adding names and simple structure
+
+Plain text messages work for a first room, but names make chat readable. Send a small JSON object with a name field and a text field instead. The server can pass it through unchanged at first. The page then renders name and text together.
+
+Validate the shape on the server before broadcasting. Check that both fields are strings and that the text length is sane. Drop or reject anything else. A public socket receives whatever strangers send, so trust nothing by default.
+
+Keep a short recent history in memory if late joiners should see context. Send the stored messages to each new socket on connection. Cap the history length so memory stays bounded. Database storage from {{link:BLG-10057}} belongs to a later, larger design.
+
+The table below lists the events your room handles. Each event has one clear duty. If a feature does not fit an event, it probably belongs in a later layer.
+
+<DataTable caption="WebSocket room events and their duties" columns={["Event", "Where", "Duty", "Sample result"]} rows={[["Connection", "Server", "Add socket to the client set", "Room size grows by one"], ["Message", "Server", "Broadcast to other open sockets", "Bilal and Chen receive text"], ["Close", "Server", "Remove socket from the set", "Later broadcasts skip it"], ["Message", "Browser", "Append text to the list", "Reader sees the new line"], ["Close", "Browser", "Show a disconnect notice", "Reader knows to reconnect"]]} />
+
+## Common mistakes
+
+The first mistake is broadcasting to everyone including the sender. The sender page already shows the message, so it appears twice. Skip the sending socket in the loop. The simulation above proves the rule with named readers.
+
+The second mistake is never removing closed sockets. The client set grows forever, and broadcasts waste time on dead connections. Handle the close event from the first version. Cleanup is part of the design, not polish.
+
+The third mistake is inserting message text as HTML. One sender can then run markup in every other reader page. Always insert chat text as plain text. Escape by construction, not by hoping senders behave.
+
+The fourth mistake is accepting unlimited message sizes. A huge payload can stall the room for everyone. Set a sensible length limit and reject longer text. Limits protect the room while barely affecting honest chat.
+
+The fifth mistake is treating the sample as production ready. Public chat needs identity, rate limits and moderation tools. Ship the learning version to your own test page first. Add safety layers before inviting the public.
+
+## Testing your room by hand
+
+Open the page in two browser windows side by side. Send a message from the first window and watch it appear in the second. Confirm it appears once in each window. That single test covers connection, broadcast and sender skipping.
+
+Close one window and send again from the other. The server should keep running without errors. Reopen the closed window and confirm it can chat again. Those steps exercise cleanup and fresh connections.
+
+Open a third window to mirror the simulation. Send from the first and confirm the other two receive it. Behaviour you predicted on paper should match the screen. When it does not, log the client set size on each event and watch it change.
+
+## Go deeper
+
+The MDN guide to the [WebSocket API](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket) covers the browser side in detail. The [ws project page](https://github.com/websockets/ws) documents the server library and its options. The Node.js [HTTP module reference](https://nodejs.org/api/http.html) explains the server the socket attaches to. The MDN overview of the [WebSockets API](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API) ties the pieces together.
+
+Read the ws documentation first for constructor options and events. Then rebuild the room from memory in a fresh folder. Add names as JSON once plain text works. Small steps keep each new idea testable.
+
+One open connection, one client set and one broadcast loop make a working room. That clarity is why chat is such a good realtime teacher. Grow it slowly, and keep cleanup and safety in view from the start.
+
+## Frequently asked questions
+
+**Why use WebSockets for chat instead of normal requests?**
+
+Normal HTTP requests start from the browser, so the server cannot push a new message on its own. A WebSocket stays open in both directions. The server can send each chat message the moment it arrives.
+
+**Does the WebSocket server need its own port?**
+
+No. The ws library can attach to your existing HTTP server and share its port. Browsers open the page over HTTP, then upgrade the connection for chat. One port keeps deployment simple.
+
+**How does broadcasting skip the sender?**
+
+The server loops over connected clients and checks each socket against the sender socket. Matching sockets are skipped, and open sockets receive the message. The sender already sees their own text in the page.
+
+**What happens when a reader closes the tab?**
+
+The socket emits a close event on the server. Your handler removes that socket from the client set. Later broadcasts then skip the dead connection instead of writing to it.
+
+**Is this chat room safe to publish as shown?**
+
+Treat it as a learning sample, not a production service. A public room needs message length limits, rate limits, user identity and moderation. Add those layers before real readers depend on it.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

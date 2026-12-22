@@ -1,0 +1,173 @@
+---
+id: BLG-13523
+title: "What Is Grouped Query Attention and How Does It Shrink the KV Cache?"
+slug: what-is-grouped-query-attention-and-how-does-it-shrink-the-kv-cache
+description: "Grouped query attention lets several query heads share one key and value head, cutting KV cache size while keeping most standard attention quality."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["grouped query attention", "kv cache", "attention heads", "inference memory"]
+entities: ["grouped query attention", "KV cache", "query head", "key value head"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "grouped query attention shrink kv cache"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "What exactly is shared in grouped query attention?"
+    a: "Key heads and value heads are shared across a group of query heads. Query heads keep their own projections and still ask different questions. Only the stored keys and values become fewer."
+  - q: "How much memory does grouping save?"
+    a: "Saving follows the head ratio. Moving from 32 key value heads to 8 cuts cache size to one quarter. In the toy example that meant 4.0 GiB falling to 1.0 GiB for the same context."
+  - q: "How is this different from multi query attention?"
+    a: "Multi query attention uses one key value head for all query heads. Grouped query attention uses several, such as 4 or 8. Grouping keeps more quality while still saving most of the memory."
+  - q: "Does grouping change model answers?"
+    a: "It can change them slightly, because grouped heads read shared stored views. Studies report quality close to standard attention when grouping is trained or converted properly. Exact outputs will still differ from an ungrouped model."
+  - q: "Why does cache size matter for users?"
+    a: "A smaller cache allows longer contexts, larger batches or cheaper hardware. Users feel that as longer documents accepted, faster replies or lower prices. Memory savings become product features."
+---
+Grouped query attention shrinks the KV cache by sharing key and value heads across several query heads. Query heads stay numerous, so the model keeps many ways to ask questions. Stored keys and values become fewer, so memory use drops sharply.
+
+During generation, a model stores keys and values for every past token. That store is the KV cache, and it grows with context length. For long contexts it can rival the model weights in memory. Sharing heads attacks that growth directly.
+
+Language model basics in {{link:CRS-0022}} and embeddings in {{link:BLG-10169}} set up the vectors. Retrieval in {{link:BLG-10170}} and fine tuning choices in {{link:BLG-10171}} show why long context matters. Multi head attention in {{link:BLG-12125}} explains the heads being shared.
+
+<KeyFacts facts={[
+  { label: "Query heads", value: "Stay numerous" },
+  { label: "Key value heads", value: "Shared across a group" },
+  { label: "Cache effect", value: "Shrinks with fewer KV heads" },
+  { label: "Middle ground", value: "Between MHA and MQA" },
+  { label: "Main gain", value: "Cheaper long context inference" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why the KV cache grows so fast
+
+Attention compares each new token with every earlier token. Recomputing keys and values for all past tokens at each step would waste huge effort. The cache stores them once and reuses them. Speed improves, but memory pays the bill.
+
+Cache size multiplies several factors together. Layers, tokens, heads, head dimension and bytes per number all multiply. Doubling context length doubles the cache. Doubling batch size doubles it again. The product grows quickly.
+
+Memory limits then cap what you can serve. Fewer users fit on one device. Longer documents may not fit at all. Teams then choose between context length, batch size and cost.
+
+Token limits in {{link:BLG-10723}} describe the user facing side of this pressure. Sliding window attention in {{link:BLG-13325}} attacks the same problem by limiting span. Grouped query attention attacks it by sharing heads instead.
+
+## Sharing heads in groups
+
+In standard multi head attention, every query head has its own key head and value head. With 32 query heads, there are 32 key heads and 32 value heads per layer. Each one stores its own cache slice.
+
+Grouped query attention keeps 32 query heads but uses fewer key value heads. With 8 key value heads, each one serves a group of 4 query heads. The queries still differ, because each query head has its own projection. They simply read from shared stored keys and values.
+
+Multi query attention is the extreme version. One key value head serves every query head. Memory savings are largest there. Quality can suffer more, because sharing is total.
+
+Grouped query attention sits between those poles. Designers pick a group size that balances memory and quality. The original paper showed strong quality with much smaller caches. Many later models adopted the pattern.
+
+<DataTable caption="Attention variants by head sharing" columns={["Variant", "Query heads", "Key value heads", "Cache size idea"]} rows={[["Multi head attention", "32", "32", "Full size cache"], ["Grouped query attention", "32", "8", "Quarter size cache"], ["Grouped query attention", "32", "4", "Eighth size cache"], ["Multi query attention", "32", "1", "Smallest cache"]]} />
+
+## Worked example: sizing a cache
+
+Take a toy model shape with 32 layers, 8,192 tokens of context, head dimension 128 and two bytes per stored number. This is a labelled toy computation run in Python for this article. No live model or GPU produced these figures. Only the key value head count changes between rows.
+
+```python
+for name, kv_heads in [('MHA', 32), ('GQA 8', 8), ('GQA 4', 4), ('MQA', 1)]:
+    total = 2 * 32 * 8192 * kv_heads * 128 * 2
+    print(name, round(total / 1024**3, 3), 'GiB')
+```
+
+The code prints 4.0 GiB for standard attention with 32 key value heads. With 8 shared heads it prints 1.0 GiB. With 4 heads it prints 0.5 GiB, and multi query attention prints 0.125 GiB. The factor of two at the front counts keys plus values.
+
+Per token and per layer, standard attention stores 16,384 bytes in this toy shape. The grouped version with 8 heads stores 4,096 bytes. That fourfold saving repeats for every token and every layer. Small per token savings become large totals.
+
+Saved memory can be spent elsewhere. You can serve longer contexts, larger batches or more users per device. You can also fit a model on smaller hardware. The saving is flexible, which is why builders value it.
+
+<Callout type="tip" title="Count keys and values">
+  Cache maths must include both keys and values. Forgetting the factor of two is the most common sizing error in quick estimates.
+</Callout>
+
+## What sharing costs in quality
+
+Shared keys mean grouped query heads read the same stored view of the past. Their questions differ, but the material they search is shared. Some fine distinctions can blur. The question is how much quality actually drops.
+
+Evidence from the grouped query attention paper was encouraging. Models converted from standard attention kept quality close to the original. Training with grouping from the start also worked well. The middle ground proved practical.
+
+Speed improves along with memory. Fewer cache bytes move through memory bandwidth at each generated token. Generation is often limited by that movement. A smaller cache can mean faster tokens, not only cheaper ones.
+
+Position handling in {{link:BLG-11526}} still applies to queries and keys as before. Grouping changes head counts, not position maths. Keep the two ideas separate when reading architecture notes.
+
+## Reading head counts in model notes
+
+Look for three numbers in a model config. Query head count, key value head count and head dimension tell the story. If key value heads equal query heads, it is standard attention. If they are fewer, grouping is in use.
+
+Divide query heads by key value heads to get group size. A result of four means each key value head serves four query heads. That ratio predicts your cache saving directly. It is the fastest sanity check you can run.
+
+Remember that batch size multiplies everything. Serving ten users at once means ten caches. A saving that looks modest for one user matters greatly at scale. Always size for your real serving load.
+
+Quantised caches shrink bytes per number as another lever. Grouping and quantisation combine well. Each lever multiplies the saving of the other. Check quality after combining, not only memory.
+
+## Batch size, context and memory together
+
+Cache memory scales with three serving choices at once. Longer context stores more tokens. Larger batch stores more users. More layers store more copies. Grouped heads reduce the multiplier that applies to all three.
+
+This is why grouping matters most in production serving. A single user demo may never feel cache pressure. A busy service with long documents feels it immediately. Architecture choices made in training decide serving economics later.
+
+Memory bandwidth matters as much as capacity. Each generated token reads the whole cache for its sequence. Smaller caches mean fewer bytes read per token. That can raise tokens per second on the same device.
+
+There is also an interaction with quantisation. Storing cache numbers in fewer bytes multiplies the grouping saving. Teams often combine both levers for long context products. Quality checks must cover the combination, not each lever alone.
+
+When a vendor quotes context length, ask at what batch size. A huge context for one user may shrink fast under load. Head counts in the config let you estimate the truth yourself.
+
+## Conversion from standard attention
+
+Some models start life with standard attention and convert later. Conversion groups existing key value heads by averaging or selecting. A short extra training phase then heals quality loss. The grouped query paper describes this path.
+
+Conversion lets teams keep a strong trained model. They gain serving savings without full retraining. That practical path helped adoption spread quickly. New models increasingly train with grouping from the start instead.
+
+Either path ends at the same serving maths. Head counts in the final config decide cache size. Provenance matters less than measured quality on your tasks. Test converted models on your own prompts before rollout.
+
+## Common mistakes
+
+The first mistake is thinking query heads were removed. They were not. Queries stay numerous and distinct. Only stored keys and values are shared, which is why quality holds up well.
+
+The second mistake is forgetting layers in cache maths. The cache exists at every layer, not once per model. Leaving out the layer factor underestimates memory by a large multiple.
+
+The third mistake is sizing for one user and deploying for many. Batch size multiplies cache use. Plan for peak concurrent users, not for a quiet demo.
+
+The fourth mistake is assuming smaller cache means proportionally faster output. Bandwidth savings help, but other costs remain. Measure real token speed on your hardware before promising gains.
+
+The fifth mistake is converting a trained model to grouped heads without care. The paper describes a conversion recipe with extra training. Simply deleting heads from a finished model damages quality.
+
+## Go deeper
+
+The [grouped query attention paper](https://arxiv.org/abs/2305.13245) presents the method and its quality results. The original [attention paper](https://arxiv.org/abs/1706.03762) defines the multi head design it modifies. Both were checked on 2026-12-15.
+
+Read the grouped query abstract for the main claim. Then revisit {{link:BLG-12125}} for head basics and {{link:BLG-13325}} for sliding window attention. Together they show two different answers to cache pressure.
+
+Take a model config you can access and compute its cache size yourself. Use layers, context, key value heads, head dimension and bytes per number. Compare your figure with serving memory reports. Agreement means you understand the shape.
+
+## Frequently asked questions
+
+**What exactly is shared in grouped query attention?**
+
+Key heads and value heads are shared across a group of query heads. Query heads keep their own projections and still ask different questions. Only the stored keys and values become fewer.
+
+**How much memory does grouping save?**
+
+Saving follows the head ratio. Moving from 32 key value heads to 8 cuts cache size to one quarter. In the toy example that meant 4.0 GiB falling to 1.0 GiB for the same context.
+
+**How is this different from multi query attention?**
+
+Multi query attention uses one key value head for all query heads. Grouped query attention uses several, such as 4 or 8. Grouping keeps more quality while still saving most of the memory.
+
+**Does grouping change model answers?**
+
+It can change them slightly, because grouped heads read shared stored views. Studies report quality close to standard attention when grouping is trained or converted properly. Exact outputs will still differ from an ungrouped model.
+
+**Why does cache size matter for users?**
+
+A smaller cache allows longer contexts, larger batches or cheaper hardware. Users feel that as longer documents accepted, faster replies or lower prices. Memory savings become product features.
+
+Grouped query attention shares each key value head across several query heads. The KV cache shrinks in proportion to the sharing ratio, while queries stay distinct. That balance of memory, speed and quality explains its wide adoption.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

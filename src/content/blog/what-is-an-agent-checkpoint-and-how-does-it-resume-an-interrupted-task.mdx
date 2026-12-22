@@ -1,0 +1,209 @@
+---
+id: BLG-13731
+title: "What Is an Agent Checkpoint and How Does It Resume an Interrupted Task?"
+slug: what-is-an-agent-checkpoint-and-how-does-it-resume-an-interrupted-task
+description: "An agent checkpoint saves state after each finished step, so a crashed run resumes from the last save instead of repeating searches already done."
+category: "AI Concepts"
+subcategory: "AI Agents Explained"
+articleType: "What is"
+topics: ["agent checkpoint", "ai agents", "resume task", "state saving"]
+entities: ["LangGraph", "checkpoint", "AI agent", "persistence"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "agent checkpoint resume interrupted task explained"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does an agent checkpoint store?"
+    a: "It stores the state needed to continue the task. That includes finished steps, saved results and the next step. Good checkpoints are small and explicit. They are not a full memory dump."
+  - q: "How does resuming from a checkpoint work?"
+    a: "The system loads the last saved state after a crash. It skips steps already marked done. Work restarts at the recorded next step. Finished searches and tool calls are not repeated."
+  - q: "When should an agent save a checkpoint?"
+    a: "Save after each completed step that cost time or money. Saving too rarely risks repeating expensive work. Saving constantly adds storage and complexity. Step boundaries are the natural save points."
+  - q: "Was a live agent framework run for this article?"
+    a: "No live model or agent framework was run here. The example is a labelled stand in using plain Python and JSON. It follows the pattern in official documentation. Treat its output as a logic demonstration."
+  - q: "Can a checkpoint cause problems on resume?"
+    a: "Yes, stale or partial state can mislead a resumed run. Saved results may expire or change. Version your checkpoint format carefully. Validate state before trusting it."
+---
+
+An agent checkpoint is a saved snapshot of task state, taken after a step finishes, so an interrupted run can resume instead of starting over. The snapshot records what is done, what results were found and what comes next. This article was checked on 2026-12-15.
+
+Agents run long tasks with many tool calls. Processes crash, networks drop and sessions time out. Without saved state, every interruption wastes the work already paid for. With checkpoints, the loss shrinks to the step in progress.
+
+Build on {{link:CRS-0019}} for generative AI basics, then {{link:BLG-10177}}, {{link:BLG-10178}} and {{link:BLG-10179}} for neighbouring agent topics. The plan and execute pattern in {{link:BLG-13730}} shows where checkpoints attach. Conformal prediction in {{link:BLG-13732}} covers a different kind of reliability.
+
+<KeyFacts facts={[
+  { label: "Checkpoint", value: "Saved task state snapshot" },
+  { label: "Save point", value: "After each finished step" },
+  { label: "Resume starts", value: "At the recorded next step" },
+  { label: "Work saved", value: "Finished steps not repeated" },
+  { label: "Live model run", value: "No, labelled stand in" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why agents need saved state
+
+A single chat reply rarely needs checkpointing. A research task with twenty searches is different. Each search costs time and often money. Repeating all of them after a crash is pure waste.
+
+State is everything the task needs to continue. That includes the goal, the plan and results so far. It also includes which step comes next. Lose any piece and resume becomes guesswork.
+
+Memory inside a running process is fragile. It vanishes when the process dies. A checkpoint writes state somewhere durable, like a database or file. Durable storage survives the crash that kills the process.
+
+Checkpointing is an old idea from long running computing. Agent frameworks apply it to model driven workflows. The LangGraph persistence documentation linked below describes this directly. Threads and checkpoints are its core vocabulary.
+
+## What goes inside a checkpoint
+
+Keep checkpoints explicit and small. Store finished step names and their results. Store the next step to run. Store identifiers that tie the run to a user or task.
+
+Results matter as much as progress flags. Knowing a search finished is useless without its findings. Later steps need those findings as inputs. Save the data, not just the tick mark.
+
+Some state should stay out. Secrets do not belong in checkpoint files. Huge raw payloads bloat storage and slow loading. Store references to large objects instead of copies.
+
+Version the format from day one. Your state shape will change as the agent evolves. A version field lets new code read old checkpoints safely. Without it, upgrades break in flight tasks.
+
+<DataTable caption="Checkpoint contents and reasons" columns={["Stored item", "Why it is stored", "Risk if missing"]} rows={[["Finished steps", "Skip completed work", "Repeated tool calls"], ["Step results", "Feed later steps", "Resume without findings"], ["Next step", "Know where to restart", "Guesswork or restart"], ["Task identifier", "Match run to user", "Mixed up tasks"], ["Format version", "Read old saves safely", "Broken upgrades"]]} />
+
+The table shows a minimum viable checkpoint. Real systems add timestamps and error records. Each extra field should earn its place. Bloated state is slow to save and hard to debug.
+
+## How resume actually works
+
+Resume starts by loading the latest checkpoint for the task. The system checks the format version and basic sanity. Then it rebuilds the working state in memory. Execution continues from the recorded next step.
+
+Steps marked done are skipped entirely. Their saved results stand in for fresh tool calls. That is where the savings come from. Two finished searches stay finished.
+
+The interrupted step itself usually reruns. It may have half finished when the crash hit. Rerunning it is safer than trusting partial output. Design steps so rerunning them is harmless.
+
+That harmless rerun property is called idempotency. Sending the same email twice is not idempotent. Reading the same page twice usually is. Checkpoint design and step design must agree.
+
+<Callout type="warning" title="Resuming is not replaying">A checkpoint resume trusts saved results and skips finished steps. If saved results can expire, such as prices or availability, recheck them before acting on them.</Callout>
+
+## Checkpoint timing and cost
+
+Saving after every step is the simple default. It bounds lost work to one step. For cheap steps, that safety costs little. For very fast steps, saving can dominate the runtime.
+
+Saving less often trades safety for speed. A crash then repeats several steps. That may be fine when steps are cheap reads. It is painful when steps are paid searches.
+
+Storage cost grows with task count and state size. Old checkpoints for finished tasks can be deleted. Keep them only while resume or audit needs them. Retention rules prevent silent pile ups.
+
+There is also a correctness cost to consider. Saved state can go stale while a task waits. Prices change, pages update and permissions expire. Resume logic should know which results need refreshing.
+
+## Worked example: resume a travel research task
+
+This example uses a labelled stand in written in plain Python. No live AI model or agent framework was available here, so no real agent ran. The stand in follows the persistence pattern in the LangGraph documentation linked below. Sample results are fixed numbers, not live travel data.
+
+Imagine a research task that finished two steps, then crashed. The checkpoint records both finished steps, their result counts and the next step. On restart, the system loads that JSON state. It resumes at checking the weather instead of searching again.
+
+```python
+import json
+
+state = {
+    "done": ["search flights", "compare hotels"],
+    "next": "check weather",
+    "results": {"flights": 2, "hotels": 3},
+}
+saved = json.dumps(state)
+print("saved checkpoint:", saved)
+restored = json.loads(saved)
+print("resume from:", restored["next"], "already done:", restored["done"])
+print("repeated steps avoided:", len(restored["done"]))
+```
+
+Running that stand in printed exactly this output:
+
+```text
+saved checkpoint: {"done": ["search flights", "compare hotels"], "next": "check weather", "results": {"flights": 2, "hotels": 3}}
+resume from: check weather already done: ['search flights', 'compare hotels']
+repeated steps avoided: 2
+```
+
+Two repeated steps were avoided in this tiny case. In a real run, each avoided step might be a paid search. The saving scales with step cost and crash frequency. The mechanism stays the same at any scale.
+
+Notice what the stand in does not prove. It does not prove a framework stores state durably. It does not handle concurrent writers or corrupted saves. Those are exactly the problems real persistence layers exist to solve.
+
+## Checkpoints beside plans and memory
+
+Checkpoints pair naturally with a written plan. The plan says what should happen. The checkpoint says how far it got. Together they make a run inspectable and resumable, as {{link:BLG-13730}} shows.
+
+Checkpoint state is not long term memory. Memory holds facts across many tasks. A checkpoint holds progress within one task. Mixing the two creates confusion and privacy risk.
+
+Human approval fits here too. A checkpoint can pause a run before a sensitive step. A person reviews state, then approves continuation. The same saved state supports that pause.
+
+Multi user systems need task isolation. Each checkpoint belongs to one run and one owner. Loading the wrong checkpoint leaks another task into yours. Identifiers and access checks prevent that.
+
+## Testing recovery before you need it
+
+Recovery code earns trust only through drills. Kill the process during a test run and restart it. Watch which steps repeat and which skip. Compare the final result with an uninterrupted run.
+
+Drill at several interruption points. Crashing during a read differs from crashing during a write. Writes raise the duplicate side effect question directly. Your idempotency design shows its quality there.
+
+Corrupt a checkpoint on purpose in testing too. Truncated files and half written records happen in production. Resume should fail loudly and safely, not improvise. A clear error beats a quietly wrong continuation.
+
+Measure resume time as part of the drill. Loading huge state can take longer than redoing cheap steps. That measurement informs checkpoint size limits. It also informs how often saving pays off.
+
+Document the recovery procedure for operators. Which command resumes a task, and who may run it? Where do checkpoints live, and how long are they kept? Answers written during calm beat answers invented during incidents.
+
+Repeat drills after major agent changes. State shape changes silently break old recovery paths. Version fields help, but drills prove it. Recovery is a feature, so test it like one.
+
+## Checkpoint storage choices
+
+Files suit small single machine agents. They are simple to inspect and back up. Databases suit many concurrent tasks and users. They add transactions, indexing and access control.
+
+Write checkpoints atomically where possible. A crash during saving should not corrupt the previous save. Write to a temporary location, then rename into place. Atomic habits prevent torn state.
+
+Encrypt checkpoint storage when results are sensitive. Saved state can contain user data and findings. Access rules should match the data inside. Convenience copies in logs undermine the whole design.
+
+## Common mistakes
+
+### 1. Saving progress flags without results
+
+Knowing a step finished does not restore its findings. Later steps then lack their inputs. Save results alongside the flags. Resume needs data, not just ticks.
+
+### 2. Storing secrets in checkpoint state
+
+Checkpoints get logged, copied and backed up. Secrets inside them spread quietly. Store references and fetch secrets at runtime. Treat checkpoint storage as sensitive.
+
+### 3. Assuming saved results never expire
+
+Prices, availability and permissions all change. A resumed run may act on stale facts. Mark which results need rechecking. Refresh them before consequential steps.
+
+### 4. Making steps unsafe to rerun
+
+The interrupted step usually runs again. Duplicate emails or charges follow unsafe design. Make steps idempotent where possible. Record completed side effects explicitly.
+
+### 5. Never testing the resume path
+
+Resume code that never runs in testing fails in production. Simulate crashes during development. Kill the process mid task and restart it. Watch whether finished steps truly skip.
+
+## Go deeper
+
+The official [LangGraph persistence concepts](https://langchain-ai.github.io/langgraph/concepts/persistence/) explain threads and checkpoints. The newer [LangGraph persistence guide](https://docs.langchain.com/oss/python/langgraph/persistence) covers the same ground in current docs. Anthropic guidance on [building effective agents](https://www.anthropic.com/research/building-effective-agents) adds workflow design context.
+
+Then revisit {{link:BLG-13730}} for planning and {{link:CRS-0019}} for course depth. Neighbouring explainers {{link:BLG-10178}} and {{link:BLG-10179}} continue the agent series.
+
+## Frequently asked questions
+
+**What does an agent checkpoint store?**
+
+It stores the state needed to continue the task. That includes finished steps, saved results and the next step. Good checkpoints are small and explicit. They are not a full memory dump.
+
+**How does resuming from a checkpoint work?**
+
+The system loads the last saved state after a crash. It skips steps already marked done. Work restarts at the recorded next step. Finished searches and tool calls are not repeated.
+
+**When should an agent save a checkpoint?**
+
+Save after each completed step that cost time or money. Saving too rarely risks repeating expensive work. Saving constantly adds storage and complexity. Step boundaries are the natural save points.
+
+**Was a live agent framework run for this article?**
+
+No live model or agent framework was run here. The example is a labelled stand in using plain Python and JSON. It follows the pattern in official documentation. Treat its output as a logic demonstration.
+
+**Can a checkpoint cause problems on resume?**
+
+Yes, stale or partial state can mislead a resumed run. Saved results may expire or change. Version your checkpoint format carefully. Validate state before trusting it.
+
+Checked on 2026-12-15. Updated on 2026-12-15.
