@@ -1,0 +1,225 @@
+---
+id: BLG-30439
+title: "SQL query optimisation with AI: plans, indexes and proof by timing"
+slug: sql-query-optimisation-with-ai-plans-indexes-and-proof-by-timing
+description: "Learn SQL query optimisation with AI by reading plans, testing indexes and timing before and after, so every change is proved on your own data."
+category: AI Tools and Chatbots
+subcategory: Coding AI
+topics: [sql, query-optimisation, indexes, coding-ai]
+entities: [sql, sqlite, postgresql]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: muhammad-yasir-riaz
+articleType: Guide
+mainPhrase: sql query optimisation with ai
+level: Intermediate
+readingMinutes: 11
+indexFrom: 2027-01-01
+checkedOn: 2026-12-13
+faq:
+  - q: "Can AI optimise a slow SQL query on its own?"
+    a: "AI can suggest rewrites and indexes, but it cannot prove a gain without your schema, your data shape and a measured plan. Treat every suggestion as a hypothesis and test it."
+  - q: "What should I give AI before asking for optimisation help?"
+    a: "Give the exact query, the table definitions, existing indexes, rough row counts, the database name and version, and the current execution plan. Remove private data first."
+  - q: "Does adding an index always make a query faster?"
+    a: "No. An index helps when it lets the database find a small set of rows quickly. It can add cost to writes and may be ignored when the query returns much of the table."
+  - q: "How do I prove a query change helped?"
+    a: "Keep the result the same, run the query several times before and after on the same data, compare the plans, and compare a fair timing such as the best or median of repeated runs."
+  - q: "Is EXPLAIN ANALYZE safe to run?"
+    a: "In PostgreSQL the ANALYZE option runs the statement, so use care with statements that change data. Test on a safe copy or inside a transaction you roll back."
+---
+
+SQL query optimisation with AI works best when AI explains options and you supply the proof. Give the model the query, the schema, the existing indexes and the execution plan, then ask for ranked hypotheses rather than a confident rewrite. Accept a change only after the result stays correct and repeated timing on the same data shows a real gain.
+
+That order matters. A chatbot can write SQL that looks clever and still scans every row, changes the meaning of a join, or adds an index your database never uses. The plan and the clock are the judges. AI is useful for reading a long plan in plain words, naming likely causes, drafting candidate indexes and writing the test script. You stay in charge of evidence.
+
+<KeyFacts facts={[
+  { label: 'Best use of AI', value: 'Explain the plan, rank hypotheses and draft candidate changes.' },
+  { label: 'Proof needed', value: 'Same result, a better plan shape and repeated timing on the same data.' },
+  { label: 'Give AI', value: 'Query, schema, indexes, row counts, database version and current plan.' },
+  { label: 'Main risk', value: 'A rewrite that changes results or an index that adds write cost for no gain.' },
+]} />
+
+## Start with the problem, not with a prompt
+
+Before you open a chatbot, write one clear sentence about the problem. Name the query, say when it runs, say how slow it feels, and say what good enough would look like for your users or your job. A report that runs once at night needs a different fix from a page that loads for a person who is waiting. AI gives better advice when the goal is plain, because some fixes trade speed in one place for cost in another place.
+
+Next, confirm that the query is correct before you make it fast. Save the current result in a safe form, such as a row count, a checksum of key columns, or a small sample that you can compare later. Optimisation that changes the answer is not optimisation. It is a bug with better marketing. If the query has ties in sorting, note that too, because two correct runs can return tied rows in a different order unless the sort keys settle every tie.
+
+Then check whether the slowness is really in the database. A page can feel slow because the app runs the same query many times, because it asks for far more rows than it shows, or because it waits on a network call after the query returns. AI cannot see that from one SQL statement. Look at your app logs or query log first and count how often the statement runs. One fast query run a thousand times in a loop is an application problem, and no index will cure it fully.
+
+This is also the moment to remove private data from anything you plan to paste into a chat. Table and column names are usually fine. Real customer names, emails, tokens and payment details are not needed to discuss a plan. Replace literal values with plain examples that keep the same type and rough selectivity. If your team has rules for external AI tools, follow them. Tools such as [ChatGPT](/ai-tools/chatgpt/) and [Claude](/ai-tools/claude/) can help with explanation, while an editor assistant such as [Cursor](/ai-tools/cursor/) can work closer to your code. The method in this guide stays the same in each case.
+
+## Collect the evidence AI needs
+
+A useful optimisation prompt is mostly evidence. Include the exact query with parameter values shown as examples. Include the definition of each table in the query, including primary keys and unique rules. List the indexes that already exist, because AI often suggests an index you already have under a different name. Add rough row counts for each table and say how selective the main filters are. A filter that matches ten rows in a million needs a different plan from a filter that matches half the table.
+
+Add the database name and version. SQL dialects differ, and plan words differ too. Advice for PostgreSQL may not fit SQLite or MySQL, even when the query text looks similar. If you use a text to SQL helper such as [AI2SQL](/ai-tools/ai2sql/), still check the generated statement against your own schema and plan. Generation is drafting. Measurement is proof.
+
+Most of all, include the current execution plan. The plan is the database telling you how it intends to read tables, join them, sort rows and group rows. Without the plan, AI guesses from the query text alone. With the plan, it can point at the costly step and explain why that step hurts. Our guide to {{link:BLG-30293|top prompts for SQL queries, joins and query debugging}} gives prompt shapes for this kind of work, and {{link:BLG-30084|prompting for code with inputs, outputs and edge cases}} helps you state limits before the model starts.
+
+Ask for output in a fixed shape. A good shape is cause, evidence in the plan, candidate change, expected effect, risk and test. That shape forces the model to tie each idea to something you can check. If it cannot point to evidence, treat the idea as weak. If it invents a column, a setting or a function, stop and correct the facts before you go further.
+
+<DataTable
+  caption="Evidence to collect before asking AI to optimise SQL"
+  columns={['Evidence', 'Why it matters', 'What AI can do with it']}
+  rows={[
+    ['Exact query and example values', 'Shows filters, joins, sorting and grouping', 'Explain each part and spot costly patterns'],
+    ['Table definitions and keys', 'Shows types, uniqueness and join paths', 'Avoid inventing columns or wrong joins'],
+    ['Existing indexes', 'Prevents duplicate or useless suggestions', 'Suggest only gaps that match the plan'],
+    ['Row counts and filter selectivity', 'Shows whether a filter is narrow or broad', 'Judge if an index search is likely to help'],
+    ['Execution plan', 'Shows scans, joins, sorts and estimates', 'Rank causes by evidence in the plan'],
+    ['Timing from repeated runs', 'Gives a baseline you can compare against', 'Help design a fair before and after test'],
+  ]}
+/>
+
+## Read the plan before you change anything
+
+Every major database can show a plan, though the words differ. In SQLite, EXPLAIN QUERY PLAN gives a high level description of the strategy and reports how indexes are used. The official [SQLite EXPLAIN QUERY PLAN documentation](https://a1.sqlite.org/eqp.html) explains that SCAN means a full table scan and SEARCH means only a subset of rows is visited. It also shows when a covering index is used and which filter terms drive the search.
+
+In PostgreSQL, EXPLAIN shows the plan tree with estimated cost and row counts for each node. The official [PostgreSQL guide to using EXPLAIN](https://www.postgresql.org/docs/9.5/using-explain.html) explains that the top line carries the estimated total cost and that child node costs roll up into parent nodes. It also warns in the wider documentation that adding ANALYZE runs the statement, so timing a statement that changes data needs care.
+
+Read a plan with three questions. First, where does the database read far more rows than it returns? A scan of a large table to return a handful of rows is the classic sign that an index or a better filter may help. Second, where do estimates look far from reality? If the planner expects a few rows and gets many thousands, its join and sort choices may be poor, and stale statistics may be part of the cause. Third, where does extra work appear, such as a sort, a grouping step or a repeated inner lookup for each outer row? Each of those can be fine at small scale and painful at large scale.
+
+Ask AI to walk the plan node by node in plain English. Make it say which node it thinks costs the most and what evidence supports that claim. Then check the claim yourself. This is similar to the habit in {{link:BLG-30236|using AI to explain unfamiliar code before you change it}}. Explanation first, edit second. If the model skips a node or describes a node that is not in your plan, you have learned something important about how much to trust the rest of the answer.
+
+<Callout type="tip" title="Make AI cite the plan">
+  Ask the model to quote the exact plan line behind each suggestion. A suggestion with no plan line behind it is a guess. A suggestion tied to a scan, a sort or a row estimate can be tested.
+</Callout>
+
+## Turn suggestions into hypotheses
+
+Good AI output gives you hypotheses, not orders. Common hypotheses include adding an index on filter and join columns, rewriting a filter so an index can be used, selecting fewer columns, moving a filter earlier, replacing a repeated subquery with a join, or fixing statistics so the planner estimates rows better. Each hypothesis should predict a visible change. For example, an index hypothesis predicts that a scan becomes a search and that timing falls while the result stays the same.
+
+Watch for rewrites that change meaning. Outer joins, null handling, duplicate rows and grouping are easy to break with a tidy looking rewrite. A filter moved from a join condition to a where clause can drop rows that should survive. A distinct keyword added to hide duplicates can mask a join error and add sorting cost. Ask AI to state what could change in the result and how you would detect it. Then run that check. The review habits in {{link:BLG-30292|prompts for code review, refactoring and documentation}} fit well here.
+
+Also ask what the change costs. An index takes storage and must be updated when rows are inserted or indexed columns change. A wider index can help one query and slow writes on a busy table. A materialised summary can speed a report and add a refresh job that someone must own. Honest optimisation names the trade. If AI presents a change as free, ask again and make it list the costs.
+
+Keep one change at a time when you test. If you add two indexes and rewrite the query in one step, you will not know which part helped or hurt. Small steps feel slower and teach you more. They also make rollback simple when a change makes things worse in production like conditions.
+
+## Indexes: when they help and when they do not
+
+An index is an ordered structure that helps the database find matching rows without reading the whole table. It helps most when the query filters or joins on the indexed columns and the matching set is small compared with the table. It can also help sorting and grouping when the index order matches the order the query needs. A covering index holds every column the query needs, so the database can answer from the index alone in some cases.
+
+Column order matters in a multi column index. Put equality filters early and think about how the query actually searches. An index built for one pattern may not serve a query that filters only on a later column. AI can propose an order, but your plan will tell you whether the database uses the index as hoped. If the plan still shows a scan after you add the index, do not assume the index is broken. The planner may judge that returning much of the table through an index costs more than a plain scan, and it may be right.
+
+Functions wrapped around a column can block index use, because the index stores column values rather than function results. Comparing values of mismatched types can cause similar trouble. Leading wildcard text searches are another common case where a plain index cannot narrow the search in the usual way. Ask AI to check your filters for these patterns, then confirm with the plan.
+
+Do not index everything. Each index must be maintained on writes, and a table with many overlapping indexes pays that cost again and again. Prefer one well shaped index that serves the important query pattern over several near duplicates. Review old indexes too. An index that no query uses still costs storage and write time. Removing it is also a change that needs evidence, so check usage over a fair period before you drop anything.
+
+## Worked example, clearly illustrative
+
+This example is illustrative. It uses invented table names and a simple shape so you can see the method without copying numbers into a real system. Imagine an orders table with an id, a customer id, a status and a total. A page needs the count and sum of orders for one customer. The query filters by customer id, and there is no index on that column.
+
+You collect the plan first. In SQLite the plan would show a scan of the orders table, which means the database reads every row to find the few that match. You give AI the query, the table definition, the row count and that plan. You ask for ranked hypotheses with evidence, risk and a test for each one. A sensible answer puts an index on customer id first and predicts that the scan becomes a search.
+
+You then test on a copy with realistic data volume. You record the result, add the index, check the plan again and time both versions several times. If the result matches, the plan shows a search using the new index and repeated timing improves by a clear margin, the hypothesis holds for that data. If timing barely moves because the table is small, you have learned that the index is not yet worth its write cost. Either outcome is useful, because both rest on evidence.
+
+Notice what AI did and did not do in this story. It explained the scan, proposed the index and helped design the test. It did not know your data, your write load or your result. Those came from your system. That division of labour is the whole method.
+
+## Tested code: plan and timing in SQLite
+
+The small Python script below uses the standard library sqlite3 module. It builds a table with twenty thousand rows, prints the plan and result before an index exists, adds an index on customer id, then prints the plan and result again. It times each version five times and reports the best time in milliseconds. We ran this script locally to verify that it works and that the plan changes from SCAN to SEARCH while the result stays the same. Your timing numbers will differ on your machine, so judge the shape of the change rather than the exact values.
+
+```python
+import sqlite3
+import time
+
+con = sqlite3.connect(":memory:")
+con.execute(
+    "CREATE TABLE orders "
+    "(id INTEGER PRIMARY KEY, customer_id INTEGER, status TEXT, total INTEGER)"
+)
+con.executemany(
+    "INSERT INTO orders VALUES (?, ?, ?, ?)",
+    [(i, i % 500, "paid" if i % 3 else "open", i % 97) for i in range(1, 20001)],
+)
+query = "SELECT COUNT(*), SUM(total) FROM orders WHERE customer_id = ?"
+
+def plan():
+    rows = con.execute("EXPLAIN QUERY PLAN " + query, (42,))
+    return [row[3] for row in rows]
+
+def timed(label):
+    best = None
+    result = None
+    for _ in range(5):
+        start = time.perf_counter()
+        result = con.execute(query, (42,)).fetchone()
+        elapsed = (time.perf_counter() - start) * 1000
+        best = elapsed if best is None else min(best, elapsed)
+    print(label, "plan:", plan())
+    print(label, "result:", result, "best_ms:", round(best, 3))
+
+timed("before")
+con.execute("CREATE INDEX idx_orders_customer ON orders(customer_id)")
+timed("after")
+```
+
+In our local run the before plan was a scan of the orders table and the after plan was a search using the new index. The result matched in both runs, with a count of forty rows for the chosen customer. The best time fell clearly after the index was added. Treat the exact milliseconds as local colour, not as a promise. The durable lessons are the plan change and the identical result.
+
+You can adapt the script to your own query. Replace the table build step with a connection to a test copy of your database, keep the plan printout, and keep the repeated timing. Add a result check that fails loudly if the before and after answers differ. That check is your guard against a fast but wrong rewrite. For help writing such checks, see {{link:BLG-30238|writing tests with AI that actually catch bugs}}.
+
+## Proof by timing, done fairly
+
+Timing is easy to do badly. The first run of a query may load data into cache, so it looks slower than later runs for reasons that have nothing to do with your change. Other work on the machine can add noise. A tiny table can make every version look instant. A fair test controls these effects as well as you reasonably can.
+
+Run each version several times and compare the best or the median rather than a single run. Use the same data, the same parameter values and the same machine conditions for both versions. Warm the cache with a run you discard, or state clearly that cold cache behaviour is what you care about. Keep the result check in the loop so speed never wins by returning less data.
+
+Test with values that reflect real use. A customer with few orders and a customer with many orders can produce different plans and timings. A date range for one day and a date range for one year are different queries in practice. Ask AI to suggest test values that cover narrow and broad cases, then measure each one. A change that helps the narrow case and hurts the broad case may still be right, but you should choose it with open eyes.
+
+Record what you did. Note the database version, row counts, the plan before and after, the timing method and the result check. A short note saves the next person from repeating the experiment and stops a future AI chat from starting at zero. It also gives you a rollback story. If the change later hurts under new data patterns, your note shows what was true when you chose it.
+
+## Safety rules for real databases
+
+Never test a risky change first on production data that matters. Use a copy, a staging system or a read replica where your team allows it. Index creation can lock or load a busy table depending on the database and the options you choose, so read the official docs for your system before you run it on a large table. Ask AI to draft the command, then verify the command against the docs yourself.
+
+Be careful with plan commands that execute the statement. In PostgreSQL, EXPLAIN with the ANALYZE option runs the query to gather real timing. For a select statement that is usually fine on a test system. For an update or delete, wrap the test in a transaction and roll it back, or work on a copy. The same caution applies to any AI suggested cleanup statement. Read it fully before you run it.
+
+Protect data in prompts. Plans and schemas can reveal table names and rough volumes, which many teams treat as internal information. Follow your team policy for external tools. When in doubt, rename tables and columns in the prompt while keeping types and relationships clear. The optimisation logic survives renaming. Your private details do not need to travel.
+
+Finally, keep a human owner for each change. AI can draft, explain and remind, but a person should approve index changes, rewrites and statistics settings on a shared database. That owner checks the evidence, watches the effect after release and removes the change if the gain does not hold. The debugging habit in {{link:BLG-30009|using Claude for coding help and debugging}} points the same way. Let the model assist. Keep judgement with the person who owns the system.
+
+## Common mistakes
+
+### Asking AI to optimise without the plan
+
+A query alone does not show how the database runs it. Without schema, indexes, row counts and the plan, the model fills gaps with guesses. Collect the evidence first and make each suggestion cite a plan line.
+
+### Adding indexes for every filter
+
+Each index costs storage and write time, and overlapping indexes multiply that cost. Add one index for a proven pattern, measure the effect, and remove indexes that earn nothing. More indexes is not a strategy.
+
+### Timing once and declaring victory
+
+One run mixes cache effects and machine noise with the effect of your change. Run each version several times on the same data, compare a fair summary, and confirm the result did not change.
+
+## Frequently asked questions
+
+### Can AI optimise a slow SQL query on its own?
+
+AI can suggest rewrites and indexes, but it cannot prove a gain without your schema, your data shape and a measured plan. Treat every suggestion as a hypothesis and test it.
+
+### What should I give AI before asking for optimisation help?
+
+Give the exact query, the table definitions, existing indexes, rough row counts, the database name and version, and the current execution plan. Remove private data first.
+
+### Does adding an index always make a query faster?
+
+No. An index helps when it lets the database find a small set of rows quickly. It can add cost to writes and may be ignored when the query returns much of the table.
+
+### How do I prove a query change helped?
+
+Keep the result the same, run the query several times before and after on the same data, compare the plans, and compare a fair timing such as the best or median of repeated runs.
+
+### Is EXPLAIN ANALYZE safe to run?
+
+In PostgreSQL the ANALYZE option runs the statement, so use care with statements that change data. Test on a safe copy or inside a transaction you roll back.
+
+## Go deeper
+
+Start with {{link:BLG-30293|SQL prompts for joins and debugging}} for prompt shapes, then read {{link:BLG-30236|explaining unfamiliar code with AI}} for the explain first habit. Add {{link:BLG-30238|tests that catch bugs}} so your result check is strong, and {{link:BLG-30084|prompting for code}} for clear limits and edge cases. For tool pages, compare [ChatGPT](/ai-tools/chatgpt/), [Claude](/ai-tools/claude/) and [Cursor](/ai-tools/cursor/) as assistants, and treat [AI2SQL](/ai-tools/ai2sql/) output as a draft to verify. Keep the official plan docs for your database close, and let evidence decide.
+
+Facts checked on 2026-12-13 against the official SQLite and PostgreSQL documentation linked in this article.
