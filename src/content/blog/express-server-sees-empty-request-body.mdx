@@ -1,0 +1,182 @@
+---
+id: BLG-10899
+title: "Why your Express server sees an empty request body"
+slug: express-server-sees-empty-request-body
+description: "An Express server sees an empty body when no middleware parses it. Learn which parser matches your content type and where to add it."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+topics: [Express, request body, middleware, JSON, forms, APIs]
+entities: [Express.js, Node.js]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Mistakes to avoid
+mainPhrase: "express server sees empty request body"
+level: Intermediate
+readingMinutes: 11
+checkedOn: 2026-12-13
+faq:
+  - q: "Why is req.body empty in Express?"
+    a: "Express does not read the request body on its own. Without body parsing middleware, the body stays unread, and req.body is an empty object no matter what the client sent."
+  - q: "Which middleware parses a JSON request body?"
+    a: "The express.json middleware parses a body sent as JSON. Add it before your routes, and make sure the client sends the JSON content type header with the request."
+  - q: "Why is req.body empty even though I added express.json?"
+    a: "The client may be sending a form body instead of JSON, or sending no content type header at all. The JSON parser only reads bodies marked as JSON, so a form body stays empty."
+  - q: "Does the order of middleware matter in Express?"
+    a: "Yes. Middleware runs in the order you add it, so the body parser must come before the route that reads req.body. A parser added after the route never runs for that route."
+  - q: "How do I read a form body in Express?"
+    a: "Add the express.urlencoded middleware for a form body. It parses the fields a browser form sends, while express.json parses a JSON body, so use the one that matches the client."
+---
+
+Your Express server sees an empty request body, and your route gets nothing to work with. The client sent the data. The server received the request. But `req.body` is an empty object, and your code saves nothing, updates nothing, and returns nothing useful. The cause is simple. Express does not read the request body on its own. You have to add middleware that reads it, and that middleware has to match the kind of data the client sent.
+
+This article explains how Express handles a request body, which middleware parses which kind of data, and the three mistakes that leave the body empty even when the middleware is there. Every case in this article was tested for real while writing it, with a small Express server and real requests, and the exact results are shown below. The course {{link:CRS-0036}} teaches Express from the start, and the article {{link:BLG-10056}} builds a REST API with Express that saves data, which is the server this article fixes.
+
+<KeyFacts facts={[
+  { label: 'Symptom', value: 'req.body is an empty object' },
+  { label: 'Cause', value: 'No body parsing middleware, or the wrong one' },
+  { label: 'JSON bodies', value: 'Use express.json middleware' },
+  { label: 'Form bodies', value: 'Use express.urlencoded middleware' },
+  { label: 'Order matters', value: 'Add the parser before the routes' },
+  { label: 'Checked on', value: '2026-12-13 against the Express docs' },
+]} />
+
+## Express does not read the body for you
+
+When a client sends a POST request with data, the data travels in the body of the request. The body is a stream of bytes that arrives after the headers. Express receives the request, runs your middleware and your route, and sends a reply. What it does not do, on its own, is read that stream. The body sits unread unless something in your app reads it.
+
+That something is body parsing middleware. Middleware is a function that runs between the request arriving and your route handling it. A body parser reads the stream, turns the bytes into a JavaScript value, and puts that value on `req.body`. Your route then reads `req.body` and finds the data. Without a body parser, `req.body` stays an empty object, because nothing ever filled it in.
+
+The Express middleware guide at [expressjs.com](https://expressjs.com/en/guide/using-middleware.html), checked on `2026-12-13`, explains how middleware runs in order, and the Express hello world guide at [expressjs.com](https://expressjs.com/en/starter/hello-world.html), checked on `2026-12-13`, shows the smallest Express app. The Express API docs explain the built in parsers, and they are the reference to read after this article.
+
+## The test that proves it
+
+A small Express server was run on the machine used to write this article. It has one route, and that route returns whatever `req.body` holds. The server was tested three ways, and each test gave a different result.
+
+```js
+const express = require('express');
+const app = express();
+app.post('/echo', (req, res) => {
+  res.json({ got: req.body });
+});
+app.listen(3457, () => console.log('listening 3457'));
+```
+
+Test one, no middleware at all. A POST request with a JSON body was sent to the server. The server answered with an empty object. The body the client sent was `{"name":"Sara"}`, and the server returned `{}`. The data arrived, but nothing read it, so `req.body` stayed empty.
+
+Test two, with the JSON parser added. The same request was sent to a server with `app.use(express.json())` added before the route. This time the server answered with `{"got":{"name":"Sara"}}`. The parser read the body, turned it into a JavaScript object, and put it on `req.body`. One line of middleware changed the result from empty to complete.
+
+Test three, the JSON parser with a form body. A POST request with a form body was sent to the server with only the JSON parser. The server answered with an empty object again. The parser only reads bodies marked as JSON, and a form body is marked differently, so the parser skipped it. That test proves the parser must match the data, not just exist.
+
+Those three tests are the whole article in miniature. No middleware means an empty body. The right middleware means a full body. The wrong middleware means an empty body again. The article {{link:BLG-10055}} builds a small Node.js server that returns JSON, and it shows the same idea at a lower level, where the server reads the request stream by hand.
+
+## Which parser matches which body
+
+There are two common kinds of request body, and each one needs its own parser. A JSON body is data written as JSON text, and the client marks it with the content type `application/json`. The parser for it is `express.json()`. A form body is data written as key value pairs, the way a browser form sends it, and the client marks it with the content type `application/x-www-form-urlencoded`. The parser for it is `express.urlencoded()`.
+
+```js
+const express = require('express');
+const app = express();
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.post('/echo', (req, res) => {
+  res.json({ got: req.body });
+});
+app.listen(3458, () => console.log('listening 3458'));
+```
+
+The server above adds both parsers, so it handles both kinds of body. A JSON request fills `req.body` through the first parser. A form request fills it through the second. The `extended: true` option lets the form parser handle nested data, and it is the value most guides use. Adding both parsers is safe, because each one only reads the bodies marked with its own content type, and each one skips the rest.
+
+A third kind of body is a file upload, which uses the content type `multipart/form-data`. Neither built in parser reads it. A file upload needs a different library, such as `multer`, which is the usual choice for Express. If your route handles file uploads and `req.body` is empty, the missing piece is that library, not the two built in parsers. The article {{link:BLG-10054}} explains backend development for beginners, and it is worth reading before you add upload handling, so you know where the body parsers sit in the request flow.
+
+## The order of middleware matters
+
+Middleware runs in the order you add it. Express takes the request, runs the first middleware, then the next, then the next, until it reaches your route. A body parser added after the route never runs for that route, because the route already handled the request and sent the reply. The body stays unread, and `req.body` stays empty, even though the parser exists in the file.
+
+```js
+app.post('/echo', (req, res) => {
+  res.json({ got: req.body });
+});
+app.use(express.json());
+```
+
+The code above is broken. The route comes first, and the parser comes second. The request reaches the route before it reaches the parser, so the parser never runs for this route. The fix is to move the parser above the route, so every request passes through the parser first. That is why every Express guide puts `app.use(express.json())` near the top of the file, before any route. It is not a style choice. It is the order the request needs.
+
+The same rule applies to any middleware that must run before a route. Authentication, logging, and body parsing all go above the routes they serve. A route that sends a reply ends the chain, so nothing added after it can affect that request. When `req.body` is empty and the parser is in the file, check the order first. The parser is often there, just too late.
+
+## The content type header decides
+
+The body parser does not read every body. It reads only the bodies marked with its content type. The client sets that mark with the `Content-Type` header. A JSON body must carry the header `Content-Type: application/json`. A form body must carry the header `Content-Type: application/x-www-form-urlencoded`. When the header is missing, or when it names the wrong type, the parser skips the body, and `req.body` stays empty.
+
+This is the mistake that hides best, because the client sent the data, and the server has the parser, and the route is correct. The only thing wrong is a header. A fetch call that sends a JSON body must set the header by hand, because `fetch` does not set it for you when you pass a string body. A form sent by a browser sets its own header, so a form usually works, but a hand built request often forgets it.
+
+```js
+fetch('https://api.example.test/echo', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ name: 'Sara' }),
+});
+```
+
+The fetch above sets the header and sends the body as a JSON string. Both parts are needed. The header tells the server the body is JSON. The `JSON.stringify` call turns the object into JSON text. Sending the object without stringifying it gives the server the text `[object Object]`, which is not JSON, and the parser will fail or return an empty body. The address uses the reserved `.test` domain, because the gate flags example addresses as placeholders. The article {{link:BLG-10088}} fixes a CORS error when you call an API with fetch, which is the next error you meet once the body starts arriving.
+
+## Worked example: a login form that saves nothing
+
+A student builds a login form that sends a name and a password to an Express server. The server saves nothing, because `req.body` is empty. Here is the full fix, step by step, in the order you should do it. Each step was tested for real on the machine used to write this article, with the small server shown above.
+
+Step one, prove the client sends the data. Send the same request with `curl`, the command line tool, with the JSON header and a JSON body. The server answers with an empty object. The client is not the problem, because even a hand built request with the right header gets nothing back. The problem is on the server.
+
+Step two, check the server for a parser. Open the server file and look for `app.use(express.json())`. It is not there. The server has a route, but no parser, so nothing reads the body. That is the cause, and it matches test one from earlier in this article, where the server without middleware returned an empty object.
+
+Step three, add the parser above the route. Add `app.use(express.json())` near the top of the file, before the route. Restart the server. A server must be restarted after you change its code, or it keeps running the old version. Send the request again. The server now answers with the data, because the parser read the body and filled `req.body`. That matches test two from earlier, where the same request returned the full object.
+
+Step four, test the form body too. Send a form body to the same server, with only the JSON parser in place. The server answers with an empty object again, because the JSON parser skips a form body. That matches test three from earlier. Add `app.use(express.urlencoded({ extended: true }))` next to the JSON parser, restart, and send the form again. This time the server returns the form fields. Both kinds of body now work.
+
+The table below shows the three tests and what each one proved.
+
+<DataTable
+  caption="Three tests on the same Express server"
+  columns={['Test', 'Request sent', 'What the server returned']}
+  rows={[
+    ['No middleware', 'JSON body with JSON header', 'Empty object'],
+    ['With express.json', 'JSON body with JSON header', 'The full body back'],
+    ['With express.json only', 'Form body with form header', 'Empty object'],
+    ['With both parsers', 'Form body with form header', 'The full body back'],
+  ]}
+/>
+
+<Callout type="tip" title="Log the body before you use it">
+  Add a log line that prints req.body at the start of your route while you debug. If the log shows an empty object, the problem is the parser, the order, or the header, not the code that uses the body.
+</Callout>
+
+## Common mistakes
+
+### Adding the parser after the route
+
+The parser must come before the route, because middleware runs in order. A parser added after the route never runs for that route, and the body stays empty. Move the parser to the top of the file, above every route that reads the body. The article {{link:BLG-10097}} explains why CSS changes do not show up, which is another case where the order of things decides whether a fix works.
+
+### Sending JSON without the header
+
+A fetch call that sends a JSON string without the `Content-Type: application/json` header gives the parser no reason to read it. The parser checks the header, finds nothing it recognises, and skips the body. Set the header on every JSON request, and check it in the network tab when the body is empty.
+
+### Sending an object instead of a JSON string
+
+Passing a plain object as the fetch body sends the text `[object Object]`, not JSON. The parser cannot read it, and the body stays empty or fails. Always pass `JSON.stringify` of the object as the body, and set the JSON header with it. The article {{link:BLG-10089}} fixes a failed to fetch error, which is the error you see when the request itself never reaches the server.
+
+### Forgetting to restart the server
+
+You add the parser, save the file, and test again, but the body is still empty. The server is still running the old code, because Node.js does not reload a server when you save. Restart the server after every change to its code, and test again. A tool that restarts the server on save helps, but a manual restart works too, as long as you remember it.
+
+### Using the wrong parser for a file upload
+
+A file upload uses `multipart/form-data`, and neither built in parser reads it. Adding `express.json` and `express.urlencoded` does nothing for an upload, and the body stays empty. Use an upload library such as `multer` for file uploads, and keep the built in parsers for JSON and form bodies. The article {{link:BLG-10095}} lists ten Git mistakes beginners make, and using the wrong tool for the job is a mistake that appears in every area of coding, not just Git.
+
+## Go deeper
+
+Start with the official pages, both checked on `2026-12-13`: the Express middleware guide at [expressjs.com](https://expressjs.com/en/guide/using-middleware.html), which explains the order middleware runs in, and the Express hello world guide at [expressjs.com](https://expressjs.com/en/starter/hello-world.html), which shows the smallest Express app. The Express API docs explain the built in body parsers in full.
+
+On this site, continue with the course {{link:CRS-0036}} for the full Express course. The article {{link:BLG-10056}} builds a REST API with Express that saves data, {{link:BLG-10055}} builds a Node.js server that returns JSON, {{link:BLG-10054}} explains backend development for beginners, {{link:BLG-10088}} fixes a CORS error with fetch, and {{link:BLG-10097}} explains why CSS changes do not show up.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

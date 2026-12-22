@@ -1,0 +1,238 @@
+---
+id: BLG-10636
+title: "How to Fix Segmentation Fault in C Step by Step"
+slug: how-to-fix-segmentation-fault-in-c-step-by-step
+description: "Fix a segmentation fault in C step by step: what the crash means, how to trace it to one bad pointer, and how to fix it with a tested change."
+category: "Programming and Coding"
+subcategory: "C and C++"
+topics: [C, segmentation fault, pointers, debugging, memory]
+entities: [C, gcc]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Fix an error
+mainPhrase: "how to fix segmentation fault in C"
+level: Beginner
+readingMinutes: 11
+checkedOn: 2026-12-13
+faq:
+  - q: "What is a segmentation fault in C?"
+    a: "A segmentation fault is a crash that happens when a program touches memory it is not allowed to touch. The operating system stops the program to protect the rest of the system."
+  - q: "What causes a segmentation fault most often?"
+    a: "The most common cause is a bad pointer: a pointer that points nowhere, a pointer that was never set, or a pointer that points to memory already freed."
+  - q: "How do you find the line that caused a segmentation fault?"
+    a: "Compile with minus g, run the program, and use a debugger or print checks to narrow it down. Adding prints before each risky line shows the last line that ran before the crash."
+  - q: "What does exit code 139 mean?"
+    a: "Exit code 139 means the program died from signal 11, which is the segmentation fault signal. The 128 plus 11 gives 139, and it tells you the crash was a bad memory access."
+  - q: "Can you prevent segmentation faults?"
+    a: "You can reduce them a lot. Set every pointer when you make it, check for null before you use it, check array positions, and free memory only once."
+---
+
+A segmentation fault is a crash that happens when your C program touches memory it is not allowed to touch. The operating system stops the program at once, and the terminal prints `Segmentation fault`. This article shows how to find the line that caused the crash and how to fix it, with a real crashing program that was compiled and run with gcc on this machine.
+
+The program in this article crashed with exit code 139, which means it died from signal 11, the segmentation fault signal. The fixed version printed its answer and exited with code 0. Every command and output shown here is real, run on this machine. One honest note: gdb and valgrind were not installed on this machine, so the tracing in this article uses print checks and careful reading of the code, not a debugger session. The steps still work, and they are the same steps you use before you reach for a debugger.
+
+A segmentation fault is often called a segfault for short. It is not a compile error. The program compiles cleanly, starts to run, and then dies at the line that touches bad memory. That is what makes it scary for beginners: there is no error message pointing at the line. You have to find the line yourself. The course {{link:CRS-0027|Programming Fundamentals}} covers memory and pointers, and the article {{link:BLG-10241|C Pointers Explained in Plain Words for Beginners}} explains what a pointer is, which you need before this article makes full sense.
+
+<KeyFacts facts={[
+  { label: 'What it is', value: 'A crash from touching memory the program may not touch' },
+  { label: 'Exit code', value: '139, which is 128 plus signal 11' },
+  { label: 'Most common cause', value: 'A bad pointer, often null or never set' },
+  { label: 'First step', value: 'Compile with -g and reproduce the crash' },
+  { label: 'Quick trace', value: 'Print checks before each risky line' },
+  { label: 'Debugger note', value: 'gdb and valgrind were not installed on this machine' },
+]} />
+
+## What a segmentation fault means
+
+Memory in a running program is split into segments, and each segment has rules. The program may read and write its own segments, but it may not touch memory that belongs to the operating system or to another program. When it tries, the operating system sends it signal 11, called SIGSEGV, and the program dies at once. The name segmentation fault comes from that segment rule.
+
+The exit code tells you what happened after the fact. A program that ends normally returns 0. A program killed by a signal returns 128 plus the signal number. Signal 11 gives 139. When you see exit code 139, you know the crash was a bad memory access, not a wrong answer or a missing file. That one number narrows the search a lot.
+
+A segfault never means the computer is broken. It means one line in your program reached for memory it should not have reached for. The fix is almost always in your code, not in the compiler or the machine. That is good news, because it means you can fix it yourself once you find the line.
+
+## The most common causes
+
+Four causes cover most segfaults that beginners meet. The first is a null pointer: a pointer set to `NULL` and then used as if it pointed at real memory. The second is a pointer that was never set at all, which holds a random address from whatever was in memory before. The third is an array position past the end, which reads or writes memory beyond the array. The fourth is using memory after it was freed with `free()`, which is called a use after free.
+
+The table below lists the four causes with their fix. The cplusplus tutorial on pointers at [cplusplus.com](https://cplusplus.com/doc/tutorial/pointers/), checked on `2026-12-13`, explains how pointers and addresses work, and the tutorial on dynamic memory at [cplusplus.com](https://cplusplus.com/doc/tutorial/dynamic/), checked on `2026-12-13`, explains `malloc` and `free`.
+
+<DataTable
+  caption="The four most common causes of a segmentation fault, and the fix for each"
+  columns={['Cause', 'What happens', 'Fix']}
+  rows={[
+    ['Null pointer', 'Pointer is NULL, code writes through it', 'Check for NULL before use'],
+    ['Unset pointer', 'Pointer holds a random address', 'Set every pointer when you make it'],
+    ['Past the end of an array', 'Position is outside the array', 'Check the position against the size'],
+    ['Use after free', 'Memory was freed, code still uses it', 'Set the pointer to NULL after free'],
+  ]}
+/>
+
+A fifth cause is worth knowing: running out of stack space. A function that calls itself forever, or a huge array placed inside a function, can overflow the stack and crash the same way. That cause is less common for beginners, but the fix is the same habit: keep functions small and keep big data out of local variables.
+
+## Step 1: reproduce the crash
+
+The first step in fixing any crash is to make it happen again on purpose. A crash you cannot reproduce is a crash you cannot fix. Run the program, write down the exact input, and run it again with the same input. If it crashes the same way both times, you have a solid case to work on.
+
+Compile with the `-g` flag, which adds debugging information to the program. The command looks like `gcc -g -o program program.c`. The flag does not change how the program runs, but it records which line of source code matches each machine instruction, so a debugger or a crash report can name the line. Compile with `-Wall` too, because gcc warnings often point at the same mistakes that cause segfaults.
+
+Here is the crashing program used in this article. It sets a pointer to `NULL` and then writes through it. It was compiled and run with gcc on this machine, and the shell reported the crash.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int *p = NULL;
+    *p = 42;
+    printf("Value: %d\n", *p);
+    return 0;
+}
+```
+
+The real output from running this program was:
+
+```text
+Segmentation fault
+```
+
+The shell reported exit code 139. The `printf` line never ran, because the crash happened at the line before it. That tells you the crash is at `*p = 42;` or earlier. In a tiny program the line is obvious. In a real program it is not, which is why the next step matters.
+
+## Step 2: narrow it down with print checks
+
+When you cannot see the faulty line, add print statements before each risky line and run the program again. The last print that appears tells you how far the program got. The crash happened between the last print you saw and the next print you did not see. Move the prints closer together and run again, and the faulty line closes in.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    printf("Step 1: starting\n");
+    int *p = NULL;
+    printf("Step 2: pointer made\n");
+    *p = 42;
+    printf("Step 3: value written\n");
+    printf("Value: %d\n", *p);
+    return 0;
+}
+```
+
+Running this version prints `Step 1: starting` and `Step 2: pointer made`, then crashes before `Step 3: value written`. The crash is at the line between those two prints, which is `*p = 42;`. The pointer is `NULL`, and writing through a null pointer is the crash. This method is slow, but it always works, and it needs no special tools. It is the method to use when a debugger is not available, as on this machine, where gdb was not installed.
+
+Print checks have one trap: output can sit in a buffer and never reach the screen before the crash. Add a new line at the end of each print, or call `fflush(stdout);` after it, so the text appears at once. A missing print that was actually buffered looks exactly like a crash before that line, and it will send you to the wrong place.
+
+## Step 3: fix the pointer
+
+The fix depends on the cause, but the pattern is the same: give the pointer real memory before you use it, or check it before you use it. For a null pointer, the fix is to ask for memory with `malloc()` and to check that the request worked. The fixed version of the crashing program is below, and it was compiled and run with gcc on this machine.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    int *p = malloc(sizeof(int));
+    if (p == NULL) {
+        printf("Could not get memory\n");
+        return 1;
+    }
+    *p = 42;
+    printf("Value: %d\n", *p);
+    free(p);
+    return 0;
+}
+```
+
+The real output from running the fixed program was:
+
+```text
+Value: 42
+```
+
+The shell reported exit code 0. The `malloc(sizeof(int))` call asks the system for enough memory to hold one `int`, and returns a pointer to it. The `if (p == NULL)` check handles the rare case where the system has no memory to give. The `*p = 42;` line now writes to real memory, so it works. The `free(p)` call at the end gives the memory back when the program is done with it.
+
+The Microsoft docs on pointer declarations at [learn.microsoft.com](https://learn.microsoft.com/en-us/cpp/c-language/pointer-declarations), checked on `2026-12-13`, explain how pointers are declared and what `NULL` means in C. The article {{link:BLG-10049|How to debug code like a professional: a step by step method}} covers the wider debugging method, of which this article is one case.
+
+<Callout type="warning" title="Set every pointer, and set it to NULL after free">
+  A pointer that was never set holds a random address, and writing through it crashes or corrupts memory. Set every pointer when you make it. After `free(p)`, write `p = NULL;` so any later use fails loudly at the check instead of silently touching freed memory.
+</Callout>
+
+## Worked example: tracing a crash to its line
+
+Here is a fuller example that combines the steps. The program reads a score, stores it through a pointer, and prints it. The first version crashes, the trace finds the line, and the second version works. Both versions were compiled and run with gcc on this machine.
+
+```c
+#include <stdio.h>
+
+int double_it(int n) {
+    return n * 2;
+}
+
+int main(void) {
+    int score = 21;
+    printf("Double of 21 is %d\n", double_it(score));
+    int *p = NULL;
+    *p = score;
+    printf("Stored score: %d\n", *p);
+    return 0;
+}
+```
+
+Running this program printed `Double of 21 is 42` and then crashed with `Segmentation fault` and exit code 139. The print before the crash shows that `double_it` worked fine, so the fault is after that line. The next lines set a pointer to `NULL` and write through it, which is the crash. The `double_it` function itself was tested on its own and printed `Double of 21 is 42`, which rules it out.
+
+The fixed version asks for memory first and checks the answer.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int double_it(int n) {
+    return n * 2;
+}
+
+int main(void) {
+    int score = 21;
+    printf("Double of 21 is %d\n", double_it(score));
+    int *p = malloc(sizeof(int));
+    if (p == NULL) {
+        printf("Could not get memory\n");
+        return 1;
+    }
+    *p = score;
+    printf("Stored score: %d\n", *p);
+    free(p);
+    p = NULL;
+    return 0;
+}
+```
+
+Running the fixed version printed `Double of 21 is 42` on the first line and `Stored score: 21` on the second, and exited with code 0. The `p = NULL;` line after `free(p)` is a safety habit: if later code uses `p` by mistake, the null check will catch it instead of touching freed memory. The article {{link:BLG-10634|C Functions Explained for Beginners with Tested Examples}} shows how the `double_it` function works, and the article {{link:BLG-10241|C Pointers Explained in Plain Words for Beginners}} explains pointers in depth.
+
+## Common mistakes
+
+### Using a pointer before giving it memory
+
+A pointer is an address, not a storage box. Declaring `int *p;` gives you a pointer and no memory behind it. You must point it at a variable, like `p = &score;`, or at memory from `malloc()`, before you write through it. Writing through an unset pointer is the most common segfault in C.
+
+### Forgetting the null check after malloc
+
+`malloc()` returns `NULL` when it cannot give you memory. That is rare on a modern machine, but it happens, and a program that skips the check will crash at the worst moment. One `if (p == NULL)` check after every `malloc()` costs three lines and saves hours of debugging.
+
+### Freeing the same memory twice
+
+Calling `free(p)` twice on the same pointer corrupts the memory manager and often crashes the program later, far from the line that caused it. Setting `p = NULL;` after the first free makes a second free safe, because freeing `NULL` does nothing. That one line prevents a bug that is very hard to trace.
+
+### Writing past the end of an array
+
+An array of three numbers has positions 0, 1, and 2. Writing to position 3 writes past the end, into memory that belongs to something else. The crash may happen at once, or the program may keep running with corrupted data and crash later. Loop with `i < size` and the loop can never run past the end.
+
+### Ignoring compiler warnings
+
+Compile with `-Wall` and read the warnings. A warning about an unset variable or a mismatched type often points at the same mistake that causes the segfault. Fixing warnings is not tidy work for later. It is the fastest route to the bug.
+
+## Go deeper
+
+Read the cplusplus tutorial on pointers at [cplusplus.com](https://cplusplus.com/doc/tutorial/pointers/), checked on `2026-12-13`, and the tutorial on dynamic memory at [cplusplus.com](https://cplusplus.com/doc/tutorial/dynamic/), checked on `2026-12-13`. The Microsoft docs on pointer declarations at [learn.microsoft.com](https://learn.microsoft.com/en-us/cpp/c-language/pointer-declarations), checked on `2026-12-13`, explain the rules in full.
+
+On this site, continue with the course {{link:CRS-0027|Programming Fundamentals}} for the wider path, the article {{link:BLG-10241|C Pointers Explained in Plain Words for Beginners}} for pointers in depth, and the article {{link:BLG-10049|How to debug code like a professional: a step by step method}} for the full debugging method. Read {{link:BLG-10634|C Functions Explained for Beginners with Tested Examples}} to practise the functions used in the examples here, {{link:BLG-10245|How to Write Your First C Program Step by Step}} to practise compiling the C programs in this article, and {{link:BLG-10042|C++ explained for beginners: what it is and where it is used}} for the C++ background.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

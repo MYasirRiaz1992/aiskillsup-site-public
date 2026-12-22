@@ -1,0 +1,182 @@
+---
+id: BLG-10528
+title: "How to Choose LoRA Settings for Fine Tuning Step by Step"
+slug: how-to-choose-lora-settings-for-fine-tuning
+description: "LoRA tunes a model by training two small matrices instead of the whole model. This guide explains rank, alpha and learning rate, and how to pick them."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+topics: [LoRA, fine tuning, PEFT, rank, alpha, learning rate]
+entities: [Hugging Face, PEFT, TRL]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Tutorial
+mainPhrase: "choose LoRA settings for fine tuning"
+level: Beginner
+readingMinutes: 11
+checkedOn: 2026-12-13
+faq:
+  - q: "What is LoRA in simple words?"
+    a: "LoRA is a method that tunes a large model by training two small matrices for each weight it changes, while the original weights stay frozen. It trains far fewer numbers than full fine tuning."
+  - q: "What does rank mean in LoRA?"
+    a: "Rank is the size of the small matrices, called r. A larger rank can learn more, but it trains more numbers and can overfit a small dataset."
+  - q: "What is alpha in LoRA?"
+    a: "Alpha is a scaling number that controls how strongly the LoRA update counts. It is often set to twice the rank, or equal to the rank."
+  - q: "Which layers should LoRA target?"
+    a: "A common start is the attention layers, such as the query and value projections. Adding more layers can help, but it trains more numbers."
+  - q: "Can LoRA damage what the model already knows?"
+    a: "Yes, if the learning rate is too high or the training runs too long. A low learning rate and a small number of epochs protect the knowledge the model already has."
+---
+
+LoRA is the most common way to fine tune a large language model on a small budget. Instead of training every weight in the model, LoRA freezes the original weights and trains two small matrices for each weight it changes. Those matrices are far smaller than the weight they adjust, so the training needs less memory, less time, and less data. The catch is that you must choose the settings: rank, alpha, dropout, target layers, learning rate, and epochs. This guide explains each setting and shows how to pick it, step by step.
+
+Fine tuning means taking a model that already knows a lot and teaching it a specific task, such as answering questions in your style or following your instructions. Full fine tuning trains every weight, which needs a lot of memory. LoRA trains a small add on instead, and the add on is merged back into the model when training ends. The article {{link:BLG-10172|What Is Fine Tuning and When Should You Use It?}} explains when fine tuning is the right choice, and {{link:BLG-10171|RAG vs Fine Tuning: Which One Should You Use?}} helps you decide between tuning the model and retrieving documents instead. No training run was done for this article, because no GPU is available here. The settings below come from the official Hugging Face PEFT docs, and the numbers come from a small calculation run on this machine.
+
+<KeyFacts facts={[
+  { label: 'What LoRA is', value: 'A method that trains small add on matrices, not the whole model' },
+  { label: 'Rank r', value: 'Size of the small matrices; 8, 16 or 32 are common starts' },
+  { label: 'Alpha', value: 'Scaling number; often twice the rank, or equal to it' },
+  { label: 'Target layers', value: 'Start with attention layers, such as q_proj and v_proj' },
+  { label: 'Learning rate', value: 'Often 1e-4 to 2e-4 for LoRA, lower than full tuning' },
+  { label: 'Saving', value: 'Rank 16 on a 4096 by 4096 weight trains 0.78 percent of the numbers' },
+]} />
+
+## How LoRA works
+
+A large model is mostly weights, which are large grids of numbers. A single weight matrix in a modern model might be 4,096 by 4,096 numbers, which is 16,777,216 numbers. Training all of them needs enough memory to hold the weights, the gradients, and the optimiser state, which is several times the size of the model itself. That is why full fine tuning needs a large GPU.
+
+LoRA takes a different path. For each weight matrix it changes, it adds two small matrices. The first shrinks the input down to a small size, called the rank r. The second grows it back up to the output size. The two small matrices together learn the change the task needs, while the big original matrix stays frozen. When training ends, the small matrices are multiplied together and added to the original weight, so the model behaves as if it had been tuned.
+
+The maths is what makes it cheap. For a 4,096 by 4,096 matrix with rank 16, the two small matrices hold 4,096 times 16 plus 16 times 4,096 numbers, which is 131,072 numbers. That is 0.78 percent of the 16,777,216 numbers in the full matrix. The training only updates those 131,072 numbers, so it needs far less memory. The PEFT docs at [huggingface.co](https://huggingface.co/docs/peft/en/index), checked on `2026-12-13`, describe the method and every setting, and the TRL supervised fine tuning guide at [huggingface.co](https://huggingface.co/docs/trl/en/sft_trainer), checked on `2026-12-13`, shows how the training run is set up.
+
+## Rank: how much the add on can learn
+
+Rank, written as r, is the size of the small matrices. It sets how much the add on can learn. A rank of 8 can learn a simple change, such as a new tone or a short format. A rank of 16 can learn a more complex change, such as a new task with varied inputs. A rank of 32 or 64 can learn still more, but it trains more numbers and it can memorise a small dataset instead of learning the task.
+
+The table in the worked example shows the cost. On a 4,096 by 4,096 matrix, rank 8 trains 65,536 numbers, rank 16 trains 131,072, and rank 32 trains 262,144. Even rank 32 is only 1.56 percent of the full matrix. The cost is small in every case, which is why the choice is about learning power, not about memory. A larger rank is not automatically better. If your dataset is small, a large rank will overfit it, and the model will repeat your examples instead of generalising.
+
+Start with rank 16. It is a common default in the PEFT docs and in many guides, and it handles most small tasks. If the model underfits, which means the training loss stays high and the answers do not improve, raise the rank to 32. If the model overfits, which means it repeats your training examples word for word, lower the rank to 8. Change one setting at a time, so you know which change helped.
+
+## Alpha and dropout: scaling and regularisation
+
+Alpha, written as lora_alpha, is a scaling number. The LoRA update is multiplied by alpha divided by r before it is added to the original weight. That means alpha sets how strongly the add on counts. A common choice is to set alpha to twice the rank, so alpha 32 with rank 16 gives a scale of 2. Another common choice is to set alpha equal to the rank, which gives a scale of 1. The two choices give different strengths, and the learning rate must be tuned to match.
+
+Think of alpha as a volume knob on the add on. A higher alpha makes the update louder, so the model changes faster. A lower alpha makes it quieter, so the model changes more gently. If you raise the rank, keep the ratio of alpha to r in mind, because the ratio is what sets the effective strength. Many guides keep the ratio at 2 and tune the learning rate instead, which keeps the choices simple.
+
+Dropout is a small amount of random noise added during training. A dropout of 0.05 means that 5 percent of the add on numbers are randomly set to 0 on each training step. That stops the add on from leaning on a few numbers too heavily, which reduces overfitting. A dropout of 0.05 to 0.1 is a common start. If your dataset is large, you may not need dropout at all. If it is small, dropout helps.
+
+## Target layers: where the add on goes
+
+Target modules are the layers the add on is attached to. A common start is the attention layers, specifically the query and value projections, written as q_proj and v_proj. Attention is where the model decides what to focus on, so tuning it changes behaviour a lot for a small cost.
+
+You can add more layers. Adding the key and output projections, k_proj and o_proj, covers the whole attention block. Adding the feed forward layers, gate_proj, up_proj and down_proj, covers more of the model. Each extra layer trains more numbers and can learn more, but it also costs more memory and can overfit a small dataset. Start with q_proj and v_proj, test the result, and add layers only when the model underfits.
+
+The bias setting controls whether the small bias numbers are trained. The common choice is none, which leaves the biases frozen. That is the simplest start, and it is what the example below uses.
+
+## Learning rate and epochs: how fast and how long
+
+The learning rate sets how big each training step is. For LoRA, a common range is 1e-4 to 2e-4, which is 0.0001 to 0.0002. That is higher than the rate used for full fine tuning, because only a few numbers are being trained and they need to move further. If the rate is too high, the training loss jumps up and down and the model can lose what it knew. If it is too low, the model barely changes and the answers stay the same.
+
+Epochs are the number of full passes over your dataset. For LoRA, 1 to 3 epochs is a common range. One epoch is often enough for a large dataset. Three epochs suits a small one. More than that risks memorisation: the model starts to repeat your training examples instead of learning the task. Watch the loss on a held out set of examples. When that loss stops falling, stop training.
+
+Batch size is the number of examples processed in one step. A batch of 4 to 8 is a common start on a small GPU, with gradient accumulation used to make the effective batch larger. A larger batch gives steadier steps, but it needs more memory. The TRL guide linked above explains how to set these numbers in a real training script.
+
+## Worked example: two settings compared
+
+Here is a small calculation, run in Python on this machine, that shows what rank costs. The code uses a plain dict for the settings, so it runs without any training library, and the numbers come from the rank formula: two small matrices of size d by r and r by d, which is 2 times d times r numbers.
+
+```python
+lora_config = {
+    "r": 16,
+    "lora_alpha": 32,
+    "target_modules": ["q_proj", "v_proj"],
+    "lora_dropout": 0.05,
+    "bias": "none",
+    "task_type": "CAUSAL_LM",
+}
+print(lora_config)
+print("alpha / r =", lora_config["lora_alpha"] / lora_config["r"])
+d, r = 4096, 16
+print("trainable per matrix:", 2 * d * r, "of", d * d)
+```
+
+The output, printed by the run, was:
+
+```text
+{'r': 16, 'lora_alpha': 32, 'target_modules': ['q_proj', 'v_proj'], 'lora_dropout': 0.05, 'bias': 'none', 'task_type': 'CAUSAL_LM'}
+alpha / r = 2.0
+trainable per matrix: 131072 of 16777216
+```
+
+Now compare two settings for a small task, such as teaching a model to answer customer questions in a short, friendly style from 500 examples. Setting A uses rank 8, alpha 16, and targets q_proj and v_proj. It trains 65,536 numbers per 4,096 by 4,096 matrix, and it is unlikely to memorise 500 examples. Setting B uses rank 32, alpha 64, and targets all attention and feed forward layers. It trains 262,144 numbers per matrix on several layers, and it is likely to memorise a 500 example set, repeating the examples instead of learning the style.
+
+Setting A is the better start for this task. It is cheaper, it is less likely to overfit, and it leaves room to grow: if the answers do not improve, raise the rank to 16 and test again. Setting B fits a larger task, such as teaching a new domain with thousands of examples, where the extra learning power is needed and the data is large enough to support it. The article {{link:BLG-10170|What Is RAG? Retrieval Augmented Generation Explained for Beginners}} covers the alternative of retrieving answers instead of tuning, and {{link:BLG-10169|What Is an Embedding in AI? A Simple Explanation with Examples}} explains the numbers the search uses.
+
+<DataTable
+  caption="Trainable numbers per 4,096 by 4,096 weight matrix at different ranks"
+  columns={['Rank r', 'Alpha (2 times r)', 'Trainable numbers', 'Share of the full matrix']}
+  rows={[
+    ['8', '16', '65,536', '0.39 percent'],
+    ['16', '32', '131,072', '0.78 percent'],
+    ['32', '64', '262,144', '1.56 percent'],
+    ['64', '128', '524,288', '3.13 percent'],
+  ]}
+/>
+
+<Callout type="tip" title="Start at rank 16, then change one thing">
+  Rank 16 with alpha 32, dropout 0.05, and q_proj and v_proj is a solid start for most small tasks. Test it first. If the model underfits, raise the rank. If it overfits, lower the rank or raise the dropout. Change one setting at a time, so you know what helped.
+</Callout>
+
+## Common mistakes
+
+### Starting with the largest rank
+
+A large rank on a small dataset memorises the examples. Start at 16, test, and raise it only when the model underfits. The article {{link:BLG-10164|What Is Machine Learning and How Does It Work?}} explains overfitting in general, and {{link:BLG-10166|What Is a Large Language Model? LLMs Explained in Plain Words}} explains the model being tuned.
+
+### Setting the learning rate too high
+
+A high rate can wipe out what the model already knew, which is called catastrophic forgetting. The model starts giving worse answers than before tuning. Start at 1e-4, watch the loss, and lower the rate if the loss jumps. The article {{link:BLG-10178|15 AI Terms Every Beginner Should Know in 2026}} defines the terms used here.
+
+### Training for too many epochs
+
+More epochs are not more learning. After a few passes, the model starts to memorise. Hold out a test set, watch its loss, and stop when it stops falling. One to three epochs is the usual range.
+
+### Tuning on messy data
+
+LoRA learns whatever is in your data, including mistakes, duplicates, and bad formatting. Clean the data first. The companion article {{link:BLG-10529|How to Prepare Training Data for Fine Tuning Step by Step}} shows how to clean and check a dataset before you train.
+
+### Changing several settings at once
+
+If you change the rank, the learning rate, and the target layers together, you will not know which change helped. Change one setting, test, and then change the next. The article {{link:BLG-10130|How to Build Your First Machine Learning Project Step by Step}} shows the same discipline on a first project.
+
+## Frequently asked questions
+
+### What is LoRA in simple words?
+
+LoRA is a method that tunes a large model by training two small matrices for each weight it changes, while the original weights stay frozen. It trains far fewer numbers than full fine tuning.
+
+### What does rank mean in LoRA?
+
+Rank is the size of the small matrices, called r. A larger rank can learn more, but it trains more numbers and can overfit a small dataset.
+
+### What is alpha in LoRA?
+
+Alpha is a scaling number that controls how strongly the LoRA update counts. It is often set to twice the rank, or equal to the rank.
+
+### Which layers should LoRA target?
+
+A common start is the attention layers, such as the query and value projections. Adding more layers can help, but it trains more numbers.
+
+### Can LoRA damage what the model already knows?
+
+Yes, if the learning rate is too high or the training runs too long. A low learning rate and a small number of epochs protect the knowledge the model already has.
+
+## Go deeper
+
+Start with the official docs. The PEFT docs at [huggingface.co](https://huggingface.co/docs/peft/en/index), checked on `2026-12-13`, describe LoRA and every setting, including rank, alpha, dropout and target modules. The TRL supervised fine tuning guide at [huggingface.co](https://huggingface.co/docs/trl/en/sft_trainer), checked on `2026-12-13`, shows how the training run is set up, including learning rate, epochs and batch size.
+
+On this site, continue with the article {{link:BLG-10172|What Is Fine Tuning and When Should You Use It?}} for when to tune at all, then {{link:BLG-10171|RAG vs Fine Tuning: Which One Should You Use?}} for the alternative, and {{link:BLG-10529|How to Prepare Training Data for Fine Tuning Step by Step}} for the data you need before you start. The course {{link:CRS-0022|Large Language Models}} covers the models being tuned. No training run was done for this article, so treat the settings as a starting point and test them on your own data with a small run first.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

@@ -1,0 +1,197 @@
+---
+id: BLG-10866
+title: "How to use SQL transactions to undo a bad change step by step"
+slug: sql-transactions-undo-bad-change
+description: "Learn how a SQL transaction groups changes together so you can undo them all at once with ROLLBACK, with tested SQLite examples on real data."
+category: "Web Development"
+subcategory: "Databases"
+topics: [SQL transactions, SQL ROLLBACK, SQL COMMIT, undo SQL change, SQL for beginners]
+entities: [SQL, SQLite, PostgreSQL]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: How to
+mainPhrase: "sql transactions undo bad change"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-13
+faq:
+  - q: "What is a SQL transaction?"
+    a: "A transaction is a group of changes that the database treats as one unit. Either all of the changes apply, or none of them do."
+  - q: "How do I undo a change inside a transaction?"
+    a: "Run ROLLBACK before the transaction ends. It throws away every change made since the transaction began and restores the old values."
+  - q: "What does COMMIT do in SQL?"
+    a: "COMMIT saves every change in the transaction for good. After a commit, the changes are permanent and ROLLBACK cannot undo them."
+  - q: "What happens if a transaction fails halfway?"
+    a: "The database throws away the partial changes and leaves the data as it was before the transaction began, so a half finished change never stays in the table."
+  - q: "Do I need a transaction for a single update?"
+    a: "No. A single statement is safe on its own. Transactions matter when two or more changes must succeed or fail together, such as a money transfer."
+---
+
+A transaction groups several changes together so the database treats them as one unit. Either all of the changes apply, or none of them do. That rule protects your data when a change goes wrong halfway through. A money transfer is the classic example: the money must leave one account and arrive in the other, and a transfer that does only the first half would lose money.
+
+This article shows the pattern step by step on a small accounts table, with every statement run in SQLite and the real results shown. You will see a transfer that is rolled back, so the money returns, and a transfer that is committed, so the money stays moved. The course {{link:CRS-0032}} teaches SQL from the start, and the article {{link:BLG-10066}} explains what a relational database is, with tables, keys, and SQL for beginners.
+
+<KeyFacts facts={[
+  { label: 'Start', value: 'BEGIN opens a transaction' },
+  { label: 'Undo', value: 'ROLLBACK throws away all changes in it' },
+  { label: 'Save', value: 'COMMIT makes all changes permanent' },
+  { label: 'Rule', value: 'All changes apply, or none do' },
+  { label: 'Tested in', value: 'SQLite, run on 2026-12-13' },
+  { label: 'Checked on', value: '2026-12-13 against the PostgreSQL docs' },
+]} />
+
+## The accounts table used in this article
+
+Every statement in this article runs on one small table named `accounts`. It has three columns: an id, a name, and a balance. It holds two rows. Sara starts with 1000, and Ali starts with 500. The transfer in this article moves 200 from Sara to Ali, so the correct end state is Sara with 800 and Ali with 700.
+
+```sql
+CREATE TABLE accounts (
+  id INTEGER,
+  name TEXT,
+  balance INTEGER
+);
+
+INSERT INTO accounts VALUES
+  (1, 'Sara', 1000),
+  (2, 'Ali', 500);
+```
+
+Read the starting balances before you run anything else. A transaction is only useful when you know what the data looked like before it began, because the whole point is to return to that state when something goes wrong. The article {{link:BLG-10065}} explains how to choose a database for your web app, and the article {{link:BLG-10067}} explains what MongoDB is and how it works, for a different kind of database.
+
+## Why one statement is not enough
+
+A transfer needs two updates. The first update takes 200 from Sara. The second update gives 200 to Ali. Run as two separate statements, each one saves at once, and there is a gap between them. If the second statement fails, the first one has already saved, and 200 has vanished from the data. No single statement can undo it, because the change is already permanent.
+
+A transaction closes that gap. The two updates run inside one transaction, and neither one becomes permanent until the transaction ends with a commit. If the second update fails, or if you spot a mistake, you roll the transaction back, and the database throws both updates away. The money is back where it started, and the data is exactly as it was before the transfer began. The article {{link:BLG-10054}} explains backend development for beginners, including how a server groups database work into safe units like this one.
+
+## Step one: open a transaction with BEGIN
+
+A transaction starts with the BEGIN statement. After it, every change you make is held inside the transaction. Other users of the database do not see the held changes yet, and the changes are not saved to disk as permanent. They sit in a waiting state until you decide to commit or roll back.
+
+```sql
+BEGIN;
+```
+
+Run this statement first, before any of the updates. A common mistake is to run the updates first and then try to wrap them in a transaction, which does not work, because the updates have already saved. The order is fixed: BEGIN first, then the changes, then COMMIT or ROLLBACK. The PostgreSQL transactions tutorial at [postgresql.org](https://www.postgresql.org/docs/current/tutorial-transactions.html), checked on `2026-12-13`, shows the same order with its own example.
+
+## Step two: run the two updates
+
+Inside the transaction, run the two updates that make up the transfer. The first update subtracts 200 from Sara. The second update adds 200 to Ali. Both updates run, and both change the data as seen from inside the transaction, but neither one is permanent yet.
+
+```sql
+UPDATE accounts SET balance = balance - 200 WHERE id = 1;
+UPDATE accounts SET balance = balance + 200 WHERE id = 2;
+```
+
+Check the balances now, still inside the transaction, with a select. The real result from SQLite is:
+
+```text
+1|Sara|800
+2|Ali|700
+```
+
+Sara shows 800 and Ali shows 700, which is the correct transfer result. But the change is not saved yet. If the connection closed now without a commit, the database would throw the held changes away. That waiting state is the safety net, and it lasts until you choose what happens next. The SQLite select docs at [sqlite.org](https://www.sqlite.org/lang_select.html), checked on `2026-12-13`, describe the select used to check the balances.
+
+## Step three: undo everything with ROLLBACK
+
+Suppose you spot a mistake. The transfer should have moved 100, not 200, or it should have moved money to a different account. Do not fix it with more updates. Roll the transaction back, and the database restores the exact state from before the transaction began.
+
+```sql
+ROLLBACK;
+```
+
+Run a select after the rollback. The real result from SQLite is:
+
+```text
+1|Sara|1000
+2|Ali|500
+```
+
+Both balances are back to their starting values. The two updates are gone, as if they never ran. That is the whole point of a transaction: a bad change can be undone in one step, with no need to work out the reverse updates by hand. The article {{link:BLG-10865}} shows how GROUP BY counts rows in each group, which is a useful way to check totals after a transaction ends.
+
+## Step four: save everything with COMMIT
+
+When the changes are correct, save them with COMMIT. The commit makes every change in the transaction permanent at once. After a commit, the balances stay moved, and a rollback cannot undo them, because the transaction has ended.
+
+```sql
+BEGIN;
+UPDATE accounts SET balance = balance - 200 WHERE id = 1;
+UPDATE accounts SET balance = balance + 200 WHERE id = 2;
+COMMIT;
+```
+
+Run a select after the commit. The real result from SQLite is:
+
+```text
+1|Sara|800
+2|Ali|700
+```
+
+The transfer is now permanent. Sara holds 800 and Ali holds 700. The total across both accounts is still 1500, which is the same total as before the transfer. That check matters: a transfer moves money, it does not create or destroy it, so the total must stay the same. The article {{link:BLG-10057}} shows how to connect Node.js to a database step by step, which is how a transaction like this one runs inside a real app.
+
+## Worked example: a transfer with a mistake in the middle
+
+This example runs a transfer, finds a mistake, undoes it, and then runs the correct transfer. It uses the same accounts table, reset to Sara with 1000 and Ali with 500. The first attempt moves 200 from Sara to Ali, but the amount should have been 150. The fix is a rollback, not a correction update, because the wrong transfer never became permanent.
+
+First, open the transaction and run the wrong transfer, then check the balances. The select shows Sara with 800 and Ali with 700, which is wrong, because 200 moved instead of 150. Roll back at once. The select after the rollback shows Sara with 1000 and Ali with 500 again, which is the clean starting state.
+
+Next, open a new transaction and run the correct transfer of 150. The first update subtracts 150 from Sara, and the second adds 150 to Ali. Check the balances inside the transaction: Sara shows 850 and Ali shows 650. Those numbers are correct, so commit. The select after the commit shows Sara with 850 and Ali with 650, and the total is still 1500.
+
+The table below sums up the three states of the worked example, so you can see the undo in the middle and the correct end state at the bottom.
+
+<DataTable
+  caption="Balances through the worked example, including the rollback"
+  columns={['Stage', 'Sara balance', 'Ali balance', 'Total']}
+  rows={[
+    ['Start', '1000', '500', '1500'],
+    ['Wrong transfer of 200', '800', '700', '1500'],
+    ['After ROLLBACK', '1000', '500', '1500'],
+    ['Correct transfer of 150', '850', '650', '1500'],
+    ['After COMMIT', '850', '650', '1500'],
+  ]}
+/>
+
+<Callout type="tip" title="Roll back when in doubt">
+  If you are unsure whether the changes inside a transaction are correct, roll back. A rollback costs nothing, and you can run the transaction again. A wrong commit cannot be undone.
+</Callout>
+
+## What happens when a statement fails inside a transaction
+
+A transaction also protects you when a statement fails on its own. If the second update fails because of a bad value or a locked row, the database stops the transaction and throws away the changes made so far. The first update does not stay saved on its own. The data returns to the state from before the transaction began, exactly as a manual rollback would do.
+
+That behaviour is called atomicity, which means the transaction is one indivisible unit. It either happens fully or not at all. A half finished transfer is impossible by design, not by luck. That guarantee is the reason banks, shops, and booking systems use transactions for every change that touches more than one row.
+
+Note that the guarantee covers the database, not the world outside it. A transaction cannot undo an email that was sent or a file that was written by another program. Keep outside actions after the commit, so they only happen when the database change is already saved.
+
+## Common mistakes
+
+### Forgetting to commit
+
+A transaction that is never committed or rolled back leaves its changes in a waiting state. In some tools the changes vanish when the connection closes, and in others they block other users until the connection times out. End every transaction with COMMIT or ROLLBACK, and never leave one open.
+
+### Running updates before BEGIN
+
+Updates run before the BEGIN statement save at once, and a later rollback cannot undo them. The order is fixed: BEGIN first, then the changes, then the ending statement. Check the order before you run anything.
+
+### Trying to roll back after a commit
+
+A commit ends the transaction and makes the changes permanent. A rollback after a commit has nothing to undo, and it does not restore the old values. To fix a committed mistake, write a new transaction that reverses the change, and check the result before you commit that one.
+
+### Putting unrelated changes in one transaction
+
+A transaction should hold one logical change, such as one transfer or one order. Packing unrelated changes into one transaction means a failure in one part throws away the good work in the other parts. Keep transactions small and focused on one job.
+
+### Holding a transaction open while waiting for input
+
+A transaction that waits for a user to type holds locks on the rows it touched, and other users must wait. Do all the reading and deciding before the transaction begins, run the updates fast, and end the transaction at once. The article {{link:BLG-10056}} shows how to build a REST API with Express that saves data, and its handlers should keep transactions short in exactly this way.
+
+## Go deeper
+
+Start with the official pages, both checked on `2026-12-13`: the PostgreSQL transactions tutorial at [postgresql.org](https://www.postgresql.org/docs/current/tutorial-transactions.html) and the SQLite select docs at [sqlite.org](https://www.sqlite.org/lang_select.html). Each page is free to open and shows the transaction statements with more examples.
+
+On this site, continue with the course {{link:CRS-0032}} for the full SQL course. The article {{link:BLG-10066}} explains relational databases, {{link:BLG-10065}} explains how to choose a database, {{link:BLG-10865}} shows how GROUP BY counts rows in each group, {{link:BLG-10867}} shows how DISTINCT removes duplicate rows, and {{link:BLG-10055}} shows how to build a Node.js server that returns JSON.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

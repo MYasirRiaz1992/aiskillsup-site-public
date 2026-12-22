@@ -1,0 +1,173 @@
+---
+id: BLG-10626
+title: "SQL CTEs Explained: How to Simplify Long Queries with WITH"
+slug: sql-ctes-explained-how-to-simplify-long-queries
+description: "A CTE splits a long SQL query into named steps with WITH. Learn the syntax, read a two step example, and see the same result before and after."
+category: "Programming and Coding"
+subcategory: "SQL"
+topics: [SQL, CTE, common table expression, WITH clause, subqueries, SQLite]
+entities: [SQL, SQLite, PostgreSQL]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Explainer
+mainPhrase: "SQL CTEs for beginners"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-13
+faq:
+  - q: "What is a CTE in SQL?"
+    a: "A CTE is a named step inside a query, written with WITH at the start. You give a small query a name, then use that name in the main query as if it were a table."
+  - q: "What does CTE stand for?"
+    a: "CTE stands for common table expression. The name means a table like result that is defined inside one query and used only by that query."
+  - q: "How is a CTE different from a view?"
+    a: "A CTE lives only inside one query and vanishes when the query ends, while a view is saved in the database and can be used by many queries."
+  - q: "Can a CTE use another CTE?"
+    a: "Yes, you can define two or more CTEs in one WITH clause, and a later one can read an earlier one. The steps run in the order you write them."
+  - q: "Does a CTE make a query faster?"
+    a: "No, a CTE does not make a query faster on its own. It makes the query easier to read and to fix, and the database runs the same work either way."
+---
+
+A CTE splits a long query into named steps. You write `WITH`, give the first step a name, write the small query that fills it, and then write the main query that reads it. The result is a query that reads from top to bottom, one idea at a time, instead of a nest of brackets that you must read from the inside out. This article shows the same result before and after the split, with both queries run in SQLite.
+
+The example uses the same orders table as the view article: Sara bought 40.0 and 25.0, Ali bought 60.0 and 10.0, and Mina bought 15.0. The question is the same too: which customers have a total over 30. Without a CTE, the answer is one query with a subquery in the from clause. With a CTE, the answer is two named steps. The course {{link:CRS-0032|SQL}} teaches the grouping both forms use, and the article {{link:BLG-10232|SQL GROUP BY and HAVING Explained for Beginners}} explains the group and sum at the heart of the example.
+
+<KeyFacts facts={[
+  { label: 'What it is', value: 'A named step inside one query, written with WITH' },
+  { label: 'Stands for', value: 'Common table expression' },
+  { label: 'Lives for', value: 'One query only, then it vanishes' },
+  { label: 'Reads like', value: 'A table, but only inside that query' },
+  { label: 'Steps', value: 'Two or more, each one can read the last' },
+  { label: 'Speed', value: 'No faster, but much easier to read and fix' },
+]} />
+
+## The same question without a CTE
+
+Here is the question answered with a subquery, the way many beginners write it first. The inner query groups the orders and sums them. The outer query filters the result and sorts it.
+
+```sql
+SELECT customer, total FROM (
+  SELECT customer, SUM(amount) AS total
+  FROM orders
+  GROUP BY customer
+) WHERE total > 30 ORDER BY total DESC;
+```
+
+This query works, and it returns Ali with 70.0 and Sara with 65.0. The problem is reading it. The outer query comes first in the text, but the inner query runs first in the logic. Your eye must jump to the middle, read the group, then jump back to the start to see the filter. With one subquery that jump is small, but with two or three nested subqueries the query becomes a puzzle, and a small change in the middle can break the whole thing. The article {{link:BLG-10234|SQL Subqueries Explained for Beginners with Tested Examples}} shows this nesting in full, and the article {{link:BLG-10233|SQL Aggregate Functions Explained: COUNT, SUM and AVG}} explains the sum that sits inside it.
+
+## The same question with a CTE
+
+Here is the same question with a CTE. The step is named `totals`, and the main query reads from it as if it were a table.
+
+```sql
+WITH totals AS (
+  SELECT customer, SUM(amount) AS total
+  FROM orders
+  GROUP BY customer
+)
+SELECT customer, total FROM totals
+WHERE total > 30
+ORDER BY total DESC;
+```
+
+This query was run in SQLite 3.45 on this machine, and it returns two rows: Ali with 70.0, and Sara with 65.0. The result is the same as the subquery form, because the work is the same. Only the shape changed. Now the reading order matches the running order: first the totals are built, then they are filtered, then they are sorted. Each step has a name, and each name says what the step holds.
+
+A CTE also makes a fault easy to find. When the result looks wrong, you can run one step on its own by turning it into a plain select, and check its rows before you look at the rest. If the totals step returns the right numbers, the fault sits in the filter. If the totals step is wrong, the fault sits in the group. That split saves time, because you test one small piece at a time instead of reading a whole nested query at once. The SQLite docs for the `WITH` clause at [sqlite.org](https://www.sqlite.org/lang_with.html), checked on `2026-12-13`, define the syntax and the rules for naming steps.
+
+## Two steps that build on each other
+
+A CTE can hold more than one step, and a later step can read an earlier one. Here is the same question split into two steps: first the totals, then the customers over 30. This query was also run in SQLite 3.45 on this machine, and it returns the same two rows.
+
+```sql
+WITH totals AS (
+  SELECT customer, SUM(amount) AS total
+  FROM orders
+  GROUP BY customer
+),
+ranked AS (
+  SELECT customer, total FROM totals
+  WHERE total > 30
+)
+SELECT * FROM ranked ORDER BY total DESC;
+```
+
+The result is Ali with 70.0, and Sara with 65.0, in that order. The first step builds the totals. The second step filters them. The main query only sorts and shows the result. Each step does one job, and each job is easy to check on its own. If the totals look wrong, you check the first step. If the filter looks wrong, you check the second step. That split is the real value of a CTE: a fault has a place to live, and you know where to look for it. The SQLite select docs at [sqlite.org](https://www.sqlite.org/lang_select.html), checked on `2026-12-13`, show how the main query reads the named steps.
+
+## CTEs, subqueries, and views: which one to use
+
+A CTE, a subquery, and a view all solve the same problem, which is to break a query into parts. The difference is where the parts live and how long they last. A subquery lives inside one query and has no name, so it is the hardest to read. A CTE lives inside one query and has a name, so it is easy to read and easy to reuse inside that one query. A view lives in the database and has a name, so it can be used by many queries, but it must be created and managed.
+
+Use a subquery for a tiny piece that appears once and needs no name. Use a CTE for a query with two or more steps, or for a step you want to read twice in one query. A CTE can be read more than once inside the same query, which a subquery cannot do without being written twice. That reuse is handy when the same totals feed two parts of one question, such as a list of customers and a count of those customers in the same result. Use a view for a query that many different queries need, or for a query that readers should not have to see. The article {{link:BLG-10031|What is SQL and how does it work?}} explains the select statement all three forms build on, and the article {{link:BLG-10035|SQL cheat sheet: the queries you will actually use}} lists the shapes on one page.
+
+<DataTable
+  caption="CTE, subquery, and view compared on the same question"
+  columns={['Point', 'CTE', 'Subquery', 'View']}
+  rows={[
+    ['Has a name', 'Yes, named in WITH', 'No, written inline', 'Yes, saved in the database'],
+    ['Lives for', 'One query only', 'One query only', 'Until it is dropped'],
+    ['Easy to read', 'Yes, steps read top to bottom', 'No, nested brackets', 'Yes, short name in the query'],
+    ['Used by many queries', 'No', 'No', 'Yes'],
+    ['Needs setup', 'No, written in the query', 'No', 'Yes, CREATE VIEW first'],
+    ['Makes it faster', 'No', 'No', 'No'],
+  ]}
+/>
+
+<Callout type="tip" title="Name each step after what it holds">
+  A step named totals is easy to read, while a step named step1 says nothing. Good names turn the query into a short story: totals, then ranked, then the final select. Spend a few seconds on the name, and the query reads itself.
+</Callout>
+
+## Worked example: totals, then a filter, then a sort
+
+The worked example uses the orders table from the start of this article, with five rows: Sara 40.0, Sara 25.0, Ali 60.0, Ali 10.0, and Mina 15.0. The task is to find customers with a total over 30, sorted with the largest first. The CTE form below was run in SQLite 3.45 on this machine, and the output is the real result.
+
+```sql
+WITH totals AS (
+  SELECT customer, SUM(amount) AS total
+  FROM orders
+  GROUP BY customer
+)
+SELECT customer, total FROM totals
+WHERE total > 30
+ORDER BY total DESC;
+```
+
+The result is two rows:
+
+```text
+Ali|70.0
+Sara|65.0
+```
+
+Here is how the steps run. The `totals` step groups the five orders by customer and sums them. Ali total is 60.0 plus 10.0, which is 70.0. Sara total is 40.0 plus 25.0, which is 65.0. Mina total is 15.0. The main query then reads the three totals, keeps the two over 30, and sorts them with the largest first. Mina drops out at the filter, because 15.0 is below 30. The same result came from the subquery form earlier in this article, which proves the two shapes ask the same question. The article {{link:BLG-10034|15 SQL tips that save time for beginners}} lists the CTE among the habits that keep long queries readable, and the article {{link:BLG-10032|How to filter rows in SQL with WHERE step by step}} explains the filter in the main query.
+
+## Common mistakes
+
+### Forgetting the comma between two CTEs
+
+Two steps in one `WITH` clause are split by a comma, not by a second `WITH`. A second `WITH` in the middle of the clause is a syntax error. Write `WITH first AS (...), second AS (...)`, with one `WITH` at the start and a comma between the steps.
+
+### Using a CTE name outside its query
+
+A CTE lives only inside the query that defines it. A second query cannot read it, because it no longer exists. If two queries need the same step, either repeat the CTE in each query, or save the step as a view that both can use.
+
+### Expecting a CTE to speed up the query
+
+A CTE changes how a query reads, not how fast it runs. The database does the same work with a CTE as without one. If a query is slow, the fix is an index or a simpler shape, and a CTE will not help. Use a CTE for reading, not for speed.
+
+### Naming a step the same as a table
+
+A CTE named `orders` would hide the real orders table inside that query, and the result would be hard to read and easy to get wrong. Pick a name that says what the step holds, such as `totals`, and keep it different from every table name in the query.
+
+### Putting the main query before the WITH clause
+
+The `WITH` clause comes first, before the main select. A query that starts with `SELECT` and adds `WITH` later is a syntax error. Start with `WITH`, name the steps, and then write the main query that reads them.
+
+## Go deeper
+
+Start with the SQLite docs for the `WITH` clause at [sqlite.org](https://www.sqlite.org/lang_with.html), checked on `2026-12-13`, which define the syntax and the rules for steps that read each other. Then read the SQLite select docs at [sqlite.org](https://www.sqlite.org/lang_select.html), checked on `2026-12-13`, for how the main query uses the named steps.
+
+On this site, continue with the course {{link:CRS-0032|SQL}} for the full set of query tools, and the article {{link:BLG-10234|SQL Subqueries Explained for Beginners with Tested Examples}} for the nesting a CTE replaces. The article {{link:BLG-10232|SQL GROUP BY and HAVING Explained for Beginners}} shows the grouping inside the example, and the article {{link:BLG-10233|SQL Aggregate Functions Explained: COUNT, SUM and AVG}} shows the sum at its heart.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

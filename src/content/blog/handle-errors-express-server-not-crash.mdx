@@ -1,0 +1,200 @@
+---
+id: BLG-10655
+title: "How to handle errors in Express so your server does not crash"
+slug: handle-errors-express-server-not-crash
+description: "Learn to handle errors in Express so your server does not crash. See error middleware, the 404 handler, and async errors that need next."
+category: "Web Development"
+subcategory: "Backend"
+topics: [Express errors, error handling, error middleware, 404 handler, async errors, server crash, beginners]
+entities: [Express.js, Node.js, JavaScript]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: How to
+mainPhrase: "handle errors express server"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-13
+faq:
+  - q: "What is error middleware in Express?"
+    a: "Error middleware is a function with four inputs: err, req, res and next. Express calls it when a route passes an error with next, or when a route throws."
+  - q: "Where do I put the error handler?"
+    a: "Put it after all routes and after the 404 handler. Express only reaches it when an error is passed, so it must sit last in the file."
+  - q: "What happens to an uncaught error in Express?"
+    a: "Express catches errors thrown in sync routes and passes them to the error handler. An error thrown in an async route without a catch crashes the process."
+  - q: "What is the difference between 404 and 500?"
+    a: "404 means the address does not exist, and the server is fine. 500 means the server failed while handling a real address."
+  - q: "Should error answers show the real error message?"
+    a: "No. Log the real message on the server, and send the client a short safe message. Real messages can leak file paths and code details."
+---
+
+An error in one Express route can crash the whole server, and then every user loses the site at once. The fix is error handling: a central error middleware that catches the error, logs it, and sends a safe answer, while the server keeps running. This article shows the error middleware, the 404 handler, and the async error trap that catches most beginners.
+
+The course {{link:CRS-0036|Express.js}} teaches the Express basics this article builds on, and the course {{link:CRS-0035|Node.js}} covers the server that Express runs on. The article {{link:BLG-10055|How to build a simple Node.js server that returns JSON}} shows the server base this article adds error handling to.
+
+<KeyFacts facts={[
+  { label: 'Error middleware', value: 'A function with four inputs: err, req, res, next' },
+  { label: 'Where it sits', value: 'After all routes, last in the file' },
+  { label: '404 handler', value: 'After routes, before the error handler' },
+  { label: 'Async trap', value: 'Async errors need a catch and next(err)' },
+  { label: 'Client sees', value: 'A short safe message, never the real error' },
+  { label: 'Server sees', value: 'The full error in the log' },
+]} />
+
+## Why one error can crash the server
+
+Node.js runs your server in one process, and an error that nothing catches kills that process. The server stops, the port closes, and every request after that fails until someone restarts the server. A single bad request can take the whole site down.
+
+Express guards against part of this. When a route handler throws an error in plain sync code, Express catches it and passes it to the error handler. The server keeps running, and the client gets a 500 answer. But Express cannot catch everything. An error thrown inside an async function, or inside a promise with no catch, escapes Express and crashes the process. That gap is where most crashes come from, and the async section below shows how to close it.
+
+The official Express guide to error handling at [expressjs.com](https://expressjs.com/en/guide/error-handling.html), checked on `2026-12-13`, describes the error middleware and its place in the chain. The Express API reference at [expressjs.com](https://expressjs.com/en/4x/api.html), checked on `2026-12-13`, lists the response methods used here.
+
+## The error middleware
+
+Error middleware looks like normal middleware, with one difference: it takes four inputs instead of three. The first input is the error, and the other three are the usual request, response, and next.
+
+```javascript
+app.use((err, req, res, next) => {
+  console.error('Error:', err.message);
+  res.status(500).json({ error: 'Server error' });
+});
+```
+
+Express knows this is error middleware because the function takes four inputs. A function with three inputs is normal middleware, and Express never sends errors to it. The count is the signal, so never drop the `next` input from an error handler, even when the body does not use it. A three input version of the same code would never run.
+
+The handler does two things. It logs the real error message on the server, where you can read it. Then it sends the client a short safe message with status 500. The client learns that the server failed, and nothing more. The real message stays in the log, because real messages can leak file paths, database names, and code details that an attacker can use.
+
+The handler must sit after all the routes. Express only reaches it when an error is passed, so its place at the end of the file is what makes it the catch all. A handler placed before the routes never sees their errors.
+
+## The 404 handler is not an error handler
+
+A request to an address that does not exist is not a server error. It is a client mistake, and the answer is status 404. Express has no built in 404 answer, so you write one as normal middleware after all the routes. Any request that reaches it matched no route, so it must be an unknown address.
+
+```javascript
+app.use((req, res) => {
+  res.status(404).json({ error: 'Page not found' });
+});
+```
+
+This handler takes two inputs, not four, so Express treats it as normal middleware. It runs only when no route matched, because every route sits above it in the file. Put it before the routes, and it would answer every request with 404, because it would run first and never call `next()`. Put it after the error handler, and it still works, but the usual order is 404 first, then the error handler, so the file reads in the order a request travels.
+
+The 404 handler and the error handler answer different questions. The 404 handler says "this address does not exist". The error handler says "this address exists, but the server failed while handling it". Keep them separate, and the client always knows which one happened.
+
+## Passing an error with next
+
+A route can pass an error to the error handler by calling `next` with the error as its input. This is the way to report a failure that the route found but cannot fix, such as a missing record or a failed check.
+
+```javascript
+app.get('/missing', (req, res, next) => {
+  next(new Error('Not found here'));
+});
+```
+
+The `next(new Error(...))` call stops the route and jumps straight to the error handler, skipping every normal middleware and route in between. The error handler logs the message and sends the 500 answer. The route sends nothing itself, because the error handler owns the answer.
+
+This pattern is also how async code reports errors, which the next section covers. The rule is the same in both cases: when a route cannot finish its job, it passes an error to `next` and lets the central handler answer.
+
+## The async error trap
+
+Async code is where Express error handling breaks. An error thrown inside an `async` route handler does not reach the error handler. It becomes a rejected promise with no catch, and Node.js crashes the process. The server dies, and the error handler never runs.
+
+```javascript
+app.get('/user', async (req, res, next) => {
+  try {
+    const user = await getUserFromDatabase(req.query.id);
+    res.json(user);
+  } catch (err) {
+    next(err);
+  }
+});
+```
+
+The `try` and `catch` block closes the trap. The `await` call sits inside the `try`, and any error it throws lands in the `catch`. The `catch` passes the error to `next`, and the error handler logs it and sends the 500 answer. The server keeps running, and the client gets a clean answer instead of a dead connection.
+
+Every async route needs this shape. A route with an `await` and no `try` is a crash waiting for a bad database answer or a missing file. The fix is the same every time: wrap the `await` calls in `try`, and pass caught errors to `next`.
+
+<DataTable
+  caption="Three kinds of failure and who answers each one"
+  columns={['Failure', 'Status', 'Who answers']}
+  rows={[
+    ['Unknown address', '404', 'The 404 handler'],
+    ['Route throws in sync code', '500', 'The error handler'],
+    ['Route fails in async code', '500', 'The error handler, via try and catch'],
+    ['Route passes next(err)', '500', 'The error handler'],
+    ['Uncaught async error', 'Crash', 'Nobody, the process dies'],
+  ]}
+/>
+
+<Callout type="warning" title="Never send the real error to the client">
+  The real error message can hold file paths, database names, and code details. Log it on the server, and send the client a short safe message such as Server error. A client that sees the real message learns how your server is built.
+</Callout>
+
+## Worked example: a server with all three handlers
+
+The worked example below is a small server with a route that throws, a route that passes an error, and the 404 and error handlers. It was run with Node.js 24 and Express 4.22.3 on this machine, and the output below is from the real run.
+
+```javascript
+const express = require('express');
+const app = express();
+
+app.get('/boom', (req, res) => {
+  throw new Error('Something broke');
+});
+
+app.get('/missing', (req, res, next) => {
+  next(new Error('Not found here'));
+});
+
+app.use((req, res) => {
+  res.status(404).json({ error: 'Page not found' });
+});
+
+app.use((err, req, res, next) => {
+  console.error('Error:', err.message);
+  res.status(500).json({ error: 'Server error' });
+});
+```
+
+It prints:
+
+```text
+Error: Something broke
+Error: Not found here
+/boom 500 {"error":"Server error"}
+/missing 500 {"error":"Server error"}
+/nope 404 {"error":"Page not found"}
+```
+
+The first two lines are the server log. The error handler printed the real message for each failure, so you can see what broke. The last three lines are the client answers. The `/boom` route threw an error, Express caught it, and the client got status 500 with the safe message. The `/missing` route passed an error with `next`, and the client got the same 500 answer. The `/nope` address matched no route, so the 404 handler answered with status 404. The server stayed up through all three requests, because every failure had a handler. The article {{link:BLG-10092|How to fix "Port 3000 is already in use" when you start a server}} covers the restart problem that follows a crash, and the article {{link:BLG-10056|How to build a REST API with Express that saves data}} shows these handlers in a full API.
+
+## Common mistakes
+
+### Writing the error handler with three inputs
+
+An error handler with three inputs is normal middleware, and Express never sends errors to it. Count the inputs. Error middleware takes four: `err`, `req`, `res`, and `next`.
+
+### Putting the error handler before the routes
+
+A handler placed before the routes never sees their errors, because the routes run after it. Put the error handler last in the file, after every route and after the 404 handler.
+
+### Forgetting try and catch in async routes
+
+An async route with no `try` block turns a thrown error into a rejected promise, and the process crashes. Wrap every `await` in `try`, and pass caught errors to `next`.
+
+### Sending the real error to the client
+
+A response that holds `err.message` hands the client the internals of your server. Log the real message, and send a short safe message instead.
+
+### Returning the wrong status for a missing record
+
+A route that cannot find a record should answer 404, not 500. A missing record is a client asking for something that does not exist, and 500 means the server failed. Check for the missing record in the route and answer 404 there, and save 500 for real failures.
+
+## Go deeper
+
+Start with the official Express guide to error handling at [expressjs.com](https://expressjs.com/en/guide/error-handling.html), checked on `2026-12-13`, and the Express API reference at [expressjs.com](https://expressjs.com/en/4x/api.html), checked on `2026-12-13`. Both are free, and both were checked on the date shown.
+
+On this site, continue with {{link:BLG-10056|How to build a REST API with Express that saves data}} to see these handlers in a full API, {{link:BLG-10055|How to build a simple Node.js server that returns JSON}} for the server base, and {{link:BLG-10092|How to fix "Port 3000 is already in use" when you start a server}} for the restart problem that follows a crash. The course {{link:CRS-0036|Express.js}} covers middleware and error handling lesson by lesson, and the course {{link:CRS-0037|REST API Design}} covers the status codes used here. The article {{link:BLG-10057|How to connect Node.js to a database step by step}} shows where async database errors come from.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

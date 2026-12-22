@@ -1,0 +1,199 @@
+---
+id: BLG-10529
+title: "How to Prepare Training Data for Fine Tuning Step by Step"
+slug: how-to-prepare-training-data-for-fine-tuning
+description: "Good fine tuning starts with clean training data. This guide turns messy examples into checked training pairs, with a checklist that catches the errors."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+topics: [fine tuning, training data, JSONL, data preparation, data cleaning]
+entities: [OpenAI, Hugging Face]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Tutorial
+mainPhrase: "prepare training data for fine tuning"
+level: Beginner
+readingMinutes: 12
+checkedOn: 2026-12-13
+faq:
+  - q: "What format should fine tuning data use?"
+    a: "Most providers use JSON Lines, with one example per line. Each example holds a list of messages with roles such as system, user and assistant."
+  - q: "How many examples do I need for fine tuning?"
+    a: "It depends on the task, but a small task can start with a few hundred good examples. Quality matters more than count, and a clean small set beats a large messy one."
+  - q: "Should I include the system message in every example?"
+    a: "Yes, if your model will use a system message at run time. The training data should match the shape of the real requests as closely as possible."
+  - q: "How do I check my training data before I train?"
+    a: "Validate every line as JSON, check that each example has the right roles in the right order, and read a sample by hand. A small script can do the first two checks for you."
+  - q: "What mistakes ruin a fine tune most often?"
+    a: "Duplicate examples, wrong or inconsistent answers, mixed formats, and leaked test data. Each one teaches the model the wrong thing, and the damage is hard to undo."
+---
+
+Good fine tuning starts with clean training data. The model learns whatever is in your data, including the mistakes, the duplicates, and the bad formatting. A few hundred clean examples will teach a model more than ten thousand messy ones. This guide takes a pile of messy examples and turns them into checked training pairs, step by step, with a script that catches the errors that ruin a tune.
+
+Training data for fine tuning is a set of examples that show the model what you want. Each example is a short conversation: a user message and the assistant answer you want, sometimes with a system message that sets the tone. The model reads the examples and adjusts its behaviour to match them. The article {{link:BLG-10172|What Is Fine Tuning and When Should You Use It?}} explains when this is the right tool, and {{link:BLG-10171|RAG vs Fine Tuning: Which One Should You Use?}} helps you decide between tuning and retrieval. No training run was done for this article, because no GPU is available here. The data preparation below was run and checked on this machine with plain Python.
+
+<KeyFacts facts={[
+  { label: 'Format', value: 'JSON Lines, one example per line, messages with roles' },
+  { label: 'Roles', value: 'System, user and assistant, in that order' },
+  { label: 'How many', value: 'A small task can start with a few hundred good examples' },
+  { label: 'Match reality', value: 'Training examples should look like real requests' },
+  { label: 'Check first', value: 'Validate every line as JSON and read a sample by hand' },
+  { label: 'Biggest risks', value: 'Duplicates, wrong answers, mixed formats, leaked test data' },
+]} />
+
+## Step 1: decide what the model should learn
+
+Before you collect a single example, write down what the tuned model should do differently from the base model. A vague goal such as "be better at support" will not shape good data. A sharp goal will. For example: "Answer customer questions about delivery in one short paragraph, in a friendly tone, and always give the tracking link when the order has shipped." That goal tells you what each example should contain, and it tells you what to check when you review them.
+
+List the kinds of requests the model will face. A support model may face questions about delivery, returns, and damaged items. Each kind needs its own examples, because the model learns the pattern per kind. If one kind has fifty examples and another has five, the model will be good at the first and weak at the second. Count the examples per kind before you train, and balance them.
+
+Write the goal down and keep it next to your data. Every example you write should serve that goal. If an example does not serve it, leave it out. A smaller set that matches the goal beats a larger set that wanders.
+
+## Step 2: collect examples in the right shape
+
+Collect examples that look like real requests. The best source is real conversations, with names and private details removed. If you do not have real conversations, write examples by hand, in the words your users actually use. A user writes "where is my parcel", not "please provide the current shipping status of my consignment". Train on the real wording, because that is what the model will face.
+
+Each example needs a user message and an assistant answer. The user message is the request. The assistant answer is the response you want the model to give. Write the answer the way you want it to sound: the same length, the same tone, and the same format. If you want short answers, write short answers. If you want a link in every delivery answer, put the link in every delivery example. The model copies the pattern it sees.
+
+Add a system message when the model will use one at run time. The system message sets the role, such as "You are a helpful support assistant. Answer in one short paragraph." Put the same system message in every example, so the model learns to behave under that instruction. If the system message will change at run time, train with the versions you will actually use.
+
+## Step 3: put the examples into JSON Lines
+
+Most providers expect JSON Lines, which is one JSON object per line in a text file. Each object holds a list called messages, and each message has a role and content. The roles are system, user and assistant, in that order. The file has no commas between lines and no brackets around the whole file. That shape is easy to get wrong, so check it with a script, which step 5 shows.
+
+Here is what a clean example looks like:
+
+```json
+{"messages": [{"role": "system", "content": "You are a helpful tutor."}, {"role": "user", "content": "What is a token?"}, {"role": "assistant", "content": "A token is a small piece of text that a language model reads."}]}
+```
+
+And here is a second one without a system message:
+
+```json
+{"messages": [{"role": "user", "content": "Explain photosynthesis."}, {"role": "assistant", "content": "Photosynthesis is how plants turn light, water and carbon dioxide into energy."}]}
+```
+
+Both lines were checked with Python on this machine, and both parsed as valid JSON with the roles in the right order. The OpenAI fine tuning guide at [platform.openai.com](https://platform.openai.com/docs/guides/fine-tuning), checked on `2026-12-13`, describes this format in full, including the rules for multi turn conversations. The Hugging Face datasets docs at [huggingface.co](https://huggingface.co/docs/datasets/en/index), checked on `2026-12-13`, describe how datasets are stored and loaded once they are prepared.
+
+Keep the file in plain text with UTF-8 encoding. Do not open it in a word processor, which can add smart quotes and break the JSON. Use a text editor or a script to write the file, and check it with the script in step 5 before you upload it.
+
+## Step 4: clean the examples
+
+Cleaning is where most of the work happens. Read a sample of your examples and fix the problems you find, then fix the same problems across the whole set. The common problems are listed below, with what to do about each.
+
+Duplicates are the first problem. The same question asked twice with the same answer teaches the model to favour that answer, even when it is not the best one. Remove exact duplicates, and remove near duplicates that differ only in a word or two. Keep one good copy of each example.
+
+Wrong answers are the second problem. An assistant answer that is wrong, out of date, or in the wrong tone teaches the model to be wrong in the same way. Check the facts in each answer, and rewrite the ones that are wrong. If you cannot verify an answer, leave the example out. A missing example is harmless. A wrong example is harmful.
+
+Mixed formats are the third problem. If half your answers are one sentence and half are five paragraphs, the model will not learn a steady shape. Pick one format per kind of request and make every example match it. If the format has parts, such as a short answer followed by a link, put the parts in the same order every time.
+
+Leaked test data is the fourth problem. If the examples you test with also appear in the training file, the test will look perfect and mean nothing. Split your data first, hold out a test set, and never train on it. A common split is 90 percent for training and 10 percent for testing.
+
+Private data is the fifth problem. Remove names, email addresses, phone numbers, order numbers, and any other private detail from every example. Replace them with placeholders that keep the shape, such as a made up order number, so the model learns the pattern without learning real private facts. The article {{link:BLG-10119|What Is Data Cleaning and Why Does It Take So Much Time?}} explains cleaning in the wider context of a data project, and {{link:BLG-10176|How to Check AI Answers Before You Trust Them: A 5 Step Routine}} gives a routine for checking answers once the model is trained.
+
+## Step 5: validate with a script
+
+Check the file with a script before you upload it. The script below reads each line, parses it as JSON, and checks that the roles are present and in the right order. It ran on this machine against the two example lines above, and it printed the roles for each line.
+
+```python
+import json
+lines = [
+ '{"messages": [{"role": "system", "content": "You are a helpful tutor."}, {"role": "user", "content": "What is a token?"}, {"role": "assistant", "content": "A token is a small piece of text that a language model reads."}]}',
+ '{"messages": [{"role": "user", "content": "Explain photosynthesis."}, {"role": "assistant", "content": "Photosynthesis is how plants turn light, water and carbon dioxide into energy."}]}',
+]
+for ln in lines:
+    obj = json.loads(ln)
+    roles = [m["role"] for m in obj["messages"]]
+    print("valid JSONL line, roles:", roles)
+```
+
+The output, printed by the run, was:
+
+```text
+valid JSONL line, roles: ['system', 'user', 'assistant']
+valid JSONL line, roles: ['user', 'assistant']
+```
+
+A real validation script should do more. It should count the examples, check that every line parses, check that each example ends with an assistant message, check that no example is empty, and report the length of the longest example in tokens. The article {{link:BLG-10167|What Are Tokens in AI and Why Do They Matter?}} explains why length is counted in tokens, and the course {{link:CRS-0029|Python}} teaches the Python used here. Fix every error the script reports before you train. A file that fails validation will fail the upload, or worse, it will train on broken data.
+
+## Worked example: messy examples cleaned into training pairs
+
+Here is a small pile of messy examples, the kind a real project starts with, and the clean file they become. The messy pile has three problems: a duplicate, a wrong answer, and a mixed format.
+
+Messy example one: user asks "What is a token?" and the assistant answers "A token is a small piece of text that a language model reads." That one is good. Messy example two is the same question with the same answer, copied twice. That is a duplicate, and it must go. Messy example three: user asks "Explain photosynthesis" and the assistant answers "Photosynthesis is how plants turn moonlight into energy." That answer is wrong, because plants use sunlight, not moonlight. It must be rewritten. Messy example four: user asks "What is RAG?" and the assistant answers with five paragraphs when every other answer is two sentences. That is a mixed format, and it must be shortened to match the rest.
+
+The clean file keeps one copy of the token example, rewrites the photosynthesis answer to say "Photosynthesis is how plants turn light, water and carbon dioxide into energy", and shortens the RAG answer to two sentences. Then the file is checked with the script from step 5. Both lines in the script output above are from this clean file, and both passed: valid JSON, roles in order, assistant message last.
+
+The lesson is that cleaning is not a chore to skip. Each messy example teaches the model a bad habit: the duplicate teaches it to favour one answer, the wrong answer teaches it a false fact, and the long answer teaches it an uneven shape. Cleaning removes those lessons before they are taught. The article {{link:BLG-10170|What Is RAG? Retrieval Augmented Generation Explained for Beginners}} explains the retrieval alternative, which needs clean documents in the same way, and {{link:BLG-10164|What Is Machine Learning and How Does It Work?}} explains how the model learns from the examples you give it.
+
+<DataTable
+  caption="The cleaning checklist for a fine tuning dataset"
+  columns={['Check', 'What to look for', 'Fix']}
+  rows={[
+    ['Valid JSON', 'Every line parses as JSON', 'Fix the broken line or drop it'],
+    ['Roles in order', 'System, user, assistant, ending with assistant', 'Reorder or rewrite the example'],
+    ['Duplicates', 'Same question twice, or near copies', 'Keep one good copy'],
+    ['Wrong answers', 'False facts, out of date info, wrong tone', 'Rewrite or drop the example'],
+    ['Mixed formats', 'Answers of very different lengths or shapes', 'Pick one format per kind and match it'],
+    ['Leaked test data', 'Test examples also in the training file', 'Split first, hold out the test set'],
+    ['Private data', 'Names, emails, order numbers', 'Remove or replace with placeholders'],
+  ]}
+/>
+
+<Callout type="tip" title="Read 20 examples by hand before you train">
+  A script catches broken JSON, but it cannot catch a wrong answer or a bad tone. Read twenty examples by hand, chosen at random. If two of them are wrong, read twenty more. Hand reading is the check that finds the problems a script cannot see.
+</Callout>
+
+## Common mistakes
+
+### Training on data that does not match real requests
+
+If your users ask short questions and your training examples are long formal ones, the model will learn the wrong shape. Match the training data to the real requests, in wording, length and tone. The article {{link:BLG-10130|How to Build Your First Machine Learning Project Step by Step}} shows how to study real requests first.
+
+### Keeping duplicates because more data feels better
+
+Duplicates do not add information. They add weight to one answer, which skews the model. Remove them, even if the total count falls. A clean set of 400 beats a messy set of 1,000.
+
+### Forgetting the test split
+
+If you train on every example you have, you have no honest way to test the result. Hold out 10 percent before you train, and test on it after. That split is the only honest measure of what the tuning did.
+
+### Mixing languages or styles without a reason
+
+A set that mixes formal and casual answers, or two languages, teaches the model to mix them too. Pick one style per kind of request and keep it steady. If you need two styles, make them two kinds with their own examples.
+
+### Uploading without validating
+
+A file with one broken line can fail the whole upload, or it can silently drop the broken examples and train on the rest. Validate every line first, with the script from step 5. The companion article {{link:BLG-10528|How to Choose LoRA Settings for Fine Tuning Step by Step}} covers the settings to use once the data is ready, and {{link:BLG-10172|What Is Fine Tuning and When Should You Use It?}} explains whether tuning is the right choice at all.
+
+## Frequently asked questions
+
+### What format should fine tuning data use?
+
+Most providers use JSON Lines, with one example per line. Each example holds a list of messages with roles such as system, user and assistant.
+
+### How many examples do I need for fine tuning?
+
+It depends on the task, but a small task can start with a few hundred good examples. Quality matters more than count, and a clean small set beats a large messy one.
+
+### Should I include the system message in every example?
+
+Yes, if your model will use a system message at run time. The training data should match the shape of the real requests as closely as possible.
+
+### How do I check my training data before I train?
+
+Validate every line as JSON, check that each example has the right roles in the right order, and read a sample by hand. A small script can do the first two checks for you.
+
+### What mistakes ruin a fine tune most often?
+
+Duplicate examples, wrong or inconsistent answers, mixed formats, and leaked test data. Each one teaches the model the wrong thing, and the damage is hard to undo.
+
+## Go deeper
+
+Start with the official guides. The OpenAI fine tuning guide at [platform.openai.com](https://platform.openai.com/docs/guides/fine-tuning), checked on `2026-12-13`, describes the JSON Lines format, the validation rules, and how to prepare a dataset for upload. The Hugging Face datasets docs at [huggingface.co](https://huggingface.co/docs/datasets/en/index), checked on `2026-12-13`, describe how datasets are stored and loaded once they are prepared.
+
+On this site, continue with the article {{link:BLG-10172|What Is Fine Tuning and When Should You Use It?}} for when to tune, then {{link:BLG-10171|RAG vs Fine Tuning: Which One Should You Use?}} for the alternative, and {{link:BLG-10528|How to Choose LoRA Settings for Fine Tuning Step by Step}} for the settings to use once the data is clean. The course {{link:CRS-0022|Large Language Models}} covers the models being tuned. No training run was done for this article, so treat the checklist as preparation, and run a small training job on your cleaned data to see what it teaches.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.
