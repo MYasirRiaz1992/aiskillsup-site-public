@@ -1,0 +1,214 @@
+---
+id: BLG-12621
+title: "How to Find Orders Placed in the Last 30 Days in SQL"
+slug: how-to-find-orders-placed-in-the-last-30-days-in-sql
+description: "Find orders from the last 30 days in SQL by comparing order dates with today, sort newest first and handle the boundary day with care."
+category: "Programming and Coding"
+subcategory: "SQL"
+articleType: "How to"
+topics: ["SQL date filter", "last 30 days", "WHERE clause"]
+entities: ["SQL", "SQLite", "date function"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql orders last 30 days date filter"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "How do you find orders from the last 30 days in SQL?"
+    a: "Filter with a WHERE clause that compares the order date with the current date minus 30 days. In SQLite, WHERE order_date >= date(now, -30 days) keeps recent orders, with now quoted in real code."
+  - q: "Does the last 30 days include today?"
+    a: "Yes, in the usual meaning. An order placed today is zero days old, so it passes a filter that keeps dates from 30 days ago onward."
+  - q: "Is an order exactly 30 days old included?"
+    a: "It depends on the comparison you choose. Using greater than or equal includes the boundary day, while greater than alone excludes it. Pick one meaning and test it."
+  - q: "How do you sort recent orders newest first?"
+    a: "Add ORDER BY order_date DESC after the WHERE clause. Add the id as a second sort key so orders on the same day keep a steady order."
+  - q: "Why store dates as year month day text in SQLite?"
+    a: "That format sorts in calendar order as plain text, and SQLite date functions understand it. Other orders, such as day first, break sorting and comparisons."
+---
+To find orders placed in the last 30 days, filter the order date against the current date minus thirty days. In SQLite the core condition is `WHERE order_date >= date('now', '-30 days')`, followed by `ORDER BY order_date DESC` so the newest order leads the list. That one condition replaces hand typed cutoff dates that go stale tomorrow.
+
+Every query in this article was run in SQLite on `2026-12-15`. So the output stays reproducible, the examples treat `2026-12-15` as today and pass that fixed date to the date function. In real code you swap the fixed date for the current date, as shown near the end. MySQL and PostgreSQL spell the same idea differently, and those spellings are labelled from their official documentation.
+
+The course {{link:CRS-0032}} teaches filtering and sorting in sequence. Joining orders to customers is covered in {{link:BLG-10033}}, and row keys are explained in {{link:BLG-10236}}. The filter basics in {{link:BLG-10032}} are worth reading first if `WHERE` clauses are new to you.
+
+<KeyFacts facts={[
+  { label: "Core condition", value: "Order date on or after today minus 30 days" },
+  { label: "SQLite shape", value: "date with a minus 30 days modifier" },
+  { label: "Sort", value: "ORDER BY order_date DESC" },
+  { label: "Boundary day", value: "Included with greater than or equal" },
+  { label: "Tested in", value: "SQLite, fixed today 2026-12-15" },
+]} />
+
+## What last 30 days really means
+
+Date phrases hide decisions. Last 30 days can mean the thirty day window ending today, including today. It can also mean the previous calendar month, which is a different window. Most dashboards mean a rolling window. The window moves forward every day, dropping old orders and gaining new ones.
+
+The boundary day needs a decision too. An order placed exactly thirty days ago sits on the edge. Including it gives a window of thirty one calendar dates when today counts as day zero. Excluding it gives thirty dates. Neither choice is wrong in the abstract. What matters is choosing deliberately, testing the edge, and telling readers which meaning a report uses. The analysis overview in {{link:BLG-10118}} shows why such definitions matter in reports.
+
+Dates must also be stored in a comparable form. The examples store dates as text in year, month, day order, such as `2026-12-15`. That format sorts in calendar order even as plain text, because bigger units come first. Day first text would sort by day number and scramble months. SQLite date functions understand the year first format directly. Table design in {{link:BLG-10031}} and the database overview in {{link:BLG-10066}} cover storage choices like this.
+
+## Set up orders around the boundary
+
+The test table holds seven orders placed on both sides of the boundary. Today is fixed as `2026-12-15` for the test. Thirty days before that date is `2026-11-15`. One order sits exactly on the boundary, one sits a day before it, and one is much older. Edge rows like these prove the filter behaves as intended.
+
+```sql
+CREATE TABLE orders (id INTEGER, customer TEXT, order_date TEXT, total INTEGER);
+INSERT INTO orders VALUES
+  (1, 'Ayesha', '2026-10-20', 1500),
+  (2, 'Bilal', '2026-11-14', 900),
+  (3, 'Chen', '2026-11-15', 2200),
+  (4, 'Dana', '2026-11-28', 750),
+  (5, 'Eli', '2026-12-02', 3100),
+  (6, 'Farah', '2026-12-14', 1250),
+  (7, 'Gopal', '2026-12-15', 600);
+```
+
+First confirm the cutoff date the database computes. Asking SQLite for the fixed today minus thirty days should return the boundary date.
+
+```sql
+SELECT date('2026-12-15', '-30 days') AS cutoff;
+```
+
+SQLite returned `2026-11-15` as the cutoff, exactly as expected. Checking the cutoff on its own is a good habit. If the cutoff is wrong, every row decision after it is wrong too.
+
+## Filter to the last 30 days, newest first
+
+Now apply the filter. Orders on or after the cutoff stay, and sorting by date descending puts today at the top. The id joins the sort as a tie breaker, so two orders on one day keep a steady order between runs.
+
+```sql
+SELECT id, customer, order_date, total FROM orders
+WHERE order_date >= date('2026-12-15', '-30 days')
+ORDER BY order_date DESC, id DESC;
+```
+
+SQLite returned this exact output:
+
+```text
+id  customer  order_date  total
+--  --------  ----------  -----
+7   Gopal     2026-12-15  600
+6   Farah     2026-12-14  1250
+5   Eli       2026-12-02  3100
+4   Dana     2026-11-28  750
+3   Chen     2026-11-15  2200
+```
+
+Five orders survive. Gopal ordered today and leads the list. Chen ordered exactly thirty days ago and is included, because the comparison allows equality. Bilal ordered one day before the boundary and is excluded, along with the older October order. The edge rows did their job.
+
+<Callout type="tip" title="Test the boundary day on purpose">
+  Always include one row exactly on the cutoff and one row a day before it in test data. Boundary behaviour is where date filters quietly go wrong.
+</Callout>
+
+## Count the recent orders
+
+Dashboards often want a count beside the list. The same condition inside a count query gives it, and the condition must match the list query exactly. Different conditions between count and list are a classic source of confusing reports.
+
+```sql
+SELECT COUNT(*) AS recent_orders FROM orders
+WHERE order_date >= date('2026-12-15', '-30 days');
+```
+
+SQLite returned 5, matching the five rows in the list. Aggregate functions in {{link:BLG-10233}} and grouping in {{link:BLG-10305}} extend this into daily or weekly summaries. When a filtered query returns nothing at all, {{link:BLG-10098}} walks through the usual causes.
+
+## The stricter boundary, and other databases
+
+Removing the equals sign makes the window stricter. Orders must now be after the cutoff, so the boundary day drops out.
+
+```sql
+SELECT id, customer, order_date FROM orders
+WHERE order_date > date('2026-12-15', '-30 days')
+ORDER BY order_date DESC;
+```
+
+SQLite returned four orders, Gopal, Farah, Eli and Dana. Chen and the boundary date are gone. Use this form when last 30 days must mean strictly inside thirty days. State the choice in the report title or notes, so readers are not guessing.
+
+Other databases express the same window with their own date tools. In PostgreSQL, official documentation shows interval arithmetic, so the condition reads as the order date being on or after the current date minus an interval of thirty days. In MySQL, the documented pattern subtracts an interval from the current date with its date subtraction function. The logic is identical in all three. Only the spelling changes, which is why the cheat sheet {{link:BLG-10035}} and the database comparison {{link:BLG-10192}} are useful companions.
+
+Timestamps add one more wrinkle. If order dates include times, comparing against a plain date can drop orders placed later on the boundary day. The safe habit is a half open window. Keep rows on or after the start moment, and before the moment after the end day. Beginner tables with plain dates avoid this, but real systems meet it quickly. The tips in {{link:BLG-10034}} and the study plan in {{link:BLG-10105}} sequence these skills sensibly.
+
+<DataTable
+  caption="Which test orders pass each boundary rule"
+  columns={["Order", "Date", "On or after cutoff", "After cutoff only"]}
+  rows={[
+    ["Ayesha", "2026-10-20", "Excluded", "Excluded"],
+    ["Bilal", "2026-11-14", "Excluded", "Excluded"],
+    ["Chen", "2026-11-15", "Included", "Excluded"],
+    ["Dana to Farah", "2026-11-28 to 2026-12-14", "Included", "Included"],
+    ["Gopal", "2026-12-15", "Included", "Included"],
+  ]}
+  source="Queries run in SQLite on 2026-12-15 with today fixed as 2026-12-15"
+/>
+
+## Worked example: a recent orders panel
+
+Suppose a shop dashboard shows recent orders, newest first, ten at a time. The query filters to the rolling thirty day window, sorts by date and id descending, and limits the result to ten rows. In production code the fixed test date becomes the current date, written as the word now inside quotes in SQLite. Everything else stays the same, which is why testing with a fixed date is safe.
+
+The panel header should state the window honestly, such as orders from the last 30 days including today. That one line prevents arguments when a boundary order appears or disappears. A matching count query uses the identical condition, so the header number and the list always agree.
+
+As days pass, the window rolls forward on its own. No one edits a cutoff date by hand. Orders age out quietly, and new orders enter at the top. That self updating behaviour is the whole point of comparing against the current date instead of a typed date. Joining customer details for the panel follows {{link:BLG-10033}}, and safe row changes follow {{link:BLG-10235}} if staff later correct an order.
+
+## Combine the window with other filters
+
+Real questions rarely stop at the date window. A manager may want recent orders from one customer, or recent orders above a value threshold, or recent orders still awaiting packing. Each extra condition joins the date condition with the word AND, and every condition must pass for a row to appear. The date window stays exactly as tested, and the new condition narrows within it.
+
+Order of conditions does not change the result, but readability helps the next person. Put the date window first, because it defines the report period. Then add customer, status or value conditions in a logical sequence. Indent each condition on its own line in longer queries, so a reviewer can check them one by one. That formatting habit costs nothing and prevents a missing AND from hiding in a long line.
+
+Watch out for the word OR when combining conditions. An OR widens the result, so a careless OR can pull old orders back into a recent report. When OR is genuinely needed, wrap that part in brackets so the grouping is explicit. Test the combined query against rows you can predict by hand, including one old order that matches the other condition. That old order must stay excluded, proving the date window still guards the report. The filter guide {{link:BLG-10032}} practises combining conditions safely, and the cheat sheet {{link:BLG-10035}} shows the clause order at a glance.
+
+Sorting and limiting then finish the query as before. Newest first suits a recent orders panel, while oldest first suits a packing queue that clears waiting orders in arrival order. The window logic does not care which you choose. What matters is that the choice matches the job, and that the report title says which order readers are seeing.
+
+## Common mistakes
+
+### 1. Typing a fixed cutoff date in real code
+
+A typed date goes stale the next day. Compare against the current date, and reserve fixed dates for tests.
+
+### 2. Ignoring the boundary day
+
+Equality decides whether the oldest day counts. Test one row on the cutoff and one row before it.
+
+### 3. Storing dates day first as text
+
+Text comparison then follows day numbers, not calendar order. Store year, month, day order, as {{link:BLG-10031}} explains.
+
+### 4. Forgetting the sort
+
+Recent lists should lead with the newest order. Add descending date order with an id tie breaker.
+
+### 5. Mixing count and list conditions
+
+A count with one window and a list with another confuses everyone. Copy the condition exactly, as {{link:BLG-10233}} patterns suggest.
+
+## Go deeper
+
+The official [SQLite date and time functions documentation](https://www.sqlite.org/lang_datefunc.html), checked on `2026-12-15`, lists the modifiers used here. The official [PostgreSQL date and time functions documentation](https://www.postgresql.org/docs/current/functions-datetime.html), checked on `2026-12-15`, shows interval arithmetic for the same window.
+
+On this site, continue with {{link:BLG-10032}} for filtering practice, and {{link:BLG-10118}} for analysis queries. The course {{link:CRS-0032}} covers dates with the rest of querying.
+
+## Frequently asked questions
+
+**How do you find orders from the last 30 days in SQL?**
+
+Filter with a WHERE clause that compares the order date with the current date minus 30 days. In SQLite, WHERE order_date >= date(now, -30 days) keeps recent orders, with now quoted in real code.
+
+**Does the last 30 days include today?**
+
+Yes, in the usual meaning. An order placed today is zero days old, so it passes a filter that keeps dates from 30 days ago onward.
+
+**Is an order exactly 30 days old included?**
+
+It depends on the comparison you choose. Using greater than or equal includes the boundary day, while greater than alone excludes it. Pick one meaning and test it.
+
+**How do you sort recent orders newest first?**
+
+Add ORDER BY order_date DESC after the WHERE clause. Add the id as a second sort key so orders on the same day keep a steady order.
+
+**Why store dates as year month day text in SQLite?**
+
+That format sorts in calendar order as plain text, and SQLite date functions understand it. Other orders, such as day first, break sorting and comparisons.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

@@ -1,0 +1,233 @@
+---
+id: BLG-13187
+title: "How to Cancel Older GitHub Actions Runs with the concurrency Key"
+slug: how-to-cancel-older-github-actions-runs-with-the-concurrency-key
+description: "Cancel older GitHub Actions runs with the concurrency key so a newer push stops the stale test run instead of queueing behind it, step by step."
+category: "Cloud, DevOps and IT"
+subcategory: "CI/CD"
+articleType: "Tutorial"
+topics: ["GitHub Actions concurrency", "cancel in progress", "workflow groups", "CI tutorial"]
+entities: ["GitHub Actions", "concurrency", "workflow", "YAML"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "cancel older github actions runs concurrency key tutorial"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "What does the concurrency key do in GitHub Actions?"
+    a: "It places workflow runs or jobs into a named group. Only one run in the group proceeds at a time. With cancel in progress enabled, a newer run cancels the older one."
+  - q: "How do you cancel older runs automatically?"
+    a: "Add a concurrency block with a group name and set cancel in progress to true. When a newer run enters the same group, GitHub cancels the run already in progress."
+  - q: "What should the concurrency group name contain?"
+    a: "Include the workflow name and the branch reference. That groups runs per branch, so pushes to different branches do not cancel each other by accident."
+  - q: "Should deployments use cancel in progress?"
+    a: "Usually no. Cancelling a deployment midway can leave a system half updated. Deployments often queue instead, while test runs on branches cancel freely."
+  - q: "Was this workflow run on GitHub for the article?"
+    a: "No. GitHub Actions cannot run in the writing environment. The YAML was parsed and validated locally, and behaviour follows official GitHub documentation checked on 2026-12-15."
+---
+
+Add a concurrency block with a group name and cancel in progress set to true. When a newer push enters the same group, GitHub cancels the older test run instead of queueing behind it. Only the newest code keeps testing.
+
+Fast pushing creates stale runs. You fix a typo, push again, then push once more. Three test runs queue up, and the first two test code nobody will merge. Runner time burns on answers nobody needs.
+
+Concurrency groups solve this neatly. Runs sharing a group name take turns or cancel each other. The group name decides which runs compete. Getting that name right is the heart of this tutorial.
+
+Honest limits first. GitHub Actions cannot run in the writing environment, so no workflow executed on GitHub here. The YAML below was parsed and validated locally with Python. Behaviour descriptions follow official GitHub documentation checked on 2026-12-15.
+
+Pipeline foundations from {{link:BLG-10139}} explain what a workflow run is. The CI and CD explainer in {{link:BLG-10138}} covers why teams automate tests. The GitHub course in {{link:CRS-0015}} builds the surrounding skills.
+
+<KeyFacts facts={[
+  { label: "Key", value: "concurrency at workflow level" },
+  { label: "Group", value: "Workflow name plus branch reference" },
+  { label: "Cancel switch", value: "cancel-in-progress set to true" },
+  { label: "Effect", value: "Newer push cancels older run" },
+  { label: "Avoid for", value: "Deployments that must finish" },
+  { label: "Checked", value: "2026-12-15, YAML parsed locally" },
+]} />
+
+## Understand the stale run problem
+
+Every push can start a workflow run. By default, runs execute in parallel or queue as runners allow. Nothing stops an outdated run from finishing its tests. Its green tick describes code that no longer exists.
+
+On a busy branch this wastes real time. Test suites taking ten minutes stack up quickly. Developers wait for the newest result while older runs occupy runners. Feedback slows exactly when iteration is fastest.
+
+Pull requests sharpen the problem. Only the newest commit decides merging. Results for replaced commits have no audience. Cancelling them is pure saving with no information loss.
+
+Deployments are the opposite case. A half finished deployment can leave systems inconsistent. Those workflows usually queue and finish in order. This tutorial targets test runs, where cancellation is safe.
+
+Pull request basics in {{link:BLG-10239}} explain the merge decision this protects. Knowing which commit matters makes the cancellation logic obvious.
+
+## Add the concurrency block
+
+Place the concurrency block near the top of the workflow file, after the triggers. It needs two parts: a group name and the cancel switch. The sample below is a complete small test workflow.
+
+```yaml
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm test
+```
+
+The group name combines a fixed word with the branch reference. Pushes to the same branch share a group. Pushes to different branches form different groups and never cancel each other. That scoping is deliberate.
+
+Official examples often include the workflow name in the group too. That prevents two different workflows on one branch from cancelling each other. Add it when a repository has several workflows.
+
+The cancel switch does the active work. Without it, a new run waits as pending while the old run finishes. With it set to true, the new run cancels the old one and starts. Same group, opposite behaviour.
+
+This exact YAML was parsed locally with a Python YAML parser. It loaded cleanly, and the concurrency block read back with the expected group and a true cancel value. Parsing proves structure, not GitHub behaviour. Behaviour claims rest on the official documentation.
+
+## Choose group names with care
+
+Group naming is policy disguised as a string. Too broad, and unrelated work cancels itself. Too narrow, and stale runs survive. Aim for one group per workflow per branch for tests.
+
+A fixed group name for the whole repository is a classic mistake. Every branch then competes in one group. A push to a feature branch cancels main branch tests. Teammates blame flaky infrastructure for a naming bug.
+
+Including the branch reference fixes that. Each branch gets its own lane. Within a lane, only the newest run matters. Across lanes, work proceeds independently.
+
+Pull request events need thought. The reference for a pull request run points at a merge reference, not the branch name. Grouping still works because each pull request has its own reference. Runs for the same pull request cancel each other as intended.
+
+Group names are case insensitive according to the documentation. Two groups differing only by capitalisation are one group. Keep naming consistent to avoid accidental merges.
+
+The matrix tutorial in {{link:BLG-13188}} expands one job into several. Concurrency and matrices combine, but learn each alone first. Combined behaviour is harder to debug.
+
+## Know the pending run behaviour
+
+Cancellation is only half the story. Groups also govern waiting runs. By default a group holds one running run and one pending run. A newer arrival replaces the pending one, which is cancelled before starting.
+
+With cancel in progress enabled, the running run is cancelled too. The newest run starts promptly. Older pending and running work both give way. For branch tests, that is exactly the desired freshness.
+
+Documentation also describes a queue option for keeping more pending runs. It cannot combine with cancel in progress, because the behaviours conflict. Beginners should ignore the queue option until a real need appears.
+
+Job level concurrency exists as well. Placing the block inside one job groups only that job. Other jobs in the workflow proceed freely. Use it when one expensive job needs protection but the rest can parallelise.
+
+Tool comparisons in {{link:BLG-10147}} discuss GitHub Actions beside GitLab CI. Concurrency controls are a point of difference worth noticing there. Concepts transfer even when syntax does not.
+
+<DataTable caption="Concurrency settings and run behaviour" columns={["Setting", "Older running run", "Older pending run"]} rows={[
+  ["No concurrency key", "Keeps running", "Queues normally"],
+  ["Group without cancel switch", "Finishes first", "Replaced by newer arrival"],
+  ["Group with cancel in progress true", "Cancelled by newer run", "Replaced by newer arrival"],
+  ["Job level group with cancel true", "That job is cancelled", "Other jobs unaffected"],
+]} />
+
+## Worked example: three pushes in five minutes
+
+Imagine a sample branch with a ten minute test suite. You push a fix at minute zero and a run starts. At minute two you spot a typo and push again. At minute four a third push corrects a test name. This is a labelled sample timeline.
+
+Without concurrency, three runs execute or queue. The first result arrives around minute ten, describing replaced code. The result you actually need arrives last. Feedback is slow and mostly useless.
+
+With the concurrency block from this tutorial, the story changes. The second push cancels the first run. The third push cancels the second. Only the newest code tests to completion.
+
+Runner minutes drop from roughly three suites to one suite plus two partial runs. More importantly, the green tick you read describes the code you will merge. Freshness is the real prize.
+
+Verify this on your own repository after adding the block. Push twice in quick succession to a test branch. Watch the older run show as cancelled in the Actions view. That observation, on your account, completes the proof this article cannot run here.
+
+Automation habits from {{link:BLG-10045}} complement this. Small scripts and small workflow improvements compound. Deployment caution from {{link:BLG-10073}} marks where cancellation should stop.
+
+<Callout type="tip" title="Name the group like a lane">
+Read your group name as a lane label. If two runs share the label, they compete. Ask whether those runs truly should cancel each other before committing the workflow.
+</Callout>
+
+## Protect deployments from cancellation
+
+Test runs cancel safely because they change nothing outside the runner. Deployments change real systems. Cancelling midway can strand a release between versions.
+
+For deployment workflows, use a group without the cancel switch. Runs then queue in order and each finishes. A fixed group name such as the environment name is common there.
+
+Conditional cancellation is also documented. The cancel switch can be an expression, true for pull requests and false for main branch pushes. That pattern gives freshness where safe and completion where needed.
+
+Start simple, though. One test workflow with plain cancellation teaches the mechanics. Add conditions only when a concrete problem demands them. Clever YAML ages badly.
+
+Container builds inside workflows follow the same logic. The Docker explainer in {{link:BLG-10136}} covers image basics. Cancelling stale image builds saves the same runner time.
+
+## Roll the change out safely
+
+Add concurrency to one test workflow first. Watch a few days of runs before copying the block elsewhere. Confirm older runs cancel and newest runs complete. Evidence beats enthusiasm.
+
+Tell teammates what changed. Cancelled runs can look like failures in notifications. A short note prevents confusion and duplicate investigations. People trust automation they understand.
+
+Review required checks after rollout. Branch protection should read results from the newest commit. If an old cancelled run blocks merging, the check configuration needs attention. Fix that before blaming the concurrency block.
+
+Keep the group name stable once chosen. Renaming groups mid flight splits competition across old and new names. Change names during quiet periods and expect one transition cycle.
+
+## Measure the saving honestly
+
+Count cancelled runs for a week before and after the change. Note runner minutes if your plan reports them. Small teams often save more time in attention than in minutes. Fresher results shorten every review cycle.
+
+Share the numbers with the team. Visible savings justify keeping the block when someone questions cancelled notifications. Data ends arguments that opinions prolong.
+
+Revisit the setting when workflows change. A test workflow that gains a deployment job needs fresh thought. Cancellation that was safe for tests may endanger the new job. Split workflows when duties diverge.
+
+## Common mistakes
+
+### 1. Using one fixed group for everything
+
+A single group makes all branches cancel each other. Include the branch reference in the group name. Scope competition to work that truly replaces itself.
+
+### 2. Forgetting the cancel switch
+
+A group alone queues runs instead of cancelling them. The older run finishes while the newer waits. Set cancel in progress to true for test workflows.
+
+### 3. Cancelling deployments
+
+Midway cancellation can corrupt a release. Queue deployments with a group and no cancel switch. Reserve cancellation for tests and checks.
+
+### 4. Placing the block inside a step
+
+Concurrency belongs at workflow level or job level. Inside a step it does nothing useful. Check indentation when behaviour does not change.
+
+### 5. Expecting cancelled runs to pass checks
+
+A cancelled run is not a green tick. Required checks read the newest commit runs. That is correct behaviour, but it surprises people watching old runs.
+
+## Go deeper
+
+The official concurrency guide explains groups, cancellation and queue behaviour. It is the authority for this tutorial.
+
+[Control the concurrency of workflows and jobs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+
+The workflow syntax reference defines the concurrency key formally. Consult it for allowed contexts in group expressions.
+
+[Workflow syntax for GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+
+For internal next steps, revisit {{link:CRS-0015}} for GitHub foundations. Then continue to {{link:BLG-13188}} for matrix testing. Terminal practice in {{link:BLG-10142}} supports local YAML checks.
+
+## Frequently asked questions
+
+**What does the concurrency key do in GitHub Actions?**
+
+It places workflow runs or jobs into a named group. Only one run in the group proceeds at a time. With cancel in progress enabled, a newer run cancels the older one.
+
+**How do you cancel older runs automatically?**
+
+Add a concurrency block with a group name and set cancel in progress to true. When a newer run enters the same group, GitHub cancels the run already in progress.
+
+**What should the concurrency group name contain?**
+
+Include the workflow name and the branch reference. That groups runs per branch, so pushes to different branches do not cancel each other by accident.
+
+**Should deployments use cancel in progress?**
+
+Usually no. Cancelling a deployment midway can leave a system half updated. Deployments often queue instead, while test runs on branches cancel freely.
+
+**Was this workflow run on GitHub for the article?**
+
+No. GitHub Actions cannot run in the writing environment. The YAML was parsed and validated locally, and behaviour follows official GitHub documentation checked on 2026-12-15.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

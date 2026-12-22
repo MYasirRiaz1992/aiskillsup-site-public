@@ -1,0 +1,219 @@
+---
+id: BLG-12930
+title: "What is sequence packing in fine tuning and why does it waste fewer tokens?"
+slug: what-is-sequence-packing-in-fine-tuning-and-why-does-it-waste-fewer-tokens
+description: "Sequence packing joins short fine tuning examples into one training row, cutting padding tokens so the model spends compute on real text."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+articleType: "What is"
+topics: ["sequence packing", "fine tuning", "padding tokens", "training efficiency"]
+entities: ["sequence packing", "padding", "token", "fine tuning"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sequence packing fine tuning fewer wasted tokens"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What is sequence packing in simple words?"
+    a: "Sequence packing joins several short training examples into one fixed length row. The row holds more real tokens and fewer empty padding tokens."
+  - q: "Why does padding waste training time?"
+    a: "Padding fills empty space so rows in a batch share one length. The model still processes those positions, even though they carry no useful text."
+  - q: "Can packed examples affect each other?"
+    a: "Good packing tools separate examples with attention masks or position resets. Without that separation, one example could read text from the example before it."
+  - q: "When does packing help most?"
+    a: "Packing helps most when many examples are much shorter than the maximum sequence length. Long examples that already fill a row gain very little."
+  - q: "Does packing change what the model learns?"
+    a: "Packing should not change the lesson in each example. It changes how examples share rows, while labels and example boundaries stay clear."
+---
+Sequence packing in fine tuning joins several short training examples into one fixed length row instead of padding each example on its own. Padding tokens fill empty space, and the model still spends compute on those empty positions. Packing replaces much of that empty space with real text, so fewer tokens are wasted.
+
+Think of a bus with many empty seats. Padding sends one passenger in each large bus. Packing puts several passengers in one bus, while keeping their tickets separate. The journey becomes cheaper because fewer seats travel empty.
+
+The course {{link:CRS-0022}} gives the wider language model picture. Start with {{link:BLG-10172}} for fine tuning basics, then read {{link:BLG-10171}} to compare fine tuning with retrieval. Tokens themselves are explained in {{link:BLG-10167}}.
+
+<KeyFacts facts={[
+  { label: "Main idea", value: "Join short examples into one row" },
+  { label: "What it reduces", value: "Padding tokens and wasted compute" },
+  { label: "Sample row length", value: "256 tokens" },
+  { label: "Sample real tokens", value: "605 tokens across 6 examples" },
+  { label: "Padding before packing", value: "931 tokens in the toy sample" },
+  { label: "Padding after packing", value: "163 tokens in the toy sample" },
+]} />
+
+## Why training rows have a fixed length
+
+A language model reads text as tokens. A token is a small piece of text, often part of a word. During training, examples are grouped into batches. A batch is easier to process when every row has the same length.
+
+Your examples rarely share one natural length. One support reply may use 60 tokens. Another may use 140 tokens. If the chosen sequence length is 256, each short example needs padding to reach 256.
+
+Padding is not harmful by itself. It is simply empty filler. The problem is scale. Thousands of padded rows can contain more filler than real text. Your hardware then spends time and memory on positions that teach nothing.
+
+This is why token counting matters before training starts. You can practise counting in {{link:BLG-10524}}. Preparing clean examples first is covered in {{link:BLG-10529}}.
+
+## How packing fills the empty space
+
+Packing places more than one example in the same row. A separator token may mark where one example ends. The next example then starts in the space that padding would have used.
+
+Imagine a row that holds 256 tokens. One example uses 120 tokens. A second uses 95 tokens. Together they use 215 tokens, leaving 41 padding tokens. Two separate rows would use 512 positions for the same text.
+
+The saving grows when examples are short. It shrinks when examples already fill most of a row. Packing is therefore a data shape decision, not magic. You should measure your example lengths before you switch it on.
+
+Good packing also protects example boundaries. Attention is the part of the model that lets tokens look at earlier tokens. A correct setup stops tokens in one example from attending to the previous example. Position numbers may also restart for each example. Without those safeguards, unrelated examples could leak into each other.
+
+## Worked example: six short examples in 256 token rows
+
+This is a labelled toy simulation in Python. No live model was trained. The numbers only count tokens in invented example lengths.
+
+Six sample examples have lengths of 120, 95, 140, 80, 110 and 60 tokens. Their real total is 605 tokens. Without packing, each example takes one 256 token row. Six rows hold 1,536 positions, so padding uses 931 positions. That is about 60.6 percent of all positions.
+
+A simple greedy packer walks through the list in order. It adds an example to the current row when it fits. Otherwise it starts a new row.
+
+```python
+lengths = [120, 95, 140, 80, 110, 60]
+row_length = 256
+
+rows = []
+current = []
+for length in lengths:
+    if sum(current) + length <= row_length:
+        current.append(length)
+    else:
+        rows.append(current)
+        current = [length]
+rows.append(current)
+
+real_tokens = sum(lengths)
+packed_positions = len(rows) * row_length
+print(rows)
+print("real tokens", real_tokens)
+print("packed positions", packed_positions)
+print("padding after packing", packed_positions - real_tokens)
+```
+
+The exact output was this.
+
+```text
+[[120, 95], [140, 80], [110, 60]]
+real tokens 605
+packed positions 768
+padding after packing 163
+```
+
+Three packed rows now hold the same six examples. Padding falls from 931 tokens to 163 tokens. The packed layout uses 768 positions instead of 1,536 positions. In this toy sample, the position count is cut in half.
+
+Real training also needs separator tokens and labels. Those details change the exact count. The direction stays the same when examples are short. More of each row carries real text.
+
+<DataTable
+  caption="Padding in the toy sample before and after packing"
+  columns={["Layout", "Rows", "Positions", "Real tokens", "Padding tokens"]}
+  rows={[
+    ["One example per row", "6", "1536", "605", "931"],
+    ["Packed examples", "3", "768", "605", "163"],
+    ["Saving", "3 fewer rows", "768 fewer positions", "Same text", "768 fewer padding tokens"],
+  ]}
+  source="Toy Python simulation with invented lengths, computed 2026-12-15"
+/>
+
+## What packing does not fix
+
+Packing does not fix poor training data. Wrong answers stay wrong when they share a row. Repeated examples still teach repetition. A packing tool cannot judge quality for you.
+
+Packing also does not remove the need for a sensible sequence length. If your longest examples need 2,000 tokens, a 256 token row will cut them off. Truncation means cutting text that does not fit. You must check whether cutting removes the answer you wanted to teach.
+
+Very long rows can also slow each step. A batch with a few huge rows may use much memory. The best setting balances example length, batch size and hardware memory. There is no single best number for every project.
+
+Data quality checks still come first. Spotting label errors is covered in {{link:BLG-12528}}. A good training example is explained in {{link:BLG-11130}}.
+
+<Callout type="warning" title="Check example boundaries before you trust packing">
+  Packing without attention separation can let one example read the previous example. Confirm that your training tool masks attention across boundaries and handles labels correctly.
+</Callout>
+
+## When packing helps and when it barely helps
+
+Packing helps most with short chat replies, classification text and short question and answer pairs. These datasets often mix many small examples with a large maximum length. The empty space is large, so the saving is large.
+
+Packing helps little when most examples nearly fill the row. If each example uses 240 tokens in a 256 token row, only 16 tokens remain. Another full example cannot fit there. Sorting or grouping similar lengths may help more in that case.
+
+Grouping by length is a related idea. Examples of similar length share a batch, so padding stays small. Packing goes further by sharing one row. Some tools offer both options, and you can compare token counts before training.
+
+Always compare the same dataset with packing on and off. Count real tokens, padding tokens and rows. Also check that no example was dropped or cut in a harmful way. A smaller token count is only good when the lessons stay intact.
+
+## How to check a packing setup safely
+
+First, look at the length spread of your examples. Count how many are short, medium and long. If most examples are short, packing is worth testing.
+
+Second, inspect a few packed rows by hand. You should see clear separators between examples. Labels should cover only the parts you want the model to learn. Prompt masking choices are separate from packing, and they still need care.
+
+Third, run a tiny training job before a full run. Watch memory use, step time and loss. Loss is a number that shows how wrong the model predictions are. A sudden strange loss can signal a boundary or label problem.
+
+Finally, keep a small validation set aside. Validation examples are not used for training. They show whether the model improved on fresh examples. Splitting training and validation data is covered in {{link:BLG-12729}}, and checking improvement is covered in {{link:BLG-10729}}.
+
+## A simple way to estimate your saving
+
+You do not need a training run to estimate the saving. Tokenise a sample of your examples first. Write down each length, then compare two layouts on paper or in a small script.
+
+In the first layout, every example takes one full row. Multiply the number of examples by the row length. Subtract the real token total. The result is your padding count without packing.
+
+In the second layout, pack the same lengths with the same row length. Count the packed rows, then repeat the same subtraction. The difference between the two padding counts is your estimated saving.
+
+Try more than one row length while you test. A shorter row may pack tightly but cut long examples. A longer row may protect long examples but leave more empty space. The right choice protects the answer text first and saves tokens second.
+
+Also look at the longest examples on their own. Averages can hide them. If a small group of examples carries important long answers, give those examples room. Efficiency should never delete the lesson you most need to teach.
+
+## Common mistakes
+
+### 1. Packing without boundary protection
+
+Tokens from one example may attend to the previous example. The model can then learn links that do not exist. Use a tool that separates packed examples correctly.
+
+### 2. Choosing a row length that cuts answers
+
+A short row can truncate long examples. The question may survive while the answer disappears. Check the longest examples before training.
+
+### 3. Assuming packing always saves the same amount
+
+Savings depend on example lengths. Short examples save a lot. Long examples save very little. Measure your own dataset.
+
+### 4. Forgetting separator and label tokens
+
+Separators and special tokens also take space. A hand count that ignores them will overstate the saving. Count the final tokenised rows.
+
+### 5. Skipping data quality checks
+
+Packing makes training more efficient, not more correct. Clean labels and clear answers still decide the result.
+
+## Go deeper
+
+Read the research paper [Efficient training of language models to fill in the middle](https://arxiv.org/abs/2107.02027), checked on 2026-12-15, for background on training format choices.
+
+Read the official [OpenAI model optimisation guide](https://developers.openai.com/api/docs/guides/model-optimization), checked on 2026-12-15, for fine tuning guidance from a provider.
+
+On this site, continue with {{link:BLG-10528}} for LoRA settings and {{link:BLG-10728}} for full fine tuning compared with LoRA. The course {{link:CRS-0022}} ties the ideas together. As practice, take ten example lengths from a sample file, pack them by hand into 256 token rows, and count the padding before and after.
+
+## Frequently asked questions
+
+**What is sequence packing in simple words?**
+
+Sequence packing joins several short training examples into one fixed length row. The row holds more real tokens and fewer empty padding tokens.
+
+**Why does padding waste training time?**
+
+Padding fills empty space so rows in a batch share one length. The model still processes those positions, even though they carry no useful text.
+
+**Can packed examples affect each other?**
+
+Good packing tools separate examples with attention masks or position resets. Without that separation, one example could read text from the example before it.
+
+**When does packing help most?**
+
+Packing helps most when many examples are much shorter than the maximum sequence length. Long examples that already fill a row gain very little.
+
+**Does packing change what the model learns?**
+
+Packing should not change the lesson in each example. It changes how examples share rows, while labels and example boundaries stay clear.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

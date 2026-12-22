@@ -1,0 +1,216 @@
+---
+id: BLG-12897
+title: "Why Every Lambda in a Python Loop Prints the Last Value"
+slug: why-every-lambda-in-a-python-loop-prints-the-last-value
+description: "Lambdas created in a Python loop all print the last value because closures read the variable late. Bind the value as a default argument instead."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+articleType: "Mistakes to avoid"
+topics: ["python lambda loop", "late binding closures", "default argument binding"]
+entities: ["lambda function", "closure", "loop variable", "default argument"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "python lambda loop late binding last value closure"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why do all my lambdas print the last loop value?"
+    a: "Each lambda reads the loop variable when it is called, not when it is created. By then the loop has finished and the variable holds the last value."
+  - q: "How does a default argument fix the lambda loop problem?"
+    a: "Default arguments are evaluated when the function is created. Binding the loop variable as a default stores the current value inside each lambda."
+  - q: "Does this affect normal functions defined in a loop too?"
+    a: "Yes. Any function that closes over the loop variable reads it late, whether it is a lambda or a def function."
+  - q: "What is late binding in Python?"
+    a: "Late binding means a closure looks up the variable at call time. The value it finds is whatever the variable holds then, not at creation."
+  - q: "Are there other fixes besides default arguments?"
+    a: "Yes. A factory function that takes the value as a parameter also works, because each call creates a fresh variable for the closure."
+---
+Every lambda in a Python loop prints the last value because the lambda reads the loop variable when it is called, not when it is created. By the time you call them, the loop has finished and the variable holds its final value. Binding the current value as a default argument fixes it, because defaults are evaluated at creation time. All examples here ran for real in Python, with exact output quoted.
+
+This bug feels like Python is mocking you. You build three handlers for three course names, carefully, one per loop pass. Then all three print the same final name. The code looks right, the list has three functions, and yet the output repeats one value.
+
+The course {{link:CRS-0029}} covers Python in depth. Functions without repetition sit in {{link:BLG-10005}}, loops for beginners are explained in {{link:BLG-10006}}, and Python mistakes beginners make are covered in {{link:BLG-10008}}.
+
+<KeyFacts facts={[
+  { label: "Symptom", value: "Every lambda prints the last value" },
+  { label: "Cause", value: "Closures read variables at call time" },
+  { label: "Name of the behaviour", value: "Late binding" },
+  { label: "Fix", value: "Bind the value as a default argument" },
+  { label: "Practice output", value: "React three times, then each name once" },
+  { label: "Golden rule", value: "Capture values, not variables" },
+]} />
+
+## The loop that builds three identical handlers
+
+The practice code built one small function per course name and stored them in a list, the way you might build button handlers or menu actions.
+
+```python
+names = ["Python", "SQL", "React"]
+handlers = []
+for name in names:
+    handlers.append(lambda: print(name))
+
+for handler in handlers:
+    handler()
+```
+
+The output was exactly this.
+
+```text
+React
+React
+React
+```
+
+Three handlers, three calls, one name. Nothing in the loop looks wrong, which is why this mistake survives code review. The list really holds three separate function objects. They simply all read the same variable.
+
+Lambda functions in plain words are covered in {{link:BLG-10603}}.
+
+## Why closures read the variable late
+
+A closure is a function that remembers variables from the scope where it was created. The key detail is what it remembers. It remembers the variable itself, not a copy of the value the variable held at that moment.
+
+The loop reuses one variable, name, for every pass. Each lambda closes over that same variable. When the loop ends, name holds React, the last value assigned. Every handler, called afterwards, looks up name and finds React.
+
+Python documentation describes this in its programming FAQ as late binding: the value is looked up when the function is called. The behaviour is consistent and sometimes useful, since a closure can see updates made after its creation. In a loop building handlers, it is almost never what you want.
+
+The same trap exists in JavaScript closures, covered in {{link:BLG-10411}}, although modern JavaScript loop declarations soften it. Python gives you no such shelter, so the explicit fix matters.
+
+<DataTable caption="What each handler prints, before and after the fix" columns={["Handler", "Created during pass", "Prints before fix", "Prints after fix"]} rows={[["First", "Python", "React", "Python"], ["Second", "SQL", "React", "SQL"], ["Third", "React", "React", "React"]]} />
+
+## Worked example: binding the value as a default argument
+
+Default argument values are evaluated once, when the function is created. That timing is usually a warning sign with mutable defaults, but here it is exactly the tool needed. Giving the lambda a default parameter bound to the current loop value stores a copy of that value inside each handler.
+
+```python
+names = ["Python", "SQL", "React"]
+handlers = []
+for name in names:
+    handlers.append(lambda name=name: print(name))
+
+for handler in handlers:
+    handler()
+```
+
+The output was exactly this.
+
+```text
+Python
+SQL
+React
+```
+
+Read the lambda signature slowly. The parameter is also called name, and its default is the loop variable name at creation time. On the first pass the default stores Python, on the second SQL, on the third React. Inside the lambda, the parameter shadows the outer variable, so printing name prints the stored copy.
+
+The shadowing name trick is idiomatic Python, but a clearer parameter name helps beginners. Naming the parameter captured, with the loop variable as its default, says the same thing with less confusion. Either shape works, because the mechanism is the default evaluation timing.
+
+<Callout type="warning" title="The default trick depends on evaluation timing">
+  This fix works because defaults are evaluated at creation time. The same timing makes mutable default values, such as a list, shared between calls. Use the timing deliberately in both cases.
+</Callout>
+
+## The factory function alternative
+
+A factory function solves the same problem with clearer structure. The factory takes the value as a parameter and returns a handler that closes over that parameter. Each factory call creates a fresh variable, so each handler captures its own.
+
+```python
+def make_handler(course_name):
+    return lambda: print(course_name)
+
+handlers = [make_handler(name) for name in names]
+```
+
+This shape reads well when the handler does more than print one value. It also avoids the doubled name in the signature. For a one line handler, the default argument form is shorter. For anything larger, the factory, or a plain def inside the loop with a default binding, is easier to maintain.
+
+Normal functions defined in a loop have the identical late binding behaviour. A def statement does not copy loop values either. Whichever shape you choose, the capture must be explicit.
+
+Functions returning None unexpectedly are covered in {{link:BLG-11696}}, another small function surprise.
+
+## Where this bug hides in real code
+
+Button and menu handlers are the classic hiding place. You loop over actions, attach a callback to each, and every button triggers the last action. The interface looks correct until someone clicks the first button.
+
+Scheduled jobs and retry queues hide it too. A loop that registers tasks with different delays or targets can end up registering the final values several times. The failure appears later, when the tasks run, far from the loop that built them.
+
+Test data builders hit a quieter version. A loop creating check functions for several cases produces checks that all test the last case, and the suite passes while testing almost nothing. That version is dangerous precisely because nothing looks broken.
+
+The mutable default argument trap, the timing cousin of this bug, is covered in {{link:BLG-12698}}.
+
+## Testing handler lists properly
+
+Call every handler in your test, not only the last one. The last handler prints the correct value even in the buggy version, so a test that checks only it passes while the bug ships. Assert the full list of outputs in order.
+
+A quick mental test also helps during review. Whenever a function is created inside a loop, ask what it captures and when that variable stops changing. If the function outlives the loop pass, it needs an explicit capture.
+
+Refactors deserve a retest here. Converting a factory back into an inline lambda, or removing a default that looks redundant, reintroduces the bug silently. The default binding looks like clutter to a reader who does not know the story, so a short comment explaining it protects the fix.
+
+## Checking whether a closure captured what you think
+
+Python lets you inspect a closure, which turns this invisible bug into visible evidence. The function object carries its captured cells, and reading them shows which variables were captured. In the buggy version, every handler captures the same cell. In the default argument version, the value sits in the defaults instead, one per handler.
+
+You rarely need that inspection in daily work, but it settles arguments. When a teammate insists each lambda must have copied the value, printing the captured cells ends the debate in one run. It also helps when the loop variable is renamed during refactoring and handlers quietly start reading a different variable.
+
+A simpler everyday check is to call the handlers immediately after building them, during development, and read the outputs in order. The bug announces itself at once when all outputs match the final value. Building that check into a test, as described earlier, keeps it announced forever.
+
+The deeper lesson generalises beyond lambdas. Whenever code creates functions inside a loop, for callbacks, validators, retries or menu actions, the capture question applies. Ask what each function reads, when that variable stops changing, and whether the function will run before or after that moment. If it runs after, bind the value explicitly at creation time.
+
+That question also protects you in other languages. Closure semantics differ in detail, but the pattern of functions outliving a loop is universal. Developers who ask the capture question by habit rarely ship the repeated last value bug twice.
+
+List comprehensions deserve a mention, because they look like they should help. Building handlers inside a comprehension still creates closures over the comprehension variable, and the same late reading applies when the handlers run later. The default binding or factory fix works inside a comprehension exactly as it does in a plain loop, so reach for it there too.
+
+A related shape is the loop that registers callbacks with a library, such as a scheduler or a user interface toolkit. The library stores your functions and calls them long after the loop ends, which is the latest possible reading time. Those registrations are where this bug does its most visible damage, and where an explicit capture earns its keep most clearly.
+
+## Common mistakes
+
+### 1. Assuming each lambda copies the loop value
+
+Closures capture variables, not values. Without an explicit binding, every handler reads the final value.
+
+### 2. Testing only the last handler
+
+The last handler is correct even when the bug is present. Check every handler output in order.
+
+### 3. Removing the default binding as clutter
+
+The doubled name in the signature is the fix, not a typo. Comment it so the next reader keeps it.
+
+### 4. Expecting def to behave differently from lambda
+
+Both close over the loop variable and read it late. The capture must be explicit either way.
+
+### 5. Blaming the list for holding one function
+
+The list holds separate functions. They share one variable, which is a different problem with a different fix.
+
+## Go deeper
+
+Read the official explanation: [Programming FAQ in the Python documentation](https://docs.python.org/3/faq/programming.html)
+
+Read how default values work: [More on defining functions in the Python tutorial](https://docs.python.org/3/tutorial/controlflow.html)
+
+Continue with {{link:CRS-0029}}, {{link:BLG-10005}} and {{link:BLG-10603}}. Practise by building handlers for three names, printing the repeated last value, then adding the default binding and printing each name once.
+
+## Frequently asked questions
+
+**Why do all my lambdas print the last loop value?**
+
+Each lambda reads the loop variable when it is called, not when it is created. By then the loop has finished and the variable holds the last value.
+
+**How does a default argument fix the lambda loop problem?**
+
+Default arguments are evaluated when the function is created. Binding the loop variable as a default stores the current value inside each lambda.
+
+**Does this affect normal functions defined in a loop too?**
+
+Yes. Any function that closes over the loop variable reads it late, whether it is a lambda or a def function.
+
+**What is late binding in Python?**
+
+Late binding means a closure looks up the variable at call time. The value it finds is whatever the variable holds then, not at creation.
+
+**Are there other fixes besides default arguments?**
+
+Yes. A factory function that takes the value as a parameter also works, because each call creates a fresh variable for the closure.

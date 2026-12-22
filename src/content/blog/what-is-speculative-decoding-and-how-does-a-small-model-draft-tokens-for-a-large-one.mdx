@@ -1,0 +1,190 @@
+---
+id: BLG-12926
+title: "What is speculative decoding and how does a small model draft tokens for a large one?"
+slug: what-is-speculative-decoding-and-how-does-a-small-model-draft-tokens-for-a-large-one
+description: "Speculative decoding lets a small model draft several tokens while a large model checks them in one pass and keeps the accepted ones."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["speculative decoding", "draft model", "LLM inference", "token generation"]
+entities: ["speculative decoding", "draft model", "target model", "acceptance rate"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "speculative decoding small model draft tokens"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does the small draft model do?"
+    a: "It quickly guesses the next few tokens. Those guesses are cheap to produce, and the large model then checks them all in a single pass."
+  - q: "Does speculative decoding change answer quality?"
+    a: "Correct implementations preserve the output distribution of the large model. The draft only proposes tokens, and the large model decides what is kept."
+  - q: "What happens when a drafted token is rejected?"
+    a: "Generation keeps the accepted tokens before it and discards the rest of the draft. The large model supplies a corrected token, and drafting starts again."
+  - q: "When does speculative decoding help most?"
+    a: "It helps when the draft model agrees with the large model often and drafting is much cheaper than large model steps. Predictable text gives high acceptance."
+  - q: "Why not just use the small model alone?"
+    a: "The small model is faster but weaker. Speculative decoding aims for large model quality at closer to small model speed."
+---
+Speculative decoding speeds up a large language model by letting a small, fast model draft the next few tokens. The large model then checks all the drafted tokens in one parallel pass instead of generating them one by one. Tokens it accepts are kept. The first token it rejects is replaced with its own choice, and the rest of the draft is thrown away. When drafts are usually right, several tokens arrive for roughly the cost of one large model step.
+
+The trick works because checking is cheaper than generating. A large model step that scores several candidate tokens at once costs little more than a step that produces one token, since the hardware is often waiting on memory rather than arithmetic. Drafting turns that idle capacity into progress.
+
+The course {{link:CRS-0022}} covers large language models in depth. Read {{link:BLG-10166}} for what an LLM is and {{link:BLG-10168}} for how prediction works. Tokens are explained in {{link:BLG-10167}}, and drafting operates on tokens, not whole words.
+
+<KeyFacts facts={[
+  { label: "Draft model", value: "Small and fast, guesses ahead" },
+  { label: "Target model", value: "Large model checks and decides" },
+  { label: "Sample draft length", value: "4 tokens per round" },
+  { label: "Sample acceptance", value: "27 of 40 drafted tokens accepted" },
+  { label: "Sample output", value: "37 tokens from 10 checking rounds" },
+  { label: "Quality effect", value: "None in a correct implementation" },
+]} />
+
+## Why one token at a time is slow
+
+Standard generation is sequential. The model produces one token, appends it to the context, and runs again for the next token. A 500 token answer needs 500 large model steps, and each step must load the model weights from memory. That memory traffic, repeated hundreds of times, dominates the waiting time.
+
+Notice the waste. During each step, the hardware could score several positions at once with little extra cost, because the expensive part is fetching weights, not the arithmetic for one more position. Sequential decoding leaves that capacity unused.
+
+Speculative decoding fills the gap with guesses. If the guesses are right, one weight loading serves several tokens. If they are wrong, little is lost beyond the cheap drafting work. The companion explainer in {{link:BLG-30322}} frames the same idea for general readers.
+
+## One speculative round, step by step
+
+First, the draft model generates a short run of tokens, often around four or five, using its own fast steps. It also records how confident it was in each guess. Then the large model processes the current context plus the drafted tokens in a single pass, computing its own probability distribution at each drafted position.
+
+Next comes verification. Each drafted token is compared against what the large model would have produced. In the original method, an acceptance rule based on both probability distributions decides whether each token stands. This rule is designed so the final output follows exactly the distribution of the large model alone.
+
+Accepted tokens are appended to the answer. At the first rejection, the large model supplies a replacement token sampled from an adjusted distribution, and the remaining draft is discarded. If every drafted token is accepted, the large model also contributes one extra bonus token from its final distribution. Either way, each round yields at least one token, so progress never stalls. Sampling rules behind this appear in {{link:BLG-12722}}.
+
+<Callout type="note" title="The draft proposes, the large model disposes">
+  Nothing reaches the user on the authority of the small model. Every kept token passed the large model check, which is why quality is preserved while speed improves.
+</Callout>
+
+## Worked example: ten drafting rounds
+
+No live model runs here, so this is a labelled illustration with invented acceptance counts. The draft model proposes 4 tokens per round for 10 rounds. The list shows how many drafted tokens were accepted in each round. Each round also yields one extra token from the large model, either a correction or a bonus.
+
+```python
+accepted = [4, 3, 2, 4, 1, 4, 3, 0, 4, 2]
+draft_length = 4
+
+total_accepted = sum(accepted)
+total_drafted = draft_length * len(accepted)
+tokens_produced = total_accepted + len(accepted)
+
+print("accepted", total_accepted, "of", total_drafted)
+print("acceptance rate", round(total_accepted / total_drafted, 3))
+print("tokens produced", tokens_produced)
+print("tokens per round", tokens_produced / len(accepted))
+```
+
+The exact output from running that code was this.
+
+```text
+accepted 27 of 40
+acceptance rate 0.675
+tokens produced 37
+tokens per round 3.7
+```
+
+The acceptance rate is 67.5 percent. Ten checking rounds produced 37 tokens, an average of 3.7 tokens per round. Without drafting, those 37 tokens would have needed 37 large model steps. Drafting cost ten small model runs of four tokens each, which is cheap by comparison when the draft model is much smaller.
+
+Round eight accepted nothing. That round still produced one corrected token, so it was no worse than ordinary decoding apart from wasted draft effort. The average is what matters, and the average depends on how well the draft model matches the large one on your kind of text. Greedy against sampling choices affect matching, as {{link:BLG-11725}} shows.
+
+<DataTable
+  caption="Illustrated acceptance across ten drafting rounds"
+  columns={["Round type", "Rounds", "Tokens produced"]}
+  rows={[
+    ["All 4 accepted", "4 rounds", "5 tokens each with bonus"],
+    ["Partly accepted", "5 rounds", "Accepted tokens plus one correction"],
+    ["None accepted", "1 round", "1 corrected token"],
+    ["Total", "10 rounds", "37 tokens"],
+  ]}
+  source="Invented counts for teaching, computed in Python, 2026-12-15"
+/>
+
+## Choosing a draft model and draft length
+
+The draft model must share the tokenizer with the large model, or tokens will not line up for checking. It should be much cheaper per step, yet similar enough in behaviour to guess well. A small model from the same family is the usual choice, sometimes fine tuned to imitate the large model.
+
+Draft length is a balance. Longer drafts win more when acceptance is high, but waste more when an early token fails, because everything after the failure is discarded. Systems may adapt the length based on recent acceptance, drafting longer on predictable text and shorter on surprising text.
+
+Some methods skip a separate draft model. Extra prediction heads on the large model itself can propose tokens, or earlier text can be reused when answers repeat prompt material. The verification idea stays the same. Transformer mechanics behind the check pass appear in {{link:BLG-10324}}.
+
+## When it helps and when it does not
+
+Speculative decoding helps most at low batch sizes, where one user waits on one answer and hardware sits underused. Predictable text such as code, summaries of supplied text and formulaic replies gives high acceptance. The gain shrinks when many users share the server, because batching already fills the hardware.
+
+It helps least when the draft model disagrees often, such as on unusual creative text, or when drafting itself is not much cheaper than the large model step. Memory also matters, since both models and their caches must fit. Token budgets for planning appear in {{link:BLG-11925}}.
+
+For users, the visible effect is simply faster streaming at the same quality. For builders, it is a serving optimisation to measure on real traffic, not a quality feature. Report acceptance rate and tokens per round alongside latency, so gains can be explained rather than asserted.
+
+## Why verification can run in parallel
+
+Generation must be sequential because each token depends on the ones before it. Verification is different. The drafted tokens are already known, so the large model can score every drafted position in one pass, the same way it processes a prompt during prefill. It compares each draft token with the distribution it computes at that position, given the accepted context before it.
+
+That parallel check is the whole source of the saving. One expensive pass over the weights judges several tokens instead of producing one. The draft model pays small sequential costs to create the candidates. As long as drafting plus one check beats several large steps, the method wins.
+
+Notice what verification does not do. It does not ask the large model to generate alternatives for every position in words. It works entirely with probability distributions over tokens. The acceptance rule then converts those distributions into keep or replace decisions while preserving the large model output distribution. The mathematics is careful, but the user facing result is simple. Same answers, sooner.
+
+## Measuring whether it worked
+
+Report three numbers together. Acceptance rate shows how often drafts survive. Tokens per round shows how much each check produces. End to end latency shows what users actually feel, including drafting overhead and server load. Any one number alone can mislead.
+
+A high acceptance rate with a slow draft model may gain little. Fast rounds under light load may vanish when the server fills with other users. Honest measurement uses realistic prompts, realistic concurrency and the same quality settings before and after. That discipline separates a real optimisation from a demo.
+
+## Common mistakes
+
+### 1. Thinking the small model writes the answer
+
+The small model only proposes. The large model verifies every token, and rejected work is discarded before it reaches the user.
+
+### 2. Expecting a fixed speed up
+
+Gains depend on acceptance rate, draft cost and server load. Measure on your own text instead of quoting a headline multiplier.
+
+### 3. Drafting too far ahead
+
+Long drafts waste work when an early token fails. Tune draft length to observed acceptance.
+
+### 4. Pairing models with different tokenizers
+
+Verification compares tokens directly. Mismatched tokenizers break the method, however good each model is alone.
+
+### 5. Ignoring batch size effects
+
+Busy servers already use hardware well through batching. Speculative decoding shines when capacity would otherwise sit idle.
+
+## Go deeper
+
+Read the [Fast Inference from Transformers via Speculative Decoding paper](https://arxiv.org/abs/2211.17192), checked on `2026-12-15`, for the original method and acceptance rule. Read the [Accelerating Large Language Model Decoding with Speculative Sampling paper](https://arxiv.org/abs/2302.01318), checked on `2026-12-15`, for the parallel formulation from another team.
+
+On this site, continue with {{link:BLG-30322}} for the companion explainer and {{link:BLG-11725}} for decoding choices. The course {{link:CRS-0022}} and {{link:BLG-10167}} keep the foundations close. As practice, rerun the illustration with every round accepting only one token and note the tokens per round.
+
+## Frequently asked questions
+
+**What does the small draft model do?**
+
+It quickly guesses the next few tokens. Those guesses are cheap to produce, and the large model then checks them all in a single pass.
+
+**Does speculative decoding change answer quality?**
+
+Correct implementations preserve the output distribution of the large model. The draft only proposes tokens, and the large model decides what is kept.
+
+**What happens when a drafted token is rejected?**
+
+Generation keeps the accepted tokens before it and discards the rest of the draft. The large model supplies a corrected token, and drafting starts again.
+
+**When does speculative decoding help most?**
+
+It helps when the draft model agrees with the large model often and drafting is much cheaper than large model steps. Predictable text gives high acceptance.
+
+**Why not just use the small model alone?**
+
+The small model is faster but weaker. Speculative decoding aims for large model quality at closer to small model speed.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

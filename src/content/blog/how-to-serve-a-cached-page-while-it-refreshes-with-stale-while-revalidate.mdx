@@ -1,0 +1,219 @@
+---
+id: BLG-13271
+title: "How to Serve a Cached Page While It Refreshes with stale-while-revalidate"
+slug: how-to-serve-a-cached-page-while-it-refreshes-with-stale-while-revalidate
+description: "Serve a cached page at once with stale-while-revalidate while the browser refreshes it in the background, and choose safe cache times for articles."
+category: "Web Development"
+subcategory: "Performance"
+articleType: "How to"
+topics: ["stale-while-revalidate", "cache-control header", "browser cache", "page speed"]
+entities: ["Cache-Control", "stale-while-revalidate", "HTTP caching"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "stale while revalidate cache header refresh page"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does stale-while-revalidate actually do?"
+    a: "It lets the cache serve a slightly old copy at once while it fetches a fresh copy in the background. The next visit then uses the refreshed copy."
+  - q: "How old can the served copy be?"
+    a: "Only as old as your settings allow. The fresh period comes from max-age, and the extra stale window comes from the stale-while-revalidate value in seconds."
+  - q: "Is this safe for account or payment pages?"
+    a: "No. Pages with private or fast changing data need stricter rules. Use this pattern for public articles and listings that tolerate being a little old."
+  - q: "Was a real browser cache tested for this guide?"
+    a: "No. Browser rendering is not available in this workspace. A Python model ran the age rules on sample times, and the header behaviour follows official documentation."
+  - q: "Why did my updated article not appear at once?"
+    a: "A reader with a stale copy sees the old version for that visit while the cache refreshes behind the scenes. The following visit shows the update."
+---
+You serve a cached page while it refreshes by adding `stale-while-revalidate` to the `Cache-Control` header. The browser shows the stored copy at once, even when it is slightly old. Meanwhile it fetches a fresh copy in the background for the next visit. This guide was checked on 2026-12-15.
+
+One honest limit belongs up front. A browser cache cannot run in this workspace, so no real cache behaviour was observed here. What ran for real is a Python model of the age rules with sample times. The header behaviour itself follows official documentation verified today.
+
+The course {{link:CRS-0001}} explains how browsers fetch pages. Speed checks appear in {{link:BLG-10068}} and slow causes in {{link:BLG-10069}}. Image weight work appears in {{link:BLG-10070}}. Caching is the next lever once the page itself is lean.
+
+<KeyFacts facts={[
+  { label: "Header", value: "Cache-Control on the response" },
+  { label: "Fresh period", value: "Set by max-age in seconds" },
+  { label: "Stale window", value: "Set by stale-while-revalidate" },
+  { label: "Reader sees", value: "Stored copy at once" },
+  { label: "Background work", value: "Fresh copy fetched quietly" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## The problem this pattern solves
+
+A cached page has a freshness deadline. Before the deadline, the browser uses the stored copy happily. After it, a normal cache must check with the server before showing anything. That check makes the reader wait, even when the page barely changed.
+
+Article pages change rarely. A course listing might change once a day. Making every reader wait for a freshness check wastes that stability. The wait feels worst on slow mobile connections, where each request costs real time.
+
+The stale pattern splits the difference. Readers get the stored copy instantly for a limited extra window. The cache refreshes in the background during that window. Freshness arrives one visit later instead of blocking the current visit.
+
+Core Web Vitals context appears in {{link:BLG-10467}}. Faster repeat visits help every timing a reader feels. Caching will not fix a heavy first load, though. Keep image work from {{link:BLG-10070}} in place as well.
+
+## The header, piece by piece
+
+Three directives do the work in this pattern. The `public` directive allows shared caches to store the response. The `max-age` directive sets the fresh period in seconds. The `stale-while-revalidate` directive sets the extra stale window in seconds.
+
+```text
+Cache-Control: public, max-age=60, stale-while-revalidate=300
+```
+
+Read that header as a timeline. For sixty seconds the copy is fresh. For the next three hundred seconds it is stale but usable, while revalidation runs behind the scenes. After three hundred sixty seconds total, the cache must fetch before serving.
+
+Choose numbers from how fast content really changes. A news listing might allow sixty fresh seconds. A stable tutorial might allow an hour. The stale window can be longer than the fresh period, because the background refresh keeps it honest.
+
+Never copy numbers blindly from another site. Their update rhythm is not yours. Ask how old a copy may be before a reader is misled. That answer sets your ceiling.
+
+## Where to set the header
+
+Your server or hosting platform sets response headers. In a small Node server you set the header before sending the page. In a static host you set it in the platform configuration for matching paths.
+
+```js
+res.setHeader(
+  "Cache-Control",
+  "public, max-age=60, stale-while-revalidate=300"
+);
+res.end(pageHtml);
+```
+
+Set the header only on responses that suit it. Public article pages are the classic case. A page showing account data must not be stored by shared caches. Private data needs private rules, and often no storage at all.
+
+Static assets follow a different rhythm. A stylesheet with a versioned file name can be cached for a very long time. The name changes when the content changes. Pages keep stable addresses, so pages need the shorter, refreshing pattern.
+
+Deploy habits appear in {{link:BLG-10073}}. Header changes ship like any other change. Test them on a staging address first. A wrong header can serve old pages far longer than you intended.
+
+## Worked example: one article page across five visits
+
+A browser cache cannot run here, so this example models the age rules in Python. The sample ages are labelled stand in data. The header values match the example above: sixty fresh seconds and a three hundred second stale window.
+
+```python
+max_age, swr = 60, 300
+for age in [30, 60, 120, 360, 400]:
+    if age <= max_age:
+        state = "fresh, serve cache"
+    elif age <= max_age + swr:
+        state = "stale, serve cache and revalidate"
+    else:
+        state = "too old, fetch first"
+    print(age, state)
+```
+
+Running that model printed these exact lines.
+
+```text
+30 fresh, serve cache
+60 fresh, serve cache
+120 stale, serve cache and revalidate
+360 stale, serve cache and revalidate
+400 too old, fetch first
+```
+
+Walk the visits as a reader. At thirty seconds the copy is fresh and instant. At one hundred twenty seconds it is stale, yet still instant, while the cache quietly refreshes. At four hundred seconds the copy is too old, so the reader waits for a fetch.
+
+Notice the boundary at three hundred sixty seconds. That is the last stale moment the header allows. One second later the pattern ends. Boundaries like this are why choosing numbers deserves care.
+
+Imagine you publish a correction at second one hundred. A reader arriving at second one hundred twenty still sees the old text. Their visit triggers the refresh, so the next reader sees the correction. That one visit delay is the price of instant pages.
+
+<Callout type="warning" title="Stale means someone sees the old version">
+  The pattern trades a little freshness for a lot of speed. Use it only where a slightly old copy is acceptable. Corrections and prices may not qualify.
+</Callout>
+
+## Choosing safe values for your pages
+
+Start from the content, not from a template. Ask three questions for each page type. How often does it change? How much harm does an old copy cause? How much do readers gain from instant repeat visits?
+
+<DataTable caption="Choosing cache values by page type" columns={["Page type", "Fresh period idea", "Stale window idea"]} rows={[["Stable tutorial", "3600 seconds", "86400 seconds"], ["Course listing", "300 seconds", "3600 seconds"], ["News style listing", "60 seconds", "300 seconds"], ["Account page", "Do not store publicly", "Do not use this pattern"], ["Checkout page", "Do not store", "Do not use this pattern"]]} />
+
+Those rows are starting points for discussion, not rules. Your update rhythm decides. A tutorial edited weekly tolerates a long stale window. A listing edited hourly does not.
+
+Watch for pages that mix public and private parts. A header showing a reader name makes the whole page personal. Serving that from a shared cache could show one reader to another. Keep personal pages out of public caching entirely.
+
+Speed checks in {{link:BLG-10068}} help you confirm the gain. Repeat visits should feel instant after the header ships. If they do not, check that the header actually reached the response. Hosting layers sometimes override headers silently.
+
+## Checking the header on a live page
+
+You can inspect response headers with curl. The head request asks for headers only. Look for the cache line in the reply.
+
+```bash
+curl -I https://your-site.test/articles/cache-guide/
+```
+
+Replace the address with your own staging page. Confirm the values match your intention. Then load the page twice in a browser and watch the network panel. The second load should come from cache.
+
+Test an update as well. Change a word on the page, wait past the fresh period, and visit again. You should see the old word once, then the new word on the next visit. That sequence proves the background refresh works.
+
+Hero image speed work in {{link:BLG-10869}} pairs well with this pattern. The first visit loads a lean page. Later visits reuse it instantly. Together they cover both kinds of reader experience.
+
+## How this differs from other cache choices
+
+A plain fresh period is the simplest cache rule. The copy serves instantly until it expires, then the next reader waits for a check. That waiting reader pays for the speed everyone else enjoyed. The stale window removes that unlucky wait for a while.
+
+A very long fresh period is the opposite temptation. Readers always get instant pages, but updates can hide for hours. Editors lose trust in publishing. The stale pattern keeps a short fresh period and still avoids the blocking check.
+
+Validation headers play a supporting role. When the cache revalidates in the background, it can ask whether the stored copy still matches. If nothing changed, the server answers with a small not modified response. That saves bandwidth while keeping the copy honest.
+
+Shared caches add another layer. A content delivery network can hold the same public page for many readers. The stale rules apply there too, so one refresh can serve a whole region. That is why the `public` directive matters for article pages.
+
+Private browser caching still helps when shared caching is off. A reader revisiting from the same device reuses their own stored copy. The stale window makes that revisit instant. Both layers follow the same header, so one careful setting covers both.
+
+Choose per page type rather than site wide. Articles, listings and account pages have different freshness needs. One global header forces a compromise that fits none of them. A small table of page types and values keeps the policy clear for the whole team.
+
+## Common mistakes
+
+### 1. Using the pattern on private pages
+
+Account and checkout pages must never sit in shared caches. One reader could receive another reader data. Keep the pattern for public content only.
+
+### 2. Setting a stale window with no fresh period
+
+The stale window extends life after freshness ends. Without a sensible fresh period, behaviour surprises you. Set both values deliberately, every time.
+
+### 3. Expecting updates to appear instantly
+
+A stale copy serves first and refreshes after. Editors who expect instant updates will think publishing broke. Tell your team how the delay works before shipping.
+
+### 4. Caching pages that embed personal data
+
+A public article with a personal greeting is no longer fully public. Shared caching becomes unsafe. Split personal parts out, or skip public caching for that page.
+
+### 5. Forgetting to verify the live header
+
+Configuration files and hosting layers can override each other. The header on the wire is the only truth. Check it with curl after every deploy that touches caching.
+
+## Go deeper
+
+Official documentation defines each directive and its exact meaning. Read it before tuning numbers for production pages. The extension document explains the stale pattern itself and its history.
+
+Read the official reference: [MDN Cache-Control reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control)
+
+Read the official reference: [RFC 5861 stale cache extensions](https://www.rfc-editor.org/rfc/rfc5861.html)
+
+Then revisit {{link:BLG-10069}} for other slow causes and {{link:BLG-10467}} for the vitals picture. Cache the stable pages, keep private pages private, and verify headers after each deploy.
+
+## Frequently asked questions
+
+**What does stale-while-revalidate actually do?**
+
+It lets the cache serve a slightly old copy at once while it fetches a fresh copy in the background. The next visit then uses the refreshed copy.
+
+**How old can the served copy be?**
+
+Only as old as your settings allow. The fresh period comes from max-age, and the extra stale window comes from the stale-while-revalidate value in seconds.
+
+**Is this safe for account or payment pages?**
+
+No. Pages with private or fast changing data need stricter rules. Use this pattern for public articles and listings that tolerate being a little old.
+
+**Was a real browser cache tested for this guide?**
+
+No. Browser rendering is not available in this workspace. A Python model ran the age rules on sample times, and the header behaviour follows official documentation.
+
+**Why did my updated article not appear at once?**
+
+A reader with a stale copy sees the old version for that visit while the cache refreshes behind the scenes. The following visit shows the update.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

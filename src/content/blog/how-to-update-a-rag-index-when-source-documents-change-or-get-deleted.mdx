@@ -1,0 +1,190 @@
+---
+id: BLG-12928
+title: "How to update a RAG index when source documents change or get deleted"
+slug: how-to-update-a-rag-index-when-source-documents-change-or-get-deleted
+description: "Update a RAG index by replacing chunks for edited documents, deleting chunks for removed ones, and testing that stale answers are gone."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+articleType: "How to"
+topics: ["RAG index update", "document deletion", "chunk replacement", "stale answers"]
+entities: ["RAG index", "chunk", "vector database", "document identifier"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "update rag index documents change deleted"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why not rebuild the whole index for every change?"
+    a: "Full rebuilds are simple but slow and costly on large collections. Updating only changed documents keeps the index fresh with far less embedding work."
+  - q: "What must every chunk store to make updates safe?"
+    a: "Every chunk needs the identifier of its source document. That link lets you find and replace or delete all chunks belonging to one document."
+  - q: "How do you handle a deleted document?"
+    a: "Delete every chunk carrying that document identifier, then test questions that used to cite it. The answers should no longer mention the deleted content."
+  - q: "What if an edited document becomes shorter?"
+    a: "Replace the full chunk set for that document rather than overwriting chunk by chunk. Leftover old chunks would otherwise survive and keep answering."
+  - q: "How do you prove stale answers are gone?"
+    a: "Keep a small set of test questions with expected sources. Run them after each update and check that citations point to current documents only."
+---
+To update a RAG index when source documents change, replace the chunks of each edited document and delete the chunks of each removed document, then test that stale answers no longer appear. Every chunk must carry the identifier of its source document. That identifier is the handle that makes surgical updates possible without rebuilding the whole index.
+
+An index that never updates slowly becomes a museum. Policies change, prices move and pages get deleted, while the assistant keeps answering from the old text with full confidence. Citations make the problem visible, because they point to documents that no longer say what the answer claims.
+
+The course {{link:CRS-0022}} covers large language models in depth. Read {{link:BLG-10170}} for RAG foundations and {{link:BLG-10169}} for embeddings. Vector storage itself is covered in {{link:BLG-10175}}, since updates happen inside that store.
+
+<KeyFacts facts={[
+  { label: "Update handle", value: "Source document identifier on every chunk" },
+  { label: "Edited document", value: "Delete old chunks, insert fresh chunks" },
+  { label: "Deleted document", value: "Delete all its chunks, then test" },
+  { label: "Sample index", value: "1240 chunks before the update" },
+  { label: "Sample after update", value: "1228 chunks" },
+  { label: "Proof step", value: "Test questions with expected sources" },
+]} />
+
+## Design for updates before you need them
+
+Updates are easy or painful depending on decisions made at first indexing. Give every document a stable identifier that survives edits. Store that identifier, the document title, the source location and a version or modified date on every chunk. Without those fields, finding the chunks of one document becomes guesswork.
+
+Chunk identifiers should also be predictable. A common pattern combines the document identifier with a chunk number. Predictable identifiers make replacement and deletion precise, and they make duplicate detection simple when an update runs twice.
+
+Keep a record of what was indexed and when. A small table mapping document identifiers to content hashes and chunk counts lets you detect changes automatically. Compare the hash of the current document with the stored hash. Same hash means skip. Different hash means reindex that document. Duplicate chunks before indexing are covered in {{link:BLG-12327}}.
+
+## Detect what changed
+
+Change detection can come from several signals. A content management system may send update events. A scheduled job may list documents and compare modified dates or hashes. A manual process may reindex a named document after an important edit. Any of these beats hoping someone remembers.
+
+Hashes are the most reliable signal because they reflect content, not clocks. Dates can change without content changes, and content can change while a date stays oddly still after a restore. Hash the extracted text you actually chunk, so formatting noise outside the text does not trigger needless work.
+
+Deletions need their own signal. A document missing from the source list, or marked deleted in the source system, should trigger chunk deletion. Soft deleted documents are a trap, because the page still exists in a database while users can no longer see it. The index must follow user visibility, not storage existence. Testing whether answers come from documents appears in {{link:BLG-10928}}.
+
+<Callout type="warning" title="Deleted must mean deleted from the index too">
+  Removing a page from a website does not remove its chunks from your vector database. Until you delete those chunks, the assistant can keep quoting content that should be gone, including private material.
+</Callout>
+
+## Worked example: one edited page and one deleted page
+
+This is a labelled illustration with invented counts, computed exactly. The index holds 1240 chunks. A policy page is edited, and its 18 old chunks are replaced by 15 new chunks because the page became shorter. Another page is deleted, removing its 9 chunks. The code tracks the total.
+
+```python
+chunks_before = 1240
+edited_old = 18
+edited_new = 15
+deleted = 9
+
+chunks_after = chunks_before - edited_old + edited_new - deleted
+print("before", chunks_before)
+print("after edit", chunks_before - edited_old + edited_new)
+print("after deletion too", chunks_after)
+print("net change", chunks_after - chunks_before)
+```
+
+The exact output from running that code was this.
+
+```text
+before 1240
+after edit 1237
+after deletion too 1228
+net change -12
+```
+
+The edit alone reduced the index by three chunks. The deletion removed nine more. The final count is 1228 chunks, a net change of minus twelve. Counts like these are a cheap sanity check after every update run. If the numbers do not match the plan, stop and investigate before users find the problem.
+
+Order matters during replacement. Insert new chunks and delete old chunks in a way that never leaves the document half present for long, and never leaves both versions answering side by side. Many teams delete by document identifier first, then insert the fresh set, accepting a brief gap. Others insert under a new version tag, flip a filter, then delete the old set. Either approach works if it is consistent and tested. Chunk size effects on the new set appear in {{link:BLG-10526}}.
+
+<DataTable
+  caption="Chunk counts through the sample update"
+  columns={["Stage", "Chunks", "Change"]}
+  rows={[
+    ["Before update", "1240", "Starting point"],
+    ["After edited page replaced", "1237", "18 old out, 15 new in"],
+    ["After deleted page removed", "1228", "9 chunks deleted"],
+  ]}
+  source="Invented counts for teaching, computed in Python, 2026-12-15"
+/>
+
+## The update procedure step by step
+
+First, list changed and deleted documents from your change signal. Second, for each edited document, extract text, chunk it with the same settings used originally, embed the chunks and prepare metadata. Changing chunk settings during a small update creates inconsistency, so treat setting changes as a planned reindex instead.
+
+Third, replace the chunk set. Delete existing chunks by document identifier, then insert the new chunks with the same identifier and updated version fields. Fourth, delete chunks for removed documents. Fifth, update your tracking table with new hashes, counts and timestamps.
+
+Finally, verify. Count chunks per changed document and compare with expectations. Run test questions that previously cited the edited and deleted pages. Confirm citations now point to current text, and that deleted content no longer appears. Evaluation with recall at k is covered in {{link:BLG-12526}}, and citations in {{link:BLG-12727}}.
+
+## Full rebuilds still have their place
+
+Incremental updates handle daily change. Full rebuilds handle structural change, such as a new embedding model, new chunk settings or a new metadata scheme. Mixing old and new structures in one index makes search behaviour hard to reason about.
+
+A safe rebuild builds a fresh index beside the old one, tests it, then switches traffic. The old index stays available for rollback until the new one proves itself. That pattern costs double storage briefly and buys a calm launch.
+
+Schedule rebuilds deliberately rather than drifting into them. If incremental updates have run for months, a rebuild also cleans up accumulated mistakes, such as orphaned chunks from early bugs. Storing embeddings cleanly from the start is covered in {{link:BLG-11129}}.
+
+## Scheduling updates and handling failures
+
+Decide how fresh the index must be. A policy assistant may need updates within minutes of publication. A research archive may tolerate a nightly job. Freshness targets decide whether you build event driven updates, frequent polling or a daily batch, and each choice has a cost in complexity and embedding spend.
+
+Failures will happen mid run. An embedding request times out, a document fails extraction, or a delete succeeds while the matching insert fails. Design each document update to be safely repeatable. Running the same update twice should land in the same final state, with no duplicate chunks and no missing document. Predictable chunk identifiers and delete by document identifier make that property achievable.
+
+Log every update with document identifier, old and new chunk counts, and result status. When a user reports a stale answer, those logs tell you whether the document was detected, processed and verified, or whether it fell out of the pipeline silently. Without logs, every stale answer becomes a guessing game.
+
+## Communicating changes to users
+
+When important content changes, the assistant is not the only place to update. Release notes, help centre banners and support team briefings keep humans aligned with the new text. If the assistant answers from new policy while a saved help page shows old policy, users receive conflicting guidance from the same organisation.
+
+Version labels in citations help here. An answer that cites the current policy version lets a careful reader verify currency. An answer with no version invites doubt. Small presentation choices like that build trust in the whole system, especially after a visible correction.
+
+Keep the whole procedure boring. The same detection, replacement, deletion and verification steps should run for a one page correction and for a thousand document refresh. Boring pipelines get trusted, monitored and improved. Clever one off fixes get forgotten, and the index quietly drifts back toward stale answers.
+
+## Common mistakes
+
+### 1. Overwriting chunks one by one
+
+If the edited document has fewer chunks, leftover old chunks survive. Always replace the full set for the document.
+
+### 2. Forgetting deletions
+
+Edited pages get attention while deleted pages keep answering. Treat deletion as a first class update with its own test.
+
+### 3. Updating text but not metadata
+
+Version, date and permission fields must move with the content. Stale metadata breaks filters and access control.
+
+### 4. Skipping verification questions
+
+Counts alone cannot prove answers changed. Run questions that cited the old text and inspect the new citations.
+
+### 5. Changing chunk settings mid stream
+
+New settings for one document make its chunks inconsistent with the rest. Save setting changes for a planned rebuild.
+
+## Go deeper
+
+Read the official [Pinecone upsert documentation](https://docs.pinecone.io/guides/data/upsert-data), checked on `2026-12-15`, for inserting and replacing vectors. Read the official [Pinecone delete documentation](https://docs.pinecone.io/guides/data/delete-data), checked on `2026-12-15`, and the official [Chroma update documentation](https://docs.trychroma.com/docs/collections/update-data), checked on `2026-12-15`, for removal and update patterns in other systems.
+
+On this site, continue with {{link:BLG-10928}} for answer testing and {{link:BLG-12526}} for retrieval evaluation. The course {{link:CRS-0022}} and {{link:BLG-10170}} keep the context close. As practice, write three test questions for a document you plan to edit, with the citations you expect before and after.
+
+## Frequently asked questions
+
+**Why not rebuild the whole index for every change?**
+
+Full rebuilds are simple but slow and costly on large collections. Updating only changed documents keeps the index fresh with far less embedding work.
+
+**What must every chunk store to make updates safe?**
+
+Every chunk needs the identifier of its source document. That link lets you find and replace or delete all chunks belonging to one document.
+
+**How do you handle a deleted document?**
+
+Delete every chunk carrying that document identifier, then test questions that used to cite it. The answers should no longer mention the deleted content.
+
+**What if an edited document becomes shorter?**
+
+Replace the full chunk set for that document rather than overwriting chunk by chunk. Leftover old chunks would otherwise survive and keep answering.
+
+**How do you prove stale answers are gone?**
+
+Keep a small set of test questions with expected sources. Run them after each update and check that citations point to current documents only.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

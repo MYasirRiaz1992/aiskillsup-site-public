@@ -1,0 +1,270 @@
+---
+id: BLG-12904
+title: "How to find the longest login streak for each user in SQL"
+slug: how-to-find-the-longest-login-streak-for-each-user-in-sql
+description: "Find each user longest run of consecutive login days in SQL with row numbers, a streak key, and a final maximum per user in SQLite."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["SQL login streak", "consecutive days", "window function", "row number"]
+entities: ["SQL", "SQLite", "ROW_NUMBER", "window function"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql longest login streak each user"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What is a login streak?"
+    a: "A login streak is a run of consecutive calendar days with at least one login each day. A single missed day ends the streak."
+  - q: "Why subtract the row number from the date?"
+    a: "Inside one streak, the date and the row number both rise by one each day. Their difference stays constant, so it labels the streak."
+  - q: "What if a user logs in twice on one day?"
+    a: "Keep one row per user per day before numbering. Duplicate days would inflate the streak length and break the date arithmetic."
+  - q: "Does this query work in PostgreSQL?"
+    a: "The row number logic is standard SQL. Only the date subtraction syntax differs, so adapt that one expression to your database."
+  - q: "How do I get the streak start and end dates?"
+    a: "Group by user and streak key, then take the minimum and maximum login dates in each group beside the day count."
+---
+To find the longest login streak for each user in SQL, number each user login days in order, subtract that row number from the date to label each streak, count days per label, and take the maximum per user. In the sample below, Aisha reaches 5 days, Ben and Dina reach 4, Eli reaches 2, and Chen reaches 1.
+
+Streaks measure habit. A user who logs in five days in a row is building a routine, while scattered logins suggest occasional need. Product teams watch longest streaks to judge whether a feature sticks. The query looks clever at first, but each step is simple.
+
+This article runs standard SQL in SQLite 3.45.1 as a labelled stand in, because no PostgreSQL server is available here. The login rows are sample data with invented users and dates. Start with the course {{link:CRS-0032}} for SQL foundations. Then read {{link:BLG-10118}} for SQL in analysis, {{link:BLG-10131}} for practice data sets, and {{link:BLG-10125}} for choosing between SQL and spreadsheets.
+
+<KeyFacts facts={[
+  { label: "Sample users", value: "Five invented users, nine December days" },
+  { label: "Longest streak", value: "Aisha with 5 consecutive days" },
+  { label: "Other streaks", value: "Ben 4, Dina 4, Eli 2, Chen 1" },
+  { label: "Key trick", value: "Date minus row number labels a streak" },
+  { label: "Duplicate handling", value: "One row per user per day first" },
+  { label: "Tested in", value: "SQLite 3.45.1 stand in, 2026-12-15" },
+]} />
+
+## The idea behind the streak key
+
+Inside one unbroken streak, two things rise together. The calendar date advances one day at a time. A row number assigned in date order also advances one at a time. Subtract the row number from the date and the result stays constant across the whole streak.
+
+When a day is missed, the date jumps by two while the row number rises by one. The difference changes, and a new label begins. That constant difference is often called a streak key or island key. Grouping by user and key gathers each streak into one group.
+
+This pattern solves many consecutive day problems. It finds study streaks, delivery streaks, and unbroken sensor readings with the same shape. Window functions for beginners are covered in {{link:BLG-10306}}, and ranking rows in {{link:BLG-10503}}.
+
+## Build the sample login table
+
+Five users log in across early December 2026. Aisha logs in on the first five days, rests a day, then returns for two days. Ben has a gap after day two. Chen appears every other day. Dina builds a four day run at the end. Eli logs in twice on one day, which tests duplicate handling.
+
+```sql
+CREATE TABLE logins (
+  user_id TEXT,
+  login_date TEXT
+);
+
+INSERT INTO logins VALUES
+  ('Aisha', '2026-12-01'), ('Aisha', '2026-12-02'),
+  ('Aisha', '2026-12-03'), ('Aisha', '2026-12-04'),
+  ('Aisha', '2026-12-05'), ('Aisha', '2026-12-07'),
+  ('Aisha', '2026-12-08'),
+  ('Ben', '2026-12-01'), ('Ben', '2026-12-02'),
+  ('Ben', '2026-12-04'), ('Ben', '2026-12-05'),
+  ('Ben', '2026-12-06'), ('Ben', '2026-12-07'),
+  ('Chen', '2026-12-03'), ('Chen', '2026-12-05'),
+  ('Chen', '2026-12-07'),
+  ('Dina', '2026-12-02'), ('Dina', '2026-12-03'),
+  ('Dina', '2026-12-04'), ('Dina', '2026-12-06'),
+  ('Dina', '2026-12-07'), ('Dina', '2026-12-08'),
+  ('Dina', '2026-12-09'),
+  ('Eli', '2026-12-08'), ('Eli', '2026-12-08'),
+  ('Eli', '2026-12-09');
+```
+
+Dates stored as year month day text sort correctly and work with SQLite date functions. In a real system, store a true date type where your database offers one. The logic stays the same either way.
+
+One row per login event is the raw shape. The first query step collapses that to one row per user per day. Skipping that step is the most common streak bug. Finding duplicate rows in SQL is covered in {{link:BLG-10308}}.
+
+## The streak query step by step
+
+Four named steps, written as common table expressions, keep the query readable. The daily step removes duplicate days. The numbered step adds a row number per user. The grouped step builds the streak key. The streaks step counts each group, and the final select takes the maximum per user.
+
+```sql
+WITH daily AS (
+  SELECT DISTINCT user_id, login_date
+  FROM logins
+),
+numbered AS (
+  SELECT
+    user_id,
+    login_date,
+    ROW_NUMBER() OVER (
+      PARTITION BY user_id
+      ORDER BY login_date
+    ) AS rn
+  FROM daily
+),
+grouped AS (
+  SELECT
+    user_id,
+    login_date,
+    date(login_date, '-' || rn || ' days') AS streak_key
+  FROM numbered
+),
+streaks AS (
+  SELECT
+    user_id,
+    streak_key,
+    COUNT(*) AS streak_days,
+    MIN(login_date) AS streak_start,
+    MAX(login_date) AS streak_end
+  FROM grouped
+  GROUP BY user_id, streak_key
+)
+SELECT user_id, MAX(streak_days) AS longest_streak
+FROM streaks
+GROUP BY user_id
+ORDER BY user_id;
+```
+
+The exact output from SQLite was this.
+
+```text
+Aisha|5
+Ben|4
+Chen|1
+Dina|4
+Eli|2
+```
+
+Eli proves the duplicate step worked. Two logins on 8 December plus one on 9 December make a two day streak, not three. Without the distinct step, the count would overstate the habit. Common table expressions are explained in {{link:BLG-10626}}.
+
+<Callout type="warning" title="Collapse duplicate days before numbering">
+  Two logins on one day are still one streak day. Numbering raw login events inflates streaks and breaks the date minus row number trick.
+</Callout>
+
+## Worked example: trace Aisha row by row
+
+Aisha login days are 1, 2, 3, 4, 5, 7 and 8 December. Row numbers run 1 to 7 in that order. Subtracting each row number of days from its date gives 30 November for the first five rows. For 7 December with row number 6, the result is 1 December. For 8 December with row number 7, the result is also 1 December.
+
+So Aisha rows form two groups. The 30 November key holds five days, from 1 to 5 December. The 1 December key holds two days, from 7 to 8 December. The maximum count is five, which matches the answer.
+
+Ben shows the same split. His first two days share one key, and his run from 4 to 7 December shares another, giving streaks of 2 and 4. Dina streaks are 3 and 4. Chen never logs in on neighbouring days, so each day forms its own one day streak. Grouping and HAVING patterns are covered in {{link:BLG-10232}}.
+
+The streaks step already computes start and end dates. Selecting those rows ordered by length shows when each best streak happened. That extra detail helps support teams celebrate the right week. Joins can attach user names or plans afterwards, as {{link:BLG-10033}} explains.
+
+<DataTable
+  caption="Every streak in the sample, grouped by user and streak key"
+  columns={["User", "Streak start", "Streak end", "Streak days"]}
+  rows={[
+    ["Aisha", "2026-12-01", "2026-12-05", "5"],
+    ["Aisha", "2026-12-07", "2026-12-08", "2"],
+    ["Ben", "2026-12-01", "2026-12-02", "2"],
+    ["Ben", "2026-12-04", "2026-12-07", "4"],
+    ["Chen", "2026-12-03", "2026-12-03", "1"],
+    ["Dina", "2026-12-02", "2026-12-04", "3"],
+    ["Dina", "2026-12-06", "2026-12-09", "4"],
+    ["Eli", "2026-12-08", "2026-12-09", "2"],
+  ]}
+  source="Sample data computed in SQLite 3.45.1, 2026-12-15"
+/>
+
+## Adapt the query to your database
+
+The structure travels well. PostgreSQL uses the same row number window, and the streak key becomes the login date minus the row number as an interval of days. MySQL 8 and modern SQL Server support the same window approach with their own date arithmetic.
+
+Time zones need a decision before you code. A login near midnight belongs to different days in different zones. Pick the user local day or the company reporting day, convert timestamps once, and document the choice. Streak disputes usually trace back to this decision.
+
+Current streaks are a close relative. Filter the streaks step to groups whose end date is today or yesterday, depending on your grace rule. Longest streak answers the history question, while current streak answers the habit question. Both reuse the same grouped rows.
+
+Large tables need an index on user and date to keep the window sort cheap. Without it, the database sorts every login row on each run. Test on realistic volumes before scheduling the query daily.
+
+## From longest streak to current streak and streak lists
+
+The streaks step is the reusable core. Every later question reads from those grouped rows. Longest streak takes the maximum count per user. Current streak filters to groups ending today, or yesterday when you allow a grace day. A streak history lists every group in date order for a profile page.
+
+```sql
+WITH daily AS (
+  SELECT DISTINCT user_id, login_date FROM logins
+),
+numbered AS (
+  SELECT user_id, login_date,
+    ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY login_date) AS rn
+  FROM daily
+),
+grouped AS (
+  SELECT user_id, login_date,
+    date(login_date, '-' || rn || ' days') AS streak_key
+  FROM numbered
+),
+streaks AS (
+  SELECT user_id, COUNT(*) AS streak_days,
+    MIN(login_date) AS streak_start, MAX(login_date) AS streak_end
+  FROM grouped
+  GROUP BY user_id, streak_key
+)
+SELECT user_id, streak_days, streak_start, streak_end
+FROM streaks
+ORDER BY user_id, streak_start;
+```
+
+That listing returns ten streak rows for the sample: two for Aisha, two for Ben, three for Chen, two for Dina, and one for Eli. Seeing every streak helps you sanity check the maximum. Aisha rows of 5 and 2 explain her answer at a glance.
+
+Grace rules need a product decision. Some apps forgive one missed day before a streak breaks. That rule changes the grouping logic, so state it in the metric definition. A streak with silent grace and a strict streak are different metrics wearing one name.
+
+Weekend rules raise the same point for work tools. A Monday to Friday streak may treat weekends as neutral rather than breaking. Decide, document, and test the edge cases with invented users before launch. Streak features create strong feelings, and users notice unfair breaks quickly.
+
+Finally, keep raw login events even after building streak tables. Definitions change, time zone rules get corrected, and history must be recomputable. Derived streak rows are a convenience. The event log is the truth.
+
+One more reporting habit helps. Show the streak length beside total active days. A user with a five day streak and five active days differs from a user with a five day streak inside thirty active days. The pair separates a single burst from a sustained habit.
+
+## Common mistakes
+
+### 1. Numbering raw login events
+
+Multiple logins per day inflate counts and shift the key. Collapse to distinct user days first, every time.
+
+### 2. Forgetting PARTITION BY user
+
+Without partitioning, row numbers run across all users and streak keys mix people together. Each user needs an independent numbering.
+
+### 3. Ordering by the wrong column
+
+The window must order by login date. Ordering by insertion order or user name destroys the consecutive day logic.
+
+### 4. Ignoring time zone day boundaries
+
+Timestamps converted inconsistently split one evening into two days or merge two days into one. Fix the day definition before counting.
+
+### 5. Reporting the longest streak as the current streak
+
+A best streak from months ago says nothing about today. Filter by streak end date when the question is about current habit.
+
+## Go deeper
+
+Read the official [SQLite window functions documentation](https://www.sqlite.org/windowfunctions.html), checked on 2026-12-15, for row number and partition rules. Read the official [PostgreSQL window functions documentation](https://www.postgresql.org/docs/current/functions-window.html), checked on 2026-12-15, for the same functions in PostgreSQL. Read the official [SQLite date and time functions](https://www.sqlite.org/lang_datefunc.html), checked on 2026-12-15, for the date arithmetic used in the streak key.
+
+On this site, continue with {{link:BLG-10306}} for window functions, {{link:BLG-10626}} for common table expressions, and {{link:BLG-10308}} for duplicate rows. The course {{link:CRS-0032}} practises these skills in order. As a practice task, add a sixth user with a three day streak and predict the output before running the query.
+
+## Frequently asked questions
+
+**What is a login streak?**
+
+A login streak is a run of consecutive calendar days with at least one login each day. A single missed day ends the streak.
+
+**Why subtract the row number from the date?**
+
+Inside one streak, the date and the row number both rise by one each day. Their difference stays constant, so it labels the streak.
+
+**What if a user logs in twice on one day?**
+
+Keep one row per user per day before numbering. Duplicate days would inflate the streak length and break the date arithmetic.
+
+**Does this query work in PostgreSQL?**
+
+The row number logic is standard SQL. Only the date subtraction syntax differs, so adapt that one expression to your database.
+
+**How do I get the streak start and end dates?**
+
+Group by user and streak key, then take the minimum and maximum login dates in each group beside the day count.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

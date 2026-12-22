@@ -1,0 +1,234 @@
+---
+id: BLG-12656
+title: "How to Limit JSON Request Body Size in Express and Return a Clear 413 Response"
+slug: how-to-limit-json-request-body-size-in-express-and-return-a-clear-413-response
+description: "Cap the Express JSON parser at a small limit for a feedback endpoint and turn oversized payloads into a clear 413 message clients can show."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["Express JSON body limit", "413 payload too large", "express.json limit", "request body size"]
+entities: ["Express", "express.json", "HTTP 413", "JSON body parser"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "express json body size limit 413 response"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is the default Express JSON body limit?"
+    a: "The built in JSON parser accepts bodies up to one hundred kilobytes by default. You can raise or lower that with the limit option."
+  - q: "What status code means the body is too large?"
+    a: "Status 413 means the payload is too large for the server to accept. Clients can show a clear message when they receive it."
+  - q: "How do you catch the too large error in Express?"
+    a: "Add error handling middleware and check the error type. The body parser marks oversized bodies so you can answer with your own 413 message."
+  - q: "Should every route share one limit?"
+    a: "No. Small form endpoints deserve small limits, while import routes may need larger ones. Set limits per route group to match real payloads."
+  - q: "Does the limit count compressed size?"
+    a: "The parser limit applies to the body it reads after any decompression handling. Test with realistic payloads rather than guessing from file size alone."
+---
+Pass a `limit` option to `express.json`, such as `express.json({ limit: "10kb" })`, and oversized bodies are rejected before your route runs. Add error handling middleware that recognises the too large error and answers with status `413` and a plain message. Clients then show that message instead of a generic failure.
+
+This article caps a feedback endpoint that only ever needs a short message. One honest limit first. Express is not installed in this writing workspace, so the size check was run in a local Node HTTP server stand in, labelled as such. The Express code follows the official Express documentation checked on `2026-12-15`, and no captured Express output is claimed.
+
+The course {{link:CRS-0036}} covers Express middleware order. Building a REST API in {{link:BLG-10056}} shows where parsers sit, {{link:BLG-10246}} explains JSON itself, and REST basics in {{link:BLG-10247}} explain status codes like `413`.
+
+<KeyFacts facts={[
+  { label: "Set the cap", value: "limit option on express.json" },
+  { label: "Default limit", value: "100kb in the built in parser" },
+  { label: "Rejection status", value: "413 Payload Too Large" },
+  { label: "Custom message", value: "Error middleware checks the error type" },
+  { label: "Feedback example cap", value: "10kb is plenty for a short message" },
+  { label: "Tested", value: "Size check in local Node stand in" },
+]} />
+
+## Why body size needs a cap at all
+
+Every request body is memory your server must hold while parsing. Without a cap, a client can send a gigantic JSON document and force the server to buffer and parse it. A few such requests can exhaust memory and take the app down for everyone. The cap turns that attack into a cheap rejection.
+
+Accidents cause the same shape of problem. A client bug that serialises a whole database into one request, or a reader pasting a book into a feedback box, should fail politely. A clear `413` response tells the client exactly what happened. A crashed process tells nobody anything.
+
+The default limit in the built in parser is one hundred kilobytes. For many APIs that is already generous. A login body is a few hundred bytes. A feedback message with a name and email is well under ten kilobytes. Setting deliberate limits per route group is both a security control and documentation of what each endpoint expects. API design in {{link:BLG-10247}} treats such contracts as part of the interface.
+
+Limits also protect downstream systems. A body that passes parsing gets validated, logged, and often stored. Rejecting oversized input at the parser keeps junk out of your database and your log files. The cheapest place to say no is the earliest place.
+
+## Set the limit on the parser
+
+The parser middleware accepts a limit string with a unit. Apply a tight limit to the feedback routes and keep a separate, larger parser only where a route truly needs it.
+
+```js
+const express = require("express");
+const app = express();
+
+app.use("/feedback", express.json({ limit: "10kb" }));
+app.use(express.json({ limit: "100kb" }));
+
+app.post("/feedback", (req, res) => {
+  const message = String(req.body.message || "").trim();
+  if (!message) {
+    return res.status(400).json({ error: "Message is required." });
+  }
+  res.status(201).json({ ok: true });
+});
+```
+
+Order matters. The feedback parser runs first for feedback paths, so its tighter cap applies. Other routes fall through to the general parser. Middleware order is a recurring Express theme in {{link:BLG-10056}}, and this is a clean example of why.
+
+Choose the number from real payloads, with headroom. Measure a long legitimate feedback message, multiply by a few, and set the cap there. Ten kilobytes holds roughly ten thousand characters of plain text. That is a very long feedback message. Anything bigger is almost certainly a mistake or an attack.
+
+Units in the limit string follow the bytes library conventions, so values like `10kb` and `1mb` work. Keep them readable in code review. A bare number means bytes, which invites confusion when someone reads `10240` and must compute. Readable limits get reviewed. Cryptic ones get left alone.
+
+<Callout type="tip" title="Size limits are part of the API contract">
+  A deliberate limit documents what an endpoint expects. Clients can validate against it before sending, and abuse fails cheaply.
+</Callout>
+
+## Turn the parser error into a clear 413
+
+When a body exceeds the limit, the parser passes an error to your error handling middleware. That error carries a type marking it as too large, and a status of `413`. Catch it and answer in your API error shape, so clients handle it like every other error.
+
+```js
+app.use((err, req, res, next) => {
+  if (err.type === "entity.too.large") {
+    return res.status(413).json({
+      error: "Request body too large. Keep feedback under 10 KB.",
+    });
+  }
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Request body is not valid JSON." });
+  }
+  next(err);
+});
+```
+
+Handling the parse failure beside the size failure is deliberate. Both errors come from the same parser, and both deserve clear client messages. A malformed JSON body is a `400`. An oversized body is a `413`. Clients can show the first as a bug and the second as guidance to shorten the message.
+
+The local Node stand in for this article enforced a one kilobyte cap to make testing easy. A small feedback body of twenty six bytes was accepted with status `201`. A body with two thousand repeated characters was rejected with status `413` and the JSON error message. Same logic, smaller numbers, real HTTP round trips.
+
+Without the error middleware, Express falls back to its default error handler, which returns an HTML error page. API clients expecting JSON then fail to parse the error itself. That double failure is why the custom handler matters. JSON shape discipline from {{link:BLG-10246}} applies to errors as much as to success responses.
+
+## Help the client behave well
+
+A clear message is half the contract. The client should also avoid sending absurd bodies in the first place. A character counter on the feedback box, with the same limit the server enforces, prevents most `413` responses entirely. Server limits remain the authority, because client checks can be bypassed.
+
+When the client does receive `413`, show the server message near the form and keep the typed text intact. Losing a long message to an error is the kind of friction readers remember. Fetch error handling in {{link:BLG-10047}} shows how to read the status and body together.
+
+Retries deserve a note. Retrying an oversized request unchanged will fail identically, so clients should not retry `413` automatically. This differs from a `503`, where a later retry may succeed. Status code meaning drives client behaviour, which is why returning the precise code matters. REST conventions in {{link:BLG-10247}} spell out these distinctions.
+
+Logging the rejections helps you tune limits. A trickle of `413` responses from real readers suggests the cap is too tight or the form invites longer text than you planned. A flood from one address suggests abuse. Either way, the log line should record the path and size, never the body contents.
+
+<DataTable
+  caption="Body size outcomes checked in the local stand in"
+  columns={["Request", "Body size", "Cap", "Result"]}
+  rows={[
+    ["Small feedback message", "26 bytes", "1 KB test cap", "201 accepted"],
+    ["Oversized feedback message", "About 2 KB", "1 KB test cap", "413 with JSON error"],
+    ["Feedback route in production", "Short message", "10kb parser limit", "Accepted"],
+    ["General API routes", "Normal JSON", "100kb parser limit", "Accepted"],
+  ]}
+  source="Stand in run in Node on 2026-12-15, Express options per official docs"
+/>
+
+## Worked example: feedback endpoint end to end
+
+Put the pieces together. A tight parser for feedback, a general parser for the rest, the route, and the error handler last. Then test with a small body and an oversized body using curl.
+
+```js
+const express = require("express");
+const app = express();
+
+app.use("/feedback", express.json({ limit: "10kb" }));
+app.use(express.json({ limit: "100kb" }));
+
+app.post("/feedback", (req, res) => {
+  const message = String(req.body.message || "").trim();
+  if (!message) {
+    return res.status(400).json({ error: "Message is required." });
+  }
+  res.status(201).json({ ok: true });
+});
+
+app.use((err, req, res, next) => {
+  if (err.type === "entity.too.large") {
+    return res.status(413).json({
+      error: "Request body too large. Keep feedback under 10 KB.",
+    });
+  }
+  next(err);
+});
+
+app.listen(3000);
+```
+
+```bash
+curl -i -X POST http://localhost:3000/feedback \
+  -H "Content-Type: application/json" \
+  -d '{"message":"Great lesson, thank you."}'
+```
+
+The small request returns `201`. Send a message with twenty thousand characters and the same endpoint returns `413` with the JSON error. The route handler never runs for the oversized body, which is the protection working as intended. Building and testing APIs in {{link:BLG-10056}} follows this same curl driven loop.
+
+File uploads are a different world. Multipart bodies need their own parser with its own limits, and large files should stream rather than buffer. Do not raise the JSON limit to accommodate uploads. Keep JSON small and give files a dedicated path with dedicated checks.
+
+## Tuning limits as the API grows
+
+Review limits when features change. A feedback form that gains screenshot attachments as base64 text will blow past ten kilobytes instantly. That feature should move attachments to an upload endpoint, not inflate the JSON cap for everyone. Each limit should track the shape of its payload.
+
+Watch for the opposite drift too. A limit set at one megabyte during early development, when nobody knew payload sizes, tends to stay forever. Tighten it once real traffic shows actual sizes. The log of accepted body sizes tells you where the honest cap sits.
+
+Document the limits where client developers will find them. An API reference line stating the maximum body size per endpoint prevents integration surprises. Contracts that live only in server code get discovered through production errors, which is the most expensive classroom. API documentation habits from {{link:CRS-0036}} course work apply here.
+
+Rate limiting and body limits protect against different abuse shapes, so use both. A rate limit caps how often a client may call you. A body limit caps how much each call may carry. An attacker under the rate limit can still send enormous bodies, and a client sending tiny bodies can still flood you with requests. The two controls together bound both dimensions of load, and each one is simple to explain in a design review.
+
+## Common mistakes
+
+### 1. Raising the limit to fix a client bug
+
+A huge body usually means the client sent the wrong thing. Fix the client and keep the cap meaningful.
+
+### 2. Forgetting the error handler
+
+Clients then receive an HTML error page where JSON was promised. Handle the too large type explicitly.
+
+### 3. One giant limit for every route
+
+Login and feedback never need megabytes. Per route limits shrink the abuse surface, as {{link:BLG-10056}} middleware ordering makes easy.
+
+### 4. Retrying 413 responses automatically
+
+The same body will fail again. Show the message and let the reader shorten the input.
+
+### 5. Logging the rejected body
+
+Oversized bodies may contain anything. Log the path and size only.
+
+## Go deeper
+
+The Express [API reference](https://expressjs.com/en/4x/api/), checked on `2026-12-15`, documents the JSON parser and its limit option. The MDN [413 status reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/413), checked on `2026-12-15`, explains the payload too large response.
+
+On this site, continue with {{link:BLG-10056}} for building the API, {{link:BLG-10246}} for JSON foundations, and {{link:BLG-10247}} for REST status codes. The course {{link:CRS-0036}} practises Express with exercises.
+
+## Frequently asked questions
+
+**What is the default Express JSON body limit?**
+
+The built in JSON parser accepts bodies up to one hundred kilobytes by default. You can raise or lower that with the limit option.
+
+**What status code means the body is too large?**
+
+Status 413 means the payload is too large for the server to accept. Clients can show a clear message when they receive it.
+
+**How do you catch the too large error in Express?**
+
+Add error handling middleware and check the error type. The body parser marks oversized bodies so you can answer with your own 413 message.
+
+**Should every route share one limit?**
+
+No. Small form endpoints deserve small limits, while import routes may need larger ones. Set limits per route group to match real payloads.
+
+**Does the limit count compressed size?**
+
+The parser limit applies to the body it reads after any decompression handling. Test with realistic payloads rather than guessing from file size alone.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

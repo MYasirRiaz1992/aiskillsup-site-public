@@ -1,0 +1,227 @@
+---
+id: BLG-13120
+title: "What is target encoding and why can it leak the answer into training data?"
+slug: what-is-target-encoding-and-why-can-it-leak-the-answer-into-training-data
+description: "Target encoding replaces a category with its average outcome. Learn why that can leak the answer and how out of fold encoding keeps training honest."
+category: "AI Concepts"
+subcategory: "Machine Learning"
+articleType: "What is"
+topics: ["target encoding", "data leakage", "categorical features", "cross validation"]
+entities: ["scikit-learn", "TargetEncoder", "machine learning", "feature engineering"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "target encoding leak answer training data"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does target encoding replace a category with?"
+    a: "It replaces each category with a summary of the target for rows in that category, often the mean. A city column can become the average sale price for that city."
+  - q: "Why is target encoding risky for rare categories?"
+    a: "A category seen once gets an encoding equal to its own answer. The model can memorise that row instead of learning a pattern that works on new rows."
+  - q: "What is out of fold target encoding?"
+    a: "The data is split into folds. Each fold is encoded using target values from the other folds only, so a row never contributes to its own encoding."
+  - q: "What happens with a category never seen in training?"
+    a: "There is no category average to use. A common fallback is the overall target mean from the training data, and the choice should be documented."
+  - q: "Is target encoding always better than one hot encoding?"
+    a: "No. It can help when a column has many categories, but it needs careful validation. One hot encoding is simpler and safer for small category counts."
+---
+Target encoding replaces a category, such as a city name, with a number taken from the target. A common choice is the average target value for rows in that category. The risk is leakage: if a row helps build its own encoding, part of the answer slips into the training features. This guide was checked on 2026-12-15.
+
+Models need numbers, so category columns must be converted somehow. The course {{link:CRS-0177}} sets the wider scene, and {{link:BLG-10164}} explains how models learn from examples. Target encoding is one conversion option, and it is powerful enough to deserve care.
+
+<KeyFacts facts={[
+  { label: "Core idea", value: "Category becomes its target average" },
+  { label: "Main risk", value: "Leakage from the row itself" },
+  { label: "Safer method", value: "Out of fold encoding" },
+  { label: "Example data", value: "Invented sample prices" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## What target encoding means
+
+Suppose you predict house sale prices. One column holds the city. Another holds the price, which is the target you want to predict. Target encoding turns each city name into the average price of houses sold in that city.
+
+The model then sees one tidy number instead of a text label. That number carries real signal. Expensive cities get high values. Cheaper cities get low values. A simple model can use that ordering at once.
+
+Compare this with {{link:BLG-11521}}, where each category becomes its own yes or no column. One hot encoding is clean when there are few categories. It becomes wide and sparse when a column has hundreds or thousands of values, such as product codes or postcodes.
+
+Target encoding keeps the feature count small. That is why it appears so often in tabular machine learning. The wider craft of shaping inputs is covered in {{link:BLG-10516}}, and {{link:BLG-10130}} shows where encoding sits inside a first full project.
+
+## Where the leak comes from
+
+The leak appears when the encoding is computed on the same rows the model then trains on. Each row contributed its own target to the average. The feature therefore contains a whisper of the answer.
+
+For a city with many rows, one row barely moves the average. The whisper is faint. For a city with one row, the average is that row price exactly. The feature is the answer wearing a disguise.
+
+A model can learn to trust that feature completely. Training scores look wonderful. Then new data arrives, where encodings come from past rows only, and the magic disappears. This gap between training score and real score is a classic sign of {{link:BLG-10321}}.
+
+Leakage is not cheating on purpose. It is usually a pipeline mistake. The encoding step ran before the train and test split, or it ran on the full table out of habit. The fix is about order and separation, not about avoiding the method.
+
+<DataTable caption="Encoding choices for a category column" columns={["Method", "What the model sees", "Main caution"]} rows={[["One hot encoding", "One column per category", "Very wide with many categories"], ["Target encoding on all rows", "Category target average", "Leaks each row answer"], ["Out of fold target encoding", "Average from other folds", "Needs careful pipeline setup"], ["Smoothed target encoding", "Average pulled to global mean", "Smoothing strength must be chosen"]]} />
+
+Read the table from top to bottom as a safety ladder. Each step keeps the useful signal while removing more of the leak. Your job is to pick the highest step your project can support and verify.
+
+<Callout type="warning" title="A perfect training score is a warning sign">
+  If a model looks almost perfect in training and much weaker on held out data, check the encoding step first. Leakage often hides in a helpful looking average.
+</Callout>
+
+## Worked example: six invented house sales
+
+The data below is invented sample data for teaching. It is not real market data. Six sales cover three cities, and one city appears only once. That single row is where leakage shows itself most clearly.
+
+```python
+from statistics import mean
+
+rows = [("Lahore", 100), ("Lahore", 110), ("Lahore", 120),
+        ("Karachi", 200), ("Karachi", 210), ("Quetta", 999)]
+global_mean = mean(price for city, price in rows)
+print("global mean", round(global_mean, 2))
+
+for city in ["Lahore", "Karachi", "Quetta"]:
+    values = [price for name, price in rows if name == city]
+    print(city, len(values), round(mean(values), 2))
+```
+
+Running that code gives this result:
+
+```text
+global mean 289.83
+Lahore 3 110
+Karachi 2 205
+Quetta 1 999
+```
+
+Look at the Quetta line. Its encoding is 999, which is exactly the price of its only row. A model trained with that feature can simply copy the encoding and appear brilliant. It has learned nothing about Quetta that would help with the next Quetta sale.
+
+Now encode each row using only the other rows. This is the leave one out version of the out of fold idea. Each row is hidden while its own encoding is computed.
+
+```python
+from statistics import mean
+
+rows = [("Lahore", 100), ("Lahore", 110), ("Lahore", 120),
+        ("Karachi", 200), ("Karachi", 210), ("Quetta", 999)]
+
+for index, (city, price) in enumerate(rows):
+    same_city = [p for j, (name, p) in enumerate(rows)
+                 if name == city and j != index]
+    others = [p for j, (name, p) in enumerate(rows) if j != index]
+    encoding = mean(same_city) if same_city else mean(others)
+    print(city, price, round(encoding, 2))
+```
+
+The output is:
+
+```text
+Lahore 100 115
+Lahore 110 110
+Lahore 120 105
+Karachi 200 210
+Karachi 210 200
+Quetta 999 148
+```
+
+The Quetta encoding is now 148, the average of the other five prices. That is honest. At prediction time, a brand new city would also fall back to a general average. Training now matches the conditions the model will face later.
+
+Notice the Karachi rows too. Each one is encoded with the other Karachi price only. The signal remains, because Karachi prices are higher than Lahore prices. But no row sees its own answer. This separation is the heart of {{link:BLG-10519}}, and {{link:BLG-12719}} explains why one casual split can mislead you.
+
+## Smoothing rare categories toward the global mean
+
+Out of fold encoding fixes the direct leak. Rare categories still produce jumpy averages. Two sales can give a city encoding that swings wildly when a third sale arrives.
+
+Smoothing blends the category average with the global average. Categories with many rows keep mostly their own average. Categories with few rows get pulled toward the global value. One common formula adds a chosen number of imaginary global rows.
+
+With a smoothing strength of ten imaginary rows, our invented data gives these values, computed with the same Python setup: Lahore becomes 248.33, Karachi becomes 275.69, and Quetta becomes 354.3. The single 999 sale no longer dominates. Notice that the global mean itself is pulled up by that same 999, which is a reminder that smoothing is a dial, not magic.
+
+Libraries can handle much of this for you. The scikit-learn TargetEncoder, linked in Go deeper, supports cross fitting internally and a smoothing option. Read its documentation for the exact settings in the version you install, because defaults can change between releases.
+
+Choosing the smoothing strength is a validation question. Try a few values and compare held out scores. That habit connects to {{link:BLG-10517}}, where the score itself needs the same care as the features. A model such as the one in {{link:BLG-11318}} can use the encoded column directly, which makes honest validation even more important.
+
+## How to use target encoding safely
+
+### Step 1: Split before you encode
+
+Divide training and test data first. The test rows must never influence any encoding. If the encoding step has seen the test targets, the test score is no longer a fair rehearsal.
+
+### Step 2: Encode training rows out of fold
+
+Split the training data into folds. Encode each fold from the remaining folds. This gives every training row an encoding built without its own target. The pattern matches how cross validation already thinks about honest scores.
+
+### Step 3: Encode new data from training data only
+
+For validation, test, and live rows, use encodings computed from the full training set. New categories fall back to the global training mean, or to another documented fallback. Write that choice down where the next reader will find it.
+
+### Step 4: Watch rare categories
+
+Count rows per category before you trust an average. Consider grouping very rare categories into an other bucket, or smoothing them strongly. A category with two rows should not speak with the same confidence as one with two thousand.
+
+### Step 5: Compare against a simple baseline
+
+Train a version with one hot encoding or with the category dropped. If target encoding wins by a huge margin, be suspicious before you celebrate. Large wins sometimes mean a leak, and the comparison helps you notice. The tradeoff thinking in {{link:BLG-11918}} applies here as well.
+
+Data handling habits from {{link:BLG-10117}} make these steps easier to repeat. Clean, ordered pipelines are what keep the encoding honest every run, not just on the day you first wrote it.
+
+## Honest limits of this example
+
+No real dataset or trained model was used here. The six prices are invented, and the arithmetic was computed with plain Python so you can check every number. Real projects have noise, missing values, and categories that drift over time.
+
+Target encoding also assumes the past category average says something about the future. Prices move. A city average from five years ago may mislead today. Time based splits deserve thought when your data has dates.
+
+Finally, an encoding can carry unfair patterns from history into new decisions. If past prices reflect past bias, the average carries that bias forward. Treat encoded features as claims about the past, and ask whether the past should guide this decision.
+
+## Common mistakes
+
+### 1. Encoding the whole table before splitting
+
+This is the most common leak. The test targets shape the training features, and the test score becomes fiction. Split first, then encode inside the training side only.
+
+### 2. Trusting categories with one or two rows
+
+A tiny category average is mostly noise, or worse, the answer itself. Smooth it, group it, or drop it. Count rows per category before you decide.
+
+### 3. Forgetting unseen categories at prediction time
+
+Live data will contain categories training never saw. Decide the fallback in advance and test it. A crash or a silent zero can both damage results.
+
+### 4. Reusing stale encodings as data changes
+
+Encodings are summaries of a moment. As new rows arrive, averages should be refreshed on a schedule. Old encodings quietly age into wrong answers.
+
+### 5. Judging by training score alone
+
+Leakage makes training scores glow. Judge with held out data that the encoding never touched. If the gap is large, hunt for the leak before tuning anything else.
+
+## Go deeper
+
+Read the official encoder reference: [scikit-learn TargetEncoder documentation](https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.TargetEncoder.html)
+
+Study the leakage warnings: [scikit-learn common pitfalls](https://scikit-learn.org/stable/common_pitfalls.html)
+
+Keep {{link:BLG-10519}} nearby while you practise. Pair it with {{link:BLG-11521}} when you want the simpler encoding beside this one.
+
+## Frequently asked questions
+
+**What does target encoding replace a category with?**
+
+It replaces each category with a summary of the target for rows in that category, often the mean. A city column can become the average sale price for that city.
+
+**Why is target encoding risky for rare categories?**
+
+A category seen once gets an encoding equal to its own answer. The model can memorise that row instead of learning a pattern that works on new rows.
+
+**What is out of fold target encoding?**
+
+The data is split into folds. Each fold is encoded using target values from the other folds only, so a row never contributes to its own encoding.
+
+**What happens with a category never seen in training?**
+
+There is no category average to use. A common fallback is the overall target mean from the training data, and the choice should be documented.
+
+**Is target encoding always better than one hot encoding?**
+
+No. It can help when a column has many categories, but it needs careful validation. One hot encoding is simpler and safer for small category counts.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

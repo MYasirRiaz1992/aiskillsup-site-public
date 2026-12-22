@@ -1,0 +1,229 @@
+---
+id: BLG-13100
+title: "How to match each order to the nearest earlier price with Pandas merge_asof"
+slug: how-to-match-each-order-to-the-nearest-earlier-price-with-pandas-merge-asof
+description: "Use Pandas merge_asof to attach the most recent earlier price to each order, with sorted keys, tolerance checks and a tested six order example."
+category: "Data and Analytics"
+subcategory: "Python for Data"
+articleType: "How to"
+topics: ["pandas merge_asof", "nearest earlier match", "time based join", "price history"]
+entities: ["Pandas", "Python", "merge_asof", "DataFrame"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "pandas merge_asof nearest earlier price match"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does merge_asof do in Pandas?"
+    a: "It matches each row in the left table to the nearest row in the right table by a sorted key. With the backward direction, it picks the latest key that is not after your row."
+  - q: "Why must both tables be sorted first?"
+    a: "The function walks through both tables in key order to find nearest matches. Pandas raises an error when the keys are not sorted, so sort both tables by the time column first."
+  - q: "What happens when no earlier price exists?"
+    a: "The matched columns come back empty for that order. That usually means the order happened before your price history begins, so check the start of the price table."
+  - q: "How is merge_asof different from a normal merge?"
+    a: "A normal merge needs exact key equality. merge_asof allows the nearest key in a chosen direction, which suits prices, exchange rates and sensor settings that change over time."
+  - q: "Can I stop very old prices from matching?"
+    a: "Yes. Set a tolerance such as two days, and matches farther away than that come back empty. This protects you from silently using a stale price."
+---
+You match each order to the nearest earlier price with `merge_asof` and the backward direction. Sort both tables by time first. Pandas then attaches the latest price change that happened at or before each order. This guide was checked on 2026-12-15.
+
+A normal merge cannot do this job well. Orders rarely happen at the exact moment a price changes. Exact matching leaves most orders with no price at all. The nearest earlier match is the rule a shop actually uses. The price in force at order time is the last price set before that moment.
+
+If Pandas tables are new to you, start with {{link:CRS-0029}} and {{link:BLG-10117}}. The wider picture in {{link:BLG-10116}} explains where this step sits in an analysis.
+
+<KeyFacts facts={[
+  { label: "Function", value: "pandas.merge_asof" },
+  { label: "Direction used", value: "backward, nearest earlier" },
+  { label: "Requirement", value: "Both keys sorted" },
+  { label: "Tested with", value: "Pandas 2.1.4" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Why exact matching fails here
+
+Imagine a price list that changes four times in December. Orders arrive at random times between those changes. An order placed on 2 December should carry the price set on 1 December. There is no price row stamped 2 December, so an exact merge finds nothing.
+
+In our test below, exact matching matched only one of six orders. That one order happened to land exactly on a price change time. The other five orders would look priceless, even though a valid price was in force for each of them. This is a data shape problem, not a data quality problem.
+
+Cleaning habits from {{link:BLG-10119}} help you spot this pattern early. The merge basics in {{link:BLG-10502}} show the exact match behaviour first, which makes the contrast clear.
+
+## The idea behind merge_asof
+
+Think of two sorted timelines. The left timeline holds your orders. The right timeline holds price changes. For each order, Pandas looks backwards along the price timeline. It stops at the first price change that is not after the order. That price is the answer.
+
+Three settings control the behaviour. The direction setting chooses backward, forward or nearest. Backward is right for prices in force. The tolerance setting limits how far back a match may reach. The by setting matches within groups, such as one product at a time.
+
+<DataTable caption="Choosing a merge_asof direction" columns={["Direction", "Match rule", "Typical use"]} rows={[["backward", "Latest key at or before the row", "Price in force at order time"], ["forward", "Earliest key at or after the row", "Next scheduled change after an event"], ["nearest", "Closest key on either side", "Reading nearest to a target time"]]} />
+
+Read the table as a question about time. Ask which side of the order the truth lives on. For a price charged to a customer, the truth lives in the past. A future price must never leak into an old order.
+
+Sorting is not optional. When we fed Pandas a reversed orders table, it raised a clear error. The message said the left keys must be sorted. Treat that error as a helpful guard, not a nuisance.
+
+The sorting guide {{link:BLG-11301}} covers date order in detail. If your time column is still text, {{link:BLG-11500}} shows how to convert it before you sort.
+
+## Worked example: six orders, four prices
+
+Here is the full test. Prices change on 1, 3, 5 and 8 December. Six orders arrive at varied times. We run both the exact merge and the asof merge.
+
+```python
+import pandas as pd
+
+prices = pd.DataFrame({
+    "changed_at": pd.to_datetime([
+        "2026-12-01 09:00", "2026-12-03 09:00",
+        "2026-12-05 09:00", "2026-12-08 09:00"]),
+    "price": [20.0, 22.5, 21.0, 24.0],
+})
+orders = pd.DataFrame({
+    "order_id": [1, 2, 3, 4, 5, 6],
+    "ordered_at": pd.to_datetime([
+        "2026-12-01 10:30", "2026-12-02 14:00",
+        "2026-12-03 09:00", "2026-12-04 11:15",
+        "2026-12-07 16:45", "2026-12-09 08:20"]),
+})
+
+exact = orders.merge(prices, left_on="ordered_at",
+                     right_on="changed_at", how="left")
+print("exact merge prices matched:",
+      exact["price"].notna().sum(), "of", len(exact))
+
+result = pd.merge_asof(orders, prices, left_on="ordered_at",
+                       right_on="changed_at", direction="backward")
+print(result.to_string(index=False))
+```
+
+We ran this with Pandas 2.1.4. The output was:
+
+```text
+exact merge prices matched: 1 of 6
+ order_id          ordered_at          changed_at  price
+        1 2026-12-01 10:30:00 2026-12-01 09:00:00   20.0
+        2 2026-12-02 14:00:00 2026-12-01 09:00:00   20.0
+        3 2026-12-03 09:00:00 2026-12-03 09:00:00   22.5
+        4 2026-12-04 11:15:00 2026-12-03 09:00:00   22.5
+        5 2026-12-07 16:45:00 2026-12-05 09:00:00   21.0
+        6 2026-12-09 08:20:00 2026-12-08 09:00:00   24.0
+```
+
+Every order now has a price. Order 2, placed a day after the first price change, correctly carries 20.0. Order 5 was placed on 7 December, so it carries the 21.0 price set on 5 December. It does not carry the 24.0 price set on 8 December, because that price did not exist yet.
+
+Order 3 shows the boundary rule. It arrived at exactly the moment of a price change. Backward matching includes that exact moment, so it received the new price of 22.5. Decide this boundary rule with your team before you rely on it. Money questions deserve an explicit answer.
+
+Notice that the result keeps both time columns. Keeping the price change time is good practice. It lets you audit every match later. You can see how old each matched price was, which matters for the tolerance check below.
+
+The groupby guide {{link:BLG-10501}} pairs well with this result. After matching, you can summarise revenue by price period or by day. The beginner overview {{link:BLG-10300}} covers the filtering steps you may want next.
+
+## Add a tolerance so stale prices fail loudly
+
+Backward matching has no natural stopping point. An order placed a year after the last price change still matches that old price. Sometimes that is correct. Often it hides a missing price update. A tolerance makes the rule explicit.
+
+```python
+limited = pd.merge_asof(
+    orders, prices, left_on="ordered_at",
+    right_on="changed_at", direction="backward",
+    tolerance=pd.Timedelta("2 days"))
+print(limited.to_string(index=False))
+```
+
+With a two day tolerance, order 5 came back with no match. Its nearest earlier price was set on 5 December, more than two days before the order on 7 December. The other five orders still matched. Empty values here are a signal to investigate, not a failure of the method.
+
+Choose the tolerance from business knowledge. A daily price feed should match within a day or so. A price list updated monthly needs a wider window. Write the reason next to the code, so the next reader understands the number.
+
+<Callout type="warning" title="Empty matches need a decision">
+  Orders with no matched price should never flow silently into revenue totals. Count them, inspect them, and decide whether the price history or the order data is at fault.
+</Callout>
+
+Missing value handling from {{link:BLG-10500}} helps you count and inspect those empty matches. The exploration habits in {{link:BLG-10123}} suggest checking the match rate before any summary.
+
+## Matching within groups, such as products
+
+Real price tables usually hold many products. Each product has its own price timeline. Matching across products would attach the wrong price. The by argument solves this. It restricts matching to rows that share the same group value.
+
+```python
+result = pd.merge_asof(
+    orders, prices, left_on="ordered_at",
+    right_on="changed_at", by="product",
+    direction="backward")
+```
+
+Both tables need a product column for this to work. Sorting still applies to the time keys. The group column simply fences the search. Each order only sees price changes for its own product.
+
+The same pattern fits exchange rates per currency. It fits machine settings per device. It also fits sensor calibration values per sensor, which connects to the resampling work in {{link:BLG-12101}}. Whenever a value changes over time inside a group, this is your tool.
+
+## How to check your result before you trust it
+
+Run four quick checks after every asof match. First, confirm the row count did not change. merge_asof keeps one output row per left row. A changed count means something else went wrong.
+
+Second, count empty matches. Each empty price needs an explanation. Third, check that no matched price time is after its order time. With the backward direction this should never happen, so a violation means the direction or the columns are wrong. Fourth, spot check a few orders by hand against the price list.
+
+These checks take a minute and catch the expensive mistakes. A wrong direction quietly uses future prices. A missing group fence quietly mixes products. Both errors produce tidy looking tables, which is why the checks matter more than the code.
+
+The mistakes roundup in {{link:BLG-10903}} lists similar silent traps. Keep it nearby while this pattern is new.
+
+## When merge_asof is the wrong tool
+
+Not every time based join wants the nearest earlier row. If each order already stores the price charged, use that stored value. Rebuilding it from a price list adds risk for no gain. The stored price is the record of what the customer actually paid.
+
+Also pause when price changes carry end dates. Some systems store a valid from and valid to pair for every price. Then the honest match is the row whose window contains the order time. An asof match usually agrees, but overlapping windows can hide data errors that a window check would expose.
+
+Finally, think about volume. merge_asof is fast because both sides are sorted. Sorting a huge orders table costs time and memory once. That cost is normally worth paying. But if your orders arrive already sorted from a database query, keep that order and skip the sort.
+
+One more case deserves care. Prices sometimes change during a promotion and then change back. The backward match handles this naturally, because each change is its own row. Just make sure the return to the normal price is recorded as a row too. A missing return row leaves the promotion price in force forever, and tolerance checks are your early warning.
+
+## Common mistakes
+
+### 1. Forgetting to sort both tables
+
+merge_asof requires sorted keys on both sides. Sort the orders by order time and the prices by change time. Pandas raises an error if you forget, which is the friendly outcome.
+
+### 2. Using the nearest direction for prices
+
+Nearest can reach into the future. An order just before a price rise would receive the higher future price. For prices in force, backward is the honest direction.
+
+### 3. Matching across products without the by argument
+
+Without a group fence, an order can inherit another product price. The table still looks complete. Always pass the group column when the right table holds several timelines.
+
+### 4. Leaving tolerance unset on stale data
+
+An ancient price can match a fresh order when updates stop arriving. Set a tolerance that reflects how often prices should change. Empty matches then warn you early.
+
+### 5. Dropping the matched time column too soon
+
+The matched change time is your audit trail. Keep it until your checks pass. It shows exactly which price row served each order.
+
+## Go deeper
+
+Read the official function reference: [Pandas merge_asof documentation](https://pandas.pydata.org/docs/reference/api/pandas.merge_asof.html)
+
+Study the merging guide for related patterns: [Pandas merging user guide](https://pandas.pydata.org/docs/user_guide/merging.html)
+
+Practise the group fence idea with {{link:BLG-10501}} next. Then revisit {{link:BLG-10502}} to compare exact and nearest matching side by side.
+
+## Frequently asked questions
+
+**What does merge_asof do in Pandas?**
+
+It matches each row in the left table to the nearest row in the right table by a sorted key. With the backward direction, it picks the latest key that is not after your row.
+
+**Why must both tables be sorted first?**
+
+The function walks through both tables in key order to find nearest matches. Pandas raises an error when the keys are not sorted, so sort both tables by the time column first.
+
+**What happens when no earlier price exists?**
+
+The matched columns come back empty for that order. That usually means the order happened before your price history begins, so check the start of the price table.
+
+**How is merge_asof different from a normal merge?**
+
+A normal merge needs exact key equality. merge_asof allows the nearest key in a chosen direction, which suits prices, exchange rates and sensor settings that change over time.
+
+**Can I stop very old prices from matching?**
+
+Yes. Set a tolerance such as two days, and matches farther away than that come back empty. This protects you from silently using a stale price.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

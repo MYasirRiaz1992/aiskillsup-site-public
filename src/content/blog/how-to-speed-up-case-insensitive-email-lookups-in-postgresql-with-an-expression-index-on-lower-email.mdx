@@ -1,0 +1,197 @@
+---
+id: BLG-12869
+title: "How to Speed Up Case Insensitive Email Lookups in PostgreSQL with an Expression Index on lower(email)"
+slug: how-to-speed-up-case-insensitive-email-lookups-in-postgresql-with-an-expression-index-on-lower-email
+description: "Speed up case insensitive email lookups in PostgreSQL with an expression index on lower(email), so login finds users however they type capitals."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["postgresql expression index", "lower email", "case insensitive lookup", "login query"]
+entities: ["expression index", "lower function", "email lookup", "query planner"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql expression index lower email case insensitive lookup"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does an exact email match miss some users?"
+    a: "Text comparison in PostgreSQL is case sensitive by default. A stored address with capital letters does not equal the same address typed in lowercase."
+  - q: "What is an expression index?"
+    a: "It is an index built on the result of an expression, such as the lowered email, instead of on the raw column value. Queries using that same expression can use it."
+  - q: "Must the query match the index expression exactly?"
+    a: "Yes. The planner matches the expression in your query against the expression in the index. Lowering the column in both places is what connects them."
+  - q: "Should new emails be stored in lowercase instead?"
+    a: "Storing one consistent case at signup is a good habit and prevents duplicates. The expression index still protects lookups against older mixed case rows."
+  - q: "Can the index also stop duplicate accounts?"
+    a: "Yes. A unique expression index on the lowered email rejects a second account whose address differs only by capital letters."
+---
+To speed up case insensitive email lookups in PostgreSQL, create an expression index on the lowered email value, then write the login query so it lowers the stored email in exactly the same way. The planner can then jump straight to the matching user instead of scanning the table. In the practice mirror for this article, an exact match missed a mixed case address entirely, while the lowered match found it at once.
+
+The problem starts innocently. A user registers with capital letters in their address, because phones autocapitalise and people type their names proudly. Months later they sign in typing the same address in lowercase. An exact comparison calls those two strings different, and the login fails for a user who typed their own email correctly.
+
+The course {{link:CRS-0032}} covers SQL in depth. Relational databases are explained in {{link:BLG-10066}}, filtering with WHERE sits in {{link:BLG-10032}}, and keys are covered in {{link:BLG-10236}}.
+
+<KeyFacts facts={[
+  { label: "Index built on", value: "lower(email) expression result" },
+  { label: "Query must use", value: "The same lower(email) expression" },
+  { label: "Practice miss", value: "Exact match found nobody" },
+  { label: "Practice hit", value: "Lowered match found the user" },
+  { label: "Bonus use", value: "Unique index blocks case duplicates" },
+  { label: "Planner check", value: "EXPLAIN on your own server" },
+]} />
+
+## Why case breaks the plain lookup
+
+Text equality in PostgreSQL respects case. Two addresses differing only in capital letters are different strings, so a plain equality test misses. The usual first fix wraps both sides in the lower function, which makes the comparison fair at once.
+
+That fix has a hidden cost. A normal index on the email column stores the raw values, capitals and all. A query asking about lowered values cannot use that index, because the index keys and the query expression do not match. The database falls back to scanning every user row and lowering each address to compare. On a small table nobody notices. On a large users table, every login pays for a full scan.
+
+A PostgreSQL server is not available in the writing workspace, so no server output was captured here. The SQL follows the official PostgreSQL documentation and is labelled as documented shape, and any plan shown is a sample shaped like the documentation. The matching logic was proved with a labelled SQLite mirror in the worked example, which ran for real.
+
+String functions such as UPPER and LOWER are covered in {{link:BLG-10824}}. What an index does in general sits in {{link:BLG-10267}}.
+
+## Creating the expression index
+
+An expression index stores the result of an expression for each row, computed once and kept current as rows change. Indexing the lowered email means the sorted structure holds exactly the values your login query asks about.
+
+```sql
+CREATE INDEX users_email_lower_idx
+ON users (lower(email));
+```
+
+That one statement is the whole build. Existing rows are indexed as the index is created, and future inserts and updates maintain their entries automatically. On a large production table, the concurrent form of index creation avoids blocking writes while it builds, at the cost of taking longer.
+
+Name the index after its expression, as shown. The next developer reading a query plan should understand what the index holds without opening its definition. Clear names turn plan reading from archaeology into a glance.
+
+When to add an index in general is covered in {{link:BLG-10665}}. The same judgement applies here: a login lookup runs constantly, so its index earns its keep immediately.
+
+<DataTable caption="Lookup shapes and what the planner can do" columns={["Query shape", "Index usable", "Result on mixed case data"]} rows={[["Exact email equality", "Plain email index", "Misses capitalised stored addresses"], ["Lowered email equality, no expression index", "None", "Correct answer, full table scan"], ["Lowered email equality, expression index present", "Expression index", "Correct answer, direct index lookup"]]} />
+
+## Rewriting the login lookup to match
+
+The query must present the same expression the index stores. Lower the column on one side and the typed address on the other, so both sides meet in lowercase regardless of how either was written.
+
+```sql
+SELECT id, email, password_hash
+FROM users
+WHERE lower(email) = lower($1);
+```
+
+The typed address travels as a bound parameter, shown here as the first placeholder. Lowering it in SQL keeps the rule in one place, beside the column expression it must match. Application code that also lowercases is harmless, but the SQL expression is the part the planner reads.
+
+Exact expression matching is strict. Indexing the lowered email does not help a query that uppercases instead, or one that trims spaces as well. Whatever transformation the lookup needs, the index must store that same transformation. When the two drift apart, the planner quietly returns to scanning, and only a plan check reveals it.
+
+<Callout type="warning" title="The index and the query are a matched pair">
+  Creating the expression index without rewriting the query changes nothing, and rewriting the query without the index keeps the scan. Ship both together, then confirm with a plan check on your own server.
+</Callout>
+
+## Worked example: the mixed case user in a SQLite mirror
+
+Imagine three users, one registered with capital letters throughout the address. The matching logic is plain SQL, so it was mirrored in SQLite for this article, which supports the same lower function and expression indexes. The mirror is labelled as a stand in for PostgreSQL, and its output is real.
+
+```sql
+CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT);
+INSERT INTO users VALUES (1,'Reader@Shop.Test'),(2,'amina@shop.test'),(3,'CHEN@shop.test');
+SELECT id, email FROM users WHERE email = 'reader@shop.test';
+SELECT id, email FROM users WHERE lower(email) = lower('READER@SHOP.TEST');
+CREATE INDEX users_email_lower_idx ON users (lower(email));
+EXPLAIN QUERY PLAN
+SELECT id, email FROM users WHERE lower(email) = 'reader@shop.test';
+```
+
+The exact match returned no rows at all. The lowered match and the plan returned exactly this.
+
+```text
+1|Reader@Shop.Test
+QUERY PLAN
+`--SEARCH users USING INDEX users_email_lower_idx (<expr>=?)
+```
+
+Read the three results as the story. Exact equality missed the user whose stored address carries capitals, which is the login failure in miniature. The lowered comparison found that user even when the typed address arrived in full capitals. After the expression index was created, the mirror plan shows a search using that index rather than a scan.
+
+On PostgreSQL the plan wording differs, and a sample shaped like the documentation looks like an index scan using the named index with a condition on the lowered email. Treat that as the shape to look for on your own server, not as output captured here. The behaviour being proved, matching by lowered value through an expression index, is the same in both databases.
+
+## Checking the plan on your own server
+
+Run the login query with EXPLAIN on your PostgreSQL server, using a realistic address. Look for an index scan naming your expression index. A sequential scan on a large users table means the expression in the query and the expression in the index do not match, or the index is missing.
+
+On a tiny table the planner may scan anyway, because reading a few rows beats index overhead. That is correct behaviour, not a broken index. Judge the plan on data volumes resembling production, or trust the expression match and recheck as the table grows.
+
+Repeat the check after any refactor of the login code. An ORM change that rewrites the condition, or a helpful trim added on one side only, can silently break the match. The plan check takes seconds and catches the regression before login times creep up.
+
+Speeding up a slow query with an index step by step is covered in {{link:BLG-11029}}. The plan reading habit there transfers directly to this lookup.
+
+## Preventing case duplicates at signup
+
+The same expression can guard account creation. A unique expression index on the lowered email rejects a second registration whose address differs only by capitals. Without it, one person can hold two accounts that look identical to every human and different to the database.
+
+```sql
+CREATE UNIQUE INDEX users_email_lower_unique_idx
+ON users (lower(email));
+```
+
+Add uniqueness only after checking existing data for case duplicates. If duplicates already exist, index creation fails until they are merged, which is the database doing you a favour by surfacing the mess. Merge accounts deliberately, with the owners involved, rather than deleting rows to make the index build.
+
+Storing new addresses in lowercase at signup remains a good habit beside the index. Consistent storage makes display predictable and reports tidy. The index then serves as the safety net for older rows and any path that forgets to normalise.
+
+## Password reset and other email lookups
+
+Login is not the only place the lookup runs. Password reset, email confirmation resends and account recovery all find a user by typed address, and each one inherits the same case problem. A reset flow that misses a capitalised stored address locks out exactly the users who need help most.
+
+Route every one of those lookups through the same lowered comparison, ideally through one shared query helper in your application. A single helper means the expression matching the index exists in one place, so a future refactor cannot fix login and break reset. Consistency here is a security and support issue, not only a speed issue.
+
+## Common mistakes
+
+### 1. Lowering only one side of the comparison
+
+Lowering the stored email but not the typed address still misses when the user types capitals. Lower both sides so they meet in the middle.
+
+### 2. Creating the index but not rewriting the query
+
+The planner cannot use an expression index for a plain equality query. Ship the index and the matching query shape together.
+
+### 3. Mismatched expressions between index and query
+
+Uppercase in one place and lowercase in the other means no match and a quiet return to scanning. Keep the transformation identical in both.
+
+### 4. Adding a unique index over duplicate data
+
+Creation fails while case duplicates exist. Find and merge those accounts first, then add the unique index.
+
+### 5. Judging the plan on a three row table
+
+Tiny tables scan legitimately, so the plan proves nothing there. Check on realistic volumes, or verify the expression match by reading the query.
+
+## Go deeper
+
+Read the expression index guide: [Indexes on expressions in the PostgreSQL docs](https://www.postgresql.org/docs/current/indexes-expressional.html)
+
+Read the string functions reference: [String functions in the PostgreSQL docs](https://www.postgresql.org/docs/current/functions-string.html)
+
+Continue with {{link:CRS-0032}}, {{link:BLG-10824}} and {{link:BLG-10267}}. Practise by creating three users with mixed case addresses, watching the exact match miss, then adding the expression index and the lowered query to watch the same login succeed.
+
+## Frequently asked questions
+
+**Why does an exact email match miss some users?**
+
+Text comparison in PostgreSQL is case sensitive by default. A stored address with capital letters does not equal the same address typed in lowercase.
+
+**What is an expression index?**
+
+It is an index built on the result of an expression, such as the lowered email, instead of on the raw column value. Queries using that same expression can use it.
+
+**Must the query match the index expression exactly?**
+
+Yes. The planner matches the expression in your query against the expression in the index. Lowering the column in both places is what connects them.
+
+**Should new emails be stored in lowercase instead?**
+
+Storing one consistent case at signup is a good habit and prevents duplicates. The expression index still protects lookups against older mixed case rows.
+
+**Can the index also stop duplicate accounts?**
+
+Yes. A unique expression index on the lowered email rejects a second account whose address differs only by capital letters.

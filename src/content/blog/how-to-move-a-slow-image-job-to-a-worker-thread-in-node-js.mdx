@@ -1,0 +1,209 @@
+---
+id: BLG-13057
+title: "How to Move a Slow Image Job to a Worker Thread in Node.js"
+slug: how-to-move-a-slow-image-job-to-a-worker-thread-in-node-js
+description: "Move a slow image job to a Node worker thread so health requests stay responsive while the worker calculates and posts its result back."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["Node worker threads", "CPU job", "main thread", "image processing"]
+entities: ["worker_threads", "parentPort", "workerData", "main thread"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "node worker thread slow cpu job main thread"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "When does a job belong in a worker thread?"
+    a: "When it is heavy calculation that would block the main thread, such as image maths or report generation. Waiting work like database calls gains nothing."
+  - q: "How does the worker return its result?"
+    a: "It posts a message with parentPort, and the main thread listens for the message event. Include a job id when several jobs run at once."
+  - q: "Should I create a new worker for every job?"
+    a: "Only for rare heavy jobs. Repeated work suits reused workers or a small pool, because startup cost can exceed small jobs."
+  - q: "What if the worker crashes mid job?"
+    a: "Listen for error and exit events and give jobs a timeout. Fail the request cleanly, log the job id, and replace the worker."
+  - q: "How do I prove the main thread stayed free?"
+    a: "Tick a timer or poll a health endpoint during the job. In the local run here, the timer ticked twice while the worker calculated."
+---
+Run the heavy calculation inside a Node worker thread and let the main thread keep answering requests. The worker posts its result back with a message when the job finishes. This guide was checked on 2026-12-15 against the official Node documentation.
+
+The course {{link:CRS-0035}} covers Node.js. A simple JSON server in {{link:BLG-10055}} shows the main thread at work, backend basics in {{link:BLG-10054}} set the scene, and API ideas in {{link:BLG-10046}} explain the requests being protected.
+
+<KeyFacts facts={[
+  { label: "Module", value: "node:worker_threads" },
+  { label: "Job moved", value: "Heavy thumbnail maths" },
+  { label: "Main thread", value: "Stays responsive" },
+  { label: "Result path", value: "postMessage back" },
+  { label: "Best for", value: "CPU heavy work" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why CPU work blocks a Node server
+
+Node runs your JavaScript on one main thread. While a long calculation runs, nothing else on that thread moves. Health checks, logins and simple page requests all wait behind the heavy job.
+
+Waiting on network or disk is different. Those waits free the thread to serve other requests. Pure calculation never waits, so it monopolises the thread until it finishes.
+
+Image resizing, report maths and data crunching are classic blockers. Each one feels instant in a small test and painful under real traffic. The queue behind it is where users feel the delay.
+
+The event loop in {{link:BLG-10417}} explains this scheduling. Async code in {{link:BLG-10215}} helps with waiting, not with computing. Worker threads are the tool built for computing.
+
+## How worker threads help
+
+A worker thread runs JavaScript on a separate thread with its own event loop. The main thread hands it a job and stays free. Messages pass data between the two sides.
+
+Workers suit CPU heavy work, not ordinary input and output. Database calls and fetch requests already free the main thread while waiting. Moving those to workers adds complexity for no gain.
+
+Each worker costs memory and startup time. Creating one per tiny job can cost more than the job itself. Long lived workers or a small pool suit repeated heavy work.
+
+Functions in {{link:BLG-10014}} and objects in {{link:BLG-10016}} cover the message data shapes. Keep messages plain and serialisable. Functions and live connections cannot cross the thread boundary.
+
+<DataTable caption="Work types and the right home" columns={["Work type", "Home", "Reason"]} rows={[["Image resizing maths", "Worker thread", "CPU heavy, blocks main thread"], ["Database query", "Main thread", "Waiting frees the thread"], ["Fetch to another API", "Main thread", "Network wait, no computing"], ["Report generation", "Worker or queue", "Heavy maths, may wait"], ["Password hashing", "Built in async scrypt", "Node handles it off thread"]]} />
+
+## Worked example: thumbnail maths off the main thread
+
+The example below uses one file for both sides. On the main thread it starts a worker and a timer. Inside the worker it runs a heavy loop standing in for thumbnail pixel maths, then posts the total back.
+
+```js
+const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
+if (isMainThread) {
+  const worker = new Worker(__filename, { workerData: { pixels: 4000000 } });
+  let ticks = 0;
+  const timer = setInterval(() => { ticks += 1; }, 50);
+  worker.on('message', (result) => {
+    clearInterval(timer);
+    console.log('worker result total:', result.total);
+    console.log('main thread timer ticks during job:', ticks);
+  });
+} else {
+  let total = 0;
+  for (let i = 0; i < workerData.pixels; i += 1) {
+    total += (i % 251) * 3;
+  }
+  parentPort.postMessage({ total });
+}
+```
+
+This exact script was run locally in Node for this article. It printed a worker result total of 1499982048, and the main thread timer ticked 2 times during the job. Those ticks prove the main thread stayed alive while the worker calculated.
+
+Timers in {{link:BLG-10216}} explain the interval used as proof. In a server, those ticks stand for health requests being answered. Responsiveness during heavy work is the whole goal.
+
+## Passing real image data to the worker
+
+A real thumbnail job sends the image bytes or a file path plus target sizes. Buffers can be transferred or shared with care. Copying huge data through messages can eat the saving, so measure with real files.
+
+Send a job identifier with each message. When several jobs run, replies must match requests. A small id field prevents results landing on the wrong response.
+
+Keep the worker focused on calculation. Let the main thread handle HTTP, authentication and database writes. Clear boundaries make failures easier to trace.
+
+File uploads in {{link:BLG-10259}} bring the image into your app. JSON handling in {{link:BLG-10246}} shapes job messages. The worker receives work, computes, and replies, nothing more.
+
+Validate sizes before queueing work. A giant image can exhaust worker memory. Limits at the upload step protect every later stage.
+
+## Handling worker errors and exits
+
+A worker can throw, exit early or fail to start. Listen for error and exit events on the main thread. An unheard worker failure becomes a request that hangs forever.
+
+Give each job a timeout. If the worker does not answer in time, fail the request cleanly and replace the worker. Readers deserve an honest error over an endless spinner.
+
+Error handling in {{link:BLG-10418}} covers the try and catch side. Express error handling in {{link:BLG-10655}} turns failures into responses. Worker errors should flow into that same path.
+
+Log job identifiers with failures, not image contents. You need to trace which job died without storing private uploads in logs. Careful logging protects both debugging and privacy.
+
+Test the failure path on purpose. Send a job that throws inside the worker and watch the main thread respond. A tested error path is the difference between a hiccup and an outage.
+
+<Callout type="tip" title="Prove responsiveness, do not assume it">
+  Tick a timer or poll a health endpoint while the heavy job runs. Steady answers during the job are the evidence that the move worked.
+</Callout>
+
+## When a queue or another process fits better
+
+Worker threads share the process with your server. A crash in native code can still take everything down. Very heavy or untrusted jobs may belong in a separate process or service.
+
+A job queue suits work that can wait. Thumbnail generation after upload rarely needs an instant answer. Queue it, process it in the background, and notify when ready.
+
+Choose by response needs. If the reader waits for the result, a worker keeps the request alive and the server responsive. If nobody waits, a queue gives retries and pacing for free.
+
+Deploying Node in {{link:BLG-10473}} shows where these pieces run. Environment variables in {{link:BLG-10258}} can set worker counts per machine. Match workers to available CPU cores rather than guessing.
+
+Measure before and after with a health endpoint. Request it repeatedly while a heavy job runs. Steady fast answers prove the move worked, just as the timer ticks did locally.
+
+## Sizing a worker pool for real traffic
+
+One worker handles one heavy job at a time. Under real traffic, several uploads may arrive together. A small pool of workers lets jobs run in parallel up to your CPU core count. Beyond that, extra workers mostly queue and compete.
+
+Match pool size to the machine, not to hope. A two core server gains little from eight workers. Read the available parallelism from Node and cap the pool sensibly. Leave headroom for the main thread and the operating system.
+
+Queue length is a signal worth watching. A growing queue means jobs arrive faster than workers finish them. Readers then wait longer, and memory holds more pending work. Alert on queue depth before readers notice delays.
+
+Prioritise interactive jobs over background ones. A thumbnail a reader is waiting for should jump ahead of nightly report maths. Simple priority lanes keep the experience responsive. Fairness matters less than the waiting human.
+
+Shut workers down cleanly on deploy. Finish or fail in flight jobs, then terminate the pool. Abrupt exits during deploys can drop uploads mid processing. Graceful shutdown turns deploys into non events.
+
+## Sharing data without copying everything
+
+Large buffers can move between threads with transfer lists, avoiding a full copy. The sending side gives up access to the transferred buffer. That trade suits image bytes the main thread no longer needs. Measure before optimising, because small messages copy cheaply.
+
+Shared array buffers allow both threads to view the same memory. That power brings race conditions if both sides write at once. Reserve sharing for cases with a clear ownership rule. Simpler message passing wins for most thumbnail jobs.
+
+Keep job messages small and descriptive. Paths, sizes and identifiers travel well. Pixel data should move by transfer or stay in files the worker reads. Thoughtful data movement preserves the responsiveness you moved work to gain.
+
+Name worker files by the job they perform. A file called thumbnail worker tells the next developer exactly what runs off the main thread. Clear names also make logs and error reports easier to read. When several workers exist, naming discipline prevents jobs landing in the wrong file. Small organisational habits keep threaded code understandable as it grows.
+
+## Common mistakes
+
+### 1. Moving input output work to workers
+
+Database and network waits already free the main thread. Workers add cost with no gain there. Reserve workers for real calculation.
+
+### 2. Creating a worker per tiny job
+
+Startup cost can exceed the job itself. Reuse workers or keep a small pool for repeated heavy work. Measure with realistic job sizes.
+
+### 3. Forgetting error and exit listeners
+
+A dead worker then leaves requests hanging. Listen for error and exit, and add a job timeout. Fail cleanly and replace the worker.
+
+### 4. Copying huge data through messages
+
+Message copying can erase the saving on large images. Measure with real files and consider transfer options. Data movement is part of the cost.
+
+### 5. Letting the worker own HTTP logic
+
+Mixed boundaries make failures hard to trace. Keep requests and auth on the main thread. The worker should only compute and reply.
+
+## Go deeper
+
+Read the official reference: [Node worker threads documentation](https://nodejs.org/api/worker_threads.html)
+
+Read the official reference: [Node zlib documentation](https://nodejs.org/api/zlib.html)
+
+Then run the one file example locally and watch the timer ticks during the job. After that, point a health request at your server during a real heavy task. Both checks should show a responsive main thread.
+
+## Frequently asked questions
+
+**When does a job belong in a worker thread?**
+
+When it is heavy calculation that would block the main thread, such as image maths or report generation. Waiting work like database calls gains nothing.
+
+**How does the worker return its result?**
+
+It posts a message with parentPort, and the main thread listens for the message event. Include a job id when several jobs run at once.
+
+**Should I create a new worker for every job?**
+
+Only for rare heavy jobs. Repeated work suits reused workers or a small pool, because startup cost can exceed small jobs.
+
+**What if the worker crashes mid job?**
+
+Listen for error and exit events and give jobs a timeout. Fail the request cleanly, log the job id, and replace the worker.
+
+**How do I prove the main thread stayed free?**
+
+Tick a timer or poll a health endpoint during the job. In the local run here, the timer ticked twice while the worker calculated.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

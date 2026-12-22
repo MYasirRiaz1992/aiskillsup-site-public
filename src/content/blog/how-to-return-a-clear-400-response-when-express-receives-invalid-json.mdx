@@ -1,0 +1,205 @@
+---
+id: BLG-12859
+title: "How to Return a Clear 400 Response When Express Receives Invalid JSON"
+slug: how-to-return-a-clear-400-response-when-express-receives-invalid-json
+description: "Return a clear 400 response when Express receives invalid JSON by catching the parser error in error middleware instead of showing a stack trace page."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["Express invalid JSON", "400 error response", "error middleware"]
+entities: ["JSON parser error", "error middleware", "400 status", "request body"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "express invalid json body 400 error response"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does invalid JSON produce an error before my handler?"
+    a: "The JSON body parser runs as middleware before routes. When parsing fails, it passes an error onward instead of calling your handler with a body."
+  - q: "What status should invalid JSON return?"
+    a: "A 400 status fits, because the client sent a malformed request. The server is fine, and the sender can fix the body and try again."
+  - q: "How do I recognise the parser error in middleware?"
+    a: "Check the error type or status that the parser sets. Body parser errors carry markers you can test before choosing the response message."
+  - q: "Should the response include parser details?"
+    a: "Keep the public message short and plain. Detailed parser messages and stack traces belong in server logs, not in responses to clients."
+  - q: "Does an empty body count as invalid JSON?"
+    a: "It depends on the endpoint and parser settings. Decide deliberately, because some clients post with no body and expect a clear validation message."
+---
+To return a clear 400 response when Express receives invalid JSON, catch the parser error in error handling middleware and reply with a short JSON message. The client learns the body was malformed, your handler never runs on broken data, and nobody sees a stack trace page. A broken feedback post becomes a tidy, fixable error.
+
+JSON bodies break in ordinary ways. A client hand builds a string and forgets a quote. A form sends plain text to an endpoint expecting JSON. A truncated request arrives half written. The parser is the first to know, so the response should come from the layer that catches parser failures.
+
+The course {{link:CRS-0036}} covers Express in depth. Building the API sits in {{link:BLG-10056}}, JSON itself is explained in {{link:BLG-10246}}, and calling the API with fetch is covered in {{link:BLG-10047}}.
+
+<KeyFacts facts={[
+  { label: "Parser runs", value: "As middleware, before your handler" },
+  { label: "Broken body status", value: "400, the client can fix it" },
+  { label: "Caught by", value: "Error handling middleware" },
+  { label: "Public message", value: "Short, plain, no stack trace" },
+  { label: "Handler on bad JSON", value: "Never runs" },
+  { label: "Log instead", value: "Parser detail for developers" },
+]} />
+
+## Where the error is born
+
+Express does not parse JSON by magic. The built in JSON middleware reads the request body and parses it before routes run. On success, your handler finds the parsed object on the request. On failure, the middleware passes an error to the error handling chain, and normal handlers are skipped.
+
+That skip is a feature. Your feedback handler should never guess at half parsed data. The design question is only what the client receives. Without error middleware, the default handler answers with an HTML error page, often including a stack trace in development. An API client expecting JSON then fails a second time trying to parse the error.
+
+Express is not installed in the writing workspace, so no captured Express output is claimed. The Express code follows the official error handling guide. The core behaviour was proven with a labelled plain Node stand in, a tiny HTTP server that parses JSON and answers 400 on failure, with exact output below.
+
+```js
+const http = require("http");
+const server = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (chunk) => body += chunk);
+  req.on("end", () => {
+    try {
+      const data = JSON.parse(body);
+      res.writeHead(201, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ saved: data.message }));
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Request body must be valid JSON." }));
+    }
+  });
+});
+```
+
+Posting a valid feedback body and then a broken one to that stand in produced exactly this.
+
+```text
+201 {"saved":"Great course"}
+400 {"error":"Request body must be valid JSON."}
+```
+
+The valid body was saved with a 201. The broken body got a 400 and a plain message. JSON parse errors in plain JavaScript are covered in {{link:BLG-10290}}, and parse and stringify basics are in {{link:BLG-10809}}.
+
+## Catching the parser error in Express
+
+Error middleware in Express is recognised by its four arguments: error, request, response and next. Place it after your routes. Inside, test whether the error came from the JSON parser, using the markers the parser sets, such as its type value or a 400 status with a body property. Then answer in your standard error shape.
+
+```js
+app.use(express.json());
+
+app.post("/feedback", (req, res) => {
+  res.status(201).json({ saved: req.body.message });
+});
+
+app.use((err, req, res, next) => {
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Request body must be valid JSON." });
+  }
+  next(err);
+});
+```
+
+Two details matter. The JSON parser middleware must be registered before the routes that need it, or handlers see no parsed body, a trap covered in {{link:BLG-10899}}. The error middleware must come after routes, because errors flow forward to the next error handler in the chain.
+
+Errors that are not parser failures are passed on with next, so your general error handling still sees them. Swallowing every error as a JSON problem would hide real server faults behind a misleading 400. Error handling so the server does not crash is covered in {{link:BLG-10655}}.
+
+<DataTable caption="Feedback endpoint responses by body quality" columns={["Request body", "Parser result", "Status", "Client receives"]} rows={[["Valid JSON with message", "Parsed object", "201", "Saved confirmation"], ["Broken JSON syntax", "Parse error", "400", "Plain valid JSON message"], ["Valid JSON, missing message", "Parsed object", "400 from validation", "Field level message"], ["Server fault later", "Parsed object", "500", "General error message"]]} />
+
+## Worked example: a feedback endpoint that fails politely
+
+Imagine a feedback endpoint receiving posts from a course page. Most bodies are valid. Occasionally an older client sends malformed JSON. Before this fix, those clients got an HTML stack page and reported the site as broken. After the fix, they get a 400 with a message their code can display or log.
+
+Test it the way the stand in was tested. Post a valid body and confirm the saved response. Post a body with a missing value after a colon and confirm the 400 and the plain message. Post valid JSON with the message field missing and confirm your validation, not the parser, answers. Request validation before the database is covered in {{link:BLG-11456}}.
+
+Sending those test posts with fetch is covered in {{link:BLG-10456}}. Remember the content type header must declare JSON, or the parser will skip the body entirely and your handler sees an empty object. That empty body case has its own article, {{link:BLG-10899}}, because it confuses almost everyone once.
+
+Log the parser failure with the route and a request id, but not the raw body if it might contain personal text. Feedback bodies can hold anything a reader typed. The log needs enough to debug client bugs, not a copy of private messages. Middleware background is in {{link:BLG-10256}}.
+
+<Callout type="warning" title="Never send the stack trace to clients">
+  Parser messages can reveal file paths and library details. Send a short plain message, keep the detail in server logs, and let the 400 status carry the meaning.
+</Callout>
+
+## Status choice and message shape
+
+A 400 says the request itself was malformed and the sender can fix it. That fits invalid JSON exactly. A 500 would blame the server and invite pointless retries of the same broken body. Status code meanings are summarised in {{link:BLG-10848}}.
+
+Keep one error shape across the whole API. If validation errors return an object with an error field, parser errors should match. Clients write one failure path, and support reads consistent messages. The shape is a contract, so change it rarely and deliberately.
+
+Decide the empty body rule on purpose. Some clients post with no body to trigger an action. If your endpoint requires a message, an empty body should earn the same clear 400 family response, whether the parser or your validation produces it. Test that case rather than discovering it from a bug report.
+
+Body size limits belong in the same conversation. The parser can reject oversized bodies, and that error also deserves a clean response, usually a 413. Handling it beside the parse failure keeps all body problems in one reviewed place.
+
+## Testing the failure paths
+
+Write three requests into your test notes: valid, syntactically broken, and valid but missing fields. Run them after every change to middleware order. Reordering middleware is the most common way this fix silently breaks, because the parser or the error handler ends up on the wrong side of the routes.
+
+Check the response headers as well as the body. The content type should declare JSON, so clients parse the error instead of treating it as text. A correct body with a wrong content type still breaks strict clients.
+
+Finally, confirm the handler truly does not run on broken JSON. A temporary log line in the handler during testing should stay silent for the broken post. Silence there, plus the tidy 400, is the whole feature proven.
+
+## Helping clients fix their bodies
+
+A clear 400 is the start of a conversation with client developers. Document the expected body shape beside the endpoint, with one valid example they can copy. Most malformed JSON comes from hand built strings. Showing the object shape encourages clients to build an object and let their JSON encoder produce the text.
+
+Your error message can hint at the category without leaking internals. Saying the body must be valid JSON is enough for a developer to inspect what they sent. Adding the position of the parse failure is tempting, but parser messages vary and can expose library detail. Keep the public message stable and put detail in logs.
+
+Client side, the fix is usually to stop assembling JSON with string joining. Building an object and encoding it removes whole families of quoting bugs. If you also maintain the client, that change prevents more 400 responses than any server improvement. The server response exists for the clients you do not control.
+
+Track how often the 400 fires, grouped by route. A sudden rise after a client release points at that release. A steady trickle from one integration suggests a hand built body somewhere. Either way, the count turns individual failures into a pattern you can act on.
+
+Agree the retry advice with the status. A 400 for malformed JSON should not be retried unchanged. Client libraries that retry every failure will waste effort and flood your logs. Documentation that says fix the body, then resend, saves both sides that noise.
+
+## Keeping the message stable for clients
+
+Clients may match on your error message or display it directly. Changing the wording casually can break their handling or their tests. Treat the message as part of the API contract. Improve it deliberately, announce it like other contract changes, and keep the status and shape steady while you do. Stability here is what lets client teams write one confident failure path.
+
+## Common mistakes
+
+### 1. No error middleware at all
+
+Clients get a default HTML error page, sometimes with a stack trace. Add error middleware after the routes.
+
+### 2. Error middleware placed before routes
+
+Errors from later middleware never reach it. Register it after the routes it protects.
+
+### 3. Treating every error as a JSON problem
+
+Real server faults get hidden behind a 400. Test for the parser marker and pass other errors onward.
+
+### 4. Returning 500 for malformed JSON
+
+The client cannot tell whether to fix the body or retry later. Malformed input is a 400.
+
+### 5. Forgetting the JSON content type in tests
+
+The parser skips the body and the test proves nothing. Declare JSON when you post test bodies.
+
+## Go deeper
+
+Read the official guide: [Error handling in Express](https://expressjs.com/en/guide/error-handling/)
+
+Read the parser reference: [JSON parse on MDN](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse)
+
+Continue with {{link:CRS-0036}}, {{link:BLG-10655}} and {{link:BLG-10899}}. Practise by posting one valid and one broken JSON body to a feedback endpoint and confirming a 201 and a clear 400.
+
+## Frequently asked questions
+
+**Why does invalid JSON produce an error before my handler?**
+
+The JSON body parser runs as middleware before routes. When parsing fails, it passes an error onward instead of calling your handler with a body.
+
+**What status should invalid JSON return?**
+
+A 400 status fits, because the client sent a malformed request. The server is fine, and the sender can fix the body and try again.
+
+**How do I recognise the parser error in middleware?**
+
+Check the error type or status that the parser sets. Body parser errors carry markers you can test before choosing the response message.
+
+**Should the response include parser details?**
+
+Keep the public message short and plain. Detailed parser messages and stack traces belong in server logs, not in responses to clients.
+
+**Does an empty body count as invalid JSON?**
+
+It depends on the endpoint and parser settings. Decide deliberately, because some clients post with no body and expect a clear validation message.

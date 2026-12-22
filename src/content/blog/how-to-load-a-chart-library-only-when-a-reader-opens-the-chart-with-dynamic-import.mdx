@@ -1,0 +1,223 @@
+---
+id: BLG-12671
+title: "How to Load a Chart Library Only When a Reader Opens the Chart with Dynamic import()"
+slug: how-to-load-a-chart-library-only-when-a-reader-opens-the-chart-with-dynamic-import
+description: "Keep chart code out of the first download and load it with dynamic import on the first click that opens the chart, with caching handled."
+category: "Web Development"
+subcategory: "Performance"
+articleType: "How to"
+topics: ["JavaScript dynamic import", "code splitting", "lazy loading"]
+entities: ["JavaScript", "dynamic import", "Promise"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "javascript dynamic import chart library code splitting"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does dynamic import return?"
+    a: "It returns a promise. When the module loads, the promise resolves with the module namespace object, which holds the exported names."
+  - q: "Does the chart code download again on every click?"
+    a: "No. A loaded module is cached by the browser. Later imports of the same module return the same module without a fresh download."
+  - q: "What should the button do while the chart loads?"
+    a: "Show a short loading message and disable repeat clicks. When the module arrives, draw the chart and restore the button."
+  - q: "What happens if the chart module fails to load?"
+    a: "The promise rejects. Catch the error, show a plain retry message, and let the reader try again instead of leaving a dead button."
+  - q: "Is dynamic import only for chart libraries?"
+    a: "No. It suits any heavy feature that many readers never open, such as editors, maps, export tools and rarely used dialogs."
+---
+To load a chart library only when a reader opens the chart, call dynamic `import()` inside the click handler instead of importing the library at the top of your main script. The chart code stays out of the first page download. On the first click, the browser fetches the chart module, and your code draws the chart when it arrives.
+
+The core logic in this article was run for real in Node on `2026-12-15`, and the output shown is exact. One honest limit applies. This workspace has no browser, so no real network download was measured here. Node proves the loading order and caching behaviour. Your browser DevTools prove the download timing on your own page.
+
+The course {{link:CRS-0001}} explains how pages and scripts load. Read {{link:BLG-10068}} for the wider speed checklist, {{link:BLG-10069}} for finding slow causes, and {{link:BLG-10070}} for image weight, which often matters alongside script weight. This article handles one heavy script that most readers may never need.
+
+<KeyFacts facts={[
+  { label: "Tool", value: "Dynamic import inside a click handler" },
+  { label: "Returns", value: "A promise for the module namespace" },
+  { label: "First click", value: "Downloads and runs the chart module" },
+  { label: "Later clicks", value: "Reuse the cached module" },
+  { label: "Failure path", value: "Catch the rejection and offer retry" },
+  { label: "Tested in", value: "Node v24 logic test, 2026-12-15" },
+]} />
+
+## Why the chart should not load with the page
+
+A sales report page may show text, a table and a button that opens a chart. Many readers read the table and leave. If the chart library loads with the page, every reader downloads and parses code that only some readers use. On a slow phone connection, that cost is real and pointless.
+
+Static imports at the top of a file load before your main code runs. That is right for code the page always needs. It is wasteful for code behind a click. The question to ask is simple. Does every reader need this code in the first moments? If the answer is no, the code is a lazy loading candidate.
+
+Dynamic import is the built in JavaScript tool for this job. Unlike a static import declaration, the dynamic form is a function like call that you can place inside a handler, a condition or a loop. It returns a promise, so you handle success and failure with await and try catch, or with then and catch.
+
+## The shape of the pattern
+
+Three pieces make the pattern work. First, keep the chart code in its own module file, exporting a draw function. Second, call dynamic import in the click handler and await the module. Third, remember the loaded module so later clicks skip straight to drawing.
+
+```js
+let chartModule = null;
+
+async function openChart() {
+  if (!chartModule) {
+    chartModule = await import("./chart.js");
+  }
+  chartModule.drawChart([10, 20, 15]);
+}
+```
+
+The variable starts empty. On the first click, the import runs and the await pauses this function until the module arrives. The page itself does not freeze, because awaiting yields control back to the browser. On later clicks, the stored module is reused at once.
+
+In a bundled project, the same code tells the bundler to split the chart code into a separate chunk file. The browser downloads that chunk on demand. You write the same dynamic import either way. The tooling handles the file splitting, which is why this technique is also called code splitting.
+
+## Worked example: proving the loading order in Node
+
+The logic was tested in Node with two small module files. The chart module prints a line when it loads, so the loading order is visible. The main module prints a ready line, then opens the chart twice.
+
+```js
+console.log("chart module loaded");
+export function drawChart(data) {
+  return "chart: " + data.join(", ");
+}
+```
+
+```js
+console.log("page ready, chart not loaded yet");
+let chartModule = null;
+async function openChart() {
+  if (!chartModule) chartModule = await import("./chart.mjs");
+  console.log(chartModule.drawChart([10, 20, 15]));
+}
+await openChart();
+await openChart();
+```
+
+Node printed this exact output:
+
+```text
+page ready, chart not loaded yet
+chart module loaded
+chart: 10, 20, 15
+chart: 10, 20, 15
+```
+
+Read the order carefully. The ready line prints first, so the chart code had not loaded. The loaded line prints once, during the first open call. The second open call draws again with no second loaded line. That single loaded line proves both delay and caching in one small test.
+
+In the browser, the same order means the chart file downloads after the click, not during page load. Open the network panel in DevTools and click the button. You should see the chart request start at click time. That check, on your own page, is the real proof for your readers.
+
+<Callout type="tip" title="Test the order, not just the result">
+  A chart that draws proves little about when code loaded. Watch the network panel, or add a temporary log line in the chart module, and confirm loading starts at click time.
+</Callout>
+
+## Handling the waiting moment
+
+The first click now involves a download, so the reader may wait a moment. Design for that wait. Change the button text to a loading message. Disable the button so impatient double clicks do not queue confusion. When the chart draws, restore the button or replace it with a close control.
+
+Keep the wait honest and short. Do not show a fake progress bar. A simple text change is enough for a small module. For a large library on slow connections, a small spinner plus text helps the reader trust that something is happening.
+
+You can also warm the cache early when intent is clear. If the reader hovers over the chart button or scrolls the chart area into view, starting the import then hides much of the wait. Keep this optional. Loading on hover for every visitor quietly defeats the saving for readers who never click.
+
+## Handling failure without a dead button
+
+Networks fail. A chunk file can go missing after a deploy, and a connection can drop mid download. Dynamic import reports these problems by rejecting its promise. Your handler must catch that rejection.
+
+```js
+async function openChart() {
+  try {
+    if (!chartModule) {
+      chartModule = await import("./chart.js");
+    }
+    chartModule.drawChart([10, 20, 15]);
+  } catch (error) {
+    showChartError("The chart could not load. Please try again.");
+  }
+}
+```
+
+Notice that the stored module stays empty after a failure, because the assignment never completed. The next click tries the import again. That retry path is exactly what a reader on a flaky connection needs. A clear message plus a working retry beats a silent dead button every time.
+
+Log the error for your own debugging, but show the reader plain words. Stack traces help developers, not readers. The wider habit of catching promise rejections is worth practising, and {{link:BLG-10068}} places it inside overall page quality.
+
+<DataTable
+  caption="Static import compared with dynamic import for a chart"
+  columns={["Question", "Static import", "Dynamic import"]}
+  rows={[
+    ["When does chart code load", "With the page", "On first chart click"],
+    ["Who pays the download cost", "Every reader", "Only readers who open it"],
+    ["First chart opening", "Instant", "Short wait while loading"],
+    ["Later chart openings", "Instant", "Instant from cache"],
+    ["Failure handling", "Page level problem", "Catch and offer retry"],
+  ]}
+  source="Pattern tested in Node v24 on 2026-12-15"
+/>
+
+## Choosing what to lazy load
+
+Good candidates are heavy and optional. Chart libraries, map widgets, rich text editors, export to PDF tools and admin only panels all fit. Each one serves some readers well and burdens the rest when loaded eagerly.
+
+Poor candidates are small or essential. Splitting tiny helpers adds requests and complexity for no saving. Code needed for the first screen, such as menu behaviour, should load with the page. Delaying essential code makes the page feel broken, which is the opposite of the goal.
+
+Measure before and after, as {{link:BLG-10069}} advises for any speed work. Note the initial script size and the time until the page is usable. Then confirm the chart still opens smoothly. Rendering delay for long pages is a cousin technique, covered in {{link:BLG-12670}}, and the two combine well on report pages.
+
+One more caution concerns search and sharing. Content that only appears after a click may not be indexed as page content. Keep the underlying numbers in a table on the page, as this example does. The chart then adds a view of data that already exists in readable form.
+
+## A note on prefetching and reader intent
+
+Some teams prefetch the chart chunk during idle time after the page loads. The browser downloads the file quietly, so the click feels instant later. This can be a fair trade on fast connections, but it quietly returns the download cost to every reader. Readers on metered mobile data pay for code they may never open.
+
+A middle path respects intent signals. Start the import when the reader hovers over the button, focuses it with a keyboard, or scrolls the chart area into view. Each signal shows real interest. The download then overlaps with the moment of decision, and most of the wait disappears without taxing everyone.
+
+Whichever path you choose, write the choice down where your team can see it. Lazy loading decisions rot when nobody remembers the reasoning. A short comment near the handler, naming the saving and the trigger, saves the next developer from helpfully undoing your work during a refactor.
+
+## Common mistakes
+
+### 1. Importing at the top anyway
+
+A static import somewhere else in the bundle pulls the library back into the first download. Search the project and remove the eager import.
+
+### 2. Forgetting to await
+
+Without await, you hold a promise, not the module. Calling draw methods on the promise fails. Await first, then use the exports.
+
+### 3. No loading state
+
+The first click appears to do nothing while the module downloads. Change the button text and disable repeat clicks during the wait.
+
+### 4. No catch block
+
+A failed download becomes an unhandled rejection and a dead button. Catch, message plainly, and leave retry possible.
+
+### 5. Lazy loading essential code
+
+Menu and form code must be ready at once. Reserve dynamic import for heavy optional features.
+
+## Go deeper
+
+The official [MDN dynamic import reference](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/import), checked on `2026-12-15`, documents the syntax and promise behaviour. The official [MDN modules guide](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules), checked on `2026-12-15`, explains static and dynamic loading together.
+
+On this site, continue with {{link:BLG-10068}} for speed checks, {{link:BLG-12670}} for rendering delay on long pages, and {{link:BLG-10070}} for image weight. The course {{link:CRS-0001}} explains page loading from the ground up.
+
+## Frequently asked questions
+
+**What does dynamic import return?**
+
+It returns a promise. When the module loads, the promise resolves with the module namespace object, which holds the exported names.
+
+**Does the chart code download again on every click?**
+
+No. A loaded module is cached by the browser. Later imports of the same module return the same module without a fresh download.
+
+**What should the button do while the chart loads?**
+
+Show a short loading message and disable repeat clicks. When the module arrives, draw the chart and restore the button.
+
+**What happens if the chart module fails to load?**
+
+The promise rejects. Catch the error, show a plain retry message, and let the reader try again instead of leaving a dead button.
+
+**Is dynamic import only for chart libraries?**
+
+No. It suits any heavy feature that many readers never open, such as editors, maps, export tools and rarely used dialogs.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

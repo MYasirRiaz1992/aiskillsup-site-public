@@ -1,0 +1,196 @@
+---
+id: BLG-12858
+title: "How to Stop Open Redirects After Login by Validating the next Parameter in Express"
+slug: how-to-stop-open-redirects-after-login-by-validating-the-next-parameter-in-express
+description: "Stop open redirects after login in Express by validating the next parameter, accepting same site paths and sending outside addresses to the dashboard."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["open redirect defence", "next parameter validation", "login redirect"]
+entities: ["next parameter", "same site path", "dashboard fallback", "protocol relative address"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "express open redirect login next parameter validation"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What is an open redirect?"
+    a: "It is a page that redirects to an address supplied by the visitor without checking it. Attackers use the trusted domain to send people to a harmful site."
+  - q: "What next values should be accepted?"
+    a: "Accept paths that stay on your own site, starting with a single slash. Anything that names another host should fall back to a safe page such as the dashboard."
+  - q: "Why is a double slash dangerous?"
+    a: "An address starting with two slashes is protocol relative. The browser treats the following host as a new site, even though the value starts with a slash."
+  - q: "Should I allow full addresses to my own domain?"
+    a: "Paths are simpler and safer. If you must allow full addresses, parse them and compare the host exactly with your own host before redirecting."
+  - q: "Where should validation run?"
+    a: "Run it on the server at redirect time, every time. Client side checks can be bypassed, so the server decision is the one that protects readers."
+---
+To stop open redirects after login, validate the `next` parameter on the server and accept only paths that stay on your own site. A value like a courses path is fine. An outside address, or a trick value that names another host, falls back to the dashboard instead. The reader still lands somewhere sensible, and your trusted domain never forwards people to a stranger site.
+
+The next parameter exists for good reasons. A reader who clicks a settings link while signed out should return to settings after login, not to a generic home page. The danger is that the parameter is visitor supplied. Without validation, anyone can craft a login link on your real domain that ends on a lookalike page asking for passwords again.
+
+The course {{link:CRS-0036}} covers Express in depth. Backend basics sit in {{link:BLG-10054}}, building the API is in {{link:BLG-10056}}, and connecting a database is covered in {{link:BLG-10057}}.
+
+<KeyFacts facts={[
+  { label: "Accept", value: "Same site paths with one leading slash" },
+  { label: "Reject", value: "Outside addresses and host tricks" },
+  { label: "Fallback", value: "Dashboard or another safe page" },
+  { label: "Double slash", value: "Protocol relative, treated as outside" },
+  { label: "Validate where", value: "On the server, at redirect time" },
+  { label: "Test both", value: "Good path passes, bad address falls back" },
+]} />
+
+## How the attack works, defensively
+
+The pattern is simple. A link points to your real login page, with a next value naming an outside site. The reader sees your domain, signs in normally, and is then redirected away. The destination imitates your site and claims the session expired, asking for the password again.
+
+Notice that nothing about your login page is broken. The harm comes from your domain lending its trust to the final destination. That is why the fix is validation at the moment of redirect, not warnings on the login form. This article stays defensive: the goal is recognising and refusing bad values.
+
+Session login background is covered in {{link:BLG-10855}}, and how sessions and login work generally is in {{link:BLG-10257}}. The redirect decision happens after authentication succeeds, when the app chooses where to send the newly signed in reader.
+
+Express is not installed in the writing workspace, so no captured Express output is claimed. The redirect code follows the Express API reference. The validation logic was proven with a labelled plain Node stand in, a pure function tested against good and bad values, with exact output below.
+
+## The validation rule
+
+Accept a string that starts with a single slash and does not smuggle in a host. Reject everything else. The tricky cases are values starting with two slashes, which browsers read as protocol relative addresses naming a new host, and values using a backslash after the slash, which some browsers normalise the same way.
+
+```js
+function safeNext(next) {
+  if (typeof next !== "string" || !next.startsWith("/")) return "/dashboard";
+  if (next.startsWith("//") || next.startsWith("/\\")) return "/dashboard";
+  if (next.includes("://")) return "/dashboard";
+  return next;
+}
+```
+
+Each line refuses one family of bad input. Non strings and values without a leading slash never qualify, which removes full outside addresses in one stroke. The double slash and slash backslash forms are refused next. A scheme marker anywhere in the value is refused as a final guard.
+
+The stand in ran eight cases through that function. The exact output was this.
+
+```text
+next: "/courses" -> /courses
+next: "/settings/profile" -> /settings/profile
+next: "https://evil.test/phish" -> /dashboard
+next: "//evil.test/phish" -> /dashboard
+next: "/\\evil.test" -> /dashboard
+next: "dashboard" -> /dashboard
+next: "" -> /dashboard
+next: undefined -> /dashboard
+```
+
+Good paths pass unchanged, including nested ones. Every outside or malformed value lands on the dashboard. Empty and missing values also fall back, so a plain login with no next parameter behaves normally.
+
+<DataTable caption="Next parameter values and the redirect decision" columns={["Next value", "Decision", "Reason"]} rows={[["/courses", "Accept", "Same site path"], ["/settings/profile", "Accept", "Nested same site path"], ["Outside full address", "Dashboard fallback", "Names another host"], ["Double slash host value", "Dashboard fallback", "Protocol relative address"], ["Slash backslash host value", "Dashboard fallback", "Normalised as a host trick"], ["Missing or empty", "Dashboard fallback", "Nothing safe to honour"]]} />
+
+## Worked example: returning to settings after login
+
+Imagine a reader opens a bookmarked settings page while signed out. Your app redirects them to login, carrying the settings path as the next value. After a successful sign in, the handler validates that value and redirects to settings. The reader continues where they intended.
+
+```js
+app.post("/login", async (req, res) => {
+  const user = await verifyLogin(req.body);
+  if (!user) {
+    return res.status(401).json({ error: "Sign in failed." });
+  }
+  req.session.userId = user.id;
+  res.redirect(safeNext(req.query.next));
+});
+```
+
+The validation wraps the redirect target directly, so no code path can redirect to an unvalidated value. That placement matters. Validating earlier and then using the raw value later invites a refactor to bypass the check. Keep the safe function between the input and the redirect, always.
+
+Now test the hostile link. Craft a login address whose next value names an outside test domain, sign in with a test account, and confirm you land on the dashboard. Repeat with the double slash form. Both should fall back. Redirect status behaviour in general is covered in {{link:BLG-10472}}, and request validation habits are in {{link:BLG-11456}}.
+
+<Callout type="warning" title="Starts with a slash is not enough">
+  Protocol relative values start with a slash too, yet they name another host. Refuse double slash and slash backslash forms explicitly, and test them like an attacker would.
+</Callout>
+
+## Stricter options when paths are predictable
+
+An allowlist is stricter still. If post login destinations are a known set, such as dashboard, courses and settings, accept only values that match those prefixes. Anything else falls back. This also stops redirects to odd internal paths, such as an admin action address, that a path check alone would allow.
+
+Consider query strings inside the next path. A value carrying its own parameters can be legitimate, for example returning to a filtered list. Your validation should allow the question mark inside a same site path while still refusing host tricks. Test that case explicitly so a later tightening does not break real flows.
+
+Encoding deserves a test too. Values arrive decoded by the framework query parser, but double encoded tricks can surprise hand written checks. Feed encoded slash forms through your tests and confirm the final redirect stays on site. Error handling patterns from {{link:BLG-10655}} keep a malformed value from becoming a crash.
+
+Logging refused values helps you spot probing. Record that a refusal happened and the shape of the value, without storing anything sensitive. Repeated outside attempts against your login page are worth knowing about. Status code meanings are in {{link:BLG-10848}}, and middleware ordering background is in {{link:BLG-10256}}.
+
+## The same rule beyond login
+
+Login is the famous case, but any redirect built from visitor input needs the same treatment. Logout return addresses, language switchers and share links can all carry a destination parameter. Reuse the one safe function everywhere instead of writing fresh checks per route.
+
+Calling such endpoints from the browser is covered in {{link:BLG-10047}}. From the client side, never build a redirect target from an untrusted parameter either. The server check is the authority, and the client should not offer a second, weaker path.
+
+Finally, review old links and emails. If your app once generated login links with full addresses in next, those may now fall back to the dashboard. That is an acceptable, safe degradation, but support should know why some old links land in a different place.
+
+## Building the login link safely in the first place
+
+Validation at redirect time is the defence, but generating clean links reduces reliance on it. When your own pages link to login, build the next value from the current path only, never from a full address assembled out of request headers. Host headers can be spoofed in some setups, and a path only value sidesteps that whole class of trouble.
+
+Encode the value when placing it into the login address. A path containing its own query string must survive the round trip as one parameter. Proper encoding keeps the inner question mark and ampersands from splitting into separate parameters on the login request. Test a return path that carries filters, because that is where encoding bugs hide.
+
+Forms need the same care as links. If the login form carries the next value in a hidden field, that field is visitor editable like any other input. Validate the submitted value with the same safe function. Hidden only means not displayed. It never means trusted.
+
+Email links deserve a review as well. Password reset and invitation flows often carry return destinations. Apply the same validation there, and prefer destinations you generated and stored server side when the flow allows it. A stored destination cannot be edited by whoever receives the email.
+
+Finally, decide how the fallback feels. Landing on the dashboard after a refused value is safe, but a brief notice can help honest readers whose old bookmark carried a full address. A plain message that they were sent to the dashboard instead prevents confusion without revealing anything useful to an attacker.
+
+## Reviewing other destination parameters
+
+Search your routes for other parameters that choose a destination. Return addresses after logout, language switchers and payment completion pages all deserve the same review. The safe function is small enough to reuse everywhere, and each reuse removes a place where a future edit might trust visitor input. One shared rule, tested once and applied consistently, is the durable form of this fix.
+
+## Common mistakes
+
+### 1. Checking only the first character
+
+A double slash value passes a naive slash check and leaves your site. Refuse host naming forms explicitly.
+
+### 2. Validating in the browser only
+
+Attackers skip your page code entirely. The server must decide at redirect time.
+
+### 3. Allowing full addresses to your own domain by substring
+
+A hostile host can contain your domain as text. Accept paths, or parse and compare the host exactly.
+
+### 4. Falling back to an error page
+
+Honest readers with a stale link deserve a working landing page. Fall back to the dashboard, not a dead end.
+
+### 5. Writing a fresh check per route
+
+Copies drift and one forgets the backslash case. Share one safe function across every redirect.
+
+## Go deeper
+
+Read the redirect header reference: [Location header on MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Location)
+
+Read the framework reference: [Express API reference](https://expressjs.com/en/api/)
+
+Continue with {{link:CRS-0036}}, {{link:BLG-10855}} and {{link:BLG-11456}}. Practise by validating a next parameter, then prove a same site path passes and an outside address falls back to the dashboard.
+
+## Frequently asked questions
+
+**What is an open redirect?**
+
+It is a page that redirects to an address supplied by the visitor without checking it. Attackers use the trusted domain to send people to a harmful site.
+
+**What next values should be accepted?**
+
+Accept paths that stay on your own site, starting with a single slash. Anything that names another host should fall back to a safe page such as the dashboard.
+
+**Why is a double slash dangerous?**
+
+An address starting with two slashes is protocol relative. The browser treats the following host as a new site, even though the value starts with a slash.
+
+**Should I allow full addresses to my own domain?**
+
+Paths are simpler and safer. If you must allow full addresses, parse them and compare the host exactly with your own host before redirecting.
+
+**Where should validation run?**
+
+Run it on the server at redirect time, every time. Client side checks can be bypassed, so the server decision is the one that protects readers.

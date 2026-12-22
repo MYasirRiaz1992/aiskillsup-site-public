@@ -1,0 +1,202 @@
+---
+id: BLG-12924
+title: "What is a mixture of experts model and how does it route each token?"
+slug: what-is-a-mixture-of-experts-model-and-how-does-it-route-each-token
+description: "A mixture of experts model routes each token to a few expert networks, so only part of the model works on any single token at a time."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["mixture of experts", "token routing", "sparse model", "LLM architecture"]
+entities: ["mixture of experts", "router", "expert network", "top k routing"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "mixture of experts model route token"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What is an expert in a mixture of experts model?"
+    a: "An expert is one of several feed forward networks inside a layer. Each expert specialises during training, and only a few experts process any given token."
+  - q: "What does the router do?"
+    a: "The router scores the experts for each token and picks the top one or two. Those experts process the token, and their outputs are combined with weights."
+  - q: "Why use experts instead of one large network?"
+    a: "Experts add total capacity without using all of it on every token. The model can know more while keeping the compute per token closer to a smaller model."
+  - q: "What is load balancing in routing?"
+    a: "Load balancing spreads tokens across experts so none sits idle while another is overloaded. Training adds pressure toward even use of the experts."
+  - q: "Does routing happen once per answer?"
+    a: "No. Routing happens per token and per expert layer. Tokens in the same sentence can travel through different experts in the same layer."
+---
+A mixture of experts model routes each token to a small subset of expert networks instead of sending every token through one large network. A router scores the experts for each token and picks the best one or two. Those experts do the work, and the rest stay idle for that token. The model can therefore hold far more total knowledge than it uses on any single token.
+
+Think of a hospital with many specialists. A patient with a broken bone sees the bone specialist, not every doctor in the building. The hospital still employs all the specialists, so memory and staffing costs remain. But each patient only consumes a little of the total capacity.
+
+The course {{link:CRS-0022}} covers large language models in depth. Read {{link:BLG-10166}} for what an LLM is and {{link:BLG-10168}} for how prediction works. Tokens are explained in {{link:BLG-10167}}, because routing decisions happen token by token.
+
+<KeyFacts facts={[
+  { label: "Router job", value: "Score experts and pick the top few per token" },
+  { label: "Expert job", value: "Process only the tokens routed to it" },
+  { label: "Sample setup", value: "8 experts, top 2 active per token" },
+  { label: "Active share", value: "2 of 8 experts, which is 25 percent" },
+  { label: "Main saving", value: "Compute per token stays below total size" },
+  { label: "Main cost", value: "All experts must still fit in memory" },
+]} />
+
+## Where experts sit inside the model
+
+A transformer layer has two main parts. Attention mixes information between tokens. A feed forward network then processes each token on its own. In a mixture of experts model, that feed forward part is replaced by several expert networks plus a router.
+
+Attention stays shared. Every token still attends to earlier tokens in the usual way. Only the per token processing splits into experts. Some layers may use experts while others stay dense, meaning every token uses the same network. Designs vary, so read the model documentation rather than assuming one layout.
+
+Each expert is itself a small neural network. During training, experts tend to specialise, though rarely in tidy human categories. One expert may handle code like tokens often, another may favour certain languages or formats. The specialisation emerges from routing patterns, not from a human assigning topics. Transformer blocks are explained in {{link:BLG-10923}}.
+
+## How the router picks experts
+
+The router is a small learned scoring function. It reads the token representation and produces a score for every expert. The highest scoring expert, or the top two in many designs, receives the token. Outputs from the chosen experts are combined, weighted by router scores.
+
+Routing is learned during training alongside everything else. If sending maths tokens to one expert reduces error, the router gradually sends more maths tokens there. Nobody writes rules such as send poems left and equations right. The pattern is discovered because it helps prediction.
+
+Top one routing is simpler and cheaper, and the Switch Transformer paper below showed it can work well. Top two routing gives each token a second opinion and often trains more smoothly, at higher compute cost. Either way, most experts skip most tokens. How tokens are chosen at generation time is a separate topic, covered in {{link:BLG-11725}}.
+
+<Callout type="warning" title="Total size and active size are different numbers">
+  A mixture of experts model may advertise a huge total parameter count while using a fraction per token. Always ask both numbers. Total size drives memory needs, and active size drives much of the compute cost.
+</Callout>
+
+## Worked example: routing twenty sample tokens
+
+No live model runs here, so this is a labelled illustration with invented routing counts. Imagine one expert layer with 8 experts and top two routing. Twenty sample tokens arrive, six from a maths question, six from a poem, four from code and four from chat. The counts below show how many token assignments each expert received. Twenty tokens with two experts each make forty assignments.
+
+```python
+assignments = {
+    "expert 1": 9,
+    "expert 2": 8,
+    "expert 3": 7,
+    "expert 4": 6,
+    "expert 5": 4,
+    "expert 6": 3,
+    "expert 7": 2,
+    "expert 8": 1,
+}
+
+total = sum(assignments.values())
+print("total assignments", total)
+for name, count in assignments.items():
+    print(name, count, round(count / total * 100, 1))
+print("active share per token", 2 / 8)
+```
+
+The exact output from running that code was this.
+
+```text
+total assignments 40
+expert 1 9 22.5
+expert 2 8 20.0
+expert 3 7 17.5
+expert 4 6 15.0
+expert 5 4 10.0
+expert 6 3 7.5
+expert 7 2 5.0
+expert 8 1 2.5
+active share per token 0.25
+```
+
+Two facts stand out. Each token used 2 of 8 experts, an active share of 25 percent of the expert capacity in this layer. And the load is uneven. Expert 1 handled 22.5 percent of assignments while expert 8 handled 2.5 percent. Real systems fight that imbalance, because a hot expert becomes a bottleneck while cold experts waste memory.
+
+The topic split is also only a story. In a real model you would inspect routing logs rather than assume maths tokens share one expert. Tokens from the same sentence often split across experts, and the same word can route differently in different contexts. The companion explainer in {{link:BLG-30311}} takes the same idea from another angle.
+
+<DataTable
+  caption="Illustrated routing load across eight experts"
+  columns={["Expert", "Assignments of 40", "Share"]}
+  rows={[
+    ["Expert 1", "9", "22.5 percent"],
+    ["Expert 2", "8", "20.0 percent"],
+    ["Expert 3", "7", "17.5 percent"],
+    ["Expert 4", "6", "15.0 percent"],
+    ["Expert 8", "1", "2.5 percent"],
+  ]}
+  source="Invented counts for teaching, computed in Python, 2026-12-15"
+/>
+
+## Load balancing and capacity limits
+
+Left alone, routing can collapse. A few experts win early, get more training, improve faster and win even more. The rest starve. The model then carries dead weight and loses the benefit of its size.
+
+Training therefore adds a balancing pressure that rewards spreading tokens across experts. Serving adds capacity limits too. Each expert accepts a maximum number of tokens per batch, and overflow tokens may skip the expert layer or wait. Those choices affect quality, so they are tuned carefully.
+
+Hardware adds another twist. Experts can live on different chips, and tokens must travel to wherever their expert sits. That communication costs time. A design that looks efficient on paper can disappoint if routing sends tokens across slow links. Hidden layers inside each expert work like ordinary networks, as {{link:BLG-11123}} explains.
+
+## Why builders choose this design
+
+The attraction is capacity per unit of compute. A dense model uses all its parameters on every token, so making it smarter makes every token more expensive. A sparse expert model grows total knowledge faster than per token cost, which suits very large training runs.
+
+The costs are memory and complexity. All experts must be stored and loaded, even the idle ones. Routing, balancing and cross chip traffic add engineering burden. For small models, a dense design is usually simpler and just as good.
+
+For readers, the practical skill is reading model claims. Ask for total parameters, active parameters per token, expert count and routing style. Those four numbers tell you more than a single headline size. The transformer overview in {{link:BLG-10324}} and the network basics in {{link:BLG-10320}} support that reading.
+
+## Sparse against dense, in one comparison
+
+A dense model sends every token through the same feed forward network. Its behaviour is uniform, its memory use is predictable and its training is comparatively simple. When people quote a dense model size, that size is also roughly what each token uses. The number means one thing.
+
+A sparse expert model splits that meaning in two. Total parameters describe memory and capacity. Active parameters describe the work per token. A sparse model can therefore be the larger model to store and the smaller model to run, at the same time, without any contradiction. Most confusion in headlines comes from mixing those two numbers.
+
+Neither design wins everywhere. Dense models suit smaller scales, simpler serving and predictable latency. Sparse models suit very large training runs where capacity per unit of compute decides the budget. The right question is never which design is better in general. It is which design fits the scale, hardware and workload in front of you.
+
+## What routing logs can teach you
+
+Teams that run expert models watch routing closely. They track how evenly tokens spread across experts, which experts overflow their capacity and how routing shifts between languages or task types. A sudden change in routing after a data update can reveal problems before quality scores move.
+
+For learners, even a simple routing histogram is instructive. It shows whether capacity is being used or wasted, and whether specialisation looks real or imaginary. The illustration earlier, with one expert taking 22.5 percent of assignments, is the kind of imbalance such logs exist to catch. Balancing methods then get judged by whether the histogram flattens without hurting answer quality.
+
+## Common mistakes
+
+### 1. Treating experts as human labelled specialists
+
+Nobody assigns an expert to poetry or maths. Specialisation emerges from training and is often messy. Check routing evidence before telling tidy stories.
+
+### 2. Comparing total size with dense model size
+
+A sparse model with a huge total may compute like a much smaller dense model per token. Compare active parameters and measured speed, not headlines.
+
+### 3. Forgetting memory cost
+
+Idle experts still occupy memory. A model can be cheap to run per token and still not fit on your hardware.
+
+### 4. Assuming routing is fixed per word
+
+Routing depends on context and layer. The same word can visit different experts in different sentences.
+
+### 5. Ignoring load imbalance
+
+If a few experts take most tokens, speed and quality suffer. Balanced routing is a core part of the design, not a detail.
+
+## Go deeper
+
+Read the [Outrageously Large Neural Networks paper](https://arxiv.org/abs/1701.06538), checked on `2026-12-15`, for the early sparsely gated expert design. Read the [Switch Transformer paper](https://arxiv.org/abs/2101.03961), checked on `2026-12-15`, for top one routing at large scale.
+
+On this site, continue with {{link:BLG-30311}} for the companion explainer and {{link:BLG-10923}} for transformer blocks. The course {{link:CRS-0022}} and {{link:BLG-10167}} keep the foundations close. As practice, change the illustration to top one routing and recompute the assignment total and active share.
+
+## Frequently asked questions
+
+**What is an expert in a mixture of experts model?**
+
+An expert is one of several feed forward networks inside a layer. Each expert specialises during training, and only a few experts process any given token.
+
+**What does the router do?**
+
+The router scores the experts for each token and picks the top one or two. Those experts process the token, and their outputs are combined with weights.
+
+**Why use experts instead of one large network?**
+
+Experts add total capacity without using all of it on every token. The model can know more while keeping the compute per token closer to a smaller model.
+
+**What is load balancing in routing?**
+
+Load balancing spreads tokens across experts so none sits idle while another is overloaded. Training adds pressure toward even use of the experts.
+
+**Does routing happen once per answer?**
+
+No. Routing happens per token and per expert layer. Tokens in the same sentence can travel through different experts in the same layer.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

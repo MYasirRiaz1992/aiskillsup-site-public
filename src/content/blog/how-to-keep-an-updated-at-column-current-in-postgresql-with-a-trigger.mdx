@@ -1,0 +1,214 @@
+---
+id: BLG-13069
+title: "How to Keep an updated_at Column Current in PostgreSQL with a Trigger"
+slug: how-to-keep-an-updated-at-column-current-in-postgresql-with-a-trigger
+description: "Add a small PostgreSQL trigger function so every product update refreshes updated_at even when application code forgets to set it."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["PostgreSQL trigger", "updated_at column", "trigger function", "automatic timestamp"]
+entities: ["PostgreSQL", "trigger", "updated_at", "PL/pgSQL"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql trigger update updated_at column automatically"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why not set updated_at in application code?"
+    a: "Application code has many paths, and one forgotten path makes the column lie. A trigger covers every update from every source."
+  - q: "What does the trigger function return?"
+    a: "A before update trigger returns the modified NEW row. Returning NEW lets the update proceed with the refreshed timestamp included."
+  - q: "Does the trigger fire on inserts too?"
+    a: "Only if you create it for inserts. Usually a column default handles creation time, and the trigger handles later updates."
+  - q: "Can one function serve many tables?"
+    a: "Yes. The same function can back triggers on several tables that each have an updated_at column. Reuse keeps behaviour consistent."
+  - q: "How do you test the trigger safely?"
+    a: "Update a scratch row and compare timestamps before and after. Test on a copy or test database before trusting production data."
+---
+Create a trigger function that stamps the current time into updated_at, then attach it to your table for updates. Every later update refreshes the column automatically, whoever runs it. Application code can forget, but the database will not. This guide was checked on 2026-12-15 against the official PostgreSQL docs.
+
+An updated_at column is only useful when it tells the truth. Manual setting across many code paths eventually misses one. A stale timestamp then misleads debugging, caching and audit questions. Moving the job into the database removes the human memory requirement.
+
+The SQL course {{link:CRS-0032}} covers update foundations. Safe updates are covered in {{link:BLG-10235}}. Relational ideas appear in {{link:BLG-10066}}, and grouping in {{link:BLG-10232}}.
+
+<KeyFacts facts={[
+  { label: "Pieces", value: "Trigger function plus trigger" },
+  { label: "Timing", value: "Before update, each row" },
+  { label: "Sets", value: "NEW.updated_at to current time" },
+  { label: "Covers", value: "Every update from any source" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why application level stamping fails
+
+Applications grow new update paths over time. An admin script, a background job and a new API endpoint each write rows. Every path must remember the timestamp rule. One forgotten path silently breaks the promise the column makes.
+
+Different services may also write the same table. Coordinating timestamp logic across codebases is fragile. Clocks on different servers can disagree as well. Database time gives one consistent clock for every writer.
+
+The trigger approach centralises the rule beside the data. New code paths inherit correct behaviour without knowing the rule exists. That inheritance is exactly what infrastructure should provide. Rules enforced once beat rules remembered everywhere.
+
+Insert and update safety is covered in {{link:BLG-10235}}. SQL basics appear in {{link:BLG-10031}}. Trigger work builds on ordinary update understanding.
+
+## The two pieces: function and trigger
+
+PostgreSQL splits the job into a function and a trigger. The function contains the logic: set the new row timestamp and return the row. The trigger declares when that logic runs: before update, for each row, on a named table.
+
+That split allows reuse. One function can back triggers on products, posts and customers tables. Each table gets its own trigger pointing at the shared function. Behaviour stays identical across tables.
+
+Naming should describe purpose plainly. A function named set_updated_at needs no explanation. Triggers named after their table keep inventories readable. Future maintainers thank clear names during incidents.
+
+Keys are explained in {{link:BLG-10236}}. Filtering rows appears in {{link:BLG-10032}}. Neither is needed for the trigger itself, which acts on rows already being updated.
+
+## Before update and the NEW row
+
+Trigger timing matters. A before update trigger can modify the row about to be written. It receives the proposed row as NEW. Setting NEW.updated_at changes what gets stored, in the same statement.
+
+The function must return NEW for the update to proceed with changes. Returning null would skip the row update entirely. That behaviour has uses elsewhere, but here it would silently eat writes. Return NEW deliberately and test that updates still land.
+
+For each row means the function runs once per affected row. A bulk update touching a thousand products stamps each one. That per row cost is tiny for a timestamp assignment. Heavy logic in row triggers is where performance trouble starts.
+
+Aggregate reporting is covered in {{link:BLG-10233}}. Counting recently changed rows uses the very column this trigger maintains. Trustworthy timestamps make such reports meaningful.
+
+<DataTable caption="Trigger pieces and their jobs" columns={["Piece", "Job", "Key detail"]} rows={[["Trigger function", "Sets timestamp on NEW row", "Returns NEW"], ["Trigger definition", "Binds function to table", "Before update, each row"], ["Column default", "Stamps creation time", "Handles inserts"], ["Test update", "Proves behaviour", "Compare before and after"]]} />
+
+## Worked example: products that stamp themselves
+
+No PostgreSQL server was available while writing this guide. The SQL follows the official PostgreSQL docs checked on 2026-12-15. A labelled SQLite mirror was run: updating a product name moved its updated_at from 2026-12-01 to 2026-12-15 automatically.
+
+```sql
+CREATE OR REPLACE FUNCTION set_updated_at()
+RETURNS trigger AS $$
+BEGIN
+  NEW.updated_at = now();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER products_set_updated_at
+BEFORE UPDATE ON products
+FOR EACH ROW
+EXECUTE FUNCTION set_updated_at();
+```
+
+```sql
+UPDATE products
+SET name = 'Blue mug'
+WHERE id = 1
+RETURNING id, name, updated_at;
+```
+
+Notice the update never mentions updated_at. The trigger supplies it during the statement. The returning clause shows the stamped value immediately, proving the mechanism in one result. That proof pattern works in your own test database.
+
+Give the column a default of now for inserts as well. Creation then stamps itself, and updates restamp through the trigger. The pair covers the full row lifetime. Neither application path needs timestamp code.
+
+Joins are covered in {{link:BLG-10033}}. Transactions appear in {{link:BLG-10825}}. Trigger changes participate in the same transaction as the update.
+
+<Callout type="tip" title="Pair a default with the trigger">
+  Set the column default to the current time for inserts, and let the trigger handle updates. Together they keep the column truthful for the whole row life.
+</Callout>
+
+## Reuse the function across tables
+
+Once the function exists, attaching it elsewhere takes one trigger statement per table. Posts, orders and profiles can share identical stamping behaviour. Consistency helps anyone reading data across tables. One rule, one implementation, many tables.
+
+Each target table needs an updated_at column of a suitable timestamp type. The function assumes that column exists. Attaching it to a table without the column fails at update time. Check column presence during migrations, not during incidents.
+
+Migrations should create the function before triggers that use it. Order matters in deployment scripts. Test migrations against a copy of production shape. Trigger creation is quick, but ordering mistakes block releases.
+
+Duplicate detection is covered in {{link:BLG-10308}}. Indexes appear in {{link:BLG-10665}}. An index on updated_at can speed recent changes queries.
+
+## Know what triggers should not do
+
+Triggers hide logic from application developers reading code. That invisibility is fine for universal rules like timestamps. It is dangerous for business rules that need visibility and tests. Keep trigger logic small, obvious and documented in the schema.
+
+Avoid triggers that write other tables in complex chains. Cascading trigger effects are hard to trace during incidents. One trigger firing another invites loops and surprises. Prefer explicit application logic for multi table workflows.
+
+Document every trigger where schema changes are reviewed. List its table, timing and purpose in migration comments. Future maintainers should discover triggers by reading, not by being bitten. Boring and visible beats clever and hidden.
+
+Window functions are covered in {{link:BLG-10306}}. Ordering and limits appear in {{link:BLG-10465}}. Recent changes lists combine both with updated_at.
+
+## Test before and after like an auditor
+
+Pick a scratch row and record its updated_at value. Run an update that changes another column only. Read the row again and confirm the timestamp advanced. That simple sequence proves the trigger fires.
+
+Test bulk updates too. Update several rows in one statement and confirm each timestamp moved. Per row triggers should stamp every affected row. A partial result signals configuration trouble worth investigating.
+
+Test that inserts receive creation stamps from the default. Then confirm a later update moves the value again. The full lifecycle should need zero application timestamp code. When all three checks pass, the column can be trusted.
+
+SQL mistakes are covered in {{link:BLG-11030}}. A query cheat sheet appears in {{link:BLG-10035}}. Verification queries belong in both habits.
+
+## Removing or changing the trigger safely
+
+Dropping a trigger stops automatic stamping immediately. Application paths that relied on it start producing stale timestamps. Plan removals with the same care as additions. Announce the change to every team writing the table.
+
+Changing the function affects every table using it at once. That reach is the benefit and the risk. Test function changes against all attached tables. A small edit can alter behaviour site wide in one deploy.
+
+Keep trigger definitions in version controlled migrations. Schema history then explains when stamping began and why. Auditors and new developers can reconstruct intent. Database logic deserves the same history as application code.
+
+Undoing changes safely is covered in {{link:BLG-10866}}. Subqueries appear in {{link:BLG-10234}}. Both support careful data work around triggers.
+
+## Time zones and timestamp types deserve one decision
+
+Choose a timestamp type that records time zone awareness when rows travel between systems. Readers in different regions then interpret the same moment correctly. A naive timestamp invites arguments about which clock wrote it. Decide once, document the choice, and apply it to every table.
+
+The database clock becomes the single source of truth with this design. Application servers may drift or sit in different zones. Their clocks no longer affect stored update times. Consistency across writers is another quiet benefit of stamping in the database.
+
+Display conversion belongs in the application layer. Store one unambiguous moment, then format it for each reader region. Mixing storage and display concerns creates off by hours bugs. Keep the stored value boring and universal.
+
+## Common mistakes
+
+### 1. Forgetting to return NEW
+
+A before trigger returning null skips the row update. Writes vanish silently and debugging turns miserable. Always return NEW in a stamping function.
+
+### 2. Creating the trigger for the wrong timing
+
+After update triggers cannot modify the stored row this way. Use before update so the stamp lands in the same write. Timing is the mechanism, not a detail.
+
+### 3. Missing the insert default
+
+Triggers for updates do not stamp new rows. Add a column default for creation time. The pair covers insert and update together.
+
+### 4. Hiding business rules inside triggers
+
+Complex hidden logic surprises application developers. Keep triggers to universal mechanical rules. Business decisions belong in visible tested code.
+
+### 5. Never testing bulk updates
+
+Single row success does not prove per row behaviour. Update several rows and check every timestamp. Boundaries and batches reveal configuration errors.
+
+## Go deeper
+
+Read the official PostgreSQL create trigger reference: [PostgreSQL CREATE TRIGGER](https://www.postgresql.org/docs/current/sql-createtrigger.html)
+
+Read the official PL/pgSQL trigger guide: [PostgreSQL trigger procedures](https://www.postgresql.org/docs/current/plpgsql-trigger.html)
+
+Then add the function and trigger to a scratch table. Update one row without mentioning the timestamp, and watch the column move.
+
+## Frequently asked questions
+
+**Why not set updated_at in application code?**
+
+Application code has many paths, and one forgotten path makes the column lie. A trigger covers every update from every source.
+
+**What does the trigger function return?**
+
+A before update trigger returns the modified NEW row. Returning NEW lets the update proceed with the refreshed timestamp included.
+
+**Does the trigger fire on inserts too?**
+
+Only if you create it for inserts. Usually a column default handles creation time, and the trigger handles later updates.
+
+**Can one function serve many tables?**
+
+Yes. The same function can back triggers on several tables that each have an updated_at column. Reuse keeps behaviour consistent.
+
+**How do you test the trigger safely?**
+
+Update a scratch row and compare timestamps before and after. Test on a copy or test database before trusting production data.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

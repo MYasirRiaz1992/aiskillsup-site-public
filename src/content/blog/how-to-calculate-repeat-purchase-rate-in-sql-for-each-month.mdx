@@ -1,0 +1,202 @@
+---
+id: BLG-12503
+title: "How to calculate repeat purchase rate in SQL for each month"
+slug: how-to-calculate-repeat-purchase-rate-in-sql-for-each-month
+description: "Calculate repeat purchase rate in SQL for each month by counting orders per customer first, then dividing repeat buyers by all buyers that month."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["SQL repeat purchase rate", "monthly retention", "group by month"]
+entities: ["SQL", "SQLite", "orders table"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql repeat purchase rate each month"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "How do you calculate repeat purchase rate in SQL?"
+    a: "Count orders per customer in each month first. Then divide customers with two or more orders by all buyers that month and multiply by 100 for a percentage."
+  - q: "What counts as a repeat buyer in this article?"
+    a: "A customer with two or more orders inside the same month. Buying once in January and once in February does not count under this definition."
+  - q: "Why is March 66.7 percent in the sample?"
+    a: "March has three buyers and two of them ordered at least twice. Two divided by three, times 100, gives 66.7 percent after rounding."
+  - q: "Why multiply by 100.0 instead of 100?"
+    a: "The decimal forces decimal division in databases that truncate integer division. Without it, the rate can lose its fraction or collapse to zero."
+  - q: "Can repeat purchase rate exceed 100 percent?"
+    a: "No, not with buyers as the denominator. A value above 100 means orders were divided by orders, which is a different metric with the wrong denominator."
+---
+Calculate repeat purchase rate in two stages. First count orders per customer inside each month. Then, for each month, divide the customers with two or more orders by all customers who bought that month. Skipping the first stage is the usual error, because order rows are not customers.
+
+This article defines repeat within the same month. A customer who buys twice in January counts as a repeat buyer for January. A customer who buys once in January and once in February counts in neither month under this definition. Other definitions exist, and the choice changes the answer, so state yours in the report.
+
+Honest limit: small months produce jumpy rates. March in the sample has only three buyers, so one person swings the rate by a third. The arithmetic is exact, but the business meaning is weak at that size. Always show the buyer counts beside the percentage.
+
+The course {{link:CRS-0032}} covers SQL from the ground up. The article {{link:BLG-10118}} explains SQL for data analysis. The article {{link:BLG-10031}} explains what SQL is and how it works. The article {{link:BLG-10035}} is a SQL cheat sheet of queries you will actually use.
+
+<KeyFacts facts={[
+  { label: "Definition", value: "Buyers with 2 or more orders" },
+  { label: "Sample", value: "19 synthetic orders" },
+  { label: "Months", value: "January to March 2026" },
+  { label: "March rate", value: "66.7 percent" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Define repeat before you query
+
+Repeat purchase rate sounds like one metric. It is at least three. The within month version used here asks who bought again quickly. A rolling version asks who bought again within ninety days. A cohort version asks whether first time buyers ever returned.
+
+Each version suits a different decision. Within month repeat suits consumables and subscriptions with short cycles. Cohort repeat suits judging whether new customers stick. Pick the version that matches the decision, then write the definition in plain words above the result table.
+
+Also decide what counts as an order. Cancelled orders, refunds and free replacements can inflate repeat counts. Most teams count paid, fulfilled orders only. Whatever you choose, apply it in the inner query so both the numerator and denominator use the same rows.
+
+The article {{link:BLG-10305}} explains counting and grouping data in SQL. The article {{link:BLG-10232}} covers GROUP BY and HAVING for beginners. Both are the building blocks of the first stage here.
+
+## Stage one: orders per customer per month
+
+Group the orders table by month and customer. Count the rows in each group. The result has one row per buyer per month, with their order count attached. This small intermediate table is where the definition lives.
+
+Extracting the month depends on your database. The tested query uses SQLite, where strftime with a year month pattern turns a date into text such as 2026-01. Other databases use date truncation functions, but the grouping idea is identical. Store dates in a real date type or ISO text so sorting and grouping behave.
+
+Inspect this stage before building on it. In the sample, January has four buyers with order counts two, one, three and one. February has five buyers. March has three buyers. If those counts look wrong, the final rate cannot be right.
+
+The article {{link:BLG-10233}} explains aggregate functions such as COUNT, SUM and AVG. The article {{link:BLG-10032}} shows filtering rows with WHERE, which you need for date ranges and order status.
+
+## Worked example: three months of synthetic orders
+
+The sample shop has 19 synthetic orders across January, February and March 2026. Customer one buys in every month. Customer three buys three times in January and twice in March. The full query below was tested in SQLite 3.45.1.
+
+```sql
+WITH per_customer AS (
+  SELECT strftime('%Y-%m', order_date) AS month,
+         customer_id,
+         COUNT(*) AS order_count
+  FROM orders
+  GROUP BY month, customer_id
+)
+SELECT month,
+       COUNT(*) AS buyers,
+       SUM(CASE WHEN order_count >= 2 THEN 1 ELSE 0 END) AS repeat_buyers,
+       ROUND(100.0 * SUM(CASE WHEN order_count >= 2 THEN 1 ELSE 0 END)
+             / COUNT(*), 1) AS repeat_rate_pct
+FROM per_customer
+GROUP BY month
+ORDER BY month;
+```
+
+The tested output is three rows. January shows four buyers, two repeat buyers and a rate of 50.0 percent. February shows five buyers, two repeat buyers and 40.0 percent. March shows three buyers, two repeat buyers and 66.7 percent.
+
+```text
+2026-01 | 4 | 2 | 50.0
+2026-02 | 5 | 2 | 40.0
+2026-03 | 3 | 2 | 66.7
+```
+
+Read the March row with suspicion. The rate looks like a triumph, but it rests on three buyers. One fewer repeat buyer would drop it to 33.3 percent. Percentages without counts invite overreaction, which is why the query returns buyers and repeat buyers beside the rate.
+
+Notice the 100.0 in the calculation. Multiplying by a decimal forces decimal division. In some databases, dividing two integers truncates to a whole number, turning 66.7 into 66 or even 0. That single decimal point prevents a silent error.
+
+The CASE expression turns each buyer into a one or a zero. Summing those values counts the repeat buyers. This pattern is worth learning, because it powers many conditional counts in SQL reports. The article {{link:BLG-10430}} explains CASE WHEN for labelling rows, the same tool used here for counting.
+
+<Callout type="warning" title="Orders are not customers">
+  Dividing repeat orders by total orders answers a different question. The denominator here is buyers, counted after grouping by customer. If your rate can exceed 100 percent, you divided by the wrong thing.
+</Callout>
+
+## Interpret the trend with care
+
+Three months is a short trend. January at 50.0 and February at 40.0 could be normal wobble. March at 66.7 rests on three buyers. A responsible report says the sample is too small to call a trend and asks for more months.
+
+Seasonality also matters. Gift heavy months bring one time buyers who were never likely to repeat. Comparing December with January without that context misleads. Compare each month with the same month last year when you have the history.
+
+Mix changes can move the rate without any behaviour change. A campaign that brings many new buyers lowers the repeat share even if loyal buyers stay loyal. Split the rate by new and returning customers if that question matters.
+
+The article {{link:BLG-10129}} explains statistics for data analysis in plain words. The article {{link:BLG-10128}} explains reading a dashboard without getting lost, including the habit of checking denominators.
+
+<DataTable
+  caption="Tested repeat purchase rate by month"
+  columns={["Month", "Buyers", "Repeat buyers", "Repeat rate"]}
+  rows={[
+    ["2026-01", "4", "2", "50.0 percent"],
+    ["2026-02", "5", "2", "40.0 percent"],
+    ["2026-03", "3", "2", "66.7 percent"],
+  ]}
+/>
+
+## Extend the query when needed
+
+Add a date filter in the inner query to limit the window. Filter before grouping, not after, so partial months do not sneak in. Label partial months clearly if the current month is still running.
+
+For a cohort version, find each customer first order month, then check whether they ordered again later. That query is longer, but it answers the stickiness question directly. Do not present the within month rate as if it were the cohort rate.
+
+Joining customer details is another common extension. Region or signup channel splits can reveal where repeat behaviour is strong. Join after the per customer stage to avoid multiplying order rows. The article {{link:BLG-10033}} explains SQL joins with tested examples. The article {{link:BLG-10234}} covers subqueries, the alternative shape for the two stage logic.
+
+Keep the definition, the query and the output together in your notes. Repeat rates get quoted in meetings months later. The note lets anyone reproduce the number and challenge it fairly. The article {{link:BLG-10116}} explains data analysis overall, including this documentation habit.
+
+## A worked check of the January numbers
+
+January deserves a manual recount, because every later month reuses the same logic. Four customers bought in January. Customer one ordered twice, customer two once, customer three three times and customer four once. Two of the four reached two or more orders, so the rate is two divided by four, which is 50.0 percent.
+
+Notice what the order total would have said. January holds seven orders in total. Repeat customers placed five of them. Five divided by seven is about 71 percent. That number describes order share, not buyer share. Reporting it as repeat purchase rate would flatter the shop.
+
+February checks the same way. Five customers bought, and two of them ordered twice. Two divided by five gives 40.0 percent. The fall from January reflects more one time buyers joining, not loyal buyers leaving. Customer one still bought, and customer two became a repeat buyer.
+
+That reading matters for action. A falling rate caused by new buyer growth is healthy. A falling rate caused by loyal buyers disappearing is a warning. The buyer counts beside the rate separate those stories. Without them, both situations look identical in a chart.
+
+## Common mistakes
+
+### 1. Dividing by orders instead of buyers
+
+Repeat orders divided by total orders is a different metric. Group by customer first. The denominator must be people, not rows.
+
+### 2. Integer division truncating the rate
+
+In several databases, integer divided by integer drops the fraction. Multiply by 100.0 to force decimal maths. Check March style values by hand.
+
+### 3. Hiding the buyer counts
+
+A rate from three buyers looks as solid as one from three thousand. Always return buyers and repeat buyers beside the percentage.
+
+### 4. Mixing definitions across months
+
+Changing what counts as an order mid series breaks the trend. Fix the definition, document it, and restate old months if it must change.
+
+### 5. Including cancelled orders
+
+Cancellations inflate repeat counts without real purchases. Filter to paid, fulfilled orders in the inner query, before grouping.
+
+## Go deeper
+
+Read the SQLite date functions reference for the month extraction used here. It documents strftime patterns in detail. [SQLite date and time functions](https://www.sqlite.org/lang_datefunc.html) checked on `2026-12-15`.
+
+Check the SQLite aggregate functions reference for COUNT and SUM behaviour. Conditional sums build on these basics. [SQLite aggregate functions](https://www.sqlite.org/lang_aggfunc.html) checked on `2026-12-15`.
+
+Review the SQLite SELECT reference for grouping and ordering rules. It is the grammar behind the whole query. [SQLite SELECT reference](https://www.sqlite.org/lang_select.html) checked on `2026-12-15`.
+
+For related reading, the article {{link:BLG-10504}} compares HAVING and WHERE for filtering groups. The article {{link:BLG-10125}} compares SQL and Excel for data jobs. The course {{link:CRS-0032}} covers the SQL base for this analysis.
+
+## Frequently asked questions
+
+**How do you calculate repeat purchase rate in SQL?**
+
+Count orders per customer in each month first. Then divide customers with two or more orders by all buyers that month and multiply by 100 for a percentage.
+
+**What counts as a repeat buyer in this article?**
+
+A customer with two or more orders inside the same month. Buying once in January and once in February does not count under this definition.
+
+**Why is March 66.7 percent in the sample?**
+
+March has three buyers and two of them ordered at least twice. Two divided by three, times 100, gives 66.7 percent after rounding.
+
+**Why multiply by 100.0 instead of 100?**
+
+The decimal forces decimal division in databases that truncate integer division. Without it, the rate can lose its fraction or collapse to zero.
+
+**Can repeat purchase rate exceed 100 percent?**
+
+No, not with buyers as the denominator. A value above 100 means orders were divided by orders, which is a different metric with the wrong denominator.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

@@ -1,0 +1,258 @@
+---
+id: BLG-12889
+title: "How to Fix \"Too many re-renders. React limits the number of renders to prevent an infinite loop\" in React"
+slug: how-to-fix-too-many-re-renders-react-limits-the-number-of-renders-to-prevent-an-infinite-loop-in-react
+description: "Fix the React too many re-renders error by moving the state update out of the component body into a handler or a guarded effect."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+articleType: "Fix an error"
+topics: ["react state", "re-renders", "infinite loop"]
+entities: ["state setter", "component body", "event handler", "effect hook"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "react too many re-renders set state during render"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does setting state during render loop?"
+    a: "Each render schedules another render by changing state. The new render changes state again, so the cycle never settles."
+  - q: "Where should the update go instead?"
+    a: "Put it in an event handler for user actions. Use an effect with a guard when the update must follow rendering."
+  - q: "Can I call a setter inside a condition in the body?"
+    a: "Only in the special pattern of adjusting state from props, with a guard that stops it. Ordinary updates belong outside the body."
+  - q: "How do I find the guilty line?"
+    a: "Search the component body for setter calls outside handlers and effects. The one running on every render is the cause."
+  - q: "Why does React stop with an error?"
+    a: "It limits renders to protect the page from freezing. The error is a safety brake on a loop that would never end."
+---
+This error means your component calls a state setter while it is rendering, so every render schedules another render forever. Move the update into an event handler, or into an effect with a guard, and the loop stops. Rendering should describe the screen from current state, not change that state.
+
+The pattern is easy to write by accident. A line in the component body looks harmless, especially when it sets a default or syncs a value. But the body runs on every render, so that line fires again and again until React pulls the brake.
+
+The course {{link:CRS-0034}} covers React in depth. Building a list component is explained in {{link:BLG-10059}}, hooks are covered in {{link:BLG-10060}}, and React basics sit in {{link:BLG-10058}}.
+
+<KeyFacts facts={[
+  { label: "Cause", value: "State setter called during render" },
+  { label: "Fix for clicks", value: "Move update into the handler" },
+  { label: "Fix for syncing", value: "Effect with a guard condition" },
+  { label: "Exact error text", value: "Quoted from React documentation" },
+  { label: "Loop logic checked", value: "Labelled model in Node" },
+  { label: "Model output", value: "Loop stopped, then counts 0, 1, 2" },
+]} />
+
+## What the message means
+
+React renders a component to work out what the screen should show. If rendering itself changes state, React must render again to show the new state. That render changes state again. The cycle has no exit.
+
+React counts these nested renders and stops with the message in the title. The wording comes from React documentation and its error output. It is a safety brake, not a punishment. Without it, the page would freeze in a silent loop.
+
+Honesty about testing matters here. React is not installed in the writing workspace, so no live React run was captured for this article. The error text follows the React documentation. The loop logic was proven with a labelled Node model, shown below.
+
+State basics with the state hook are explained in {{link:BLG-10261}}. Effects are covered in {{link:BLG-10263}}.
+
+## The smallest reproduction
+
+Here is the broken shape. The setter runs directly in the component body. Every render therefore schedules the next one.
+
+```jsx
+function Counter() {
+  const [count, setCount] = useState(0);
+  setCount(count + 1);
+  return <p>Count: {count}</p>;
+}
+```
+
+React documentation describes the result as the too many re-renders error. The component never settles on a final screen. The count climbs in a loop the user never asked for.
+
+To prove the logic without React, a labelled model was run in Node. It imitates render calling itself when state changes during render, with a stop after five rounds. It is a model of the cycle, not React itself.
+
+```js
+// Labelled model of render loop logic, not React itself.
+let renders = 0;
+function renderBad() {
+  renders += 1;
+  if (renders > 5) { console.log("stopped model at render", renders); return; }
+  console.log("render", renders, "sets state during render");
+  renderBad();
+}
+renderBad();
+let count = 0;
+function renderGood() { console.log("render shows count", count); }
+function onClick() { count += 1; renderGood(); }
+renderGood(); onClick(); onClick();
+```
+
+The model ran in Node and printed exactly this.
+
+```text
+render 1 sets state during render
+render 2 sets state during render
+render 3 sets state during render
+render 4 sets state during render
+render 5 sets state during render
+stopped model at render 6
+render shows count 0
+render shows count 1
+render shows count 2
+```
+
+The first part loops until the model brake stops it. The second part renders once, then updates only on clicks. That contrast is the whole fix in miniature.
+
+Why state seems unchanged right after setting it is explained in {{link:BLG-11698}}. A counter app walkthrough sits in {{link:BLG-11061}}.
+
+## The fix, step by step
+
+Move the update into the event that should cause it. A click handler runs when the user acts, not on every render. Each click sets state once, React renders once, and the screen settles.
+
+```jsx
+function Counter() {
+  const [count, setCount] = useState(0);
+  return (
+    <div>
+      <p>Count: {count}</p>
+      <button onClick={() => setCount(count + 1)}>Add one</button>
+    </div>
+  );
+}
+```
+
+The arrow function matters. It hands React a function to call later, on click. Writing the setter call directly as the handler value would run it during render, which is the same bug wearing a different coat. That variant often triggers this error from a button line.
+
+When the update must follow rendering rather than a click, use an effect with a guard. The effect runs after render, and the guard decides whether an update is needed at all. A missing guard recreates the loop one step later.
+
+Ask one question of every setter call. What event or change should trigger this. If the answer is simply rendering, the call is in the wrong place.
+
+<DataTable caption="Where a state update belongs and why" columns={["Trigger", "Home for the update", "Loop risk"]} rows={[["User click or typing", "Event handler", "None, runs on action"], ["Data arriving", "Effect with a guard", "Low when guarded"], ["Derived from props", "Compute during render, no state", "None"], ["Directly in the body", "Nowhere, this is the bug", "Certain loop"]]} />
+
+## The guarded effect pattern
+
+Effects suit updates that respond to something outside the component. Loading data, syncing with a browser feature, or reacting to a prop change are typical cases. The guard compares the new value with the current one and updates only when they differ.
+
+```jsx
+useEffect(() => {
+  if (name !== savedName) {
+    setSavedName(name);
+  }
+}, [name, savedName]);
+```
+
+The condition stops the cycle. Once the values match, the effect runs but sets nothing, so no new render is scheduled. Remove the condition and every effect run sets state, renders, and runs the effect again.
+
+Better still, ask whether the copied value needs state at all. A value derived from props can usually be computed during render. Computing is free of loops. Copying into state creates a syncing duty forever.
+
+That question removes many loops at the root. State should hold what the component owns and changes. Everything else can be derived, passed in, or stored elsewhere.
+
+<Callout type="warning" title="Calling the handler during render is the same bug">
+  Passing the result of a setter call as a click handler runs it while rendering. Pass a function that calls the setter, so React can run it on click.
+</Callout>
+
+## Worked example: a counter that climbs on its own
+
+Imagine a counter page that should start at zero and rise on each click. The first version sets the count in the body to initialise it. The page shows the too many re-renders error instead of the counter.
+
+The repair has two parts. The starting value moves into the state hook call, where initial values belong. The rising moves into the click handler, where user driven changes belong.
+
+```jsx
+function Counter() {
+  const [count, setCount] = useState(0);
+  const addOne = () => setCount(count + 1);
+  return (
+    <div>
+      <p>Count: {count}</p>
+      <button onClick={addOne}>Add one</button>
+    </div>
+  );
+}
+```
+
+Now the first render shows zero and stops. Each click adds one and renders once. The model output earlier mirrors this exactly, with renders showing 0, 1, then 2.
+
+Test it by loading the page and touching nothing. A calm page that waits is the proof. Then click twice and confirm the count rises by one each time. Stillness first, response second.
+
+Double rendering in development is a separate topic, covered in {{link:BLG-10897}}. It does not cause this error, and confusing the two wastes debugging time.
+
+## Finding the guilty line in a bigger component
+
+Start by searching the component for setter names. For each call, note where it sits. Inside a handler is safe. Inside an effect needs a guard check. Directly in the body is the suspect.
+
+Parent components can pass the problem down. A child that calls a parent setter during its render loops the parent, and the error names the cycle rather than the child. Check children that receive setters as props.
+
+Conditional calls in the body deserve scrutiny. A guard that never becomes false loops forever. A guard that compares against a changing value may also never settle. Trace the values by hand for three renders.
+
+Logging renders helps. A temporary log at the top of the body shows how often rendering happens. A flood of logs confirms the loop before you change anything. Remove the log once the fix lands.
+
+## How to prevent it
+
+Treat the component body as a pure description. Given props and state, it returns the screen. Side effects and updates live in handlers and effects. That one discipline prevents this error class.
+
+Initialise state in the hook call, not with a setter afterwards. Derive values during render instead of copying them into state. Both habits remove reasons to call setters in the body.
+
+Guard every effect that sets state. State the condition that makes the update unnecessary, and check it before setting. An unguarded effect is a loop waiting for its first render.
+
+Finally, when the error appears, resist adding conditions at random. Find the setter that runs during render and move it to its proper home. Placement is the fix. Conditions only help inside effects.
+
+## A calm component checklist
+
+Before running a new component, scan its body once. Every line should either read props, read state, compute a derived value, or return the screen. A setter call in that scan is a warning sign.
+
+Then scan the handlers. Setter calls there are expected, because handlers answer user actions. Finally scan the effects. Each setter there needs a visible guard or a dependency that settles.
+
+That three pass scan takes a minute and finds this bug before the browser does. It also teaches the shape of a healthy component. Description in the body, action in handlers, syncing in guarded effects.
+
+## Common mistakes
+
+### 1. Setting state directly in the component body
+
+Every render schedules another, and React stops the loop with this error. Move the update into a handler or a guarded effect.
+
+### 2. Passing a setter call as the click handler
+
+The call runs during render instead of on click. Pass a function that calls the setter when the click happens.
+
+### 3. An effect that sets state without a guard
+
+Each render runs the effect, which sets state and renders again. Compare values first and update only on a real change.
+
+### 4. Copying props into state without need
+
+The copy needs constant syncing and invites loops. Compute the derived value during render instead of storing it.
+
+### 5. A child calling a parent setter while rendering
+
+The loop appears in the parent, hiding the cause. Move the call into the child handler that responds to the user action.
+
+## Go deeper
+
+Read the state hook reference: [useState on react.dev](https://react.dev/reference/react/useState)
+
+Read the update guide: [Queueing a series of state updates on react.dev](https://react.dev/learn/queueing-a-series-of-state-updates)
+
+Read the snapshot guide: [State as a snapshot on react.dev](https://react.dev/learn/state-as-a-snapshot)
+
+Continue with {{link:CRS-0034}}, {{link:BLG-10261}} and {{link:BLG-10263}}. Practise by building a counter that stays still on load, rises once per click, and never sets state in its body.
+
+## Frequently asked questions
+
+**Why does setting state during render loop?**
+
+Each render schedules another render by changing state. The new render changes state again, so the cycle never settles.
+
+**Where should the update go instead?**
+
+Put it in an event handler for user actions. Use an effect with a guard when the update must follow rendering.
+
+**Can I call a setter inside a condition in the body?**
+
+Only in the special pattern of adjusting state from props, with a guard that stops it. Ordinary updates belong outside the body.
+
+**How do I find the guilty line?**
+
+Search the component body for setter calls outside handlers and effects. The one running on every render is the cause.
+
+**Why does React stop with an error?**
+
+It limits renders to protect the page from freezing. The error is a safety brake on a loop that would never end.

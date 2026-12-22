@@ -1,0 +1,221 @@
+---
+id: BLG-12705
+title: "How to build a rolling 7 day total of signups in SQL"
+slug: how-to-build-a-rolling-7-day-total-of-signups-in-sql
+description: "Add each day of signups to the previous six days in SQL with a window function, so the weekly trend stays visible through weekend dips."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["SQL rolling total", "window function", "signups trend", "ROWS BETWEEN"]
+entities: ["SQL", "window function", "SUM", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql rolling 7 day total signups"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does rolling 7 day total mean?"
+    a: "Each row sums signups from that day plus the previous six days. The window moves forward one day at a time, so every row shows a full week ending on that day."
+  - q: "Why are the first six rows based on fewer days?"
+    a: "The window cannot reach before the first row in the table. Early rows sum whatever days exist, so label them as partial or start reporting from day seven."
+  - q: "What is the difference between ROWS and RANGE in a window?"
+    a: "ROWS counts physical rows in the window. RANGE groups rows by value distance. With one row per day and no gaps, ROWS BETWEEN gives an exact seven day window."
+  - q: "What breaks when a day is missing from the table?"
+    a: "A ROWS window then reaches back eight calendar days to collect seven rows. Fill missing days with zero rows first so rows and calendar days stay aligned."
+  - q: "Can I build a rolling average the same way?"
+    a: "Yes. Replace SUM with AVG in the same window, or divide the rolling total by seven. Early partial rows need care, because their average covers fewer days."
+---
+To build a rolling 7 day total of signups in SQL, sum the signups column over a window that reaches back six rows from the current row. A window function keeps one output row per day, and each row totals that day plus the previous six days. In the sample below, the rolling total climbs from 94 on day seven to 103 on day ten, smoothing the daily ups and downs.
+
+This article runs standard SQL in SQLite 3.45.1 as a labelled stand in, because no PostgreSQL server is available here. Window functions work in SQLite, and the same syntax runs in PostgreSQL. The signup counts are sample data with invented values, made only for teaching.
+
+The course {{link:CRS-0032}} teaches SQL foundations. Joins are covered in {{link:BLG-10033}} if your signups live across tables. Read {{link:BLG-10118}} for SQL in analysis, and {{link:BLG-10232}} for grouping before you move to windows.
+
+<KeyFacts facts={[
+  { label: "Window size", value: "Current day plus previous 6 days" },
+  { label: "Window syntax", value: "ROWS BETWEEN 6 PRECEDING AND CURRENT ROW" },
+  { label: "Sample length", value: "10 days of signups" },
+  { label: "Day 7 rolling total", value: "94 signups" },
+  { label: "Day 10 rolling total", value: "103 signups" },
+  { label: "Tested in", value: "SQLite 3.45.1 stand in, 2026-12-15" },
+]} />
+
+## Why daily signups need smoothing
+
+Daily signup counts jump around for boring reasons. Weekends dip because people browse less at work tools. A newsletter day spikes. A holiday flattens everything. Reading the raw daily line, you cannot tell a real trend from calendar noise.
+
+A rolling 7 day total fixes the calendar problem elegantly. Every window contains exactly one Monday, one Tuesday and so on through the week. Weekend dips appear in every window equally, so they stop distorting comparisons between days.
+
+The result answers a calmer question. How many people signed up in the week ending today? When that number rises steadily, growth is real. When it falls, something changed. Window functions for beginners are covered in {{link:BLG-10306}}.
+
+## The sample daily signups
+
+Ten days of sample signups run from 1 December to 10 December 2026. Counts bounce between 9 and 20 per day. Two strong days sit in the middle, which the rolling total should absorb without drama.
+
+```sql
+CREATE TABLE daily_signups (
+  day TEXT,
+  signups INTEGER
+);
+
+INSERT INTO daily_signups VALUES
+  ('2026-12-01', 10),
+  ('2026-12-02', 12),
+  ('2026-12-03', 9),
+  ('2026-12-04', 14),
+  ('2026-12-05', 20),
+  ('2026-12-06', 18),
+  ('2026-12-07', 11),
+  ('2026-12-08', 13),
+  ('2026-12-09', 15),
+  ('2026-12-10', 12);
+```
+
+One row per day is the crucial shape. If your raw data holds one row per signup, aggregate to daily counts first with GROUP BY on the date. The rolling window then works on clean daily rows. Counting and grouping basics are covered in {{link:BLG-10305}}.
+
+## The window function query
+
+SUM over a window adds values across a sliding frame of rows. ORDER BY day lines the rows up in time. ROWS BETWEEN 6 PRECEDING AND CURRENT ROW defines the frame as this row plus the six before it. A second window counts rows in the frame, which exposes the partial early windows.
+
+```sql
+SELECT
+  day,
+  signups,
+  SUM(signups) OVER (
+    ORDER BY day
+    ROWS BETWEEN 6 PRECEDING AND CURRENT ROW
+  ) AS rolling_7_day_total,
+  COUNT(*) OVER (
+    ORDER BY day
+    ROWS BETWEEN 6 PRECEDING AND CURRENT ROW
+  ) AS days_in_window
+FROM daily_signups
+ORDER BY day;
+```
+
+The exact output from SQLite was this.
+
+```text
+2026-12-01|10|10|1
+2026-12-02|12|22|2
+2026-12-03|9|31|3
+2026-12-04|14|45|4
+2026-12-05|20|65|5
+2026-12-06|18|83|6
+2026-12-07|11|94|7
+2026-12-08|13|97|7
+2026-12-09|15|100|7
+2026-12-10|12|103|7
+```
+
+Read the last column first. Days one to six have windows of one to six days, because the table starts on 1 December. From 7 December onward, every window holds a full seven days. Only those rows are true weekly totals.
+
+Now read the rolling totals. The week ending 7 December brought 94 signups. The week ending 10 December brought 103. Daily counts bounced between 11 and 15 in that stretch, yet the weekly total rose steadily. That steadiness is the point of the technique. Comparing window functions with GROUP BY is covered in {{link:BLG-11421}}.
+
+<Callout type="tip" title="Report full windows only, or label partial ones">
+  Early rows sum fewer than seven days, so they look artificially low. Either start the report at day seven or add a column showing days in the window.
+</Callout>
+
+## Worked example: verify one window by hand
+
+Trust grows from one hand check. The window ending 8 December covers 2 December through 8 December. Those daily counts are 12, 9, 14, 20, 18, 11 and 13.
+
+Add them in stages. 12 plus 9 is 21. Plus 14 is 35. Plus 20 is 55. Plus 18 is 73. Plus 11 is 84. Plus 13 is 97. The query reported 97 for 8 December, so the window logic checks out.
+
+Notice what changed between the 7 December and 8 December windows. The 1 December count of 10 dropped out. The 8 December count of 13 entered. The total rose by exactly 3, from 94 to 97. Every step works this way. One day leaves, one day enters, and the difference moves the total.
+
+That mental model helps you explain the chart to others. A rising rolling total means entering days beat leaving days. A falling total means the opposite, even if today alone looks fine. Subqueries for staging daily counts are covered in {{link:BLG-10905}}.
+
+<DataTable
+  caption="Daily signups and rolling 7 day totals for the sample"
+  columns={["Day", "Signups", "Rolling 7 day total", "Days in window"]}
+  rows={[
+    ["2026-12-07", "11", "94", "7"],
+    ["2026-12-08", "13", "97", "7"],
+    ["2026-12-09", "15", "100", "7"],
+    ["2026-12-10", "12", "103", "7"],
+  ]}
+  source="Sample data computed in SQLite 3.45.1, 2026-12-15"
+/>
+
+## Missing days silently stretch the window
+
+ROWS counts rows, not calendar days. If 4 December had zero signups and no row, the window ending 8 December would reach back to 1 December to collect seven rows. It would quietly cover eight calendar days and overstate the week.
+
+The defence is a complete date spine. Generate one row per calendar day, left join the signup counts, and fill gaps with zero. Then rows and days align, and ROWS BETWEEN means exactly what you intend. Joins for this pattern are covered in {{link:BLG-10033}}.
+
+Some databases offer RANGE with date intervals, which windows by calendar distance instead. That syntax varies between databases, and SQLite does not support interval ranges the same way. The date spine plus ROWS approach is portable and easy to reason about, so prefer it while learning. Filtering rows before windowing is covered in {{link:BLG-10032}}.
+
+## Rolling totals per group
+
+Real dashboards often split signups by channel or country. PARTITION BY restarts the window inside each group, so each channel gets its own rolling total. The frame definition stays the same.
+
+Order inside the partition still matters. Rows must sort by day within each group, or the frame collects the wrong neighbours. Duplicate day rows inside a group break the one row per day assumption, so aggregate to daily counts per group first.
+
+Keep the partial window warning per group too. A channel launched later has its own early partial rows. The days in window count exposes them, so include that column while developing and drop it only in the final report. Grouping and HAVING patterns are covered in {{link:BLG-10904}}.
+
+## Turn the rolling total into a rolling average
+
+Dividing the rolling total by seven gives average daily signups across the week. The day ten total of 103 becomes about 14.7 signups per day. Some readers find the daily average easier to compare with staffing or server capacity plans. The total suits growth reporting, while the average suits capacity thinking.
+
+Compute the average inside the same window with AVG instead of SUM. Early partial windows then average fewer days, which can look deceptively healthy. Dividing the total by seven for partial rows understates them instead. Either way, partial rows need labels or trimming before anyone charts them.
+
+Longer windows smooth more. A rolling 28 day total contains four of each weekday and calms monthly cycles too. It also reacts more slowly to real changes, because new days form a smaller share of the window. Choose the window to match the decision rhythm. Weekly operations meetings suit 7 day windows, while monthly planning suits 28 day windows. Comparing windows with grouping clarifies when each fits.
+
+Chart the rolling line beside faint daily bars. Bars show the raw bounce, and the line shows the trend. Readers then see both the noise and the signal, and nobody mistakes a weekend dip for a collapse. Line chart reading is covered in {{link:BLG-10910}}.
+
+## Common mistakes
+
+### 1. Forgetting ORDER BY inside the window
+
+Without an order, preceding has no meaning and the frame collects arbitrary rows. The window order defines time. Always state it explicitly.
+
+### 2. Using 7 PRECEDING for a 7 day total
+
+Seven preceding plus the current row makes eight days. A 7 day window is 6 PRECEDING AND CURRENT ROW. Count the current row in your window size.
+
+### 3. Reporting partial early windows as weekly totals
+
+Day three sums three days, not seven. Comparing it with later full weeks invents a growth story. Label or trim the early rows.
+
+### 4. Letting missing days stretch the frame
+
+A missing zero day makes ROWS reach further back in calendar time. Build a date spine and fill zeros before windowing.
+
+### 5. Windowing raw signup rows instead of daily counts
+
+One row per signup makes the frame count people, not days. Aggregate to one row per day first, then apply the rolling window.
+
+## Go deeper
+
+Read the official [SQLite window functions documentation](https://www.sqlite.org/windowfunctions.html), checked on `2026-12-15`, for frame types and PARTITION BY rules. Read the official [PostgreSQL window functions tutorial](https://www.postgresql.org/docs/current/tutorial-window.html), checked on `2026-12-15`, for the same syntax in PostgreSQL.
+
+On this site, continue with {{link:BLG-10306}} for window functions, the windows versus GROUP BY guide, and {{link:BLG-10305}} for daily aggregation. The course {{link:CRS-0032}} practises these skills, and {{link:BLG-10035}} keeps common query patterns handy.
+
+## Frequently asked questions
+
+**What does rolling 7 day total mean?**
+
+Each row sums signups from that day plus the previous six days. The window moves forward one day at a time, so every row shows a full week ending on that day.
+
+**Why are the first six rows based on fewer days?**
+
+The window cannot reach before the first row in the table. Early rows sum whatever days exist, so label them as partial or start reporting from day seven.
+
+**What is the difference between ROWS and RANGE in a window?**
+
+ROWS counts physical rows in the window. RANGE groups rows by value distance. With one row per day and no gaps, ROWS BETWEEN gives an exact seven day window.
+
+**What breaks when a day is missing from the table?**
+
+A ROWS window then reaches back eight calendar days to collect seven rows. Fill missing days with zero rows first so rows and calendar days stay aligned.
+
+**Can I build a rolling average the same way?**
+
+Yes. Replace SUM with AVG in the same window, or divide the rolling total by seven. Early partial rows need care, because their average covers fewer days.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

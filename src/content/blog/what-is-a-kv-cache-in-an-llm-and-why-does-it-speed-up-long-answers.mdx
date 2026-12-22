@@ -1,0 +1,195 @@
+---
+id: BLG-12923
+title: "What is a KV cache in an LLM and why does it speed up long answers?"
+slug: what-is-a-kv-cache-in-an-llm-and-why-does-it-speed-up-long-answers
+description: "A KV cache stores keys and values for earlier tokens, so an LLM skips recomputing them and long answers arrive with far less repeated work."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["KV cache", "LLM inference", "attention", "long answers"]
+entities: ["KV cache", "key vector", "value vector", "attention"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "kv cache llm speed up long answers"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does KV stand for in KV cache?"
+    a: "KV stands for key and value, two vectors that attention computes for every token. The cache stores them so later tokens can reuse them without recomputation."
+  - q: "Why does the cache grow with answer length?"
+    a: "Every new token adds its own key and value vectors in every layer. Twice as many tokens means roughly twice as much cache memory for that conversation."
+  - q: "Does a KV cache change the answer quality?"
+    a: "No, when implemented correctly it gives the same results faster. It is a memory for repeated work, not a change to what the model computes."
+  - q: "Why is the first token often the slowest?"
+    a: "The prompt must be processed first to fill the cache, which is called prefill. After that, each new token reuses the cache and usually arrives more quickly."
+  - q: "What happens when cache memory runs out?"
+    a: "The system must slow down, shorten context, move data or refuse work. Serving software manages this with scheduling and memory paging techniques."
+---
+A KV cache is stored memory of the key and value vectors that a large language model computes for earlier tokens. When the model writes a long answer one token at a time, each new token needs to attend to everything before it. Without a cache, the model would recompute keys and values for the whole conversation at every step. With a cache, it computes them once, stores them, and reuses them, so long answers arrive far faster.
+
+The saving grows with length. For a short reply the repeated work is small either way. For an answer of thousands of tokens, recomputation would dominate everything. The cache trades memory for speed, and that trade is central to how modern LLM serving works.
+
+The course {{link:CRS-0022}} covers large language models in depth. Read {{link:BLG-10166}} for what an LLM is and {{link:BLG-10168}} for how prediction works. Tokens themselves are explained in {{link:BLG-10167}}, and you need that idea before cache sizes make sense.
+
+<KeyFacts facts={[
+  { label: "KV means", value: "Key and value vectors from attention" },
+  { label: "Stored per token", value: "Keys and values in every layer" },
+  { label: "Sample size per token", value: "128 KiB with the assumed dimensions below" },
+  { label: "Sample at 4096 tokens", value: "512 MiB of cache" },
+  { label: "Work without cache", value: "Grows roughly with the square of length" },
+  { label: "Effect on quality", value: "None when implemented correctly" },
+]} />
+
+## Attention needs keys and values
+
+Attention lets each token look back at earlier tokens and decide which ones matter. For that, every token produces three vectors in each layer. The query asks a question. The key advertises what the token offers. The value carries the content that gets mixed in when attention selects that token.
+
+When a new token arrives, its query is compared with the keys of all earlier tokens. The comparison scores decide how much of each earlier value flows into the new token representation. This happens in every layer, so the bookkeeping is substantial.
+
+Here is the key observation. The key and value of an earlier token do not change when later tokens arrive. They were computed from that token and its own context at the time. Recomputing them at every step gives the same numbers again. That repeated work is pure waste, and the cache removes it. Attention itself is explained in {{link:BLG-10325}}.
+
+## Prefill first, then decode
+
+Serving an answer has two phases. In prefill, the model processes your whole prompt at once and fills the cache with keys and values for every prompt token. This phase is compute heavy and decides how long you wait for the first token.
+
+In decode, the model generates one token at a time. Each step computes the query, key and value for just the new token, appends the key and value to the cache, and attends over everything stored. One small step per token replaces a full re-read of the conversation.
+
+That is why answers stream. The first token waits for prefill. Later tokens arrive at a steadier rhythm set by decode speed. A long prompt with a short answer feels different from a short prompt with a long answer, and the cache explains both. Transformer structure behind this appears in {{link:BLG-10324}}.
+
+<Callout type="note" title="The cache is per conversation">
+  Stored keys and values belong to one specific conversation and model. A new chat starts with an empty cache, and the prompt must be processed again unless the system reuses a shared prefix.
+</Callout>
+
+## Worked example: cache size with assumed dimensions
+
+No live model runs here, so this is labelled arithmetic with clearly assumed dimensions. Assume a model with 32 layers, 8 key value heads per layer, a head dimension of 128 and 2 bytes per stored number. These are illustration values, not the size of any named product. The code computes bytes per token and totals at several lengths.
+
+```python
+layers = 32
+kv_heads = 8
+head_dim = 128
+bytes_per_number = 2
+
+per_token = 2 * layers * kv_heads * head_dim * bytes_per_number
+print("bytes per token", per_token)
+print("KiB per token", per_token // 1024)
+
+for tokens in [512, 1024, 4096, 8192, 32768]:
+    mib = per_token * tokens / 1024**2
+    print(tokens, mib, "MiB")
+```
+
+The exact output from running that code was this.
+
+```text
+bytes per token 131072
+KiB per token 128
+512 64.0 MiB
+1024 128.0 MiB
+4096 512.0 MiB
+8192 1024.0 MiB
+32768 4096.0 MiB
+```
+
+Each token adds 128 KiB under these assumptions. A conversation of 4096 tokens needs 512 MiB of cache. At 32768 tokens the cache reaches 4096 MiB, which is 4 GiB, for one conversation. Multiply by many simultaneous users and memory becomes the serving bottleneck.
+
+Now compare the work saved. Without a cache, generating 1000 tokens means processing 1, then 2, then 3 tokens, up to 1000, which sums to 500500 token positions. With a cache, each token is processed once, so 1000 positions. That is roughly five hundred times less repeated position work in this simple count. Real speed also depends on memory bandwidth, but the direction is clear. Token limits connect to this memory story in {{link:BLG-10329}}.
+
+<DataTable
+  caption="Cache size at several lengths with the assumed dimensions"
+  columns={["Tokens in conversation", "Cache size", "Reading"]}
+  rows={[
+    ["512", "64 MiB", "Short chat"],
+    ["1024", "128 MiB", "Longer exchange"],
+    ["4096", "512 MiB", "Long document discussion"],
+    ["8192", "1024 MiB", "Very long context"],
+    ["32768", "4096 MiB", "One conversation needs 4 GiB"],
+  ]}
+  source="Assumed dimensions, arithmetic in Python, 2026-12-15"
+/>
+
+## Why memory becomes the bottleneck
+
+Weights are shared across all users, but caches are not. Every active conversation carries its own growing cache. A server can hold the model once and still run out of room because hundreds of caches compete for the same graphics memory.
+
+Serving systems fight this with several tricks. Paged attention, described in the vLLM paper linked below, stores the cache in small blocks so memory is not wasted on reserved space. Prefix sharing reuses cache for identical prompt beginnings, such as a shared system instruction. Quantising the cache stores numbers in fewer bytes, trading a little precision for room.
+
+Model design helps too. Grouped query attention uses fewer key value heads than query heads, which shrinks the cache directly. In the worked example, halving the key value heads would halve every cache figure. Multi head attention background appears in {{link:BLG-12125}}.
+
+## What this means for you as a user
+
+Long prompts cost time before the first token, because prefill must process them. Long answers cost steady decode time, token by token. Trimming needless context helps both phases and leaves more memory for everyone sharing the server.
+
+Repeated identical beginnings can be cheap on systems with prefix caching. That is one reason structured prompts with a stable instruction block can respond faster than fully rewritten prompts. The benefit depends on the provider, so treat it as a possibility, not a promise.
+
+When a chat grows very long, some tools summarise or drop early turns. That is partly a context limit and partly cache economics. Keeping key facts in a compact summary preserves meaning while shrinking what must stay cached. Counting tokens before sending is covered in {{link:BLG-10524}}, and the inference speed view appears in {{link:BLG-30321}}.
+
+## Batching, sharing and eviction
+
+Servers rarely serve one conversation at a time. They batch many decode steps together, so one pass through the weights advances many answers at once. Batching improves total throughput, but each conversation still carries its own cache, so memory limits how large the batch can grow. Long contexts therefore reduce how many users a server can handle together.
+
+Prefix sharing helps when conversations start the same way. A shared system instruction, a common document or a standard few shot prompt produces identical early keys and values. Storing that prefix once and pointing many conversations at it saves both memory and prefill time. The saving disappears once conversations diverge, which is fine, because only the shared part was ever identical.
+
+Eviction is the hard edge of the same story. When memory fills, a server may pause a conversation and move its cache out, recompute it later, or refuse new work until space frees. Users experience this as delay rather than an error. Good scheduling hides much of it, but the underlying trade between memory and speed never goes away.
+
+## A simple mental model to keep
+
+Think of the cache as the model notebook for the current conversation. Prefill writes the notebook pages for your prompt. Each decode step reads the notebook, writes one new line and adds its own page for the future. Without the notebook, the model would reread and rewrite the whole conversation before every single word.
+
+That picture predicts most behaviour you will observe. Longer prompts take longer to start. Longer answers take longer to finish. Very long chats eventually hit limits. And two users with identical prompts may still wait different times, because the server is balancing many notebooks at once. Keep the picture, and serving articles become much easier to read.
+
+## Common mistakes
+
+### 1. Thinking the cache stores the conversation text
+
+It stores numeric key and value vectors, not readable words. You cannot open a cache and read the chat, and it is discarded when the session ends.
+
+### 2. Assuming longer context is free
+
+Every extra token adds cache memory and attention work. Long context is a real resource, priced and scheduled by serving systems.
+
+### 3. Blaming the cache for changed answers
+
+A correct cache changes speed, not results. If answers change, look at sampling settings, model versions or prompt changes instead.
+
+### 4. Confusing prefill delay with decode speed
+
+A slow first token usually means heavy prefill from a long prompt. Slow later tokens point at decode or server load. The fixes differ.
+
+### 5. Quoting cache sizes without dimensions
+
+Cache size depends on layers, heads, head dimension and bytes per number. Always state the assumptions, as the worked example does, before comparing figures.
+
+## Go deeper
+
+Read the [PagedAttention and vLLM paper](https://arxiv.org/abs/2309.06180), checked on `2026-12-15`, for how cache memory management limits serving throughput. Read the official [vLLM documentation](https://docs.vllm.ai/en/latest/), checked on `2026-12-15`, for a serving system built around these ideas.
+
+On this site, continue with {{link:BLG-30321}} for inference speed and {{link:BLG-10325}} for attention. The course {{link:CRS-0022}} and {{link:BLG-10167}} keep the foundations close. As practice, rerun the arithmetic with 4 key value heads and confirm that every cache figure halves.
+
+## Frequently asked questions
+
+**What does KV stand for in KV cache?**
+
+KV stands for key and value, two vectors that attention computes for every token. The cache stores them so later tokens can reuse them without recomputation.
+
+**Why does the cache grow with answer length?**
+
+Every new token adds its own key and value vectors in every layer. Twice as many tokens means roughly twice as much cache memory for that conversation.
+
+**Does a KV cache change the answer quality?**
+
+No, when implemented correctly it gives the same results faster. It is a memory for repeated work, not a change to what the model computes.
+
+**Why is the first token often the slowest?**
+
+The prompt must be processed first to fill the cache, which is called prefill. After that, each new token reuses the cache and usually arrives more quickly.
+
+**What happens when cache memory runs out?**
+
+The system must slow down, shorten context, move data or refuse work. Serving software manages this with scheduling and memory paging techniques.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

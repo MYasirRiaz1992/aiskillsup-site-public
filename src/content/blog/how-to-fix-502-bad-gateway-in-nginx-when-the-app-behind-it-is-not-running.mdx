@@ -1,0 +1,196 @@
+---
+id: BLG-12690
+title: "How to Fix \"502 Bad Gateway\" in Nginx When the App Behind It Is Not Running"
+slug: how-to-fix-502-bad-gateway-in-nginx-when-the-app-behind-it-is-not-running
+description: "Fix an Nginx 502 Bad Gateway by reading the error log, starting the app on the proxied port and reloading only after the config test passes."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+articleType: "Fix an error"
+topics: ["Nginx 502 Bad Gateway", "reverse proxy", "upstream connection refused"]
+entities: ["Nginx", "Node.js", "proxy_pass", "error log"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "nginx 502 bad gateway upstream app not running"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does a 502 Bad Gateway from Nginx usually mean?"
+    a: "Nginx received your request but could not get a valid response from the app behind it. The most common cause is that the app is stopped, crashed, or listening on a different port."
+  - q: "Where do you look first when Nginx shows a 502?"
+    a: "Read the Nginx error log first. A line about a refused upstream connection tells you Nginx tried the app port and nothing answered there."
+  - q: "Does reloading Nginx fix a 502 on its own?"
+    a: "No. Reloading only applies config changes. If the app behind Nginx is not running, you must start the app first, then reload if you changed the config."
+  - q: "How do you check whether the app port is answering?"
+    a: "Request the app address directly with curl, bypassing Nginx. If curl also fails, the app is down or on the wrong port, and Nginx is only reporting that fact."
+  - q: "What should you run before every Nginx reload?"
+    a: "Run the config test first and only reload when the test passes. A failed test means the new config has an error and the running server keeps the old config."
+---
+A 502 Bad Gateway from Nginx usually means Nginx is working but the app behind it is not. Nginx accepted the visitor request, tried to pass it to your app, and got no valid answer. Start the app on the port Nginx proxies to, confirm it answers, and the 502 goes away.
+
+One honest limit before the steps. Nginx is not installed in this writing workspace, so no Nginx output here was captured live. The commands and log lines below follow the official Nginx documentation, checked on `2026-12-15`, and sample output is labelled as sample output. The connection refused behaviour itself is real. It was reproduced locally with Node connecting to a closed port, and that exact error is quoted in the Redis article in this batch.
+
+The course {{link:CRS-0013}} builds the terminal skills this fix needs. The guide {{link:BLG-10145}} explains what a server does, {{link:BLG-10146}} continues that server picture, and {{link:BLG-10092}} covers the opposite port problem, where a port is already taken. Read those first if ports and processes still feel fuzzy.
+
+<KeyFacts facts={[
+  { label: "Meaning of 502", value: "Nginx got no valid answer from the app" },
+  { label: "Most common cause", value: "App stopped, crashed, or on another port" },
+  { label: "First place to look", value: "The Nginx error log" },
+  { label: "Key log phrase", value: "connect() failed (111: Connection refused)" },
+  { label: "Fix order", value: "Start app, test port, test config, reload" },
+  { label: "Checked against", value: "Official Nginx docs, 2026-12-15" },
+]} />
+
+## What Nginx is doing when it shows a 502
+
+Picture two workers. Nginx stands at the front door and greets every visitor. Your app, often a Node program, works in a back room on its own port, such as port 3000. Nginx passes each request to the back room and returns whatever the app sends back. This arrangement is called a reverse proxy.
+
+The guide {{link:BLG-10054}} explains servers, APIs and databases in plain words, and {{link:BLG-10055}} builds a small Node server that returns JSON. That small server is exactly the kind of app that sits behind Nginx. When it stops, Nginx has nobody to pass requests to.
+
+A 502 is Nginx reporting that failed handoff. It is not usually an Nginx bug. It is a sign that the back room is empty, locked, or at a different address than Nginx expects. Your job is to find which of those three it is.
+
+## Read the error log before changing anything
+
+Guessing wastes time. The error log tells you what Nginx tried and what answered. On many Linux setups the log lives at a path like the one below. Your path may differ, and the Nginx config names the exact file.
+
+```bash
+sudo tail -n 50 /var/log/nginx/error.log
+```
+
+Look for a line shaped like this sample log line:
+
+```text
+2026/12/15 10:20:31 [error] 1234#1234: *56 connect() failed (111: Connection refused) while connecting to upstream, client: 203.0.113.10, server: shop.test, request: "GET / HTTP/1.1", upstream: "http://127.0.0.1:3000/", host: "shop.test"
+```
+
+Read it in pieces. The phrase about a refused connection means Nginx knocked on the app port and the operating system refused, because nothing was listening there. The upstream part names the exact address Nginx tried, here the local machine on port 3000. That address is your main clue. The terminal skills in {{link:BLG-10371}} help you move around log folders without fear, and {{link:BLG-10134}} explains why Linux runs so many servers.
+
+Other log lines point elsewhere. A timeout line suggests the app accepted the connection but answered too slowly or not at all. A line about a missing socket file suggests a Unix socket path problem. This article focuses on the refused connection, because it is the classic app not running case.
+
+## Check the app directly, without Nginx
+
+Before touching Nginx, ask the app itself. Request the upstream address from the log with curl, on the server itself.
+
+```bash
+curl -i http://127.0.0.1:3000/
+```
+
+If the app is healthy, curl prints response headers and your page or JSON. If curl reports that it could not connect, the app is down or listening somewhere else. Either way, you have proven the problem sits behind Nginx, not inside it. The article {{link:BLG-10498}} covers this same split, where a site works in one place and fails in another.
+
+Also confirm which port your app claims to use. Read its start command, its environment settings, and its own startup message. A very common story goes like this. The app was moved to port 4000 during testing. Nginx still proxies to port 3000. Both programs are healthy, yet every visitor sees a 502.
+
+## Start the app and keep it running
+
+Now start the app the way your project normally starts it. For a Node app that might be the start script from the project folder. Watch the first seconds of output closely. A crash on startup often prints the real reason, such as a missing setting or a database it cannot reach.
+
+```bash
+cd /srv/shop-app
+npm start
+```
+
+Sample startup output looks like this:
+
+```text
+> shop-app@1.0.0 start
+> node server.js
+
+Shop app listening on port 3000
+```
+
+That last line matters. It should name the same port that appears in the Nginx upstream address. If the app crashes instead, fix that crash first. Nginx cannot proxy to a program that exits. The port clash guide {{link:BLG-10492}} helps when the app fails because another program already holds its port, and {{link:BLG-10144}} helps when permission errors block files or folders.
+
+Starting the app by hand proves the fix, but a hand started app dies when you log out or the server restarts. For a real site, run the app under a process manager or a system service so it restarts on boot and after crashes. The exact tool depends on your host. The principle does not. The app must come back on its own, or the 502 returns at the next restart.
+
+## Test the config, then reload
+
+If you changed the Nginx config, for example to correct the upstream port, test before you reload. The config test reads every file and reports syntax errors without disturbing the running server.
+
+```bash
+sudo nginx -t
+```
+
+Sample output from a passing test looks like this:
+
+```text
+nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+```
+
+Only after that success message should you reload, which applies the new config while keeping existing connections alive.
+
+```bash
+sudo systemctl reload nginx
+```
+
+If the test fails, read its message, fix the named line, and test again. Never force a restart past a failed test. A restart with a broken config can take Nginx itself down, turning a 502 into a site that does not answer at all. Remote server work like this usually happens over SSH, covered step by step in {{link:BLG-10370}}.
+
+<Callout type="tip" title="Fix the back room first">
+  A 502 almost always means the app behind Nginx needs attention, not Nginx itself. Prove the app answers on its own port before you change any Nginx setting.
+</Callout>
+
+## Worked example: a shop site after a server restart
+
+Here is the full story in order. A small shop site runs behind Nginx, proxying to a Node app on port 3000. The server restarts overnight for updates. In the morning, visitors see 502 Bad Gateway. Nginx started on boot, but nobody told the app to start on boot, so the back room stayed empty.
+
+You read the error log and find the refused connection line naming port 3000. You curl the app address directly and the connection fails, confirming the app is down. You open the project folder, start the app, and watch it print that it is listening on port 3000. You curl again and now receive the shop page headers.
+
+The public site works again at that moment, with no Nginx change at all. Then you make the fix permanent. You register the app with your process manager or system service, restart the service once to prove it comes back alone, and reload Nginx only if you edited its config, after a passing config test. The next server restart no longer produces a morning of 502 errors.
+
+Notice what never happened in this story. Nobody reinstalled Nginx. Nobody rewrote the config from scratch. The log named the port, the port test proved the app was down, and starting the app fixed the site. Calm order beats random changes.
+
+<DataTable caption="Reading a 502: symptom, likely cause and first check" columns={["What you see", "Likely cause", "First check"]} rows={[["Refused connection in error log", "App stopped or crashed", "Curl the upstream port directly"], ["Upstream port differs from app port", "Config and app settings drifted apart", "Compare log upstream with app startup line"], ["Timeout while reading upstream", "App accepts but answers slowly", "Check app logs and slow queries"], ["502 only after server restart", "App does not start on boot", "Register app with a service or process manager"], ["Config test fails", "Syntax error in edited config", "Fix the named line, test again"]]} source="Official Nginx documentation, checked 2026-12-15" />
+
+## Common mistakes
+
+### 1. Reloading Nginx again and again
+
+Reloading feels like action, but it cannot start your app. If the error log shows a refused connection, the missing piece is a running app on the upstream port. Start there.
+
+### 2. Fixing the wrong port
+
+Editing the config to a guessed port creates a second problem. Read the upstream address from the log and the listening port from the app startup message. Make those two numbers match on purpose, not by luck.
+
+### 3. Skipping the config test
+
+A reload after a bad edit can fail, and a restart can stop Nginx completely. The config test takes a second and names the faulty line. Always run it before reloading.
+
+### 4. Leaving the app started by hand
+
+A hand started app fixes today and breaks at the next logout or restart. Put the app under a service or process manager, then prove it survives a restart.
+
+### 5. Blaming DNS or the domain
+
+If Nginx itself answers with a 502 page, the domain already reached the server. The failure is between Nginx and the app. Check that handoff before touching domain settings.
+
+## Go deeper
+
+The official Nginx proxy module reference explains how Nginx passes requests to an upstream app: [ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html). The official beginners guide covers starting, stopping and reloading Nginx safely: [Nginx beginners guide](https://nginx.org/en/docs/beginners_guide.html). Both were checked on `2026-12-15`.
+
+Inside AISkillsUp, revisit {{link:CRS-0013}} for terminal confidence, {{link:BLG-10145}} for the server picture, and {{link:BLG-10092}} for port clashes. Those three remove most of the mystery from proxy errors.
+
+## Frequently asked questions
+
+**What does a 502 Bad Gateway from Nginx usually mean?**
+
+Nginx received your request but could not get a valid response from the app behind it. The most common cause is that the app is stopped, crashed, or listening on a different port.
+
+**Where do you look first when Nginx shows a 502?**
+
+Read the Nginx error log first. A line about a refused upstream connection tells you Nginx tried the app port and nothing answered there.
+
+**Does reloading Nginx fix a 502 on its own?**
+
+No. Reloading only applies config changes. If the app behind Nginx is not running, you must start the app first, then reload if you changed the config.
+
+**How do you check whether the app port is answering?**
+
+Request the app address directly with curl, bypassing Nginx. If curl also fails, the app is down or on the wrong port, and Nginx is only reporting that fact.
+
+**What should you run before every Nginx reload?**
+
+Run the config test first and only reload when the test passes. A failed test means the new config has an error and the running server keeps the old config.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

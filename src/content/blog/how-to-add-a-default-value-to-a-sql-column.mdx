@@ -1,0 +1,217 @@
+---
+id: BLG-12622
+title: "How to Add a Default Value to a SQL Column"
+slug: how-to-add-a-default-value-to-a-sql-column
+description: "Give a SQL status column a default value of pending, insert rows without a status to prove it works and see which old rows keep their values."
+category: "Programming and Coding"
+subcategory: "SQL"
+articleType: "How to"
+topics: ["SQL default value", "ALTER TABLE", "column defaults"]
+entities: ["SQL", "SQLite", "DEFAULT"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql add default value column alter table"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "How do you add a default value to a SQL column?"
+    a: "When creating or adding the column, write DEFAULT followed by the value, such as status TEXT DEFAULT pending with pending in quotes. New rows that omit the column then receive that value."
+  - q: "Does a default change existing rows?"
+    a: "No. A default fills new rows that leave the column out. Rows that already hold a value keep it, and older rows are not rewritten."
+  - q: "Can SQLite add a default to an existing column?"
+    a: "Not directly. SQLite cannot alter a column to add a default, so you either add a new column with the default or rebuild the table with the new definition."
+  - q: "What happens if an insert gives a value anyway?"
+    a: "The given value wins. The default only applies when the insert leaves the column out or asks for the default explicitly."
+  - q: "Is a default the same as NOT NULL?"
+    a: "No. A default supplies a value when none is given, while NOT NULL forbids missing values. The two are often combined, but they do different jobs."
+---
+To add a default value to a SQL column, write `DEFAULT` and the value in the column definition, such as `status TEXT DEFAULT 'pending'`. From then on, any insert that leaves the status out stores pending automatically. Rows that already hold a value keep that value untouched.
+
+Every statement in this article was run in SQLite on `2026-12-15`, and the output and error shown are the exact ones SQLite returned. One honest limit matters here. SQLite can add a new column with a default, and can define defaults when a table is created. It cannot alter an existing column to attach a default later. PostgreSQL and MySQL can, and their syntax is labelled from official documentation where it appears.
+
+The course {{link:CRS-0032}} teaches table design and changes in order. Safe inserts and updates are covered in {{link:BLG-10235}}, and keys are explained in {{link:BLG-10236}}. Beginners should start with {{link:BLG-10031}} for what tables and columns are.
+
+<KeyFacts facts={[
+  { label: "Syntax", value: "Column name, type, DEFAULT, value" },
+  { label: "Applies when", value: "Insert omits the column" },
+  { label: "Existing values", value: "Kept exactly as they are" },
+  { label: "SQLite limit", value: "No altering a column to add a default" },
+  { label: "Tested in", value: "SQLite, 2026-12-15" },
+]} />
+
+## Why defaults earn their place
+
+Many columns start life with the same value. A new order is pending. A new account is active. A new article is a draft. Without a default, every insert statement must repeat that starting value. One forgotten insert leaves a missing value, and reports then argue about what missing means. A default moves the rule into the table itself, where no insert can forget it.
+
+Defaults also document intent. Reading the table definition tells a new developer what a fresh row looks like. That is kinder than hunting through application code for the magic starting value. The database overview in {{link:BLG-10066}} explains how structure carries meaning like this.
+
+A default is not a lock. Inserts may still provide a different value when the situation calls for it. Updates may change the value later as the order moves from pending to paid to shipped. The default only answers one question. What should this column hold when nobody said? Answering that question in the schema prevents a whole family of missing value bugs, the kind {{link:BLG-10098}} helps you debug when filters meet empty values.
+
+## Start with orders that have no status
+
+The test table begins with two orders and no status column at all. This mirrors a real shop that tracked orders first and wanted statuses later.
+
+```sql
+CREATE TABLE orders (id INTEGER, customer TEXT, total INTEGER);
+INSERT INTO orders VALUES (1, 'Ayesha', 1500), (2, 'Bilal', 900);
+```
+
+Now add the status column with a default of pending. The statement names the table, adds the column, gives its type, and states the default in single quotes because it is text.
+
+```sql
+ALTER TABLE orders ADD COLUMN status TEXT DEFAULT 'pending';
+SELECT id, customer, total, status FROM orders;
+```
+
+SQLite returned this exact output:
+
+```text
+id  customer  total  status
+--  --------  -----  -------
+1   Ayesha    1500   pending
+2   Bilal    900    pending
+```
+
+Both existing orders show pending. When SQLite adds a column with a constant default, existing rows read as that default value. That is sensible here, because neither order had a status before. The default filled the gap instead of leaving missing values behind.
+
+## Insert without a status and watch the default work
+
+The real proof is a new insert that omits the status column. Name only the columns you are providing, and let the default handle the rest.
+
+```sql
+INSERT INTO orders (id, customer, total) VALUES (3, 'Chen', 2200);
+INSERT INTO orders (id, customer, total, status) VALUES (4, 'Dana', 750, 'shipped');
+SELECT id, customer, total, status FROM orders ORDER BY id;
+```
+
+SQLite returned this exact output:
+
+```text
+id  customer  total  status
+--  --------  -----  -------
+1   Ayesha    1500   pending
+2   Bilal    900    pending
+3   Chen      2200   pending
+4   Dana      750    shipped
+```
+
+Chen never mentioned a status, yet the row stores pending. Dana provided shipped explicitly, and the given value won over the default. That pair of rows shows both halves of the rule. Omit the column and the default applies. Provide a value and your value applies.
+
+<Callout type="tip" title="Name your insert columns">
+  Listing column names in an insert lets defaults fill the rest. It also protects the insert when columns are added later.
+</Callout>
+
+## Old values stay put
+
+Defaults never rewrite history. Update one order to paid, then insert another order without a status. The paid row must stay paid, and only the new row should receive pending.
+
+```sql
+UPDATE orders SET status = 'paid' WHERE id = 1;
+INSERT INTO orders (id, customer, total) VALUES (5, 'Eli', 3100);
+SELECT id, customer, status FROM orders ORDER BY id;
+```
+
+SQLite returned Ayesha as paid, Bilal and Chen as pending, Dana as shipped, and Eli as pending. The update changed one row, the default filled one new row, and nothing else moved. That predictability is why defaults are safe to add to busy tables. The update pattern follows {{link:BLG-10235}}, and filtering by status afterwards follows {{link:BLG-10032}}.
+
+You can also confirm the default is stored in the table definition. A pragma command lists each column with its default value in SQLite.
+
+```sql
+PRAGMA table_info(orders);
+```
+
+SQLite listed the status column with a default value of pending in quotes, while the other columns showed no default. Checking the definition after a change turns hope into evidence. The cheat sheet {{link:BLG-10035}} keeps inspection commands like this close at hand.
+
+## The SQLite limit, stated plainly
+
+What if the status column already exists without a default, and you want to attach one now? In PostgreSQL, official documentation shows an alter table statement that sets a default on an existing column. MySQL documents a similar alter column form. SQLite supports neither. In the test run, attempting that style of statement in SQLite produced this exact error: `near "ALTER": syntax error`. The statement was rejected and the table was unchanged.
+
+Two honest options remain in SQLite. If the column does not exist yet, add it with the default, exactly as this article did. If the column already exists, rebuild the table. Create a new table with the desired definition, copy the rows across, drop the old table, and rename the new one. Rebuilding is more work and deserves a backup first. For new tables, simply write the default in the original definition and avoid the problem entirely. The comparison in {{link:BLG-10387}} discusses where SQLite fits beside bigger databases.
+
+Defaults also pair with other rules. A status column is often declared not null with a default of pending. The default guarantees a value arrives, and the not null rule guarantees it is never missing afterwards. Neither rule replaces the other. Counting orders per status afterwards uses the grouping ideas in {{link:BLG-10233}} and {{link:BLG-10305}}.
+
+<DataTable
+  caption="Default behaviour case by case"
+  columns={["Situation", "What you write", "Stored status"]}
+  rows={[
+    ["Add column with default", "ADD COLUMN status TEXT DEFAULT pending", "Existing rows read pending"],
+    ["Insert omits status", "Insert id, customer, total only", "pending"],
+    ["Insert gives status", "Insert with status shipped", "shipped"],
+    ["Update a row later", "UPDATE status to paid for one id", "paid, others unchanged"],
+    ["Alter existing column in SQLite", "Alter column set default", "Syntax error, no change"],
+  ]}
+  source="Statements run in SQLite on 2026-12-15 with the orders table from this article"
+/>
+
+## Worked example: statuses for a small shop
+
+Suppose the shop adds order tracking this week. The orders table already holds real rows. Adding the status column with a default of pending gives every old order a sensible starting state in one statement. No order is lost, and no status is missing.
+
+New orders then insert without a status and arrive as pending automatically. Staff move orders forward with targeted updates, pending to paid, then paid to shipped. A daily filter for pending orders becomes a simple waiting list for the packing desk. Because the default lives in the table, even a quick manual insert from a script gets the right starting status.
+
+Later, the shop may want stronger rules, such as only allowing known status words. That is a separate constraint and a separate change. Defaults solve the starting value problem today without pretending to solve validation too. The learning path in {{link:BLG-10105}} orders these schema skills well.
+
+## Choosing good default values
+
+A default should describe the honest starting state of a new row. Pending suits a new order because no work has happened yet. Draft suits a new article. Active suits a new account that can sign in at once. A default that flatters the data, such as marking new orders paid, creates lies that reports then repeat. Choose the value that is true at birth, not the value you hope for later.
+
+Numeric defaults follow the same rule. A quantity column might default to one when single item orders are normal. A discount column might default to zero, meaning no discount until someone grants one. A stock count defaulting to zero warns staff instead of inventing inventory. In each case the default answers what is safe to assume, and the safe assumption is usually the modest one.
+
+Date defaults deserve care too. Some databases can default a created date to the current date, which records when the row arrived without trusting application code to remember. That is a function based default rather than a fixed value, and support varies between databases. Check the official documentation for your database before relying on it, and test that two rows inserted on different days receive different dates.
+
+Finally, revisit defaults as the business changes. A status flow that gains a reviewing step may need a new starting value. Changing a default affects future inserts only, so old rows keep their recorded history. Announce the change to everyone who writes inserts, and update the table documentation in the same week. The design guidance in {{link:BLG-10066}} and the tips in {{link:BLG-10034}} support that housekeeping habit.
+
+## Common mistakes
+
+### 1. Expecting a default to fix old missing values
+
+A default fills new inserts and newly added columns. Rows that already store missing values in an old column stay missing until updated.
+
+### 2. Forgetting quotes around text defaults
+
+Text defaults need single quotes, such as pending in quotes. Unquoted words are read as column names and cause errors.
+
+### 3. Trying to alter a column in SQLite
+
+SQLite rejects that statement with a syntax error. Add the column with its default, or rebuild the table carefully.
+
+### 4. Confusing default with not null
+
+One supplies a value, the other forbids missing values. Combine them when a column must always hold something.
+
+### 5. Inserting without naming columns
+
+Positional inserts break when columns change and cannot skip defaulted columns cleanly. Name columns, as {{link:BLG-10235}} shows.
+
+## Go deeper
+
+The official [SQLite ALTER TABLE documentation](https://www.sqlite.org/lang_altertable.html), checked on `2026-12-15`, lists exactly which table changes SQLite supports. The official [PostgreSQL ALTER TABLE reference](https://www.postgresql.org/docs/current/sql-altertable.html), checked on `2026-12-15`, shows setting a default on an existing column.
+
+On this site, continue with {{link:BLG-10235}} for safe row changes, and {{link:BLG-10035}} for quick syntax reminders. The course {{link:CRS-0032}} covers schema design with practice.
+
+## Frequently asked questions
+
+**How do you add a default value to a SQL column?**
+
+When creating or adding the column, write DEFAULT followed by the value, such as status TEXT DEFAULT pending with pending in quotes. New rows that omit the column then receive that value.
+
+**Does a default change existing rows?**
+
+No. A default fills new rows that leave the column out. Rows that already hold a value keep it, and older rows are not rewritten.
+
+**Can SQLite add a default to an existing column?**
+
+Not directly. SQLite cannot alter a column to add a default, so you either add a new column with the default or rebuild the table with the new definition.
+
+**What happens if an insert gives a value anyway?**
+
+The given value wins. The default only applies when the insert leaves the column out or asks for the default explicitly.
+
+**Is a default the same as NOT NULL?**
+
+No. A default supplies a value when none is given, while NOT NULL forbids missing values. The two are often combined, but they do different jobs.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

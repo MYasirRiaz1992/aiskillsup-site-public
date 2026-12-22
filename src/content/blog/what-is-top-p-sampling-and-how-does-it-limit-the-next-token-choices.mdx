@@ -1,0 +1,188 @@
+---
+id: BLG-12722
+title: "What is top p sampling and how does it limit the next token choices?"
+slug: what-is-top-p-sampling-and-how-does-it-limit-the-next-token-choices
+description: "Top p sampling keeps only the most likely next tokens whose probabilities add up to a threshold. See which tokens survive at several top p values."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["top p sampling", "nucleus sampling", "next token", "temperature"]
+entities: ["top p", "nucleus sampling", "OpenAI", "Anthropic"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "top p sampling next token choices"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does top p 0.9 mean?"
+    a: "The model keeps the smallest set of likely tokens whose probabilities add up to at least 0.9, then samples from that set."
+  - q: "Is top p the same as temperature?"
+    a: "No. Temperature reshapes the probabilities. Top p cuts the candidate list by cumulative probability. Providers advise changing one, not both."
+  - q: "Does top p 1.0 switch sampling off?"
+    a: "No. It keeps every token in play, including very unlikely ones. Sampling still happens unless another setting removes randomness."
+  - q: "Why can the kept set change size every step?"
+    a: "The set grows until the threshold is reached. A confident step needs few tokens, while an uncertain step needs many."
+  - q: "Which top p should a beginner try first?"
+    a: "Start from the provider default and change one setting at a time. Lower values give steadier text and higher values give more variety."
+---
+
+Top p sampling limits the next token choices to the smallest group of likely tokens whose probabilities add up to a threshold you set. The model sorts candidate tokens from most to least likely. It keeps adding tokens to the group until the running total reaches your top p value. Then it samples one token from that group and discards the rest.
+
+This article lists token probabilities for one sentence ending and shows which tokens survive at different top p values. The probabilities are stated sample values for a toy illustration, computed with Python. No live model produced them, and real distributions cover a whole vocabulary, not nine tidy words.
+
+The course {{link:CRS-0022}} covers language models end to end. Read {{link:BLG-10166}} for the model picture, {{link:BLG-10168}} for prediction step by step, and {{link:BLG-10046}} for how APIs expose settings like this one.
+
+<KeyFacts facts={[
+  { label: "Also called", value: "Nucleus sampling" },
+  { label: "Input", value: "Probabilities for every candidate token" },
+  { label: "Rule", value: "Keep tokens until the total reaches top p" },
+  { label: "Then", value: "Sample one token from the kept group" },
+  { label: "Low top p", value: "Few candidates, steadier text" },
+  { label: "Top p 1.0", value: "Every token stays in play" },
+]} />
+
+## The model scores every next token
+
+A language model does not write a sentence in one move. It predicts one token at a time. A token is a chunk of text, often a word piece, and {{link:BLG-10167}} explains tokens in full. At each step the model assigns a probability to every token in its vocabulary. The probabilities add up to one.
+
+Always picking the single most likely token sounds safe. In practice it produces flat, repetitive text, and small loops can trap the reply. Sampling adds controlled variety. The model rolls weighted dice among plausible tokens instead of marching down the single most likely path. Top p decides which tokens get dice at all.
+
+Provider documentation describes the same core idea. OpenAI documentation calls top p an alternative to temperature and names it nucleus sampling, where the model considers tokens with the top p probability mass. Anthropic documents a top p parameter on its messages API as well. Exact defaults and allowed ranges differ by provider and model, so check the current reference for your provider.
+
+## How the nucleus is built
+
+The method has four steps. First, sort all candidate tokens by probability, highest first. Second, walk down the list adding probabilities into a running total. Third, stop as soon as the total reaches or passes top p. The tokens you walked past form the nucleus. Fourth, rescale their probabilities so they add up to one again, and sample from that smaller distribution.
+
+Notice what the threshold controls. It is a share of probability mass, not a count of tokens. A fixed count method exists too, usually called top k, which keeps exactly k tokens. Top p adapts. When the model is confident, one or two tokens may fill the threshold. When the model is torn between many continuations, the nucleus grows to hold them.
+
+<Callout type="note" title="Mass, not count">
+  Top p 0.9 does not mean keep 90 percent of the vocabulary. It means keep the likeliest tokens until they hold 90 percent of the probability.
+</Callout>
+
+## Worked example: finishing a sentence about a cat
+
+Imagine the prompt ends with the words the cat sat on the, and the model must choose the next token. The stated sample probabilities are mat 0.42, rug 0.21, floor 0.14, sofa 0.09, bed 0.06, table 0.04, roof 0.02, moon 0.01 and algebra 0.01. They add up to exactly 1.00. A real vocabulary would spread the tail over thousands of tokens, but nine are enough to see the mechanism.
+
+```python
+tokens = [("mat", 0.42), ("rug", 0.21), ("floor", 0.14), ("sofa", 0.09),
+          ("bed", 0.06), ("table", 0.04), ("roof", 0.02), ("moon", 0.01),
+          ("algebra", 0.01)]
+
+for top_p in (0.5, 0.8, 0.9, 0.95, 1.0):
+    total = 0.0
+    kept = []
+    for name, prob in tokens:
+        kept.append(name)
+        total += prob
+        if total >= top_p:
+            break
+    print(top_p, kept, round(total, 2))
+```
+
+Running that code prints the exact result below.
+
+```text
+0.5 ['mat', 'rug'] 0.63
+0.8 ['mat', 'rug', 'floor', 'sofa'] 0.86
+0.9 ['mat', 'rug', 'floor', 'sofa', 'bed'] 0.92
+0.95 ['mat', 'rug', 'floor', 'sofa', 'bed', 'table'] 0.96
+1.0 ['mat', 'rug', 'floor', 'sofa', 'bed', 'table', 'roof', 'moon', 'algebra'] 1.00
+```
+
+Read the first line slowly. Mat alone holds 0.42, which is below the 0.5 threshold. Adding rug brings the total to 0.63, which passes 0.5, so the walk stops. Only mat and rug can be sampled. The nucleus overshoots the threshold because tokens come in whole pieces. That overshoot is normal and expected.
+
+At top p 0.9, five tokens survive and the total reaches 0.92. Table, roof, moon and algebra are cut before sampling. The odd tail cannot hijack the sentence. At top p 1.0 nothing is cut, so algebra keeps its small chance and the sentence could wander somewhere strange.
+
+<DataTable
+  caption="Tokens surviving at each top p value for the stated sample probabilities"
+  columns={["Top p", "Tokens kept", "Cumulative probability"]}
+  rows={[
+    ["0.5", "mat, rug", "0.63"],
+    ["0.8", "mat, rug, floor, sofa", "0.86"],
+    ["0.9", "mat, rug, floor, sofa, bed", "0.92"],
+    ["0.95", "mat, rug, floor, sofa, bed, table", "0.96"],
+    ["1.0", "All nine sample tokens", "1.00"],
+  ]}
+/>
+
+Rescaling matters after the cut. At top p 0.5 the kept total is 0.63, so mat is sampled with probability 0.42 divided by 0.63, which is about 0.667. At top p 0.9 the kept total is 0.92, so mat falls to about 0.457. The same token becomes less dominant as the nucleus widens, and variety rises. Python computed both figures from the stated values.
+
+The whole dance repeats for the next token, with fresh probabilities shaped by the token just chosen. One sampled word changes every later distribution. That is why two runs with identical prompts can diverge after a single different choice, a point the system prompt article {{link:BLG-12721}} also leans on.
+
+## Top p and temperature together
+
+Temperature reshapes the probability list before sampling. Low temperature sharpens it, so the top token dominates. High temperature flattens it, so unlikely tokens gain share. The temperature article {{link:BLG-10327}} walks through that dial, and {{link:BLG-11327}} revisits it for LLMs.
+
+Because both settings steer randomness, provider guidance commonly says to adjust one or the other, not both at once. OpenAI documentation gives exactly that advice for top p and temperature. Changing both makes experiments hard to read, since you cannot tell which dial caused the change. Pick one dial, move it in small steps, and compare outputs on the same prompts.
+
+Also remember that some models or modes ignore sampling settings entirely. Reasoning models and structured output modes may fix or restrict these parameters. The parameter existing in an API reference does not promise every model honours it. Check the model page before designing around it.
+
+## Choosing a value for real work
+
+For factual extraction, classification labels and code, steadier is usually better. A lower top p keeps the nucleus tight around likely tokens. For brainstorming and story drafts, a higher top p admits surprising continuations. There is no universal best number, only a fit for the task and the model.
+
+Test like an engineer. Fix a set of representative prompts. Change only top p. Read several samples per setting, because one sample proves little about a random process. Keep the setting that wins on your prompts, and write down why. The context window article {{link:BLG-12723}} covers the other budget that shapes every reply.
+
+## How top p behaves across a whole reply
+
+The nucleus is rebuilt at every token, and its size breathes with the model confidence. After the words the capital of France is, one token dominates and even a high top p keeps a tiny nucleus. After the words she opened the door and saw, dozens of continuations are plausible and the nucleus widens. Top p therefore spends variety where the text is genuinely open and withholds it where the text is forced.
+
+That breathing is the advantage over a fixed count cut. A fixed top k of forty tokens admits forty candidates even when one token holds nearly all the probability, inviting a rare oddball. It also caps the list at forty when two hundred continuations are reasonable, flattening creative text. Top p follows the shape of the distribution instead of imposing a count on it.
+
+Watch for interaction with repetition. Sampling can pick a slightly unusual token, which makes the next distribution stranger, which admits stranger tokens still. Replies occasionally wander off in this compounding way. A moderate top p trims the tail that starts most wanderings. If a product needs strict formats, structured output features and validation in code do more than any sampling value. Sampling controls flavour. It does not enforce correctness.
+
+Seeds deserve a mention. Some APIs accept a seed value so sampling repeats for the same input and settings, which helps debugging and tests. Support and guarantees differ by provider, and model updates can change results under the same seed. Treat seeded output as reproducible for comparison, not as frozen forever. The prediction picture in {{link:BLG-10168}} explains why each chosen token reshapes the next step.
+
+## Common mistakes
+
+### Reading top p as a percentage of tokens
+
+The threshold is probability mass. In a confident step, top p 0.9 might keep two tokens from a vocabulary of thousands. Count based thinking leads to wrong expectations.
+
+### Turning both randomness dials at once
+
+Raising temperature while lowering top p fights itself. You learn nothing from the experiment. Move one setting, measure, then decide.
+
+### Expecting top p 1.0 to mean deterministic
+
+Top p 1.0 removes the cut, not the sampling. Every token stays eligible. For the steadiest output, follow your provider guidance on temperature and seed options instead.
+
+### Setting top p to zero and expecting magic
+
+Very small values shrink the nucleus toward the single likeliest token. Some providers reject or clamp extreme values. Check the allowed range in the current reference.
+
+### Judging a setting from one reply
+
+Sampling is random by design. One good or bad reply is an anecdote. Compare several replies per setting before you keep or discard a value.
+
+## Go deeper
+
+Read the OpenAI chat reference where top p is defined: [Chat completions reference](https://developers.openai.com/api/reference/resources/chat)
+Read the Anthropic messages API reference: [Messages API](https://platform.claude.com/docs/en/api/messages)
+Then compare the other randomness dial in {{link:BLG-10327}} and the standing rules idea in {{link:BLG-12721}}.
+
+## Frequently asked questions
+
+**What does top p 0.9 mean?**
+
+The model keeps the smallest set of likely tokens whose probabilities add up to at least 0.9, then samples from that set.
+
+**Is top p the same as temperature?**
+
+No. Temperature reshapes the probabilities. Top p cuts the candidate list by cumulative probability. Providers advise changing one, not both.
+
+**Does top p 1.0 switch sampling off?**
+
+No. It keeps every token in play, including very unlikely ones. Sampling still happens unless another setting removes randomness.
+
+**Why can the kept set change size every step?**
+
+The set grows until the threshold is reached. A confident step needs few tokens, while an uncertain step needs many.
+
+**Which top p should a beginner try first?**
+
+Start from the provider default and change one setting at a time. Lower values give steadier text and higher values give more variety.

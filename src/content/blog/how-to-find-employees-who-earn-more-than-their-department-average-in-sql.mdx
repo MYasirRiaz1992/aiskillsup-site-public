@@ -1,0 +1,276 @@
+---
+id: BLG-12704
+title: "How to find employees who earn more than their department average in SQL"
+slug: how-to-find-employees-who-earn-more-than-their-department-average-in-sql
+description: "Compare each salary with the average salary in the same department in SQL, using a joined subquery and a window function on a small staff table."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["SQL department average", "salary comparison", "subquery join", "window function"]
+entities: ["SQL", "AVG", "subquery", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql employees earn more department average"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why not compare salaries with the overall company average?"
+    a: "Departments pay at different levels, so one company average mixes unlike groups. A support salary can beat the support average while sitting below the company average."
+  - q: "What does the subquery in this article compute?"
+    a: "It computes one average salary for each department. The outer query joins that result back to every employee row in the matching department."
+  - q: "Can a window function solve the same problem?"
+    a: "Yes. AVG with OVER and PARTITION BY attaches the department average to each employee row. A surrounding query then keeps rows where salary beats that average."
+  - q: "Does an employee paid exactly the average appear?"
+    a: "No, because the condition asks for strictly more than the average. Change the comparison if your question includes people paid exactly at the average."
+  - q: "What happens in a department with one employee?"
+    a: "That employee equals the department average, so nobody appears for that department. The result is correct, because there is no colleague to compare against."
+---
+To find employees who earn more than their department average in SQL, compute the average salary for each department, attach it to every employee row, and keep rows where the salary beats that average. A joined subquery does this in standard SQL, and a window function does the same job in fewer lines. In the sample below, three of nine employees earn above their own department average.
+
+This article runs standard SQL in SQLite 3.45.1 as a labelled stand in, because no PostgreSQL server is available here. Both query styles shown are standard SQL and run in PostgreSQL as well. The staff table is sample data with invented names and salaries, made only for teaching.
+
+The course {{link:CRS-0032}} teaches SQL foundations. Filtering rows with conditions is covered in {{link:BLG-10032}}, and the query cheat sheet in {{link:BLG-10035}} is worth keeping open. Read {{link:BLG-10118}} for SQL in data analysis work.
+
+<KeyFacts facts={[
+  { label: "Departments", value: "Sales, Support and Engineering" },
+  { label: "Employees", value: "9 sample rows" },
+  { label: "Sales average", value: "50000" },
+  { label: "Support average", value: "40000" },
+  { label: "Engineering average", value: "80000" },
+  { label: "Above own average", value: "3 employees" },
+]} />
+
+## Why the comparison must stay inside the department
+
+Departments pay at different levels for good reasons. Engineering salaries in the sample run far above Support salaries. Comparing everyone with one company average would mostly rediscover which department pays more, not who stands out among peers.
+
+The interesting question is relative. Within Sales, who earns above the Sales average? Within Support, who earns above the Support average? Each person is judged against colleagues doing comparable work.
+
+That framing changes the answer. Dana earns 45000 in Support, above the Support average of 40000. She would vanish under a company wide comparison, because the overall average is much higher. Relative questions need relative averages. Grouping rows for per group summaries is covered in {{link:BLG-10232}}.
+
+## The sample staff table
+
+Nine employees sit in three departments of three people each. Salaries are round numbers so every average can be checked by hand.
+
+```sql
+CREATE TABLE employees (
+  name TEXT,
+  department TEXT,
+  salary INTEGER
+);
+
+INSERT INTO employees VALUES
+  ('Ayesha', 'Sales', 60000),
+  ('Bilal', 'Sales', 50000),
+  ('Chen', 'Sales', 40000),
+  ('Dana', 'Support', 45000),
+  ('Elias', 'Support', 35000),
+  ('Farah', 'Support', 40000),
+  ('Gopal', 'Engineering', 90000),
+  ('Hana', 'Engineering', 70000),
+  ('Ivan', 'Engineering', 80000);
+```
+
+First compute the department averages on their own. GROUP BY gathers each department, and AVG summarises the salaries inside it.
+
+```sql
+SELECT department, ROUND(AVG(salary), 2) AS avg_salary
+FROM employees
+GROUP BY department
+ORDER BY department;
+```
+
+The exact output from SQLite was this.
+
+```text
+Engineering|80000.0
+Sales|50000.0
+Support|40000.0
+```
+
+Sales averages 50000, Support averages 40000 and Engineering averages 80000. One person in each department sits exactly on the average. One sits above it and one sits below it. The final answer should therefore hold three names. Counting and grouping basics are covered in {{link:BLG-10305}}.
+
+## Join the averages back to each employee
+
+Averages alone do not name anyone. The trick is joining the average table back to the employee table on department. Every employee row gains a new column holding the average for their own department. Then a simple comparison filters the rows.
+
+```sql
+SELECT
+  e.name,
+  e.department,
+  e.salary,
+  ROUND(a.avg_salary, 2) AS department_average
+FROM employees e
+JOIN (
+  SELECT department, AVG(salary) AS avg_salary
+  FROM employees
+  GROUP BY department
+) a ON a.department = e.department
+WHERE e.salary > a.avg_salary
+ORDER BY e.department, e.salary DESC;
+```
+
+The exact output was this.
+
+```text
+Gopal|Engineering|90000|80000.0
+Ayesha|Sales|60000|50000.0
+Dana|Support|45000|40000.0
+```
+
+Gopal, Ayesha and Dana earn above their department averages, by 10000, 10000 and 5000 respectively. Bilal, Farah and Ivan earn exactly their averages, so the strict greater than comparison leaves them out. Chen, Elias and Hana earn below theirs.
+
+Read the query in pieces. The inner select builds three rows, one average per department. The join matches each employee to the row for their department. The WHERE clause keeps only rows where salary beats the attached average. Subqueries in depth are covered in {{link:BLG-10905}}, and joins in {{link:BLG-10033}}.
+
+<Callout type="tip" title="Compute the group summary, then join it back">
+  Many relative questions follow this shape. Summarise per group in a subquery, join the summary back on the group key, then compare each row with its group value.
+</Callout>
+
+## Worked example: the same answer with a window function
+
+A window function attaches the department average to each row without collapsing rows. AVG with OVER and PARTITION BY department means average the salaries within each department, but keep every employee row.
+
+```sql
+SELECT
+  name,
+  department,
+  salary,
+  ROUND(AVG(salary) OVER (PARTITION BY department), 2) AS department_average
+FROM employees
+ORDER BY department, salary DESC;
+```
+
+The exact output was this.
+
+```text
+Gopal|Engineering|90000|80000.0
+Ivan|Engineering|80000|80000.0
+Hana|Engineering|70000|80000.0
+Ayesha|Sales|60000|50000.0
+Bilal|Sales|50000|50000.0
+Chen|Sales|40000|50000.0
+Dana|Support|45000|40000.0
+Farah|Support|40000|40000.0
+Elias|Support|35000|40000.0
+```
+
+Every row carries the correct average for its department. Engineering rows show 80000, Sales rows show 50000 and Support rows show 40000, matching the grouped query from earlier. Eyeball output against hand computed values like this before building on it. Any row showing a different average for its department would signal a bug. Window functions for beginners are covered in {{link:BLG-10306}}.
+
+To filter on a window result, wrap the query and compare in the outer select. Window functions cannot appear directly in a WHERE clause, because filtering happens before windows are computed.
+
+```sql
+SELECT name, department, salary, department_average
+FROM (
+  SELECT
+    name,
+    department,
+    salary,
+    AVG(salary) OVER (PARTITION BY department) AS department_average
+  FROM employees
+)
+WHERE salary > department_average
+ORDER BY department;
+```
+
+The exact output was this.
+
+```text
+Gopal|Engineering|90000|80000.0
+Ayesha|Sales|60000|50000.0
+Dana|Support|45000|40000.0
+```
+
+Same three names as the joined subquery. Choose whichever style your team reads more easily. The subquery join works in older databases too. The window version is shorter once the idea clicks. Comparing the two styles is covered in {{link:BLG-11421}}.
+
+<DataTable
+  caption="Employees earning more than their department average"
+  columns={["Employee", "Department", "Salary", "Department average", "Above average by"]}
+  rows={[
+    ["Gopal", "Engineering", "90000", "80000", "10000"],
+    ["Ayesha", "Sales", "60000", "50000", "10000"],
+    ["Dana", "Support", "45000", "40000", "5000"],
+  ]}
+  source="Sample data computed in SQLite 3.45.1, 2026-12-15"
+/>
+
+## The overall average trap
+
+It is tempting to compare salaries with one company average. That query is shorter and wrong for this question. The overall average salary is 56666.67, and four employees beat it.
+
+```sql
+SELECT name, salary
+FROM employees
+WHERE salary > (SELECT AVG(salary) FROM employees);
+```
+
+The exact output named Ayesha, Gopal, Hana and Ivan. Hana earns 70000, below the Engineering average of 80000, yet she appears. Dana earns above the Support average, yet she disappears. The short query answers a different question, who earns above the company average, and answers it correctly. Matching the query to the question is the whole skill. Filtering groups after aggregation is covered in {{link:BLG-10904}}.
+
+## Extend the question without breaking the pattern
+
+Once the department average rides on every row, richer questions open up. Subtract the average from the salary to show how far above or below each person sits. Divide salary by the average to express pay as a ratio, which compares fairly across departments with different levels. A ratio of 1.2 in Support and 1.2 in Engineering mean the same relative position.
+
+Ranking inside the department is another natural step. A rank window partitioned by department orders people within their own group. Combined with the average comparison, you can ask who leads each department and by how much.
+
+Median comparisons sometimes suit pay better than averages. One very high salary pulls a department average upward, making colleagues look below average when they sit near the middle. The median resists that pull. Many databases offer percentile functions for this, though syntax varies more than AVG does. Mean versus median thinking helps choose between them.
+
+Handle small departments with care. In a team of two, one person always sits above the average and one below, whatever the salaries. The result is arithmetic, not insight. Note department size beside any shared result, and avoid ranking tiny teams against large ones. Counting rows per group keeps that context visible.
+
+Privacy matters when salaries are real. Share aggregated patterns rather than named rows wherever possible. Restrict who can run queries on pay tables, and log access. The technique in this article is neutral, but the data it touches deserves respect. Filtering rows before analysis limits exposure to what is needed.
+
+Finally, date your snapshot. Salaries change with reviews and hires, so an above average list is true for a moment. Record the extraction date with the result. Comparing snapshots over time then shows movement, rather than confusion about which list was right. Staging snapshots in subqueries keeps each extract reproducible.
+
+## Common mistakes
+
+### 1. Comparing with the overall average
+
+One company average blends departments with different pay levels. People below their own department average appear, and people above theirs vanish. Always attach the group average.
+
+### 2. Putting a window function in WHERE
+
+Filtering runs before window computation, so the database rejects that shape. Wrap the window query in an outer select and filter there.
+
+### 3. Forgetting the join condition
+
+Joining employees to department averages without matching on department pairs everyone with every average. Row counts triple and results turn to nonsense. The ON clause carries the logic.
+
+### 4. Including people paid exactly the average by accident
+
+Greater than and greater than or equal answer different questions. In the sample, three people sit exactly on their averages. Decide which group your question wants.
+
+### 5. Trusting output without a hand check
+
+Averages here are round numbers you can verify mentally. On real data, spot check one department by hand or with a separate query before sharing names.
+
+## Go deeper
+
+Read the official [SQLite window functions documentation](https://www.sqlite.org/windowfunctions.html), checked on `2026-12-15`, for PARTITION BY and frame rules. Read the official [PostgreSQL window functions tutorial](https://www.postgresql.org/docs/current/tutorial-window.html), checked on `2026-12-15`, for the same ideas in PostgreSQL.
+
+On this site, continue with {{link:BLG-10306}} for window functions, {{link:BLG-10905}} for subqueries, and {{link:BLG-11421}} for choosing between them. The course {{link:CRS-0032}} practises these skills, and {{link:BLG-10035}} keeps common patterns in one place.
+
+## Frequently asked questions
+
+**Why not compare salaries with the overall company average?**
+
+Departments pay at different levels, so one company average mixes unlike groups. A support salary can beat the support average while sitting below the company average.
+
+**What does the subquery in this article compute?**
+
+It computes one average salary for each department. The outer query joins that result back to every employee row in the matching department.
+
+**Can a window function solve the same problem?**
+
+Yes. AVG with OVER and PARTITION BY attaches the department average to each employee row. A surrounding query then keeps rows where salary beats that average.
+
+**Does an employee paid exactly the average appear?**
+
+No, because the condition asks for strictly more than the average. Change the comparison if your question includes people paid exactly at the average.
+
+**What happens in a department with one employee?**
+
+That employee equals the department average, so nobody appears for that department. The result is correct, because there is no colleague to compare against.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

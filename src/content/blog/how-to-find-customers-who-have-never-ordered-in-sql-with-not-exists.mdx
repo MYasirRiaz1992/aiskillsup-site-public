@@ -1,0 +1,210 @@
+---
+id: BLG-12867
+title: "How to Find Customers Who Have Never Ordered in SQL with NOT EXISTS"
+slug: how-to-find-customers-who-have-never-ordered-in-sql-with-not-exists
+description: "Find customers who have never ordered in SQL with NOT EXISTS, prove it on sample tables and see why null order values cannot break the result."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["sql not exists", "anti join", "customers without orders", "null values"]
+entities: ["NOT EXISTS", "customers table", "orders table", "correlated subquery"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql not exists customers never ordered anti join"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does NOT EXISTS check for each customer?"
+    a: "It checks whether any order row matches that customer. When no matching row exists, the customer stays in the result, which means they have never ordered."
+  - q: "Why does NOT IN fail when orders contain a null?"
+    a: "A null in the list makes every comparison uncertain, so no customer passes the test. The query returns nothing, even though some customers truly have no orders."
+  - q: "Does this query work in PostgreSQL as well as SQLite?"
+    a: "Yes. NOT EXISTS is standard SQL, and the same query shape runs in PostgreSQL, SQLite and other relational databases without changes."
+  - q: "What does the SELECT 1 inside the subquery mean?"
+    a: "It is a placeholder. EXISTS only cares whether a row is found, not what the row contains, so selecting the constant 1 is the common habit."
+  - q: "Can I count the customers who never ordered instead?"
+    a: "Yes. Wrap the same condition in a count query, or count the rows the listing query returns. The matching rule stays exactly the same."
+---
+To find customers who have never ordered in SQL, select from the customers table and keep only the rows where `NOT EXISTS` finds no matching order for that customer. The query reads almost like the question itself. In the practice test for this article, four customers and four orders produced exactly two names: Bilal and Dana, the two customers with no order row.
+
+This question appears in every shop sooner or later. Marketing wants the registered customers who never bought, so a welcome offer can go to the right people. Support wants accounts that signed up and stalled. The data already holds the answer, split across two tables: customers who exist, and orders that may or may not point back at them.
+
+The course {{link:CRS-0032}} covers SQL in depth. Relational databases are explained in {{link:BLG-10066}}, joins sit in {{link:BLG-10033}}, and subqueries are covered in {{link:BLG-10234}}.
+
+<KeyFacts facts={[
+  { label: "Pattern name", value: "Anti join with NOT EXISTS" },
+  { label: "Practice result", value: "Bilal and Dana, two of four" },
+  { label: "Null order row", value: "Present in the test, result still correct" },
+  { label: "NOT IN version", value: "Returned nothing, the null trap" },
+  { label: "Runs in", value: "SQLite here, standard SQL everywhere" },
+  { label: "Subquery selects", value: "The constant 1, existence is the test" },
+]} />
+
+## The two tables and the question shape
+
+The customers table holds one row per registered customer, with an id and a name. The orders table holds one row per order, with its own id, the customer id it belongs to, and a total. A customer who ordered has at least one orders row carrying their id. A customer who never ordered has none.
+
+That shape is called an anti join: rows from the first table with no partner in the second. Ordinary joins find partners. The anti join finds the leftovers, which is exactly the never ordered list. Naming the shape helps, because the same pattern finds products never sold, students never enrolled and posts with no comments.
+
+Filtering rows with WHERE is covered in {{link:BLG-10032}}. Primary and foreign keys, which link these tables, sit in {{link:BLG-10236}}.
+
+## Writing the NOT EXISTS query
+
+The query selects customers and tests each one against the orders table. The inner query is correlated, which means it refers to the customer currently being tested. For each customer, the database asks whether any order carries that customer id.
+
+```sql
+SELECT c.id, c.name
+FROM customers c
+WHERE NOT EXISTS (
+  SELECT 1
+  FROM orders o
+  WHERE o.customer_id = c.id
+)
+ORDER BY c.id;
+```
+
+Read it line by line. The outer query walks the customers. The inner query looks for one order belonging to the current customer. `NOT EXISTS` keeps the customer only when that search finds nothing. The order by clause makes the output stable, which matters when you compare runs or paste results into a report.
+
+The `SELECT 1` inside is a placeholder. Existence is the whole test, so the selected value is never read. Writing the constant 1 signals that intent to the next reader better than selecting a column nobody uses.
+
+IN versus EXISTS in subqueries is compared in {{link:BLG-11620}}. That comparison explains why the two patterns behave differently around null values.
+
+<DataTable caption="Sample customers and whether they ordered" columns={["Customer", "Orders in sample", "In the result"]} rows={[["Amina", "Two orders", "No"], ["Bilal", "None", "Yes"], ["Chen", "One order", "No"], ["Dana", "None", "Yes"]]} />
+
+## Worked example: four customers in SQLite
+
+The query was run for real in SQLite for this article, with a small sample built for the test. The sample deliberately includes an order row with a null customer id, because real order data collects such rows from imports, guest checkouts and half finished migrations.
+
+```sql
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT);
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, total REAL);
+INSERT INTO customers VALUES (1,'Amina'),(2,'Bilal'),(3,'Chen'),(4,'Dana');
+INSERT INTO orders VALUES (101,1,40.0),(102,1,25.5),(103,3,18.0),(104,NULL,9.0);
+SELECT c.id, c.name FROM customers c
+WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)
+ORDER BY c.id;
+```
+
+The output was exactly this.
+
+```text
+2|Bilal
+4|Dana
+```
+
+Amina ordered twice and Chen ordered once, so both disappear from the result. Bilal and Dana have no order rows, so both stay. The null customer order matches nobody, which is correct: an order belonging to no customer should not erase a real customer from the never ordered list.
+
+This is standard SQL, so the same query runs in PostgreSQL unchanged. Table and column names are the only parts you adapt. That portability is worth having, because the question follows you from a practice database to the production one.
+
+<Callout type="warning" title="The NOT IN version breaks on one null">
+  Rewriting the test with NOT IN looks equivalent and is not. One null customer id in the orders list makes every comparison uncertain, and the query returns no customers at all. The empty result looks like everyone ordered, which is the most misleading answer possible.
+</Callout>
+
+## Proving the null trap with the same sample
+
+The trap is worth seeing, not just hearing about. The same sample tables were queried with the NOT IN shape, asking for customers whose id is not in the list of ordering customer ids.
+
+```sql
+SELECT c.id, c.name FROM customers c
+WHERE c.id NOT IN (SELECT customer_id FROM orders)
+ORDER BY c.id;
+```
+
+The output was empty. No rows at all, even though Bilal and Dana clearly never ordered. The null in the list poisons the comparison: for each customer, the database cannot prove their id differs from every value in the list, because one value is unknown. Uncertain is not true, so nobody passes.
+
+Delete that one null row and the NOT IN version suddenly works, which is what makes the trap dangerous. It passes every tidy test and fails on the first messy real row. `NOT EXISTS` never had the problem, because it tests row existence rather than comparing against a list that might contain unknowns.
+
+Null values in SQL are explained in {{link:BLG-11229}}. Finding missing values with IS NULL sits in {{link:BLG-10906}}.
+
+## The left join spelling of the same question
+
+A second spelling joins customers to orders with a left join, then keeps rows where the order side came back empty. It returns the same two names on the sample data, and many developers find it easier to picture.
+
+```sql
+SELECT c.id, c.name FROM customers c
+LEFT JOIN orders o ON o.customer_id = c.id
+WHERE o.id IS NULL
+ORDER BY c.id;
+```
+
+The output matched the NOT EXISTS result exactly: Bilal and Dana. Left and right joins are covered in {{link:BLG-10431}}, and the join that keeps all your rows is compared in the joins material at {{link:BLG-10033}}.
+
+Choose between the spellings on readability for your team. `NOT EXISTS` states the question most directly and stays correct around nulls without extra thought. The left join version shines when you also need columns from the joined side for other rows in a wider report. Both beat NOT IN for this question.
+
+## Extending the list into a useful report
+
+The bare list answers who. A useful report usually adds when they registered and how to reach them, which means selecting more customer columns. The condition does not change; only the selected columns grow. Keep the id in the output so the list can join back to other data later.
+
+Counting is the other common extension. Wrap the same condition in a count to size the welcome offer audience before sending anything. If the count surprises you, list the names and eyeball a few against the orders table. A two minute sanity check beats mailing the wrong segment.
+
+Schedule the question with care. A customer who registered yesterday has never ordered, but is hardly lapsed. Adding a registration date condition, such as registered more than thirty days ago, turns the raw list into a fair target group. The anti join finds the absence; your date rule decides when absence becomes meaningful.
+
+## Performance notes for larger tables
+
+On a small table every spelling is instant. On a large orders table, the database needs a fast way to answer whether an order exists for a given customer. An index on the orders customer id column provides exactly that lookup, and the query then checks each customer in a blink.
+
+Without that index, the database may scan the orders table again and again. The result stays correct and the wait grows. If this query runs in a nightly report over millions of orders, check the index exists before blaming the query shape.
+
+What a database index is and why it speeds queries up is covered in {{link:BLG-10267}}. Speeding up a slow query with an index sits in {{link:BLG-11029}}.
+
+## The same pattern beyond customers
+
+Once the shape is familiar, you will see absence questions everywhere. Products with no sales this quarter, courses with no enrolments, articles with no comments and warehouses with no shipments all follow the same pattern. Swap the table names and the matching column, and the query answers each one.
+
+That reuse is the real return on learning the pattern properly, null trap included. A developer who reaches for NOT EXISTS by habit writes absence queries that stay correct on messy production data, not only on tidy practice tables. The two names from the sample, Bilal and Dana, are small proof of a habit that scales.
+
+## Common mistakes
+
+### 1. Reaching for NOT IN first
+
+It reads well and breaks on one null. For absence questions, start with NOT EXISTS and stay safe on messy data.
+
+### 2. Forgetting the correlation condition
+
+Without the line matching order customer id to the current customer, the subquery tests whether any order exists at all. One order anywhere then empties the whole result.
+
+### 3. Selecting real columns inside EXISTS
+
+It works, but it misleads readers into thinking the values matter. Select the constant 1 to show existence is the test.
+
+### 4. Skipping the order by clause
+
+Rows return in whatever order the database pleases, so reports differ between runs. Sort by id or name for stable output.
+
+### 5. Mailing everyone who never ordered, including yesterday signups
+
+Absence needs a time rule before it means lapsed. Add a registration date condition so new customers get a fair chance first.
+
+## Go deeper
+
+Read the subquery reference: [Subquery expressions in the PostgreSQL docs](https://www.postgresql.org/docs/current/functions-subquery.html)
+
+Read the expression reference: [Expressions in the SQLite docs](https://www.sqlite.org/lang_expr.html)
+
+Continue with {{link:CRS-0032}}, {{link:BLG-11620}} and {{link:BLG-10234}}. Practise by building the four customer sample, running the NOT EXISTS query, then running the NOT IN version on the same data to watch the null trap return nothing.
+
+## Frequently asked questions
+
+**What does NOT EXISTS check for each customer?**
+
+It checks whether any order row matches that customer. When no matching row exists, the customer stays in the result, which means they have never ordered.
+
+**Why does NOT IN fail when orders contain a null?**
+
+A null in the list makes every comparison uncertain, so no customer passes the test. The query returns nothing, even though some customers truly have no orders.
+
+**Does this query work in PostgreSQL as well as SQLite?**
+
+Yes. NOT EXISTS is standard SQL, and the same query shape runs in PostgreSQL, SQLite and other relational databases without changes.
+
+**What does the SELECT 1 inside the subquery mean?**
+
+It is a placeholder. EXISTS only cares whether a row is found, not what the row contains, so selecting the constant 1 is the common habit.
+
+**Can I count the customers who never ordered instead?**
+
+Yes. Wrap the same condition in a count query, or count the rows the listing query returns. The matching rule stays exactly the same.

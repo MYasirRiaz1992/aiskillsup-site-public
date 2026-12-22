@@ -1,0 +1,259 @@
+---
+id: BLG-12680
+title: "How to Fix \"sqlite3.OperationalError: database is locked\" in Python"
+slug: how-to-fix-sqlite3-operationalerror-database-is-locked-in-python
+description: "Fix the Python sqlite3 database is locked error by committing promptly, closing connections and setting a busy timeout so writers wait their turn."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+articleType: "Fix an error"
+topics: ["Python sqlite3 database is locked", "sqlite3 OperationalError", "busy timeout"]
+entities: ["Python", "sqlite3", "SQLite", "OperationalError"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "python sqlite3 operationalerror database is locked"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What causes the sqlite3 database is locked error?"
+    a: "Another connection holds a write transaction on the same database file. SQLite allows one writer at a time, so the second writer is refused until the first one commits or rolls back."
+  - q: "How do you fix database is locked in Python?"
+    a: "Commit or roll back promptly, close connections you no longer need and set a timeout when you connect. A timeout makes the second writer wait instead of failing at once."
+  - q: "What does the sqlite3 timeout argument do?"
+    a: "It sets how many seconds SQLite waits for a lock before raising the error. The default wait is five seconds. A longer wait helps when writes are short but frequent."
+  - q: "Does WAL mode help with locked database errors?"
+    a: "Yes, for many apps. Write ahead logging lets readers work while one writer writes. It does not allow two writers at the same moment, so commits still matter."
+  - q: "Should you retry when the database is locked?"
+    a: "A short retry with a small pause can help for brief locks. Retrying forever hides a stuck transaction, so cap the attempts and log the failure."
+---
+The `sqlite3.OperationalError: database is locked` error means another connection is already writing to the same SQLite database file. SQLite allows one writer at a time. Commit or roll back the first transaction, close connections you no longer need, and set a timeout so the second writer waits instead of failing at once.
+
+Every example in this article was run in Python 3.12 on `2026-12-15`, with two real connections to one database file, and the outputs shown are exact. One honest limit first. This article tests one computer and one file. It does not test a database shared over a network folder, which SQLite documentation warns against for locking reasons.
+
+The course {{link:CRS-0029}} introduces Python step by step. Error handling in {{link:BLG-10204}} explains try and except, {{link:BLG-10057}} connects a program to a database, and {{link:BLG-10203}} covers reading and writing files. Start there if connections and commits feel new.
+
+<KeyFacts facts={[
+  { label: "Error", value: "sqlite3.OperationalError database is locked" },
+  { label: "Cause", value: "Another connection holds a write transaction" },
+  { label: "First fix", value: "Commit or roll back promptly" },
+  { label: "Second fix", value: "Set a timeout when you connect" },
+  { label: "Helpful mode", value: "WAL lets readers work during a write" },
+  { label: "Tested in", value: "Python 3.12, 2026-12-15" },
+]} />
+
+## Why SQLite locks the database
+
+SQLite stores a whole database in one ordinary file. That simplicity is its strength. It also means locking works at file level. When one connection starts a write transaction, it holds a lock that blocks other writers. Readers can often continue, depending on the journal mode, but a second writer must wait or fail.
+
+A transaction is a group of changes treated as one unit. You start writing, you make your changes, and then you commit to save them or roll back to discard them. Until you do one of those, the transaction stays open and the lock stays held. A forgotten commit is therefore the most common cause of this error in beginner code.
+
+The lock is not a punishment. It protects your data. Two writers changing the same rows at the same moment could leave the file in a mixed state. SQLite chooses safety and makes the second writer wait. Your job is to keep each write transaction short, so waiting stays brief and invisible.
+
+## Reproduce the lock with two connections
+
+You can reproduce the error on purpose. Open one connection, begin an immediate write transaction, and insert a row without committing. Then open a second connection with no waiting time and try to insert. The second insert raises the exact error from the title.
+
+```python
+import sqlite3
+
+first = sqlite3.connect("shop.db")
+first.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER, item TEXT)")
+first.commit()
+
+first.execute("BEGIN IMMEDIATE")
+first.execute("INSERT INTO orders VALUES (1, 'pen')")
+
+second = sqlite3.connect("shop.db", timeout=0)
+try:
+    second.execute("INSERT INTO orders VALUES (2, 'book')")
+    second.commit()
+except sqlite3.OperationalError as error:
+    print(type(error).__name__ + ":", error)
+```
+
+Python printed this exact output:
+
+```text
+OperationalError: database is locked
+```
+
+Notice the timeout value of zero in the test. It makes the failure instant, which is useful for learning. In real code you usually want the opposite. You want the second writer to wait a few seconds, because most locks clear quickly when the first writer commits.
+
+Also notice that the first connection did nothing wrong by inserting. The problem is the open transaction around the insert. The row is not saved yet, the lock is held, and every other writer is stuck behind it. Error handling in {{link:BLG-10204}} shows how the try and except shape catches this cleanly.
+
+## Fix one: commit promptly and close what you open
+
+The simplest fix is to finish the first transaction. Commit saves the pen row and releases the lock. The second connection can then insert the book row without any error. Short transactions are the habit that prevents most locking pain.
+
+```python
+first.commit()
+print("after commit")
+second.execute("INSERT INTO orders VALUES (2, 'book')")
+second.commit()
+print(second.execute("SELECT id, item FROM orders ORDER BY id").fetchall())
+first.close()
+second.close()
+```
+
+Python printed this exact output:
+
+```text
+after commit
+[(1, 'pen'), (2, 'book')]
+```
+
+Both rows are present and in order. Nothing else changed. The only difference is timing. The first writer finished before the second writer started, so no lock conflict remained.
+
+Build this habit into every script. Open a connection, do a small unit of work, commit, and close. If your program asks the user a question in the middle of a transaction, move the question before the transaction starts. Human thinking time should never hold a database lock. Functions in {{link:BLG-10005}} help you wrap one unit of work in one tidy place.
+
+Python also lets you use the connection as a context manager. The with block commits on success and rolls back if an exception escapes. That shape makes a forgotten commit much harder, because leaving the block ends the transaction for you.
+
+```python
+import sqlite3
+
+con = sqlite3.connect("shop.db", timeout=5)
+with con:
+    con.execute("INSERT INTO orders VALUES (3, 'ruler')")
+print(con.execute("SELECT id, item FROM orders ORDER BY id").fetchall())
+con.close()
+```
+
+That run printed all three rows, pen, book and ruler. The with block did not close the connection, and that detail matters. It ends the transaction, but you still close the connection yourself when the program is done with it.
+
+<Callout type="tip" title="Keep write transactions short">
+  Do your slow work first, then open the transaction, write, and commit. A lock held for milliseconds rarely hurts. A lock held while waiting for a person always does.
+</Callout>
+
+## Fix two: set a timeout so writers wait
+
+Even with tidy code, two writers can still meet. A web app, a background script and a report may all write in the same second. A timeout tells SQLite to wait for the lock instead of failing at once. The connect function accepts a timeout in seconds, and five seconds is the default.
+
+```python
+import sqlite3
+
+con = sqlite3.connect("shop.db", timeout=5)
+print(con.execute("PRAGMA busy_timeout").fetchone())
+con.close()
+```
+
+Python printed this exact output:
+
+```text
+(5000,)
+```
+
+The busy timeout is reported in milliseconds, so five seconds appears as 5000. You can also set it directly with a pragma statement after connecting. Either way, the meaning is the same. When a lock blocks you, SQLite keeps trying for that long before it raises the error.
+
+Choose the wait with care. Too short and brief overlaps still fail. Too long and a truly stuck writer makes your program hang, which feels like a freeze to the reader. Five to thirty seconds suits many small apps. Mistakes in {{link:BLG-10008}} include similar tuning traps, where a magic number hides the real problem.
+
+A timeout is not a cure for a forgotten commit. If the first transaction never ends, the second writer waits the full timeout and then fails anyway. Fix the cause first. Then let the timeout smooth over honest overlaps.
+
+## Fix three: turn on WAL mode for busy apps
+
+The default journal mode can block readers while a writer works. Write ahead logging, called WAL, changes that balance. Readers can read while one writer writes, which removes a whole class of lock complaints in busy apps. You turn it on once, and the setting stays with the database file.
+
+```python
+import sqlite3
+
+con = sqlite3.connect("shop.db", timeout=5)
+print(con.execute("PRAGMA journal_mode=WAL").fetchone())
+con.close()
+```
+
+Python printed this exact output:
+
+```text
+('wal',)
+```
+
+The reply confirms the mode changed. WAL creates extra side files beside your database while connections are open. That is normal. Do not copy only the main file while a program is running and expect a complete backup. Use a proper backup approach instead, or close every connection first.
+
+Be clear about the limit. WAL still allows only one writer at a time. Two writers still queue, and a stuck transaction still blocks them. WAL helps readers and writers coexist. It does not repeal the one writer rule. Strings in {{link:BLG-10200}} and dictionaries in {{link:BLG-10004}} cover the data shapes you will store once the locking is calm.
+
+<DataTable
+  caption="Fixes for the database is locked error"
+  columns={["Fix", "What it changes", "When it helps most"]}
+  rows={[
+    ["Commit promptly", "Releases the write lock early", "Forgotten or slow transactions"],
+    ["Close connections", "Frees locks held by idle code", "Scripts that open many connections"],
+    ["Connect timeout", "Writer waits instead of failing", "Brief overlaps between writers"],
+    ["WAL mode", "Readers work during a write", "Busy apps with many readers"],
+    ["Short retry", "Tries again after a pause", "Rare and brief lock clashes"],
+  ]}
+  source="Examples run in Python 3.12 on 2026-12-15"
+/>
+
+## Worked example: two scripts sharing one shop database
+
+Imagine a small shop with two scripts. One script records orders. Another script updates stock. Both write to the same file, and both follow the same rules. Each connects with a timeout, writes one small change inside a with block, and closes.
+
+The order script inserts one row and commits at once. The stock script may start a moment later, or even during the first write. If it starts during, its timeout makes it wait. The first commit lands within milliseconds, the lock clears, and the stock update proceeds. No error reaches the reader.
+
+Now break one rule on purpose. Leave the order script sitting at a prompt with its transaction open. The stock script waits for its full timeout, then raises the locked error. The lesson is plain. The timeout bought time, but only finishing the transaction could release the lock.
+
+That is why logging helps. When the error does occur, record which script failed and when. A pattern in the log points at the stuck writer. Conditionals in {{link:BLG-10800}} and loops in {{link:BLG-10006}} give you the shapes for a capped retry, and file handling in {{link:BLG-10203}} shows where logs can live.
+
+A capped retry looks like this in words. Try the write. If the locked error appears, pause briefly and try again, up to a small number of attempts. After the final attempt, raise the error so a human sees it. Silent endless retry turns a clear error into a mysterious hang.
+
+## Find the connection that holds the lock
+
+When the error surprises you, hunt for the holder. Check for a second copy of your program still running. Check for a database browser tool with an open editing session. Check your own code for a connection opened inside a loop and never closed. Each of those is a classic holder.
+
+Inside one program, print a message before and after each commit while you debug. The last message before the hang tells you which transaction never finished. Remove the prints when the cause is found, or keep them in a debug log. Variables in {{link:BLG-11000}} help you name connections clearly, so first and second never blur together.
+
+Also check exception paths. If an error escapes between insert and commit, does your code roll back? The with block handles that for you. Hand written commit calls often forget the failure path, leaving the transaction open after the error. That is the lock that appears only on bad days.
+
+## Common mistakes
+
+### 1. Holding a transaction open while waiting for input
+
+Ask questions and gather data first. Start the write transaction only when every value is ready, then commit at once.
+
+### 2. Setting timeout to zero in real code
+
+Zero waiting makes every brief overlap an error. It is useful in a test and harmful in an app. Keep a real timeout.
+
+### 3. Expecting WAL to allow many writers
+
+WAL helps readers during a write. Writers still take turns. Short transactions remain the main defence, as {{link:BLG-10204}} style error handling will remind you when they clash.
+
+### 4. Copying the database file while it is in use
+
+A live copy can miss recent changes, especially in WAL mode. Close connections first or use a backup method made for the job.
+
+### 5. Retrying forever with no log
+
+Endless retry hides a stuck writer. Cap the attempts, log each failure, and let the final error reach a human.
+
+## Go deeper
+
+The official [Python sqlite3 documentation](https://docs.python.org/3/library/sqlite3.html), checked on `2026-12-15`, documents connect, timeout, commit and the context manager shape. The official [SQLite transaction documentation](https://www.sqlite.org/lang_transaction.html), checked on `2026-12-15`, explains transaction states and locking in depth.
+
+On this site, continue with {{link:BLG-10204}} for try and except, {{link:BLG-10057}} for connecting a program to a database, and {{link:BLG-10203}} for file habits. The course {{link:CRS-0029}} practises these skills with exercises.
+
+## Frequently asked questions
+
+**What causes the sqlite3 database is locked error?**
+
+Another connection holds a write transaction on the same database file. SQLite allows one writer at a time, so the second writer is refused until the first one commits or rolls back.
+
+**How do you fix database is locked in Python?**
+
+Commit or roll back promptly, close connections you no longer need and set a timeout when you connect. A timeout makes the second writer wait instead of failing at once.
+
+**What does the sqlite3 timeout argument do?**
+
+It sets how many seconds SQLite waits for a lock before raising the error. The default wait is five seconds. A longer wait helps when writes are short but frequent.
+
+**Does WAL mode help with locked database errors?**
+
+Yes, for many apps. Write ahead logging lets readers work while one writer writes. It does not allow two writers at the same moment, so commits still matter.
+
+**Should you retry when the database is locked?**
+
+A short retry with a small pause can help for brief locks. Retrying forever hides a stuck transaction, so cap the attempts and log the failure.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

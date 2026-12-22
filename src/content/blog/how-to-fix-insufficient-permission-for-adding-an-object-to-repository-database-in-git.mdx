@@ -1,0 +1,192 @@
+---
+id: BLG-12679
+title: "How to Fix \"insufficient permission for adding an object to repository database\" in Git"
+slug: how-to-fix-insufficient-permission-for-adding-an-object-to-repository-database-in-git
+description: "Fix the Git insufficient permission object database error by repairing file ownership instead of running Git as admin forever."
+category: "Troubleshooting and Fixes"
+subcategory: "Git Errors"
+articleType: "Fix an error"
+topics: ["Git insufficient permission", "object database", "file ownership"]
+entities: ["Git", "file permissions"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "git insufficient permission adding object repository database"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What causes the insufficient permission error?"
+    a: "Git cannot write a new object into the repository database folder. The usual cause is files owned by another user, often after running Git with sudo."
+  - q: "Why does running Git with sudo seem to fix it?"
+    a: "Admin rights bypass the permission check, so the command succeeds. But it creates more files owned by the admin account, deepening the original problem."
+  - q: "How do you repair the ownership?"
+    a: "Change ownership of the whole project folder back to your user account, then commit as yourself. One repair command fixes every affected file."
+  - q: "Did the failed commit lose my work?"
+    a: "Usually not. Your files and staging survive, because the failure happens while writing objects. Fix permissions and commit again."
+  - q: "Can a shared repository cause this error?"
+    a: "Yes. When several users share one repository without group settings, object folders created by one user can block the others."
+---
+Git prints this error when it cannot write a new object into the repository database, the objects folder inside your `.git` directory. The usual cause is ownership damage, often from running Git with sudo once, which leaves files owned by the admin account. Repair ownership back to your user instead of running Git as admin forever.
+
+The error was reproduced for real on `2026-12-15` by making the objects folder read only and committing as an unprivileged user. The outputs shown are exact. Restoring write permission let the same commit succeed, proving the cause was permissions and nothing else.
+
+The course {{link:CRS-0014}} teaches Git internals gently. Read {{link:BLG-10036}} for how Git stores objects, {{link:BLG-10075}} for another fatal error, and {{link:BLG-10079}} for push permission problems. This article separates local file permissions from remote access, which are different worlds.
+
+<KeyFacts facts={[
+  { label: "Cause", value: "Git cannot write to objects folder" },
+  { label: "Usual trigger", value: "Files owned by another user" },
+  { label: "Classic culprit", value: "One sudo Git command" },
+  { label: "Real fix", value: "Restore ownership to your user" },
+  { label: "False fix", value: "Running Git with sudo forever" },
+  { label: "Reproduced", value: "Read only objects folder test" },
+]} />
+
+## Where Git stores your history
+
+Every commit, file version and tree in Git becomes an object stored under the `.git/objects` folder. Objects live in subfolders named by the first characters of their hash. Committing means writing new object files into those subfolders, plus updating references.
+
+That design explains the error wording. Adding an object to the repository database is the literal act that failed. Your working files may be perfectly readable. The staging area may be fine. The write into the object store is the blocked step, so the commit cannot complete.
+
+Because objects are content addressed, Git often needs to create a new subfolder for a hash prefix it has never seen. Permission on the top objects folder therefore matters, not just on existing files. One read only folder can block every future commit.
+
+## Worked example: reproducing the error
+
+In the test, a repository received an initial commit and a staged second file. The objects folder was then made read only, and the commit ran as an unprivileged user. Git answered with the exact error from the title, plus a follow on line:
+
+```text
+error: insufficient permission for adding an object to repository database .git/objects
+error: Error building trees
+```
+
+The commit failed and history stayed at the first commit. Restoring write permission on the objects folder changed everything. The same commit then succeeded as the same unprivileged user:
+
+```text
+[main 77d1ad8] Add b.txt
+ 1 file changed, 1 insertion(+)
+ create mode 100644 b.txt
+```
+
+That before and after pair isolates the cause. No configuration changed, no history was repaired, and no admin rights were needed. Write access to the object store was the whole story.
+
+In real life, the read only state usually arrives through ownership rather than explicit permission bits. Files owned by root with standard permissions are effectively read only for your user. The error looks identical, because the blocked write is identical.
+
+<Callout type="tip" title="One sudo command can poison a repository">
+  Running Git with sudo creates object files owned by the admin account. Every later commit as yourself may then fail. Repair ownership once and keep sudo away from Git.
+</Callout>
+
+## Diagnose before you repair
+
+Start by looking at ownership inside the repository. List the objects folder and a few entries within it, and compare the owner with your username. A mix of owners, especially root among your files, confirms the classic sudo story.
+
+```bash
+ls -la .git/objects
+whoami
+```
+
+Also check the project folder itself and the `.git` folder. Ownership damage rarely stops at one directory. A sudo clone, for example, leaves the entire project owned by the admin account. Your editor may also struggle to save files in that state.
+
+Rule out the other causes while you look. A full disk produces different errors, but checking space is quick. A read only filesystem or a mounted drive with odd permissions can mimic ownership problems. Shared repositories, where teammates commit into one folder, need group based settings rather than single ownership.
+
+## The repair: ownership back to you
+
+The fix is one ownership change across the project, run once with admin rights, followed by normal Git use as yourself. Replace the placeholder name with your username and run it from the folder containing your project.
+
+```bash
+sudo chown -R your-username your-project-folder
+```
+
+Then commit as yourself, without sudo, and confirm the commit succeeds. That successful ordinary commit is the proof of repair. If it still fails, recheck which folder the error names and inspect that exact path.
+
+Resist the tempting false fix of prefixing every Git command with sudo. It works today and manufactures tomorrow failure, because each admin commit writes more admin owned objects. It also risks your editor, hooks and scripts running with mismatched ownership. The error returns the moment you forget the prefix, which is always eventually.
+
+The same discipline applies to package managers and build tools inside the project. Tools run with sudo scatter admin owned files through dependency folders. Keep project work under your own account, and reserve sudo for system tasks outside the project.
+
+<DataTable
+  caption="Permission error causes and their repairs"
+  columns={["Cause", "Clue", "Repair"]}
+  rows={[
+    ["Sudo Git command", "Root owned objects among yours", "Restore ownership to your user"],
+    ["Sudo clone", "Whole project owned by admin", "Restore ownership, then work normally"],
+    ["Shared repository", "Teammate owned object folders", "Use group ownership settings"],
+    ["Read only mount", "Every write fails, not just Git", "Remount or move the project"],
+    ["Full disk", "Other programs also fail writing", "Free space, then retry"],
+  ]}
+  source="Reproduced with a read only objects folder on 2026-12-15"
+/>
+
+## Shared repositories done properly
+
+Some teams genuinely share one repository folder on a server. Git supports this with a shared repository setting that makes new files group writable and keeps group ownership consistent. Every committer must belong to the shared group.
+
+Without that setting, the first user to create an object subfolder owns it, and the next user may be blocked from writing there. The error then appears to strike randomly, depending on whose hash prefixes already exist. Random looking permission errors in a shared folder point straight at this setup gap.
+
+For most teams, the better answer is separate clones with a hosted remote. Each person owns their copy, and collaboration flows through push and pull, as {{link:BLG-10037}} describes. Shared folders are a specialised tool, not the default way to work together.
+
+Remote permission errors are a separate family. A push rejected for publickey reasons, covered in {{link:BLG-10079}}, concerns authentication to the server. The object database error concerns your local disk. Naming the right family first saves hours of fixing the wrong layer.
+
+## Habits that keep ownership clean
+
+The prevention rule fits in one sentence. Project tools run as you, and sudo stays outside the project folder. That covers Git, package managers, build scripts and editors alike. The moment one tool runs as admin inside the project, ownership starts to fragment.
+
+When a command seems to demand sudo inside a project, treat that demand as a symptom. Something earlier damaged ownership, or a path points somewhere it should not. Investigate the cause instead of granting the power. The investigation usually ends with the same ownership repair described above, done once and done properly.
+
+After any repair, prove the state is clean. Commit as yourself, run the build as yourself, and let your editor save files as yourself. A project where every ordinary action works without admin rights is a healthy project. Keep it that way and this error stays a story you tell beginners, not a recurring tax.
+
+Backups deserve one mention here. A repository with damaged ownership is still a complete repository, and your history is intact. There is no need to reclone in panic. Repair the permissions, verify a normal commit, and carry on. Recloning discards local branches and stashes that the simple repair would have preserved.
+
+If the error appears on a machine you administer for others, ask how ownership drifted before repairing it. A script running as admin, a deployment step copying files as root, or a shared folder without group settings each need their own prevention. Repairing the symptom while the cause keeps running guarantees a repeat visit. Fix the cause, verify an ordinary commit, and write down what changed for the next administrator.
+
+## Common mistakes
+
+### 1. Running Git with sudo forever
+
+Each admin commit writes more admin owned objects. Repair ownership once and return to ordinary commands.
+
+### 2. Fixing only the named folder
+
+Ownership damage usually spans the project. Repair the whole folder, then verify with a normal commit.
+
+### 3. Deleting the objects folder
+
+That folder is your history. Never delete it to solve permissions. Restore write access instead.
+
+### 4. Confusing local and remote permissions
+
+This error is about your disk, not your hosting account. Check ownership before touching keys or remotes.
+
+### 5. Sharing a folder without group settings
+
+Teammates then block each other at random. Use shared repository settings or separate clones.
+
+## Go deeper
+
+The official [git config documentation](https://git-scm.com/docs/git-config), checked on `2026-12-15`, covers shared repository settings. The official [git commit documentation](https://git-scm.com/docs/git-commit), checked on `2026-12-15`, explains what a commit writes.
+
+On this site, continue with {{link:BLG-10079}} for push permission errors, {{link:BLG-12678}} for the empty message abort, and {{link:BLG-10075}} for the not a git repository error. The course {{link:CRS-0014}} explains the object store.
+
+## Frequently asked questions
+
+**What causes the insufficient permission error?**
+
+Git cannot write a new object into the repository database folder. The usual cause is files owned by another user, often after running Git with sudo.
+
+**Why does running Git with sudo seem to fix it?**
+
+Admin rights bypass the permission check, so the command succeeds. But it creates more files owned by the admin account, deepening the original problem.
+
+**How do you repair the ownership?**
+
+Change ownership of the whole project folder back to your user account, then commit as yourself. One repair command fixes every affected file.
+
+**Did the failed commit lose my work?**
+
+Usually not. Your files and staging survive, because the failure happens while writing objects. Fix permissions and commit again.
+
+**Can a shared repository cause this error?**
+
+Yes. When several users share one repository without group settings, object folders created by one user can block the others.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

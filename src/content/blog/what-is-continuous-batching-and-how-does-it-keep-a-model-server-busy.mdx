@@ -1,0 +1,215 @@
+---
+id: BLG-13125
+title: "What is continuous batching and how does it keep a model server busy?"
+slug: what-is-continuous-batching-and-how-does-it-keep-a-model-server-busy
+description: "Continuous batching lets new LLM requests join a running batch as soon as a slot frees. See why static batches waste server time."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "What is"
+topics: ["continuous batching", "llm serving", "throughput", "model server"]
+entities: ["vLLM", "Text Generation Inference", "large language model", "inference"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "continuous batching model server busy explained"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is continuous batching in simple words?"
+    a: "It is a serving method where new requests join the running batch as soon as an earlier request finishes. The batch membership changes at every generation step."
+  - q: "How is it different from ordinary batching?"
+    a: "Ordinary static batching fixes the group at the start and waits for the slowest member. Continuous batching swaps finished requests out and new requests in right away."
+  - q: "Why do answer lengths matter so much?"
+    a: "Requests finish after different numbers of tokens. In a static batch, short answers leave idle slots while one long answer keeps the whole group waiting."
+  - q: "Does continuous batching make one answer faster?"
+    a: "Not directly. It mainly raises total throughput and cuts queue waiting. A single answer still generates token by token at a similar pace."
+  - q: "Do I need special software for continuous batching?"
+    a: "Yes, it is a feature of model serving engines. If you call a hosted API, the provider handles it. If you self host, choose a serving engine that supports it."
+---
+Continuous batching lets a model server swap finished requests out of a running batch and new requests in, step by step. No slot sits idle waiting for the slowest answer. That keeps expensive hardware busy and raises total throughput. This guide was checked on 2026-12-15.
+
+The model itself is covered in {{link:CRS-0022}} and {{link:BLG-10166}}. This article is about the serving layer around the model, the software that schedules many users onto one machine. The server basics in {{link:BLG-10145}} set that scene.
+
+<KeyFacts facts={[
+  { label: "Core idea", value: "Swap requests in and out live" },
+  { label: "Main gain", value: "Higher total throughput" },
+  { label: "Enemy", value: "Idle slots in static batches" },
+  { label: "Example data", value: "Invented request lengths" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Why servers batch requests at all
+
+A language model generates one token at a time for each request, as {{link:BLG-10168}} explains. A single request rarely uses the full power of a modern accelerator. Running several requests together, as one batch, shares the hardware far better.
+
+Batching is therefore about economics. The machine costs the same whether it serves one user or twenty. Filling it with parallel work lowers the cost per answer. The token unit behind that cost is explained in {{link:BLG-10167}}, and the cost picture in {{link:BLG-30339}}.
+
+Training also uses batches, but with a key difference. Training examples in a batch all have similar shapes and finish together. Serving requests are messier. Prompts differ, and answers end after wildly different token counts. The training batch idea is covered in {{link:BLG-11522}}.
+
+That messiness is where static batching breaks down. A static batch starts a fixed group together and runs until every member finishes. Short answers complete early, and their slots sit idle. The group moves at the pace of its longest answer.
+
+## How continuous batching fixes the idle slot problem
+
+Continuous batching rebuilds the batch at every generation step. Each step produces one new token for every active request. When a request emits its end marker, it leaves. A waiting request takes the freed slot at the next step.
+
+The batch is therefore a flowing river, not a fixed train carriage. Membership changes constantly. The server stays full as long as requests are queued, which is exactly when fullness matters.
+
+Two supporting pieces make this practical. The scheduler decides which waiting request joins next, balancing fairness and memory. The memory manager stores each active request attention cache, the KV cache from {{link:BLG-30321}}, so swapping members does not lose their progress.
+
+Modern serving engines implement these ideas with careful memory handling. The PagedAttention paper linked below describes one influential design. You do not need its details to use the concept, but it explains why memory, not just compute, limits how many requests can run together.
+
+<DataTable caption="Static batching beside continuous batching" columns={["Question", "Static batch", "Continuous batch"]} rows={[["Group membership", "Fixed at the start", "Changes every step"], ["Short answers", "Slot idles until group ends", "Slot refills at once"], ["Long answers", "Hold the whole group", "Only occupy their own slot"], ["Server utilisation", "Drops as members finish", "Stays high while queue lasts"]]} />
+
+The table shows why the continuous version wins under real traffic. Real answers vary in length, and variation is precisely what static batches waste.
+
+<Callout type="tip" title="Throughput is not the same as speed">
+  Continuous batching mainly helps the server finish more requests per hour. One user may see a similar token pace, but the queue in front of them drains faster.
+</Callout>
+
+## Worked example: six requests, three slots
+
+No model server was run for this article. The simulation below is plain Python with invented request lengths, measured in generation steps. It compares two waves of static batching with continuous swapping on three slots.
+
+```python
+import heapq
+
+lengths = [8, 2, 2, 2, 2, 2]  # invented answer lengths in steps
+slots = 3
+
+# Static: two fixed waves of three
+static_time = max(lengths[:3]) + max(lengths[3:])
+print("static makespan", static_time)
+print("static utilisation", round(sum(lengths) / (slots * static_time), 3))
+
+# Continuous: a freed slot takes the next request at once
+free_at = [0] * slots
+finishes = []
+for length in lengths:
+    start = heapq.heappop(free_at)
+    finishes.append(start + length)
+    heapq.heappush(free_at, start + length)
+print("continuous finishes", finishes)
+print("continuous makespan", max(finishes))
+print("continuous utilisation", round(sum(lengths) / (slots * max(finishes)), 3))
+```
+
+Running that code gives this result:
+
+```text
+static makespan 10
+static utilisation 0.6
+continuous finishes [8, 2, 2, 4, 4, 6]
+continuous makespan 8
+continuous utilisation 0.75
+```
+
+Walk through the continuous run. Three requests start together: the long one needing eight steps, and two short ones needing two. At step two, both short slots free up and take new requests. At step four, those finish and the last request starts, ending at step six. The long request ends at step eight.
+
+Total work is identical in both runs: eighteen steps of generation. Static batching spreads it over ten time units because the first wave waits for the long answer. Continuous batching finishes in eight, and utilisation rises from 0.6 to 0.75.
+
+Real servers face thousands of requests with varied prompt sizes too. Prompt processing, sometimes called prefill, also competes for the machine. Engines schedule prefill and decode work together, which adds fairness questions this toy does not model. The context window limits in {{link:BLG-10326}} bound how large each request cache can grow.
+
+## What continuous batching does not fix
+
+It does not make a single answer generate faster. Your tokens still arrive one step at a time, and sharing the machine can even slow each stream slightly. The gain is total throughput and shorter queues, which users feel as less waiting before generation starts.
+
+It does not remove memory limits. Every active request holds a KV cache that grows with its context. When memory fills, the scheduler must queue new requests or pause some. Planning token budgets, as in {{link:BLG-11925}}, still matters for capacity.
+
+It does not fix a slow model or weak hardware. Shrinking the model, for example with the quantisation in {{link:BLG-12935}}, attacks a different bottleneck. Serving choices stack: model size, batching policy, and hardware all shape the final cost per answer, which {{link:BLG-11326}} helps you estimate.
+
+Fairness needs attention too. A scheduler that always prefers short requests can starve long ones. Production engines add ordering rules and limits so no single user monopolises the batch. If you self host, those settings are yours to tune and monitor.
+
+## How to benefit from it in practice
+
+### Step 1: If you use a hosted API, just send traffic sensibly
+
+Providers run their own serving engines. Your job is reasonable concurrency, retries with backoff, and prompts that do not waste tokens. The batching happens on their side.
+
+### Step 2: If you self host, pick an engine with continuous batching
+
+Serving engines such as vLLM and Text Generation Inference document this feature. Read their current documentation, linked below, for supported models and settings. Versions change quickly in this space.
+
+### Step 3: Measure throughput and latency separately
+
+Track requests finished per hour, time to first token, and per user token pace. Continuous batching should move the first two. Judging it by one user pace alone misses the point. The inference basics in {{link:BLG-10534}} frame these measures.
+
+### Step 4: Tune batch limits against memory
+
+Raise the maximum concurrent requests gradually while watching memory and latency. Past a point, more concurrency means slower streams and timeouts. The sweet spot depends on your model, context lengths, and hardware.
+
+## Honest limits of this example
+
+The simulation uses invented lengths and three slots. It ignores prompt processing time, memory limits, network delays, and scheduling fairness. No server was run, and no throughput claim is made for any real engine.
+
+Real gains depend on traffic shape. If all answers have similar lengths, static and continuous batching perform alike. The continuous advantage grows with length variety and queue depth, which is why busy public services benefit most.
+
+Finally, engine features and defaults change between releases. Check the documentation for the version you deploy, on the day you deploy it, rather than trusting settings quoted in any guide.
+
+## A queueing picture for busy hours
+
+Picture a service desk with three clerks. In the static pattern, each clerk takes one customer and the desk only resets when all three finish. A customer with a two minute question waits behind a colleague stuck on a twenty minute case, even though a clerk sits free.
+
+Continuous batching is the desk where a free clerk immediately calls the next person in line. Nobody waits for the slowest case to clear. The desk finishes more customers per hour with the same staff, which is exactly the server story in human terms.
+
+Queue length decides how much this matters. With no queue, both patterns behave alike, because there is nobody waiting to fill a freed slot. With a long queue at peak hours, the continuous pattern pulls ahead sharply. That is why busy public services adopted it first.
+
+The same picture explains the fairness worry. A desk that always calls the shortest job next would leave complex cases waiting all day. Real schedulers blend arrival order with size awareness, so throughput gains do not come at the cost of abandoned long requests.
+
+## Common mistakes
+
+### 1. Expecting one answer to stream much faster
+
+Continuous batching raises total throughput. A single stream may feel unchanged. Measure queue wait and total completions to see the benefit.
+
+### 2. Raising concurrency until memory runs out
+
+Every active request holds cache memory. Unlimited concurrency ends in failures or severe slowdowns. Tune limits against observed memory.
+
+### 3. Ignoring prompt processing in capacity plans
+
+Long prompts cost real compute before generation starts. Capacity plans that count only output tokens will underestimate load. Count both sides.
+
+### 4. Letting short requests starve long ones
+
+A naive scheduler can keep postponing long jobs. Use the engine fairness settings and monitor wait times by request size.
+
+### 5. Comparing engines on unmatched settings
+
+Model, precision, context length, and concurrency all move results. Compare engines under identical conditions, or the comparison means little.
+
+## Go deeper
+
+Read the serving engine documentation: [vLLM documentation](https://docs.vllm.ai/en/latest/)
+
+Read the other engine documentation: [Hugging Face Text Generation Inference](https://huggingface.co/docs/text-generation-inference/en/index)
+
+Read the memory design paper: [Efficient Memory Management for Large Language Model Serving on arXiv](https://arxiv.org/abs/2309.06180)
+
+Keep {{link:BLG-30321}} nearby while you practise. Pair it with {{link:BLG-10534}} for the serving picture around batching.
+
+## Frequently asked questions
+
+**What is continuous batching in simple words?**
+
+It is a serving method where new requests join the running batch as soon as an earlier request finishes. The batch membership changes at every generation step.
+
+**How is it different from ordinary batching?**
+
+Ordinary static batching fixes the group at the start and waits for the slowest member. Continuous batching swaps finished requests out and new requests in right away.
+
+**Why do answer lengths matter so much?**
+
+Requests finish after different numbers of tokens. In a static batch, short answers leave idle slots while one long answer keeps the whole group waiting.
+
+**Does continuous batching make one answer faster?**
+
+Not directly. It mainly raises total throughput and cuts queue waiting. A single answer still generates token by token at a similar pace.
+
+**Do I need special software for continuous batching?**
+
+Yes, it is a feature of model serving engines. If you call a hosted API, the provider handles it. If you self host, choose a serving engine that supports it.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

@@ -1,0 +1,215 @@
+---
+id: BLG-12515
+title: "How to build a credit card fraud detection project with imbalanced data"
+slug: how-to-build-a-credit-card-fraud-detection-project-with-imbalanced-data
+description: "Build a fraud detector on synthetic imbalanced transactions, tune a score threshold, and judge it with precision and recall."
+category: "Data and Analytics"
+subcategory: "ML Projects"
+articleType: "Tutorial"
+topics: ["fraud detection project", "imbalanced data", "precision and recall"]
+entities: ["Python", "fraud detection", "machine learning"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "credit card fraud detection project imbalanced data"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why is accuracy a poor score for fraud detection?"
+    a: "Fraud is rare, so guessing never fraud scores very high. That model catches nothing at all. Precision and recall show what the alerts are worth and how much fraud is caught."
+  - q: "What does precision mean here?"
+    a: "Precision is the share of alerts that were truly fraud. Low precision means staff chase many false alarms. Each false alarm costs review time and can annoy honest customers."
+  - q: "What does recall mean here?"
+    a: "Recall is the share of real fraud cases that the model flagged. Low recall means fraud slips through quietly. The missed cases are often the expensive ones."
+  - q: "How do you choose the alert threshold?"
+    a: "Compare thresholds on training data, then confirm on held out test data. Weigh review capacity against fraud losses. There is no single correct threshold for every team."
+  - q: "Can this project run on real bank data?"
+    a: "Not as written. Real data needs privacy controls, secure handling and far richer features. This project teaches the method on synthetic data only. Treat any real deployment as a regulated task."
+---
+A fraud detection project on imbalanced data starts with a warning: accuracy will lie to you. When fraud is rare, a model that never raises an alert looks accurate and catches nothing. Precision and recall tell the honest story instead.
+
+This tutorial builds a small detector in plain Python. The data is synthetic and labelled, with fraud at about 2 percent of transactions. A hand built scoring rule flags risky transactions, and a threshold decides when to alert.
+
+Honest limit: every transaction here is invented, and the patterns are far cleaner than real fraud. The metrics show how to judge a detector, not how well this rule would work at a bank. No real card data was used.
+
+The course {{link:CRS-0414}} covers Python for AI. The article {{link:BLG-10130}} shows how to build a first machine learning project step by step. The article {{link:BLG-10164}} explains what machine learning is and how it works. The article {{link:BLG-10117}} introduces Python for data analysis.
+
+<KeyFacts facts={[
+  { label: "Data", value: "2,000 synthetic labelled transactions" },
+  { label: "Fraud share", value: "About 2 percent by design" },
+  { label: "Test set", value: "600 transactions, 10 fraud" },
+  { label: "Chosen threshold", value: "Score of 4 or more alerts" },
+  { label: "Guidance date", value: "2026-12-15" },
+]} />
+
+## Why imbalance breaks the usual score
+
+Imagine 600 test transactions with 10 fraud cases among them. A lazy model that labels everything honest is right 590 times. Its accuracy is 98.3 percent, which sounds excellent in a report.
+
+That model is also useless. It catches zero fraud, so its recall is zero. The bank loses money on all 10 cases while the dashboard glows green. Accuracy rewards silence when the rare class is the one that matters.
+
+Precision and recall split the question in two. Recall asks how much of the real fraud you caught. Precision asks how many of your alerts were worth raising. A useful detector balances both against the cost of review.
+
+The balance is a business choice, not a maths puzzle. A small team can review few alerts, so precision matters more. A team facing large fraud losses may accept many false alarms to raise recall. State the choice and its reason in the project notes. The sibling article {{link:BLG-12519}} explains imbalanced data and why accuracy misleads on rare events. The article {{link:BLG-10129}} explains statistics for data analysis in plain words.
+
+## Designing synthetic data with known labels
+
+Synthetic data lets you learn the method without touching real card records. You decide the patterns, generate transactions with a fixed random seed, and keep the true label for every row. The fixed seed makes the project reproducible for anyone who runs it.
+
+Each transaction has four features. Amount is the transaction value. Night marks purchases in the small hours. Foreign marks purchases from another country. Rapid counts recent transactions on the same card in the last hour.
+
+Fraud rows lean risky on every feature. Their amounts run higher, night and foreign flags appear more often, and rapid counts climb higher. Honest rows mostly look calm, with occasional overlap. That overlap matters, since perfectly separated data would teach nothing about thresholds.
+
+Split the data before tuning anything. The first 1,400 rows form the training set, with 27 fraud cases. The last 600 rows form the test set, with 10 fraud cases. Threshold choices come from training data, and the test set judges the final choice once. The article {{link:BLG-10123}} covers exploratory data analysis, where you inspect class balance first. The sibling article {{link:BLG-12516}} builds a sentiment analysis project that labels product reviews.
+
+## Worked example: a hand built scoring rule
+
+The detector is a points rule, the kind banks used long before modern models. Large amounts earn points, night and foreign flags earn two points each, and rapid activity earns points as it climbs. A transaction alerts when its score reaches the threshold.
+
+```python
+import random
+
+rng = random.Random(7)
+data = []
+for i in range(2000):
+    fraud = 1 if rng.random() < 0.02 else 0
+    if fraud:
+        amount = rng.uniform(80, 900)
+        night = 1 if rng.random() < 0.55 else 0
+        foreign = 1 if rng.random() < 0.6 else 0
+        rapid = rng.randint(1, 6)
+    else:
+        amount = rng.uniform(5, 220)
+        night = 1 if rng.random() < 0.12 else 0
+        foreign = 1 if rng.random() < 0.08 else 0
+        rapid = rng.randint(0, 2)
+    data.append((amount, night, foreign, rapid, fraud))
+
+train, test = data[:1400], data[1400:]
+
+def score(row):
+    amount, night, foreign, rapid, label = row
+    points = 2 if amount > 300 else 1 if amount > 150 else 0
+    points += 2 * night + 2 * foreign
+    points += 2 if rapid >= 3 else 1 if rapid == 2 else 0
+    return points
+
+def report(rows, threshold):
+    tp = sum(1 for r in rows if score(r) >= threshold and r[4])
+    fp = sum(1 for r in rows if score(r) >= threshold and not r[4])
+    fn = sum(1 for r in rows if score(r) < threshold and r[4])
+    tn = sum(1 for r in rows if score(r) < threshold and not r[4])
+    precision = tp / (tp + fp) if tp + fp else 0
+    recall = tp / (tp + fn) if tp + fn else 0
+    print(threshold, tp, fp, fn, tn,
+          round(precision, 3), round(recall, 3))
+
+for threshold in [3, 4, 5]:
+    report(train, threshold)
+report(test, 4)
+```
+
+This code was run while writing the article. On training data, a threshold of 3 gave precision 0.133 and recall 0.963. A threshold of 4 gave precision 0.365 and recall 0.852. A threshold of 5 gave precision 0.679 and recall 0.704.
+
+Read that pattern slowly. Raising the threshold alerts less often, so precision climbs while recall falls. There is no free improvement, only a trade. The middle threshold, 4, balances the two for a small review team.
+
+On the held out test set at threshold 4, the rule caught 8 of 10 fraud cases. It also raised 18 false alarms among 590 honest transactions. Precision was 0.308, recall was 0.800 and accuracy was 0.967. Note that accuracy fell below the lazy model, while the detector actually caught fraud. That contrast is the whole lesson.
+
+<Callout type="warning" title="Synthetic patterns flatter every model">
+  Invented fraud follows the rules you wrote, so scores look tidy. Real fraud adapts, hides and overlaps honest behaviour far more. Report synthetic metrics as method checks, never as expected real performance.
+</Callout>
+
+## Improving the project honestly
+
+Better features beat cleverer thresholds. Real detectors use merchant type, device history, distance from home and time since the last purchase. Each feature must be available at decision time, not learned from the future.
+
+Leakage is the classic project killer. A feature that quietly contains the label, such as a chargeback flag, makes test scores glow and production fail. Ask of every column whether it exists before the alert decision. If not, drop it.
+
+Class weighting is the standard next step in model based versions. Training treats each fraud case as worth many honest cases, so the model pays attention to the rare class. Resampling the training data is another option, applied only to training rows, never to the test set.
+
+Whatever you change, keep the test set locked. Tuning on test results turns the test into training data and inflates every score. One final test run, reported with its confusion counts, is the honest finish. The sibling article {{link:BLG-12518}} explains ensemble learning and why model teams can beat single models. The article {{link:BLG-10165}} explains deep learning and neural networks for beginners.
+
+<DataTable
+  caption="Threshold trade off on training data, then the chosen threshold on test data"
+  columns={["Set and threshold", "Caught fraud", "False alarms", "Missed fraud", "Precision", "Recall"]}
+  rows={[
+    ["Train, threshold 3", "26", "169", "1", "0.133", "0.963"],
+    ["Train, threshold 4", "23", "40", "4", "0.365", "0.852"],
+    ["Train, threshold 5", "19", "9", "8", "0.679", "0.704"],
+    ["Test, threshold 4", "8", "18", "2", "0.308", "0.800"],
+    ["Test, never alert", "0", "0", "10", "0", "0"],
+  ]}
+/>
+
+## From project to portfolio piece
+
+Write up the project like a decision record. State the data source, the fraud share, the split, the threshold and the reason for choosing it. Show the confusion counts beside precision and recall, since ratios alone hide small numbers.
+
+Name the limits in the write up. Synthetic data, four simple features and a hand built rule are all fine for learning. Claiming bank ready performance would not be. Reviewers trust projects that state their edges clearly.
+
+Add one chart that shows the trade off. Precision and recall across thresholds, plotted as two lines, tells the story faster than a table. Mark the chosen threshold so readers see the decision, not just the curves.
+
+Finally, keep the code runnable from a fresh start. A fixed seed, no manual steps and printed metrics let anyone reproduce your numbers. Reproducibility is a feature of the project, not an afterthought. The sibling article {{link:BLG-12517}} builds a weather prediction project from daily temperature records. The article {{link:BLG-10127}} explains A/B testing, useful when a new threshold needs a careful trial.
+
+## What to try as a second version
+
+A strong second version replaces the points rule with a trained model while keeping the same split and scores. Logistic regression is a sensible first model, since its weights can be read like the points rule. Compare it against the rule on the same test set, using precision, recall and alert volume. If the model wins, the gain is measured rather than assumed. If it loses, you have learned that the simple rule was already capturing the synthetic pattern. Either outcome strengthens the project, because the comparison itself shows modelling judgement. Keep the rule in the repository as the baseline every future version must beat.
+
+## Common mistakes
+
+### 1. Reporting accuracy alone
+
+A never alert model scores 98.3 percent here and catches nothing. Report precision, recall and the raw confusion counts. Accuracy can stay as a footnote.
+
+### 2. Tuning the threshold on the test set
+
+Every peek at test results leaks information into your choices. Tune on training data. Run the test set once at the end and report what it says.
+
+### 3. Resampling before the split
+
+Duplicated fraud rows can land in both sets, so the test stops being unseen. Split first. Apply any resampling or weighting inside the training set only.
+
+### 4. Using features from the future
+
+Chargeback flags and investigation outcomes reveal the label. Check that each feature exists at alert time. Drop anything that arrives later.
+
+### 5. Hiding the false alarm cost
+
+Eighteen false alarms for eight catches may be fine or fatal, depending on review capacity. State the alert volume beside the ratios. Decisions need both numbers.
+
+## Go deeper
+
+Read the scikit learn guide to model evaluation. It defines precision, recall and related scores with care. [scikit learn model evaluation guide](https://scikit-learn.org/stable/modules/model_evaluation.html) checked on `2026-12-15`.
+
+Check the precision score reference for exact definitions. It covers averaging choices for multi class problems too. [scikit learn precision reference](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.precision_score.html) checked on `2026-12-15`.
+
+Review the recall score reference beside it. Reading the pair together prevents mixing the two ideas up. [scikit learn recall reference](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.recall_score.html) checked on `2026-12-15`.
+
+For related reading, the article {{link:BLG-10116}} explains what data analysis is and how it works. The sibling article {{link:BLG-12511}} annotates a line chart peak, a good way to mark a chosen threshold. The article {{link:BLG-10179}} explains natural language processing, the field behind the next project.
+
+## Frequently asked questions
+
+**Why is accuracy a poor score for fraud detection?**
+
+Fraud is rare, so guessing never fraud scores very high. That model catches nothing at all. Precision and recall show what the alerts are worth and how much fraud is caught.
+
+**What does precision mean here?**
+
+Precision is the share of alerts that were truly fraud. Low precision means staff chase many false alarms. Each false alarm costs review time and can annoy honest customers.
+
+**What does recall mean here?**
+
+Recall is the share of real fraud cases that the model flagged. Low recall means fraud slips through quietly. The missed cases are often the expensive ones.
+
+**How do you choose the alert threshold?**
+
+Compare thresholds on training data, then confirm on held out test data. Weigh review capacity against fraud losses. There is no single correct threshold for every team.
+
+**Can this project run on real bank data?**
+
+Not as written. Real data needs privacy controls, secure handling and far richer features. This project teaches the method on synthetic data only. Treat any real deployment as a regulated task.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

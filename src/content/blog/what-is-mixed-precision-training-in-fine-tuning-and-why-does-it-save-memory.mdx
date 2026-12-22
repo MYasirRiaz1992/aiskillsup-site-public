@@ -1,0 +1,190 @@
+---
+id: BLG-12529
+title: "What is mixed precision training in fine tuning and why does it save memory?"
+slug: what-is-mixed-precision-training-in-fine-tuning-and-why-does-it-save-memory
+description: "Mixed precision stores most numbers in half precision during training. See the memory maths for one billion parameters and the risks."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+articleType: "What is"
+topics: ["mixed precision", "fine tuning memory", "half precision"]
+entities: ["mixed precision training", "bfloat16", "float16"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "mixed precision training fine tuning memory"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does mixed precision training mean?"
+    a: "Most maths and storage use half precision numbers, while sensitive steps keep full precision. The mix saves memory and often speeds training up."
+  - q: "How much memory does half precision save?"
+    a: "Each stored number takes two bytes instead of four, so weights and gradients in half precision take about half the space."
+  - q: "What is the difference between float16 and bfloat16?"
+    a: "Float16 keeps more decimal detail in a narrow range. Bfloat16 keeps the wide range of float32 with less detail, which suits training well."
+  - q: "Does mixed precision hurt model quality?"
+    a: "Done properly, quality usually matches full precision closely. Poor setup, especially with float16 overflow, can cause loss spikes or divergence."
+  - q: "Why keep any full precision copies at all?"
+    a: "Small weight updates can vanish in half precision rounding. A full precision master copy accumulates those small updates safely."
+---
+Mixed precision training stores and computes most numbers in half precision, while keeping sensitive steps in full precision. Half precision numbers take two bytes instead of four. Weights, gradients and activations in half precision therefore use about half the memory.
+
+That saving decides what fits on a graphics card. A fine tuning run that overflows memory in full precision often fits in mixed precision. Many runs also train faster, because hardware handles half precision maths at higher throughput.
+
+Honest limit: the memory figures below are arithmetic estimates computed in Python for this article, not measurements from a live training run. Real usage adds activations, optimiser state and framework overhead. Measure your own run before you plan hardware around these numbers.
+
+The course {{link:CRS-0022}} covers large language models. The article {{link:BLG-10172}} explains fine tuning. The article {{link:BLG-10171}} compares RAG with fine tuning. The article {{link:BLG-10165}} explains deep learning and neural networks.
+
+<KeyFacts facts={[
+  { label: "Full precision", value: "Four bytes per number" },
+  { label: "Half precision", value: "Two bytes per number" },
+  { label: "Saving", value: "About half for stored weights" },
+  { label: "Master copy", value: "Full precision weights kept safe" },
+  { label: "Guidance date", value: "2026-12-15" },
+]} />
+
+## Where training memory goes
+
+Training memory has several parts. Weights store the model itself. Gradients store the update direction for each weight. Optimiser state stores extra values per weight, such as the two running averages Adam keeps. Activations store intermediate results for the backward pass.
+
+Full precision makes every part heavy. One billion weights at four bytes each need four gigabytes before gradients, optimiser state or activations enter the picture. Fine tuning a large model quickly exceeds a single card.
+
+Mixed precision attacks the biggest parts. Weights and gradients stored in half precision halve their footprint. Activations computed in half precision shrink as well. The article {{link:BLG-10164}} explains machine learning basics. The article {{link:BLG-10188}} explains binary numbers, the base of these formats.
+
+Some parts stay in full precision on purpose. A master copy of the weights in full precision accumulates small updates that half precision rounding would erase. Loss computation and normalisation statistics also often stay in full precision for stability.
+
+## Worked example: memory maths for three model sizes
+
+The simulation computes weight storage for three model sizes. It compares four bytes per parameter with two bytes per parameter, then adds gradients for a one billion parameter model.
+
+```python
+for params in [125_000_000, 1_000_000_000, 7_000_000_000]:
+    full = params * 4 / 1e9
+    half = params * 2 / 1e9
+    print(params, "full GB", full, "half GB", half,
+          "saved GB", full - half)
+
+params = 1_000_000_000
+print("weights plus gradients, full GB", params * 8 / 1e9)
+print("weights plus gradients, half GB", params * 4 / 1e9)
+```
+
+The run printed clear savings. A 125 million parameter model drops from 0.5 gigabytes to 0.25. One billion parameters drop from 4 gigabytes to 2. Seven billion parameters drop from 28 gigabytes to 14, a saving of 14 gigabytes on weights alone.
+
+Weights plus gradients tell the same story. For one billion parameters, full precision needs 8 gigabytes and half precision needs 4. That freed space can hold larger batches, longer sequences or simply make the run fit at all.
+
+Remember what the estimate leaves out. Optimiser state, master weights and activations still consume memory. Mixed precision reduces the total a lot, but it does not halve every part. Plan with measured peaks from a short trial run.
+
+<Callout type="tip" title="Prefer bfloat16 when hardware supports it">
+  Bfloat16 keeps the wide number range of full precision, so overflow is rare. Float16 has a narrow range and needs loss scaling care. Check your hardware and framework support before you choose.
+</Callout>
+
+## Float16, bfloat16 and loss scaling
+
+Half precision comes in two main flavours. Float16 offers more decimal detail but a narrow range, topping out near 65504. Gradients smaller than its smallest steps can round to zero, and large values overflow. Training with float16 usually needs loss scaling, which multiplies the loss so gradients land in a representable range, then divides them back before the update.
+
+Bfloat16 trades detail for range. It keeps the same exponent size as full precision, so values span a similar range with coarser steps. That profile suits neural network training, where range matters more than fine detail. Modern hardware and frameworks support it widely.
+
+Automatic mixed precision tools handle the casting for you. Frameworks decide which operations run in half precision and which stay in full precision. You enable the feature, choose the format, and keep an eye on the loss curve. The course {{link:CRS-0414}} covers Python for AI. The article {{link:BLG-10166}} explains large language models.
+
+Quality usually holds up well. With master weights and sensible format choice, final model quality typically matches full precision closely. Sudden loss spikes or not a number values signal overflow or a bad setup, and they deserve immediate investigation.
+
+<DataTable
+  caption="Number formats used in mixed precision training"
+  columns={["Format", "Bytes", "Range", "Typical role"]}
+  rows={[
+    ["Float32", "4", "Very wide", "Master weights, sensitive steps"],
+    ["Float16", "2", "Narrow, near 65504 max", "Older hardware, needs scaling"],
+    ["Bfloat16", "2", "Wide like float32", "Modern training default"],
+  ]}
+/>
+
+## Using mixed precision in a fine tuning run
+
+Enable mixed precision in your framework and pick bfloat16 where supported. Run a short trial first. Watch peak memory, step time and the loss curve against a full precision baseline on the same data slice.
+
+Compare final quality, not only speed. Evaluate the fine tuned model on held out examples. If quality matches and memory dropped, the trade is a clear win. If quality slipped, check format choice and loss scaling before you abandon the approach.
+
+Spend the saved memory deliberately. Larger batches change training dynamics and may need learning rate adjustments. Longer sequences help some tasks and waste compute on others. Memory headroom is a budget, so allocate it where evaluation says it pays. The article {{link:BLG-10176}} gives a routine for checking AI answers. The article {{link:BLG-10178}} defines common AI terms.
+
+## Mixed precision beside other memory savers
+
+Mixed precision is one tool among several, and they combine. Gradient checkpointing recomputes activations instead of storing them, trading compute for memory. Smaller batch sizes with gradient accumulation simulate large batches within tight memory. Each technique attacks a different part of the memory budget.
+
+Parameter efficient fine tuning changes the picture further. Methods that train small adapter weights while freezing the base model slash gradient and optimiser memory. Mixed precision still helps by shrinking the frozen weights and activations. Combined, the two approaches let modest hardware fine tune surprisingly large models.
+
+Quantisation goes further by storing weights in eight or four bits. That is mainly an inference technique, though some training setups load a quantised base model and train adapters on top. Precision choices then stack, and each layer needs its own quality check.
+
+Choose combinations by measurement. Profile where memory actually goes in your run, then apply the tool that targets the largest part. Guessing leads to stacked complexity with little gain. A short profiling run beats an afternoon of folklore.
+
+Keep quality evaluation constant across combinations. Every memory saver is a trade against speed, complexity or accuracy. Held out scores decide whether the trade was worth it, and they keep enthusiasm for clever setups honest.
+
+One more habit protects the whole process. Record precision format, loss scaling and peak memory with every training run, beside the data and model versions. Memory questions then have evidence based answers. When hardware changes or models grow, those records show exactly which runs fit where, and planning stops depending on memory of past experiments.
+
+## Common mistakes
+
+### 1. Expecting total memory to halve
+
+Master weights, optimiser state and overhead remain. The total drops a lot, not by half. Measure peak memory in a trial run.
+
+### 2. Using float16 without loss scaling
+
+Small gradients round to zero and learning stalls. Enable loss scaling for float16. Prefer bfloat16 where hardware allows it.
+
+### 3. Ignoring loss spikes after enabling it
+
+Spikes and not a number values signal overflow. Stop and check format and scaling. Training through instability wastes the whole run.
+
+### 4. Raising batch size without retuning
+
+Bigger batches change gradient noise and effective learning rate. Retune when you spend saved memory on batch size. Evaluate quality after the change.
+
+### 5. Judging by speed alone
+
+Faster steps with worse final quality are a bad trade. Compare held out evaluation scores. Memory and speed serve the model, not the reverse.
+
+## Verify quality after switching precision
+
+Run the same short training slice in full and mixed precision. Compare loss curves step by step. Close curves suggest a healthy setup. A mixed precision curve that stalls, spikes or diverges points at format or scaling problems worth fixing before the real run.
+
+Evaluate the final model on held out data, not training loss alone. Precision effects can hide in generalisation while training loss looks fine. A small held out set with task realistic examples catches quality slips that loss curves miss.
+
+Check outputs by eye as well. Generate answers for a fixed prompt set from both models and read them side by side. Repetition, truncation or style drift sometimes appear before metrics move. Human reading remains a cheap and sensitive instrument.
+
+Record precision settings with the model artefact. Format, loss scaling and framework version belong in the run notes. When quality questions arise months later, those notes separate precision effects from data or prompt changes.
+
+## Go deeper
+
+Read the PyTorch automatic mixed precision guide. It explains casting rules and loss scaling in practice. [PyTorch mixed precision](https://pytorch.org/docs/stable/amp.html) checked on `2026-12-15`.
+
+Check the NVIDIA mixed precision training guide. It covers format choice and hardware behaviour in depth. [NVIDIA mixed precision guide](https://docs.nvidia.com/deeplearning/performance/mixed-precision-training/index.html) checked on `2026-12-15`.
+
+Review the TensorFlow mixed precision guide. It shows policy setup and loss scaling in Keras. [TensorFlow mixed precision](https://www.tensorflow.org/guide/mixed_precision) checked on `2026-12-15`.
+
+For related reading, the article {{link:BLG-10167}} explains tokens. The article {{link:BLG-10168}} explains how LLMs work. The article {{link:BLG-10169}} explains embeddings. The article {{link:BLG-10182}} lists maths for machine learning.
+
+## Frequently asked questions
+
+**What does mixed precision training mean?**
+
+Most maths and storage use half precision numbers, while sensitive steps keep full precision. The mix saves memory and often speeds training up.
+
+**How much memory does half precision save?**
+
+Each stored number takes two bytes instead of four, so weights and gradients in half precision take about half the space.
+
+**What is the difference between float16 and bfloat16?**
+
+Float16 keeps more decimal detail in a narrow range. Bfloat16 keeps the wide range of float32 with less detail, which suits training well.
+
+**Does mixed precision hurt model quality?**
+
+Done properly, quality usually matches full precision closely. Poor setup, especially with float16 overflow, can cause loss spikes or divergence.
+
+**Why keep any full precision copies at all?**
+
+Small weight updates can vanish in half precision rounding. A full precision master copy accumulates those small updates safely.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

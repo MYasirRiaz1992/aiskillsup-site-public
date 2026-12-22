@@ -1,0 +1,219 @@
+---
+id: BLG-12694
+title: "How to Fix \"Error: connect ECONNREFUSED 127.0.0.1:6379\" When Your App Cannot Reach Redis"
+slug: how-to-fix-error-connect-econnrefused-127-0-0-1-6379-when-your-app-cannot-reach-redis
+description: "Fix Redis ECONNREFUSED on port 6379 by confirming nothing is listening, starting Redis, and matching your app connection settings to it."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+articleType: "Fix an error"
+topics: ["Redis ECONNREFUSED 6379", "connection refused", "Redis not running"]
+entities: ["Redis", "Node.js", "port 6379", "ECONNREFUSED"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "redis connect econnrefused 127 0 0 1 6379 node"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does ECONNREFUSED 127.0.0.1:6379 mean?"
+    a: "Your app tried to connect to Redis on your own computer at port 6379 and the connection was refused. Almost always, Redis is not running there, or it listens somewhere else."
+  - q: "How do you check whether Redis is running?"
+    a: "Ask Redis directly with its ping command if the tools are installed. A healthy local Redis answers with a pong reply. A refused connection confirms nothing is listening."
+  - q: "Does this error mean your app code is wrong?"
+    a: "Usually not. The code reached the right address and found nobody home. Start Redis first, then check that host and port settings match where Redis actually listens."
+  - q: "Why does the error appear right after starting the app?"
+    a: "Many apps connect to Redis during startup. If Redis starts later or not at all, the app fails at its first connection attempt and prints this error."
+  - q: "What if Redis runs in Docker or on another machine?"
+    a: "Then 127.0.0.1 may be the wrong address. Inside a container, that address means the container itself. Use the service name or host your setup provides."
+---
+This error means your app tried to reach Redis on your own computer at port 6379 and the connection was refused. In plain words, nothing was listening there. Start Redis, or correct the host and port your app uses, and the error goes away.
+
+Honest limits first. Redis is not installed in this writing workspace, so no Redis server output here was captured live. The Redis steps follow the official Redis documentation, checked on `2026-12-15`, and sample output is labelled. The refused connection itself was reproduced for real. Node and Python both connected to the closed local port 6379 here, and their exact errors are quoted below.
+
+The course {{link:CRS-0032}} covers SQL databases, a useful contrast with Redis. The guide {{link:BLG-10065}} sits in the same data family, {{link:BLG-10092}} covers ports that are already in use, and {{link:BLG-10057}} continues the backend picture. The port guide is the mirror image of this problem.
+
+<KeyFacts facts={[
+  { label: "Error meaning", value: "Connection refused at 127.0.0.1 port 6379" },
+  { label: "Address 127.0.0.1", value: "Your own computer, the local machine" },
+  { label: "Port 6379", value: "The default Redis port" },
+  { label: "Most common cause", value: "Redis is not running" },
+  { label: "First check", value: "Ping Redis, or test the port directly" },
+  { label: "Reproduced here", value: "Node and Python, closed port 6379" },
+]} />
+
+## Read the error piece by piece
+
+The message packs four facts into one line. The word connect says your app attempted a network connection. ECONNREFUSED is the operating system code for a refused connection, meaning the machine answered but no program accepted the connection on that port. The address 127.0.0.1 means your own computer. The number 6379 is the port, and it is the default port Redis listens on.
+
+That reading already narrows the cause. Your app looked for Redis on this machine, at the standard port, and found nobody home. Either Redis is stopped, Redis listens on a different port or address, or Redis lives somewhere else entirely and the app settings point at the wrong place. The backend guide {{link:BLG-10054}} explains how servers, APIs and databases fit together, and {{link:BLG-10055}} builds a small Node server of the kind that often connects to Redis.
+
+Notice what the error is not. It is not a wrong password, which Redis reports differently after a connection succeeds. It is not a slow query. The conversation never started, because the door was shut.
+
+## Reproduce the refused connection
+
+You can see this exact error without Redis at all, by connecting to a port where nothing listens. That is what was run in this workspace. Node opened a connection to port 6379 on the local machine, where no Redis was running.
+
+```js
+const net = require("net");
+const socket = net.connect(6379, "127.0.0.1");
+socket.on("error", (err) => {
+  console.log(err.code);
+  console.log(err.message);
+});
+```
+
+Node v24 printed this exact output:
+
+```text
+ECONNREFUSED
+connect ECONNREFUSED 127.0.0.1:6379
+```
+
+That second line matches the error in the title, word for word. Python tells the same story with its own wording.
+
+```python
+import socket
+s = socket.socket()
+try:
+    s.connect(("127.0.0.1", 6379))
+except ConnectionRefusedError as e:
+    print(type(e).__name__)
+    print(e)
+```
+
+Python 3.12 printed this exact output:
+
+```text
+ConnectionRefusedError
+[Errno 111] Connection refused
+```
+
+Different languages, same refusal. The operating system refuses the connection because no program is listening on that port. Your Redis client library simply reports that refusal in its own format. This also explains the Nginx cousin of this error, where a refused upstream connection means the app behind the proxy is down.
+
+## Confirm whether Redis is listening
+
+Before changing settings, ask Redis directly. If the Redis command line tools are installed, the ping command checks the server and expects a pong reply.
+
+```bash
+redis-cli ping
+```
+
+Sample output from a healthy local Redis looks like this:
+
+```text
+PONG
+```
+
+Sample output when nothing is listening looks like this:
+
+```text
+Could not connect to Redis at 127.0.0.1:6379: Connection refused
+```
+
+If the tools are not installed, test the port with the Node snippet above, or check your operating system service list for a Redis service. The goal is one clear fact. Is something listening on port 6379 on this machine, yes or no?
+
+## Start Redis, then start the app
+
+If Redis is installed but stopped, start it the way your system manages services. On many Linux setups that is the system service manager. On macOS, a package manager service command is common. In Docker setups, starting the Redis container or the compose stack does it. Sample commands look like these:
+
+```bash
+sudo systemctl start redis
+docker compose up -d redis
+```
+
+Use the one that matches how Redis was installed on your machine. Then ping again and expect the pong reply. Only then start your app, so its first connection attempt finds Redis waiting. Startup order matters. An app that connects during boot will fail every time it starts before Redis, even when both are healthy.
+
+If Redis is not installed at all, install it following the official Redis documentation for your system, or run it in a container. The Docker guide {{link:BLG-10136}} explains containers in beginner words, and {{link:BLG-10585}} explains Docker Compose, which often starts Redis beside your app.
+
+## Match the app settings to reality
+
+Sometimes Redis runs happily, just not where the app looks. Check three settings in your app configuration. The host should name the machine Redis runs on. The port should match the port Redis listens on, 6379 by default. And in container setups, remember that 127.0.0.1 inside a container means that container itself, not your laptop and not the Redis container. Compose setups usually use the service name, such as redis, as the host.
+
+A typical Node client setup names the address in one place:
+
+```js
+const client = createClient({ url: "redis://127.0.0.1:6379" });
+```
+
+That address is correct only when Redis truly runs on the same machine at the default port. Change the host or port there to match your real setup, restart the app, and watch the first connection succeed. The guide {{link:BLG-10498}} covers this family of works here, fails there problems, where addresses differ between environments.
+
+<Callout type="tip" title="Refused means nobody home">
+  ECONNREFUSED is good news in disguise. Your app found the right machine. It only needs Redis actually listening at that address and port.
+</Callout>
+
+## Worked example: app started before Redis
+
+Here is the everyday story. A learner clones a project that uses Redis for caching. They install the app packages and start the app. It crashes at once with the refused connection error on port 6379. They assume the code is broken.
+
+The checks say otherwise. Pinging Redis gets a refused connection, so Redis is not running. The project notes mention a compose file that provides Redis. They start the Redis service from that file, ping again, and receive the pong reply. Then they start the app, which connects cleanly and serves pages.
+
+Nothing in the code changed. The missing piece was a running Redis, started before the app. To stop the repeat, they add the Redis start step to their project notes, ahead of the app start step. Order written down beats order remembered.
+
+<DataTable caption="Redis refused connection: cause, clue and fix" columns={["Cause", "Clue", "Fix"]} rows={[["Redis stopped", "Ping refused on 6379", "Start the Redis service, then the app"], ["Redis not installed", "No Redis tools or service found", "Install Redis or run it in a container"], ["Wrong port in settings", "Redis pings on another port", "Match the app port to the Redis port"], ["Wrong host in settings", "Redis runs on another machine", "Point the app host at that machine"], ["Container address trap", "App in Docker uses 127.0.0.1", "Use the Redis service name as host"], ["App starts before Redis", "Fails at boot, works later", "Start Redis first, or add retry logic"]]} source="Official Redis documentation, checked 2026-12-15" />
+
+## Adding patient retries without hiding real outages
+
+Once Redis runs reliably, a second question follows. Should the app retry when the connection is refused, instead of crashing at once? In real deployments, services start in imperfect order, and a short retry window smooths that out. The app waits a moment, tries again, and connects when Redis appears seconds later.
+
+Retries need limits, though. Endless silent retrying hides a genuine outage. The app looks alive while serving nothing, and nobody gets alerted. A sensible pattern retries a handful of times with growing pauses, logs each attempt, and then fails loudly. Loud failure invites repair. Silent waiting invites a long, confusing incident.
+
+For learning projects, crashing fast is often better. The refused error taught you that Redis was missing, which is valuable signal while you build your mental model. Add retries when the project grows into deployment, and keep the logs honest when you do. The same thinking applies to database connections generally, which the SQL course {{link:CRS-0032}} approaches from the relational side.
+
+Also protect the opposite direction. If Redis dies while the app runs, later commands fail with connection errors too. Handling those gracefully, with clear messages to users and logs for you, separates a toy project from a service people can trust.
+
+Write the working startup order into your project notes while it is fresh. Which command starts Redis, which command starts the app, and what a healthy ping reply looks like. Three lines in a readme save the next person, often future you, from rediscovering the order through the same error. Connection errors feel mysterious only until the order is written down.
+
+## Common mistakes
+
+### 1. Editing app code before checking Redis
+
+The error reports an empty address, not broken logic. Ping Redis first. Most cases end there, with a service that simply was not started.
+
+### 2. Assuming 127.0.0.1 works inside containers
+
+Inside a container, that address loops back to the container itself. Your app then looks for Redis inside its own box. Use the service name your container setup provides.
+
+### 3. Changing the port without changing both sides
+
+Moving Redis to a new port while the app still asks for 6379 recreates this exact error. Host and port are a pair. Change them together, in both places.
+
+### 4. Ignoring startup order
+
+An app that connects at boot needs Redis already listening. Start Redis first in your routine, or give the app patient retry logic for real deployments.
+
+### 5. Treating refused as a password problem
+
+Passwords are checked after a connection opens. A refused connection never opens, so credentials are not the issue yet.
+
+## Go deeper
+
+The official Redis Node client guide shows connection setup from Node: [Redis Node.js client](https://redis.io/docs/latest/develop/clients/nodejs/). The official ping command page documents the health check used above: [PING command](https://redis.io/docs/latest/commands/ping/). Both were checked on `2026-12-15`.
+
+Inside AISkillsUp, revisit {{link:BLG-10092}} for the opposite port problem, {{link:CRS-0032}} for database foundations, and {{link:BLG-10585}} for running Redis beside your app with Compose.
+
+## Frequently asked questions
+
+**What does ECONNREFUSED 127.0.0.1:6379 mean?**
+
+Your app tried to connect to Redis on your own computer at port 6379 and the connection was refused. Almost always, Redis is not running there, or it listens somewhere else.
+
+**How do you check whether Redis is running?**
+
+Ask Redis directly with its ping command if the tools are installed. A healthy local Redis answers with a pong reply. A refused connection confirms nothing is listening.
+
+**Does this error mean your app code is wrong?**
+
+Usually not. The code reached the right address and found nobody home. Start Redis first, then check that host and port settings match where Redis actually listens.
+
+**Why does the error appear right after starting the app?**
+
+Many apps connect to Redis during startup. If Redis starts later or not at all, the app fails at its first connection attempt and prints this error.
+
+**What if Redis runs in Docker or on another machine?**
+
+Then 127.0.0.1 may be the wrong address. Inside a container, that address means the container itself. Use the service name or host your setup provides.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

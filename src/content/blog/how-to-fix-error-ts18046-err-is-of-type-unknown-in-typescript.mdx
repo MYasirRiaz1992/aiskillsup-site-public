@@ -1,0 +1,200 @@
+---
+id: BLG-12892
+title: "How to Fix \"error TS18046: 'err' is of type 'unknown'\" in TypeScript"
+slug: how-to-fix-error-ts18046-err-is-of-type-unknown-in-typescript
+description: "Fix TypeScript error TS18046 where a caught err is unknown by narrowing it with instanceof Error before reading its message property safely."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+articleType: "Fix an error"
+topics: ["typescript unknown catch", "error narrowing", "instanceof Error"]
+entities: ["TS18046", "unknown type", "catch variable", "strict mode"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "typescript ts18046 err is of type unknown catch"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why is the caught err typed as unknown in TypeScript?"
+    a: "Because JavaScript can throw any value, not only Error objects. With strict settings, TypeScript types the catch variable as unknown to reflect that."
+  - q: "How do I read err.message without TS18046?"
+    a: "Check err instanceof Error first. Inside that branch TypeScript narrows err to Error, so reading the message property is allowed."
+  - q: "What should the fallback branch do?"
+    a: "Return a plain generic message, or convert the value with String. Never assume a message property exists on an unknown value."
+  - q: "Can I annotate the catch variable as any to silence it?"
+    a: "You can, but it removes the safety the error is giving you. Narrowing keeps the check and handles non Error throws correctly."
+  - q: "Which setting controls this behaviour?"
+    a: "The useUnknownInCatchVariables compiler option, which strict mode turns on. Turning it off restores the older any typing."
+---
+To fix "error TS18046: 'err' is of type 'unknown'", narrow the caught value before you read properties from it. Check whether it is an Error instance, read the message inside that branch, and use a plain fallback message for anything else. TypeScript is not installed in the writing workspace, so no compiler output is quoted here; the narrowing logic was proved with a labelled Node model, and the type behaviour follows the official TypeScript documentation.
+
+This error appears in code that looks completely reasonable. You catch a failure, you read the message, you show it. JavaScript allows that without complaint. TypeScript stops you because it knows something JavaScript does not say out loud: a throw statement can throw any value at all.
+
+The course {{link:CRS-0033}} covers TypeScript in depth. Fixing type errors step by step sits in {{link:BLG-10226}}, types for beginners are explained in {{link:BLG-10022}}, and what TypeScript is sits in {{link:BLG-10020}}.
+
+<KeyFacts facts={[
+  { label: "Error code", value: "TS18046" },
+  { label: "Cause", value: "Catch variable typed as unknown" },
+  { label: "Fix", value: "Narrow with instanceof Error" },
+  { label: "Fallback", value: "Plain message for other values" },
+  { label: "Setting", value: "useUnknownInCatchVariables, on in strict" },
+  { label: "Golden rule", value: "Prove the shape before reading it" },
+]} />
+
+## Why the catch variable is unknown
+
+In JavaScript, throw accepts anything. Code can throw an Error object, a string, a number, or even null. Most code throws Error objects, but the language makes no promise, and libraries you call might throw something else.
+
+Older TypeScript typed the catch variable as any, which allowed every property read and checked nothing. The useUnknownInCatchVariables option changed that. According to the TypeScript documentation, when the option is on, the catch variable is unknown instead of any, and strict mode turns the option on. Unknown means the value could be anything, and you must narrow it before use.
+
+Narrowing means proving what a value is, inside a branch where the compiler can follow the proof. An instanceof check is the clearest proof for errors. Inside the true branch, TypeScript treats the value as an Error. Outside it, the value stays unknown, and property reads stay forbidden.
+
+JavaScript compared with TypeScript is covered in {{link:BLG-10019}}. Adding TypeScript to a JavaScript project is explained in {{link:BLG-10021}}.
+
+## The code that triggers TS18046
+
+The failing pattern is short. A function tries some work, catches the failure, and reads the message for logging or display.
+
+```ts
+try {
+  await saveNote(note);
+} catch (err) {
+  showMessage(err.message);
+}
+```
+
+With strict settings, the compiler reports error TS18046 on the message read, because err is of type unknown. The code would run fine whenever an Error is thrown. It would print undefined, or crash, when a string or number is thrown instead. The compiler is flagging a real gap, not being fussy.
+
+Notice what the error does not say. It does not say the message property is missing from Error. It says the value has not been proven to be an Error yet. That distinction points straight at the fix: add the proof.
+
+Try and catch in JavaScript generally is covered in {{link:BLG-10418}}.
+
+<DataTable caption="Thrown values and what the narrowed code returns" columns={["Thrown value", "instanceof Error", "Message shown"]} rows={[["Error with text disk full", "True", "disk full"], ["Plain string failure", "False", "Something went wrong"], ["Number 404", "False", "Something went wrong"], ["Custom error subclass", "True", "Its own message text"]]} />
+
+## Worked example: narrowing a caught value safely
+
+The fix wraps the message read in a small helper. The helper takes the unknown value, narrows it, and always returns a string. Every catch block in the project can share it.
+
+```ts
+function messageOf(err: unknown): string {
+  if (err instanceof Error) {
+    return err.message;
+  }
+  return "Something went wrong";
+}
+
+try {
+  await saveNote(note);
+} catch (err) {
+  showMessage(messageOf(err));
+}
+```
+
+Inside the instanceof branch, err is narrowed to Error, so the message read compiles. Every other value falls through to the plain message. The helper signature also documents the situation honestly: the input is unknown, the output is always a string.
+
+TypeScript is not installed in the writing workspace, so the same logic ran as a labelled Node model with the types removed. Three throws went through it: an Error, a plain string and a number. The output was exactly this.
+
+```text
+disk full
+Something went wrong
+Something went wrong
+```
+
+That output is the runtime half of the story. The Error keeps its real message. The string and the number, which have no message property, receive the fallback instead of undefined. The compiler half, which this workspace cannot run, is that the narrowed version type checks while the direct read reports TS18046, as the TypeScript documentation describes.
+
+<Callout type="warning" title="Do not silence it with any">
+  Annotating the catch variable as any makes the error vanish and removes the protection with it. The next non Error throw then reaches your message code unchecked. Narrowing takes one extra line and keeps the safety.
+</Callout>
+
+## Other narrowing shapes that work
+
+Instanceof is the first choice, but two relatives are useful. A custom error class check narrows further, when you need fields that only your error type carries, such as a status code. Check the specific class first, then the general Error class, then fall back.
+
+Sometimes the thrown value comes from a library that throws plain objects with a message field. A shape check can narrow those: confirm the value is an object, confirm it has a message property, and confirm that property is a string. That is more code, so reserve it for cases where you have evidence the library really throws that shape.
+
+Converting with String is the honest option when you want the raw value in a log. A thrown string logs as itself, a thrown number logs as digits, and an Error logs with its name and message. For user facing text, the plain fallback message usually reads better than a raw conversion.
+
+Interfaces compared with type aliases are covered in {{link:BLG-10224}}. Generics for beginners are explained in {{link:BLG-10225}}.
+
+## Why turning the setting off is the wrong fix
+
+Searching this error quickly surfaces a tempting suggestion: set useUnknownInCatchVariables to false. The error disappears everywhere at once. So does the protection, in every catch block, including the ones you have not written yet.
+
+The setting exists because the older behaviour hid bugs. Code that read message from an any value compiled happily and failed at runtime on the first string throw, usually inside error handling itself, which is the worst place for a second crash. Keeping the setting on and narrowing at each catch site is the fix the compiler is asking for.
+
+If a large codebase suddenly gains this error after enabling strict mode, fix the catch sites with one shared helper rather than scattering checks. The helper gives every site the same fallback wording, and future changes to error display happen in one place.
+
+Readonly types, another strictness tool, are covered in {{link:BLG-11427}}. Utility types are explained in {{link:BLG-10817}}.
+
+## Testing the fallback branch on purpose
+
+Error handling code that only ever sees Error objects is half tested. Throw a string in a test, throw a number, and confirm the fallback message appears and nothing crashes. The Node model in the worked example is exactly that test in miniature.
+
+Also test a subclass of Error, such as a custom validation error. It should pass the instanceof check and keep its message, because subclasses are still Error instances. If your helper checks a specific class first, test that ordering too, since a general check placed first would swallow the specific case.
+
+Finally, retest after refactors. Helpers get simplified, branches get merged, and a fallback that worked last month can quietly disappear. The three throw test takes a minute and proves the whole contract again.
+
+## Where unknown values come from besides catch blocks
+
+Catch variables are the most common source of unknown, but not the only one. Data parsed from JSON starts life with no trustworthy shape, and careful code types it as unknown until it has been checked. Values crossing from untyped JavaScript, plugin systems or message channels deserve the same treatment.
+
+The narrowing habit transfers directly. Check the shape with type guards, confirm the fields you need, and only then read them. A value typed as unknown cannot be used by accident, which is precisely its value. It forces the proof to exist in code, where reviewers can see it, instead of living in a comment or an assumption.
+
+This is also why unknown is safer than any as a starting point. Any opts out of checking everywhere the value travels. Unknown opts in, demanding a check at the boundary and then giving you a properly typed value afterwards. TS18046 is that philosophy arriving in your catch block, and the instanceof fix is the boundary check it asks for.
+
+Teams sometimes meet this error in waves after enabling strict mode on an older project. The wave feels like breakage, but each site is a place where an unchecked assumption lived. Fixing them with one shared helper turns the wave into a short, mechanical pass, and the codebase ends up with consistent error messages as a bonus.
+
+## Common mistakes
+
+### 1. Reading the message directly from unknown
+
+That is the error itself. The value has not been proven to be an Error, so the compiler forbids the property read.
+
+### 2. Annotating the catch variable as any
+
+The error vanishes and so does the safety. Non Error throws then reach display code unchecked and can crash the handler.
+
+### 3. Checking the general class before the specific one
+
+A custom error check placed after the Error check never runs, because the general branch already matched. Order checks from specific to general.
+
+### 4. Returning the raw thrown value to users
+
+A converted object can print as confusing text, and internal details can leak into the page. Show a plain message and log the detail privately.
+
+### 5. Turning off the compiler option
+
+That restores the older unchecked behaviour everywhere. Narrowing fixes the site and keeps protection for future code.
+
+## Go deeper
+
+Read the narrowing guide: [Narrowing in the TypeScript handbook](https://www.typescriptlang.org/docs/handbook/2/narrowing.html)
+
+Read the compiler option reference: [useUnknownInCatchVariables](https://www.typescriptlang.org/tsconfig/useUnknownInCatchVariables.html)
+
+Continue with {{link:CRS-0033}}, {{link:BLG-10226}} and {{link:BLG-10418}}. Practise by writing a message helper, throwing an Error, a string and a number through it, and confirming only the Error keeps its own message.
+
+## Frequently asked questions
+
+**Why is the caught err typed as unknown in TypeScript?**
+
+Because JavaScript can throw any value, not only Error objects. With strict settings, TypeScript types the catch variable as unknown to reflect that.
+
+**How do I read err.message without TS18046?**
+
+Check err instanceof Error first. Inside that branch TypeScript narrows err to Error, so reading the message property is allowed.
+
+**What should the fallback branch do?**
+
+Return a plain generic message, or convert the value with String. Never assume a message property exists on an unknown value.
+
+**Can I annotate the catch variable as any to silence it?**
+
+You can, but it removes the safety the error is giving you. Narrowing keeps the check and handles non Error throws correctly.
+
+**Which setting controls this behaviour?**
+
+The useUnknownInCatchVariables compiler option, which strict mode turns on. Turning it off restores the older any typing.

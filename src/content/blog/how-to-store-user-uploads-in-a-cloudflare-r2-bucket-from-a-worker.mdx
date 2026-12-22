@@ -1,0 +1,223 @@
+---
+id: BLG-13072
+title: "How to Store User Uploads in a Cloudflare R2 Bucket from a Worker"
+slug: how-to-store-user-uploads-in-a-cloudflare-r2-bucket-from-a-worker
+description: "Bind an R2 bucket to a Worker, save an uploaded receipt under a unique key, and read it back to prove the object landed safely."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+articleType: "Tutorial"
+topics: ["Cloudflare R2", "Workers", "file uploads", "object storage"]
+entities: ["R2 bucket", "Worker binding", "Wrangler", "object key"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "cloudflare r2 bucket store uploads worker binding"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "What is an R2 bucket binding?"
+    a: "A binding connects your Worker to a bucket by name. Inside the code you use that name to put and get objects without handling storage keys."
+  - q: "Why use a unique key for each upload?"
+    a: "Unique keys stop one upload overwriting another. A random identifier plus a folder prefix keeps receipts separate and easy to find later."
+  - q: "Can the Worker read the file back?"
+    a: "Yes. The same binding can get an object by its key. Reading back after saving proves the upload reached storage during testing."
+  - q: "Was this run on Cloudflare for the article?"
+    a: "No. No Cloudflare account was used here. A labelled local model tested the key and read back logic, and the steps follow official docs."
+  - q: "Should uploads be public by default?"
+    a: "No. Keep buckets private unless files must be public. Serve files through your Worker so you control who can read each object."
+---
+Store user uploads in Cloudflare R2 by binding a bucket to your Worker, then saving each file under a unique key with the binding put method. Read the object back once to prove it landed. The steps here follow official Cloudflare documentation checked on 2026-12-15.
+
+No Cloudflare account was used for this article. The sandbox cannot deploy Workers or create buckets. A labelled local model tested the key and read back logic instead. Treat dashboard steps as documentation based, and verify them in your own account.
+
+Uploads need durable storage outside the Worker. Workers run briefly and keep no local disk between requests. Object storage such as R2 holds files independently. Your Worker becomes the gatekeeper that accepts, checks and saves each file.
+
+Cloudflare basics are explained in {{link:BLG-10074}}. Read that first if Workers and buckets are new. The internet course in {{link:CRS-0001}} explains how requests travel. That background makes bindings easier to grasp.
+
+<KeyFacts facts={[
+  { label: "Storage", value: "Cloudflare R2 bucket" },
+  { label: "Connection", value: "Worker binding in Wrangler config" },
+  { label: "Save call", value: "bucket put with key and body" },
+  { label: "Key pattern", value: "Folder prefix plus random id" },
+  { label: "Tested here", value: "Labelled local model only" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Create the bucket and bind it to the Worker
+
+Create the bucket in the Cloudflare dashboard or with Wrangler. Name it for its job, such as receipts or user uploads. One bucket per purpose keeps access rules simple. Mixing public images with private receipts invites mistakes.
+
+Binding happens in the Wrangler configuration file. You declare the binding name your code will use. You also name the real bucket it points to. The Worker receives the binding through its environment object.
+
+```toml
+[[r2_buckets]]
+binding = "RECEIPTS"
+bucket_name = "receipts"
+```
+
+The binding name is your choice. Uppercase names are a common convention. Code reads it as env.RECEIPTS. Rename it in both places if you change it later.
+
+Deploying a website is covered in {{link:BLG-10073}}. That guide sets up the hosting side. This tutorial assumes a Worker project already exists. Add the bucket binding to that project.
+
+Custom domains on Cloudflare Pages are covered in {{link:BLG-10474}}. A Worker can also sit behind your domain. Readers then upload through your own address. That keeps the experience consistent.
+
+Domain names are explained in {{link:BLG-10274}}. Upload endpoints live under your domain like any page. Plan the address before building forms. Changing it later breaks saved links.
+
+## Accept the upload in the Worker
+
+Browsers send files as form data. The Worker reads the request form data and takes the file field. Check the field exists before saving anything. Missing fields should return a clear error response.
+
+Check the file size before storing. Huge uploads waste storage and time. Reject files above a limit your product allows. Tell the reader the limit in the error message.
+
+Check the file type as well. Receipts might allow images and PDF files only. Trust the content type cautiously, since senders can lie. For sensitive uses, inspect the file bytes too.
+
+File uploads in Node apps are covered in {{link:BLG-10259}}. The checks there mirror the checks here. Size, type and naming rules transfer directly. Only the storage target changes.
+
+Storing uploaded images is covered in {{link:BLG-11258}}. That guide saves to a server folder. R2 replaces the folder with object storage. Keys replace file paths.
+
+Backend basics are covered in {{link:BLG-10054}}. Upload handling is classic backend work. Validation, storage and responses all sit on the server side. The browser only sends the file.
+
+## Worked example: save and read back a receipt
+
+This worked example shows the core Worker code. It builds a unique key, saves the file body, then reads the object back. The read back step is a test aid. Production code may skip it once trust is established.
+
+```js
+export default {
+  async fetch(request, env) {
+    if (request.method !== "POST") {
+      return new Response("Send a POST upload", { status: 405 });
+    }
+    const form = await request.formData();
+    const file = form.get("receipt");
+    if (!file || typeof file === "string") {
+      return new Response("Missing receipt file", { status: 400 });
+    }
+    const key = "receipts/" + crypto.randomUUID() + ".txt";
+    await env.RECEIPTS.put(key, file.stream());
+    const saved = await env.RECEIPTS.get(key);
+    if (!saved) {
+      return new Response("Save failed", { status: 500 });
+    }
+    return Response.json({ key, saved: true });
+  }
+};
+```
+
+The key starts with a folder style prefix. Prefixes group related objects together. Listing by prefix later returns one group. That helps admin tools and cleanup jobs.
+
+The random identifier prevents collisions. Two readers uploading receipt.txt never overwrite each other. Their keys differ even when file names match. Original names can be stored as metadata if needed.
+
+A labelled local model tested this logic. A Map stood in for the bucket binding. It saved sample text under a generated key and read it back. A missing key returned null, matching the get behaviour you must handle.
+
+```text
+key starts with receipts/: true
+read back: Sample receipt text
+missing key: null
+```
+
+That model proves the logic shape only. It does not prove Cloudflare behaviour. Real put and get calls follow the official Workers API reference linked below. Test in your account with a small file first.
+
+Building a fast Astro blog is covered in {{link:BLG-10063}}. Static sites often add a Worker for uploads. The blog stays static and fast. Only the upload route runs code.
+
+What Astro is gets explained in {{link:BLG-10062}}. Astro and Workers pair well for content sites. Pages build ahead of time. Dynamic features move into small Workers.
+
+## Serve stored files back to readers
+
+Reading an object uses the same binding. Get the object by key and return its body in a response. Set the content type from stored metadata. Readers then see the file correctly in the browser.
+
+Decide who may read each object. Private receipts need an ownership check first. Confirm the signed in reader owns the key. Only then stream the file back.
+
+Public files can use a public bucket address. That is simpler but removes your gatekeeper. Anyone with the link can fetch the file. Use it only for files meant to be public.
+
+Caching is explained in {{link:BLG-10269}}. Public files benefit from cache headers. Private files should not be cached by shared caches. Set headers to match the privacy choice.
+
+Content delivery networks are explained in {{link:BLG-10669}}. R2 behind Cloudflare already sits close to readers. Serving through the Worker keeps control. Both speed and control can coexist.
+
+## Handle errors and cleanup
+
+Wrap storage calls so failures return clear responses. A failed put should not report success. Tell the reader to retry. Log the error for yourself without exposing internals.
+
+Plan deletion from the start. Readers may remove uploads or close accounts. Delete objects by key when records are removed. Orphaned files cost storage and hold personal data.
+
+List objects by prefix during audits. Compare keys with your database records. Mismatches reveal failed saves or missed deletions. Regular audits keep storage honest.
+
+Astro compared with Next.js is covered in {{link:BLG-10064}}. Either front end can post to a Worker upload route. Storage choice stays independent. Pick tools per layer, not as a bundle.
+
+Keep metadata beside the object key. Store owner, original name and upload time in your database. The bucket holds bytes, the database holds meaning. Together they answer who uploaded what.
+
+<DataTable caption="Upload storage decisions" columns={["Decision", "Good default", "Why"]} rows={[["Bucket access", "Private", "Worker controls reading"], ["Object key", "Prefix plus random id", "No overwrites, easy grouping"], ["Size check", "Reject above limit", "Stops abuse and waste"], ["Type check", "Allow list only", "Blocks surprise file kinds"], ["Read back test", "During development", "Proves saves land"]]} />
+
+<Callout type="warning" title="Test in your own account">
+  This article used a labelled local model, not Cloudflare. Create a test bucket and upload a small file before trusting the flow with reader data. Confirm keys, sizes and read back behaviour yourself.
+</Callout>
+
+## Plan keys, metadata and limits before launch
+
+Decide your key layout on paper first. Prefixes by purpose or by owner both work. Owner prefixes make account deletion audits simple. Purpose prefixes make admin listing simple. Changing layout later means migrating objects, so choose deliberately.
+
+Record metadata in your database at save time. Owner id, original name, size and content type cover most needs. The object key joins the database row to the stored bytes. Without that row, a bucket listing is just anonymous keys.
+
+Set upload limits from product needs. A receipt photo needs far less room than a video. Tight limits reduce abuse and storage bills. State the limit beside the upload button so readers prepare suitable files.
+
+Test failure paths before real readers arrive. Send an oversized file and confirm a clear rejection. Send a wrong file type and confirm the same. Send no file at all and confirm a helpful error. Each failure should leave storage unchanged.
+
+Watch storage growth after launch. Listing by prefix shows where bytes accumulate. Sudden growth can signal abuse or a cleanup bug. Early detection keeps costs and risks small.
+
+Backups deserve a thought as well. Object storage is durable, but accidental deletion is still possible. Versioning or periodic exports protect irreplaceable uploads. Decide based on how painful loss would be.
+
+## Common mistakes
+
+### 1. Using the original file name as the key
+
+Two uploads with the same name overwrite each other. Generate a unique key for every upload. Keep the original name as metadata. Readers never see the difference.
+
+### 2. Skipping size and type checks
+
+Anyone can send huge or harmful files. Check size and type before saving. Reject early with a clear message. Storage is not a dustbin.
+
+### 3. Making the bucket public by default
+
+Private receipts become guessable links. Keep the bucket private. Serve files through the Worker with ownership checks. Go public only on purpose.
+
+### 4. Forgetting the binding in config
+
+Code reads a binding that does not exist. Every upload fails at runtime. Declare the binding in Wrangler config and deploy. Match names exactly in code and config.
+
+### 5. Never deleting old objects
+
+Removed records leave files behind. Personal data lingers and storage grows. Delete by key when records go. Audit by prefix on a schedule.
+
+## Go deeper
+
+Read the official R2 Workers API reference: [R2 Workers API reference](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)
+
+Read the official R2 getting started guide: [R2 get started](https://developers.cloudflare.com/r2/get-started/)
+
+Keep practising with {{link:BLG-10259}} for upload checks in a Node app. Then create a test bucket, bind it to a Worker, and upload one small receipt before building the real form.
+
+## Frequently asked questions
+
+**What is an R2 bucket binding?**
+
+A binding connects your Worker to a bucket by name. Inside the code you use that name to put and get objects without handling storage keys.
+
+**Why use a unique key for each upload?**
+
+Unique keys stop one upload overwriting another. A random identifier plus a folder prefix keeps receipts separate and easy to find later.
+
+**Can the Worker read the file back?**
+
+Yes. The same binding can get an object by its key. Reading back after saving proves the upload reached storage during testing.
+
+**Was this run on Cloudflare for the article?**
+
+No. No Cloudflare account was used here. A labelled local model tested the key and read back logic, and the steps follow official docs.
+
+**Should uploads be public by default?**
+
+No. Keep buckets private unless files must be public. Serve files through your Worker so you control who can read each object.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

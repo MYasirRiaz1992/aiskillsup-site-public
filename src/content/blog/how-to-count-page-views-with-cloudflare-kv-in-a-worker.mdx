@@ -1,0 +1,238 @@
+---
+id: BLG-12872
+title: "How to Count Page Views with Cloudflare KV in a Worker"
+slug: how-to-count-page-views-with-cloudflare-kv-in-a-worker
+description: "Count page views with Cloudflare KV in a Worker by binding a namespace, incrementing a counter per article path, and reading the total back."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+articleType: "Tutorial"
+topics: ["cloudflare kv", "worker counter", "page views"]
+entities: ["kv namespace", "worker binding", "counter key", "eventual consistency"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "cloudflare kv worker page view counter binding"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "What is Cloudflare KV?"
+    a: "It is a key value store that runs close to your readers on the Cloudflare network. A Worker reads and writes values by key, much like a simple dictionary."
+  - q: "How does the counter key work?"
+    a: "Each article path becomes part of one key, such as views plus the path. The value stored under that key is the current count as text."
+  - q: "Why can the count lag behind real views?"
+    a: "KV is eventually consistent, so a write may take up to 60 seconds or more to appear in other locations. Busy pages can also overwrite each other between read and write."
+  - q: "Is KV right for exact billing numbers?"
+    a: "No. Use it for friendly counters and rough popularity, not for money or quotas. Exact counting needs a store with stronger consistency guarantees."
+  - q: "What is a binding?"
+    a: "A binding connects your Worker to a service such as KV and gives it a name in code. The Worker then uses that name to read and write values."
+---
+To count page views with Cloudflare KV in a Worker, bind a KV namespace to the Worker, read the counter for the article path, add one, and write it back. Each path gets its own key, so every article keeps its own total. The Worker can return the new count so the page can display it.
+
+KV is a key value store. You save a value under a key and read it back later by the same key. Cloudflare keeps the data centrally and caches it near readers, which makes reads fast in many places at once. That shape suits a view counter well, with one honest limit explained below.
+
+The course {{link:CRS-0001}} explains how websites and servers fit together. What Cloudflare is sits in {{link:BLG-10074}}, deploying a site for free is covered in {{link:BLG-10073}}, and building a fast blog is covered in {{link:BLG-10063}}.
+
+<KeyFacts facts={[
+  { label: "Store", value: "Cloudflare KV namespace" },
+  { label: "Connection", value: "Binding named in Worker code" },
+  { label: "Key shape", value: "views plus the article path" },
+  { label: "Value shape", value: "Count stored as text" },
+  { label: "Consistency", value: "Eventual, up to 60 seconds or more" },
+  { label: "Best use", value: "Friendly counters, not billing" },
+]} />
+
+## What you are building
+
+The finished piece has three parts. A KV namespace holds the counts. A Worker receives a request naming an article path, updates that path counter, and replies with the new total. Your page calls the Worker when an article opens and shows the number it gets back.
+
+Workers themselves were not run for this article, because there is no Cloudflare account in the writing workspace. The Worker code below follows the documented shape from developers.cloudflare.com. The counting logic was proved with a labelled Node model that uses an in memory map standing in for KV.
+
+Choosing between Pages and Workers is covered in {{link:BLG-70035}}. A counter like this is Worker shaped work, because it runs code on each request rather than serving a fixed file. Scheduled Worker jobs are covered in {{link:BLG-12672}}.
+
+## Step 1: create the namespace and bind it
+
+Create a KV namespace in your Cloudflare account, for example one named page views. Then bind it to your Worker. A binding is the named connection between Worker code and a Cloudflare service. In configuration it looks like this.
+
+```text
+[[kv_namespaces]]
+binding = "VIEWS"
+id = "your-namespace-id"
+```
+
+The binding name VIEWS is what your code uses. The id identifies the namespace in your account. Keep the id in configuration, not scattered through code, so the same Worker can point at a test namespace while you practise.
+
+Storing secrets for a Worker is a related habit, covered in {{link:BLG-12673}}. A namespace id is not a secret in the same way, but tidy configuration still saves confusion later. Deploying an Astro site on Pages is covered in {{link:BLG-70012}}.
+
+## Step 2: write the counting Worker
+
+The Worker reads the path from the request address, builds the key, and performs a read, add, write cycle. A missing key means the article has never been counted, so the count starts at zero before adding one.
+
+```js
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.searchParams.get("path");
+    if (!path) {
+      return new Response("Missing path", { status: 400 });
+    }
+    const key = "views:" + path;
+    const current = Number(await env.VIEWS.get(key)) || 0;
+    const next = current + 1;
+    await env.VIEWS.put(key, String(next));
+    return Response.json({ path, views: next });
+  },
+};
+```
+
+Read the code top to bottom. The path arrives as a query value, so one Worker serves every article. The key joins a fixed prefix with the path, which keeps counter keys separate from anything else in the namespace. The value is stored as text, because KV stores text, so the code converts it to a number and back.
+
+The reply is JSON with the path and the new total. Your page can fetch that address on load and print the number. What Cloudflare Pages hosting does is covered in {{link:BLG-10874}}, which helps if your blog itself lives there.
+
+Validate the path before trusting it. Only count paths that match your article pattern, such as starting with your blog prefix. Without that check, anyone can invent paths and fill your namespace with junk keys.
+
+## Proving the counter logic with a Node model
+
+The same logic ran in Node with a map standing in for the namespace. The model is labelled clearly, because a map in one process is not KV. It proves the key shape and the arithmetic, nothing more.
+
+```js
+const store = new Map(); // labelled stand in for a KV namespace
+async function countView(path) {
+  const key = "views:" + path;
+  const current = Number(await store.get(key)) || 0;
+  const next = current + 1;
+  store.set(key, String(next));
+  return next;
+}
+for (const p of ["/blog/first-post/", "/blog/first-post/", "/blog/second-post/"]) {
+  console.log(p, "views now", await countView(p));
+}
+console.log("stored keys:", [...store.keys()].join(", "));
+```
+
+The model printed exactly this.
+
+```text
+/blog/first-post/ views now 1
+/blog/first-post/ views now 2
+/blog/second-post/ views now 1
+stored keys: views:/blog/first-post/, views:/blog/second-post/
+```
+
+Two views of the first post produced a count of two. One view of the second post produced its own count of one. The stored keys show the design clearly: one key per path, each holding its own total as text.
+
+<DataTable caption="Requests in the Node model and the stored result" columns={["Request path", "Key used", "Count returned"]} rows={[["/blog/first-post/", "views:/blog/first-post/", "1"], ["/blog/first-post/", "views:/blog/first-post/", "2"], ["/blog/second-post/", "views:/blog/second-post/", "1"]]} />
+
+## Worked example: showing the count on an article
+
+Imagine a small blog that wants a quiet view count under each title. When an article opens, the page calls the Worker with its own path. The Worker increments and replies, and the page writes the number into the byline area.
+
+Two details make this feel right. First, show a placeholder such as a dash until the reply arrives, so the layout does not jump. Second, fail silently if the call errors. A missing counter should never break reading the article.
+
+Decide what counts as a view before you ship. Counting every reload inflates numbers when readers refresh. Counting once per browser session is calmer. Either rule is fine for a friendly counter, as long as you know which one you chose.
+
+Storing guestbook entries in a database from a function is covered in {{link:BLG-12272}}. Compare the shapes: a guestbook needs rows and queries, while a counter needs one number per key. KV fits the counter because the data is that simple.
+
+<Callout type="warning" title="The count can lag and can lose races">
+  KV is eventually consistent, so a new total may take up to 60 seconds or more to appear in other locations. Two views at the same moment can also read the same value and both write back the same next number, losing one count.
+</Callout>
+
+## Why the count can lag under traffic
+
+Cloudflare documents KV as eventually consistent. A write is usually visible at once in the location where it happened. Other locations may serve their cached copy until it expires, which can take up to 60 seconds or more.
+
+For a view counter, that lag is mostly harmless. A reader in another country may see a slightly older total for a minute. Nobody makes decisions on a one minute old view count, so the trade for fast global reads is fair.
+
+The race condition is the sharper limit. The read, add, write cycle is not atomic. If two requests read 100 at the same moment, both write 101, and one view vanishes. On a quiet blog this is rare. On a viral post it happens often.
+
+Cloudflare suggests routing writes through a Durable Object when stronger consistency matters. That is the upgrade path if the counter ever needs to be exact. Until then, label the number honestly as an approximate view count.
+
+## Reading totals without incrementing
+
+Sometimes you want the number without adding a view, such as on an admin page listing every article. Add a separate route that only reads. Keeping read and count apart prevents your own checks from inflating the totals.
+
+A read only route also helps debugging. If the displayed count looks wrong, read the raw value and compare. You learn whether the problem sits in counting, in display, or in simple lag between locations.
+
+Listing keys can show every counted path, which doubles as a rough popularity report. Sort the values in your admin view rather than in the Worker. The Worker stays small, and small Workers are easier to reason about at midnight.
+
+## Keeping the namespace tidy
+
+Old articles get renamed, and their keys stay behind. A yearly cleanup that deletes keys for paths that no longer exist keeps the namespace honest. Export the totals first if the history matters to you.
+
+Bots will find the counting address eventually. Path validation limits the damage, because invented paths outside your article pattern get refused. Rate limiting at the edge is the next step if abuse appears.
+
+Watch your usage against the documented KV limits as traffic grows. A counter writes on every view, and writes are the scarcer resource. If writes become a problem, count in batches or sample views instead of recording each one.
+
+## Testing the counter before readers arrive
+
+Test with one throwaway path before wiring real articles. Call the counting address three times and confirm the total climbs by one each time. Then call the read only route and confirm the number does not move. Those two checks prove the routes are truly separate.
+
+Next, test the refusal path. Call the Worker with no path, and with a path outside your article pattern. Both should be refused without creating keys. A counter that accepts anything will fill with junk the first time a bot finds it.
+
+Finally, test from a second network if you can, such as a phone with Wi-Fi off. The total may lag there for up to a minute, which is the documented eventual consistency showing itself. Seeing the lag in testing stops it looking like a bug later.
+
+Keep a short test note with the paths you used and the totals you saw. When the counter misbehaves months later, that note tells you what correct behaviour looked like. It also gives the next maintainer a ready made check to repeat after any change.
+
+## When a counter outgrows KV
+
+Growth changes the maths. A counter that writes on every view spends write operations at the same rate as your traffic. On a quiet blog that is nothing. On a busy site it can become the main cost and the main source of lost races.
+
+The first upgrade is batching. Count views in memory for a short window, or record views in a queue and apply them in groups. The displayed number lags a little more, but writes drop sharply and races mostly disappear.
+
+The second upgrade is a stronger store. Cloudflare points to Durable Objects for write after write consistency on a single key. That is the right home when the number starts driving decisions, such as ranking or payments.
+
+Decide the upgrade trigger in advance. For example, when daily views pass a level you choose, or when the count starts appearing in reports people act on. A planned trigger beats a panicked rewrite during a traffic spike.
+
+## Common mistakes
+
+### 1. Forgetting the binding name mismatch
+
+Code that reads one name while configuration binds another fails at run time. Keep the binding name identical in both places, and test with a fresh deploy.
+
+### 2. Trusting any path a caller sends
+
+Unvalidated paths let strangers create junk keys. Only count paths matching your real article pattern.
+
+### 3. Treating the count as exact
+
+Lag and lost races mean the number is approximate. Never bill, quota or rank prizes on a KV counter alone.
+
+### 4. Counting your own admin checks
+
+Reading totals through the counting route inflates them. Use a separate read only route for dashboards and debugging.
+
+### 5. Breaking the article when counting fails
+
+The counter is decoration, not content. Catch failures quietly and let the article render without a number.
+
+## Go deeper
+
+Read the store overview: [Cloudflare KV documentation](https://developers.cloudflare.com/kv/)
+
+Read how consistency works: [How KV works on Cloudflare Docs](https://developers.cloudflare.com/kv/concepts/how-kv-works/)
+
+Continue with {{link:BLG-10074}}, {{link:BLG-70035}} and {{link:BLG-12673}}. Practise by building the counter for one test path, viewing it three times, and watching the total climb while you note any lag between locations.
+
+## Frequently asked questions
+
+**What is Cloudflare KV?**
+
+It is a key value store that runs close to your readers on the Cloudflare network. A Worker reads and writes values by key, much like a simple dictionary.
+
+**How does the counter key work?**
+
+Each article path becomes part of one key, such as views plus the path. The value stored under that key is the current count as text.
+
+**Why can the count lag behind real views?**
+
+KV is eventually consistent, so a write may take up to 60 seconds or more to appear in other locations. Busy pages can also overwrite each other between read and write.
+
+**Is KV right for exact billing numbers?**
+
+No. Use it for friendly counters and rough popularity, not for money or quotas. Exact counting needs a store with stronger consistency guarantees.
+
+**What is a binding?**
+
+A binding connects your Worker to a service such as KV and gives it a name in code. The Worker then uses that name to read and write values.

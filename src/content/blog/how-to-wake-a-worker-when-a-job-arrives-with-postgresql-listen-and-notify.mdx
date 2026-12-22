@@ -1,0 +1,228 @@
+---
+id: BLG-13268
+title: "How to Wake a Worker When a Job Arrives with PostgreSQL LISTEN and NOTIFY"
+slug: how-to-wake-a-worker-when-a-job-arrives-with-postgresql-listen-and-notify
+description: "Wake a worker when a job arrives with PostgreSQL LISTEN and NOTIFY, claim waiting rows safely, and keep a slow safety check for missed messages."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "Tutorial"
+topics: ["PostgreSQL LISTEN NOTIFY", "worker wake up", "job queue table", "database notifications"]
+entities: ["PostgreSQL", "LISTEN", "NOTIFY", "worker process"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql listen notify wake worker new job"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Does NOTIFY replace the jobs table?"
+    a: "No. The table stores the durable job record, while the notification only wakes the worker. Always read the real work from the table."
+  - q: "What happens if the worker is offline during a notification?"
+    a: "That notification is gone, because delivery needs a listening session. A periodic safety check finds waiting rows when the worker returns."
+  - q: "How do several workers avoid claiming one job?"
+    a: "Claim rows with a single atomic update that only succeeds for waiting rows. Workers that lose the race receive no row and wait again."
+  - q: "What should the notification payload contain?"
+    a: "Keep it tiny, such as the job id or nothing at all. The worker then loads full details from the table, which stays the source of truth."
+  - q: "When is polling simpler than notifications?"
+    a: "Polling suits tiny systems where a few seconds of delay is fine. Notifications earn their complexity when workers must start work immediately."
+---
+You can wake a worker when a job arrives with PostgreSQL LISTEN and NOTIFY. The worker listens on a channel, and inserting a job sends a notification on that channel. The worker wakes at once and claims the waiting row.
+
+This replaces constant polling with an event. Idle workers stop asking the database for work every few seconds. New export jobs still start immediately, because the insert itself rings the bell.
+
+One honest limit comes first. A PostgreSQL server cannot run in this writing environment, so no live notification is quoted here. The job claiming logic ran in SQLite on 2026-12-15 as a labelled stand in, and notification behaviour follows official documentation checked on 2026-12-15.
+
+The course {{link:CRS-0032}} covers the SQL underneath this pattern. Relational background in {{link:BLG-10066}} explains the jobs table design. Database choice reading in {{link:BLG-10065}} and document contrast in {{link:BLG-10067}} frame why a table queue fits here.
+
+<KeyFacts facts={[
+  { label: "Worker command", value: "LISTEN on a named channel" },
+  { label: "Producer command", value: "NOTIFY after inserting the job" },
+  { label: "Durable record", value: "Row in the jobs table" },
+  { label: "Payload advice", value: "Tiny, such as the job id" },
+  { label: "Safety net", value: "Slow periodic check for waiting rows" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## The polling problem this solves
+
+A polling worker wakes on a timer and queries for waiting jobs. Most checks find nothing, yet each one costs a query and a connection moment. Short intervals waste resources, while long intervals delay real work.
+
+Notifications invert the flow. The database tells the worker when something changed. Idle time costs almost nothing, and busy moments still react instantly.
+
+The jobs table remains essential. Notifications are signals, not storage. If a worker is offline when a signal fires, the row still waits in the table for later discovery.
+
+Think of the channel as a doorbell and the table as the parcel shelf. The bell announces arrival, but the parcel itself sits on the shelf. Workers should always collect from the shelf, never from the bell.
+
+Backend background in {{link:BLG-10054}} explains worker processes in a web system. Connection reading in {{link:BLG-10057}} covers how application code reaches the database. Both support the moving parts here.
+
+## Worked example: listen, notify, claim
+
+The worker opens a dedicated connection and listens on a channel named new job. It then waits for notifications, checking the table whenever one arrives. A slow timer also checks periodically as a safety net.
+
+```sql
+LISTEN new_job;
+```
+
+The producer inserts the job row and sends the notification in the same transaction. Sending inside the transaction matters, because the notification delivers only when the transaction commits. Workers never wake for a job that later rolls back.
+
+```sql
+BEGIN;
+INSERT INTO jobs (kind, status) VALUES ('export', 'waiting');
+SELECT pg_notify('new_job', 'export');
+COMMIT;
+```
+
+When the worker wakes, it claims one waiting row atomically. The update only succeeds while the row still waits, so competing workers cannot claim the same job. A returning clause hands the claimed id to the worker.
+
+```sql
+UPDATE jobs
+SET status = 'running'
+WHERE id = (
+  SELECT id FROM jobs
+  WHERE status = 'waiting'
+  ORDER BY id
+  LIMIT 1
+)
+RETURNING id;
+```
+
+In production code, add row locking guidance from the official documentation for multi worker claiming. The shape above shows the idea: one statement, one winner, no separate read then write race.
+
+The claim logic ran in SQLite with two waiting export jobs as a labelled stand in. One claim returned the first job and marked it running. The second job stayed waiting for the next claim. The exact output appears below.
+
+```text
+claimed (1,) [(1, 'export', 'running'), (2, 'export', 'waiting')]
+```
+
+That run proves the claim update shape, not notification delivery. LISTEN and NOTIFY semantics follow the official PostgreSQL references, checked on 2026-12-15. Test delivery in your own database before relying on it.
+
+## Payloads should stay tiny
+
+A payload tempts you to stuff job details into the signal. Resist that urge. Payloads have size limits, and details in two places will eventually disagree.
+
+Send the job id, or send nothing at all. The worker queries the table for waiting rows either way. One source of truth keeps recovery simple after crashes and restarts.
+
+An empty payload also handles bursts gracefully. Ten inserts may wake the worker several times, and each wake simply drains waiting rows. Extra wakes are harmless when claiming is atomic.
+
+Name channels clearly and consistently. A channel per job family lets specialised workers listen separately. Export workers ignore email jobs, and each group scales on its own.
+
+Object thinking from application code applies here too. Small signals plus durable records mirror good event design everywhere. The database version just happens to live beside your tables.
+
+## The safety net you must keep
+
+Notifications only reach sessions listening at commit time. A worker that restarts, loses its connection or deploys during an insert misses that bell. The job row survives, but nobody wakes for it.
+
+A slow periodic check closes that gap. Every minute or so, the worker queries for waiting rows regardless of notifications. Missed bells then cost a short delay, never a lost job.
+
+Run the same check immediately after connecting and listening. Jobs inserted while the worker was offline get claimed at startup. Order matters: listen first, then check, so nothing slips between the two.
+
+Connection drops deserve the same treatment. When the listening connection dies, reconnect, listen again and run the safety check. Treat every reconnect as a possible missed bell.
+
+This belt and braces design is the honest pattern. Notifications provide speed, while the table and timer provide certainty. Removing the safety net trades reliability for a false sense of elegance.
+
+<DataTable caption="Wake up mechanisms compared" columns={["Mechanism", "Delay for new job", "Missed signal risk"]} rows={[["LISTEN and NOTIFY", "Near immediate", "Worker offline misses the bell"], ["Fast polling", "Up to the poll interval", "None, table checked often"], ["Slow safety check", "Up to a minute", "None, table checked eventually"], ["Notifications plus safety check", "Near immediate", "Covered by the timer"]]} />
+
+<Callout type="tip" title="Listen first, then check the table">
+  That order closes the startup gap. Anything inserted after listening rings the bell, and anything older appears in the first safety check.
+</Callout>
+
+## Several workers on one channel
+
+Every listening worker hears every notification. That is fine, because claiming decides ownership. One worker wins the row, and the others find nothing waiting and return to sleep.
+
+Wasted wakes grow with worker count. A hundred workers waking for one job is a thundering herd. For modest fleets the cost is trivial, but large fleets may prefer a dedicated queue system.
+
+Keep claim queries indexed and short. Workers race on the waiting rows, so the lookup must be fast. An index supporting status and id order keeps contention brief.
+
+Fairness comes from ordering claims by id. Oldest waiting jobs run first, which matches reader expectations for exports and emails. Priority columns can refine the order when some jobs truly matter more.
+
+SQL aggregate reading in {{link:BLG-10233}} helps you monitor queue depth. Grouping background in {{link:BLG-10232}} supports per kind counts. Watching waiting counts tells you when to add workers.
+
+## Failure, retries and job states
+
+Claiming is only the start of a job life cycle. Mark jobs done on success and failed on error, with the error recorded. A worker crash mid job leaves a running row that needs recovery rules.
+
+Decide how stale running rows return to waiting. A heartbeat timestamp or a timeout sweep can reclaim abandoned work. Without that rule, one crash strands a job forever.
+
+Retries need limits and delays. A job that fails instantly forever will spin the worker. Count attempts, back off between tries, and park poison jobs for human inspection.
+
+Notifications play no role in these decisions. They only wake workers. State lives in the table, where queries can audit every transition.
+
+Safe row updates in {{link:BLG-10235}} reinforce careful status changes. Each transition should be one atomic update with a status condition. That habit prevents double runs and lost completions.
+
+## Testing the wake up path
+
+Test in a real PostgreSQL instance you control. Start a listening session, insert a job from another session, and watch the notification arrive. Then claim the row and confirm its status changes once.
+
+Test the offline case next. Stop the worker, insert a job, and restart the worker. The startup safety check should claim the waiting row without any new notification.
+
+Test two workers racing for one job. Exactly one claim should succeed. The loser should observe no waiting row and return to listening calmly.
+
+Finally, test a rolled back insert. Begin a transaction, insert and notify, then roll back. No notification should arrive, and no row should exist. That confirms transactional delivery.
+
+SQL tips in {{link:BLG-10034}} and the cheat sheet in {{link:BLG-10035}} speed up writing these test statements. Small deliberate tests beat hopeful deployment for queue behaviour.
+
+## Common mistakes
+
+### 1. Treating the notification as the job
+
+Signals vanish when workers are offline. Store durable rows in the table always. Wake with the bell, work from the shelf.
+
+### 2. Removing the periodic safety check
+
+Missed bells then strand jobs forever. Keep a slow timer check running. Certainty comes from the table, speed from notifications.
+
+### 3. Claiming with separate read and write steps
+
+Two workers can read the same waiting row. Claim in one atomic update instead. Exactly one worker should win each job.
+
+### 4. Stuffing details into the payload
+
+Payload copies drift from table truth. Send an id or nothing. Load full details from the row after waking.
+
+### 5. Notifying outside the insert transaction
+
+Early bells wake workers for uncommitted or rolled back jobs. Notify inside the same transaction. Delivery then matches committed reality.
+
+## Practice tasks
+
+Design a jobs table for sending welcome emails. Name the columns for status, attempts and timestamps. Write the claim update in words before writing SQL.
+
+Next, trace a worker restart with two waiting jobs. Mark where listening starts and where the safety check runs. Confirm no job can slip between those steps.
+
+Finally, decide your safety check interval. Justify it by the longest acceptable delay. Write the reasoning beside the worker configuration.
+
+## Go deeper
+
+Read the official PostgreSQL LISTEN reference: [PostgreSQL LISTEN](https://www.postgresql.org/docs/current/sql-listen.html)
+
+Read the official PostgreSQL NOTIFY reference: [PostgreSQL NOTIFY](https://www.postgresql.org/docs/current/sql-notify.html)
+
+Then revisit {{link:BLG-10066}} for table design and the course {{link:CRS-0032}} for SQL fluency. Build the bell and the safety net together, never the bell alone.
+
+## Frequently asked questions
+
+**Does NOTIFY replace the jobs table?**
+
+No. The table stores the durable job record, while the notification only wakes the worker. Always read the real work from the table.
+
+**What happens if the worker is offline during a notification?**
+
+That notification is gone, because delivery needs a listening session. A periodic safety check finds waiting rows when the worker returns.
+
+**How do several workers avoid claiming one job?**
+
+Claim rows with a single atomic update that only succeeds for waiting rows. Workers that lose the race receive no row and wait again.
+
+**What should the notification payload contain?**
+
+Keep it tiny, such as the job id or nothing at all. The worker then loads full details from the table, which stays the source of truth.
+
+**When is polling simpler than notifications?**
+
+Polling suits tiny systems where a few seconds of delay is fine. Notifications earn their complexity when workers must start work immediately.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

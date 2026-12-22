@@ -1,0 +1,227 @@
+---
+id: BLG-13083
+title: "How to Fix \"sqlite3.IntegrityError: FOREIGN KEY constraint failed\" in Python"
+slug: how-to-fix-sqlite3-integrityerror-foreign-key-constraint-failed-in-python
+description: "Fix the SQLite foreign key constraint failed error in Python by checking the parent row exists, then inserting the child with a valid id."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+articleType: "Fix an error"
+topics: ["sqlite foreign key", "python sqlite3", "integrityerror", "database constraints"]
+entities: ["Python", "SQLite", "foreign key", "sqlite3 module"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "python sqlite3 foreign key constraint failed insert"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "Why did SQLite reject my insert?"
+    a: "The child row pointed at a parent id that does not exist. The foreign key constraint blocks orphan rows, so the insert was refused."
+  - q: "How do I switch foreign key checks on in SQLite?"
+    a: "Run the foreign_keys pragma with the value ON after opening each connection. The setting applies per connection, not to the whole file."
+  - q: "What if the customer should already exist?"
+    a: "Query the parent table for the id you sent. A near match suggests a wrong value in code, while no match suggests a missing earlier insert."
+  - q: "Can deleting a row cause this same error?"
+    a: "Yes. Deleting a parent that children still reference breaks the same link, so SQLite blocks the delete with this message."
+  - q: "Should I remove the foreign key to avoid the error?"
+    a: "No. The constraint protects data quality. Repair the missing parent or the wrong id and keep the protection in place."
+---
+You fix this error by making the referenced parent row exist before inserting the child row. The database refused an order that pointed at a customer id with no matching customer. Either add the customer first, or correct the id you are sending. This guide was checked on 2026-12-15.
+
+This constraint is the database protecting your data. Without it, orders could point at customers who do not exist, and reports would quietly lose those rows. The error is annoying, but it is doing honest work.
+
+If this part feels new, {{link:CRS-0029}} gives the background in plain steps, and {{link:BLG-10204}} shows the same idea in a small example.
+
+<KeyFacts facts={[
+  { label: "Error type", value: "IntegrityError" },
+  { label: "Cause", value: "Parent row missing" },
+  { label: "Fix", value: "Insert parent or fix the id" },
+  { label: "Tested with", value: "Python 3.12.3 and SQLite" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## What this error means
+
+A foreign key links a child row to a parent row. Here each order carries a customer id that must match a customer. When no match exists, SQLite raises an integrity error and rejects the insert. Nothing is written for that statement.
+
+One SQLite detail matters. Foreign key checks must be switched on per connection with a pragma setting. Many tools enable them, and our test enabled them on purpose. If checks are off, bad rows slip in silently, which is worse than the error.
+
+You can strengthen this step with {{link:BLG-10057}}. The related guide {{link:BLG-10236}} covers the neighbouring case that often appears next.
+
+## Reproduce the error first
+
+This script builds two small tables in memory, adds one customer, then orders for a customer who does not exist.
+
+```python
+import sqlite3
+
+con = sqlite3.connect(":memory:")
+con.execute("PRAGMA foreign_keys = ON")
+con.executescript(
+    "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT);"
+    "CREATE TABLE orders (id INTEGER PRIMARY KEY, "
+    "customer_id INTEGER REFERENCES customers(id), item TEXT);"
+    "INSERT INTO customers VALUES (1, 'Amina');"
+)
+con.execute("INSERT INTO orders (customer_id, item) VALUES (99, 'Notebook')")
+```
+
+Running that code gives this result:
+
+```text
+sqlite3.IntegrityError: FOREIGN KEY constraint failed
+```
+
+We ran this with Python 3.12.3 and captured the message above. Customer 99 was never created, so the order had nowhere valid to point. The pragma line matters: without it, SQLite would have accepted the orphan order without complaint.
+
+Keep {{link:BLG-10031}} nearby while you practise. When the basic fix feels steady, {{link:BLG-10032}} adds the next layer.
+
+## Why it happens
+
+The usual cause is order of operations. Code inserts the child before the parent, perhaps because a form saved the order first. A second cause is a wrong id, such as a stale value from an old session or a mix up between two id columns.
+
+A third cause is deleting a parent that children still reference. The same constraint then blocks the delete. In every case the database is reporting a broken link between tables. Your job is to find which side of the link is wrong.
+
+<DataTable caption="Common causes of the foreign key failure" columns={["Situation", "What is missing", "Repair"]} rows={[["Child inserted first", "Parent row", "Insert parent, then child"], ["Wrong id sent", "Matching parent", "Correct the id value"], ["Parent deleted early", "Parent for existing children", "Keep parent or move children"], ["Checks switched off", "Protection itself", "Enable the pragma per connection"]]} />
+
+Each row names a different repair. Guessing wastes time, so check which situation you are in before editing.
+
+<Callout type="warning" title="Never fix this by deleting data blindly">
+  Deleting child rows or parents to silence the error can destroy real records. Back up first, inspect the linked rows, and only then decide.
+</Callout>
+
+A useful companion here is {{link:BLG-10033}}. Pair it with {{link:BLG-10066}} when you want a second worked view of the problem.
+
+## Fix it in order
+
+### Step 1: Read the id your code is sending
+
+Print the customer id right before the insert. Compare it with the ids that exist in the parent table. A quick select for that id tells you whether the parent is missing or the value is wrong.
+
+### Step 2: Check the parent table directly
+
+Query the customers table for the id in question. If a similar customer exists under another id, your code likely picked the wrong value. If nobody matches, the parent insert never happened or failed earlier.
+
+### Step 3: Insert the parent first, or correct the id
+
+Create the customer, capture the new id, and use that id for the order. Use the id returned by the insert rather than guessing. When the customer already exists, fix the code that chose the wrong id.
+
+### Step 4: Keep foreign key checks switched on
+
+Run the pragma on every new connection in your app. Then rerun the failing insert and confirm the order row exists with the right customer link.
+
+Before you move on, compare your code with {{link:BLG-10235}}. Then read {{link:BLG-10065}} to see how the pattern changes in real projects.
+
+## Worked example: the repaired version
+
+Here is the repaired flow. The customer exists first, and the order points at that real id.
+
+```python
+import sqlite3
+
+con = sqlite3.connect(":memory:")
+con.execute("PRAGMA foreign_keys = ON")
+con.executescript(
+    "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT);"
+    "CREATE TABLE orders (id INTEGER PRIMARY KEY, "
+    "customer_id INTEGER REFERENCES customers(id), item TEXT);"
+    "INSERT INTO customers VALUES (1, 'Amina');"
+)
+con.execute("INSERT INTO orders (customer_id, item) VALUES (1, 'Notebook')")
+print(con.execute("SELECT * FROM orders").fetchall())
+```
+
+The repaired code prints:
+
+```text
+[(1, 1, 'Notebook')]
+```
+
+The order inserted cleanly in our test and the select proves the row landed. The only change from the failing version is the customer id, which now matches a real parent. Small change, complete repair.
+
+The course path in {{link:BLG-10008}} places this skill in order. The shorter guide {{link:BLG-10096}} is handy for a quick review.
+
+## How to stop it coming back
+
+Insert parents before children as a habit, ideally inside one transaction. A transaction groups the writes so either all of them land or none do. That prevents half finished records when something fails midway.
+
+Validate ids at the edge of your app. When a form or request carries a customer id, confirm it exists before building child rows. A friendly message beats a database error for the person using your app.
+
+If this part feels new, {{link:BLG-10049}} gives the background in plain steps, and {{link:CRS-0029}} shows the same idea in a small example.
+
+## A calm method for this kind of error
+
+Start by copying the exact message before you edit anything. The wording of this IntegrityError is evidence, not decoration. It names the operation that failed and usually points at the value or line that caused the trouble. Saving that exact text also lets you prove later that the same failure is gone, rather than a different failure hiding in its place.
+
+Next, shrink the problem until it fits in a few lines. Remove unrelated screens, files and calculations, but keep the input that triggers the failure. A small example runs fast, reads clearly, and makes each experiment honest. If the small version passes, add pieces back one at a time until the failure returns. The piece that brings it back deserves your attention.
+
+Change one thing per run in your Python script. When you edit three places at once and the message changes, you cannot tell which edit mattered. One change per run feels slower for a minute and saves far more time across the whole repair. Write down each attempt and its result in a short log. Memory quietly edits itself when you are frustrated, while a log stays exact.
+
+You can strengthen this step with {{link:BLG-10204}}. The related guide {{link:BLG-10057}} covers the neighbouring case that often appears next.
+
+Verify the fix with the original failing input first. Then test the nearby cases: the empty case, the normal case, and the case that worked before your edit. A repair that only passes the happy path may have moved the bug rather than removed it. Keep the failing input as a small test when your project has tests, so future edits announce the problem at once.
+
+Keep the repair as small as the evidence allows. A narrow fix that removes this IntegrityError and passes the neighbouring cases is easier to review than a broad rewrite. Broad rewrites mix proven changes with guesses, and guesses are how one error trades places with another. If a larger cleanup is truly needed, land the narrow repair first and clean up second, with the tests from the repair guarding both steps.
+
+Finally, leave a trail for the next reader. A short comment or commit message naming the cause helps more than a comment repeating the code. Say what input triggered the failure and what guard now handles it. Future you, meeting the same message at midnight, will be grateful for that one honest sentence. Good notes turn a single repair into lasting knowledge for the whole project, and they cost less than a minute to write while the evidence is still fresh in your mind.
+
+One more habit pays off with this IntegrityError: read the message as a sentence with a subject and a verb. Ask what acted, what it acted on, and what it expected instead. That reading turns a wall of text into a checklist. Most error messages in this family answer all three questions when read slowly, and the repair usually follows from the third answer.
+
+If the same message returns later, do not restart from zero. Compare the new input with the input from this repair. The difference between them is usually the clue. Check types, check where the value came from, and check whether a second copy of the code is running. Many repeat errors are really the same cause arriving through a new door.
+
+## Common mistakes
+
+### 1. Switching foreign key checks off to make it pass
+
+That removes the protection and lets orphan rows accumulate. Fix the link instead of disabling the guard.
+
+### 2. Deleting the parent to clean up
+
+Deleting a referenced parent triggers the same constraint and may erase needed history. Inspect children first.
+
+### 3. Guessing the new parent id
+
+Ids can skip values. Capture the id from the insert result instead of assuming the next number.
+
+### 4. Forgetting the pragma on a new connection
+
+Each connection needs foreign key checks enabled. One forgotten connection can write bad rows quietly.
+
+### 5. Catching the error and continuing silently
+
+The child row was not written. Log the failure and tell the user, or the missing order surfaces later as a mystery.
+
+## Go deeper
+
+Read the official sqlite3 guide: [Python sqlite3 module documentation](https://docs.python.org/3/library/sqlite3.html)
+
+Check how SQLite enforces foreign keys: [SQLite foreign key support](https://www.sqlite.org/foreignkeys.html)
+
+Keep {{link:BLG-10236}} nearby while you practise. When the basic fix feels steady, {{link:BLG-10031}} adds the next layer.
+
+## Frequently asked questions
+
+**Why did SQLite reject my insert?**
+
+The child row pointed at a parent id that does not exist. The foreign key constraint blocks orphan rows, so the insert was refused.
+
+**How do I switch foreign key checks on in SQLite?**
+
+Run the foreign_keys pragma with the value ON after opening each connection. The setting applies per connection, not to the whole file.
+
+**What if the customer should already exist?**
+
+Query the parent table for the id you sent. A near match suggests a wrong value in code, while no match suggests a missing earlier insert.
+
+**Can deleting a row cause this same error?**
+
+Yes. Deleting a parent that children still reference breaks the same link, so SQLite blocks the delete with this message.
+
+**Should I remove the foreign key to avoid the error?**
+
+No. The constraint protects data quality. Repair the missing parent or the wrong id and keep the protection in place.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

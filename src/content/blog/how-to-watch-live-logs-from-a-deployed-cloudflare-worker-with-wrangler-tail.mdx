@@ -1,0 +1,217 @@
+---
+id: BLG-12873
+title: "How to Watch Live Logs from a Deployed Cloudflare Worker with wrangler tail"
+slug: how-to-watch-live-logs-from-a-deployed-cloudflare-worker-with-wrangler-tail
+description: "Watch live logs from a deployed Cloudflare Worker with wrangler tail, send test requests, spot the failing path, and stop the tail safely."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+articleType: "How to"
+topics: ["wrangler tail", "worker logs", "live debugging"]
+entities: ["log stream", "test request", "status code", "console log"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "wrangler tail cloudflare worker live logs debug"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does wrangler tail do?"
+    a: "It streams log lines from your deployed Worker into your terminal as requests arrive. You watch real traffic and your own test requests in near real time."
+  - q: "How do I stop the tail?"
+    a: "Press Ctrl and C in the terminal. The stream ends, and the Worker keeps running normally for readers."
+  - q: "What should my Worker log?"
+    a: "Log the path, the status you returned, and a short note for failures. Never log passwords, tokens or personal details from readers."
+  - q: "Does tail show old logs from yesterday?"
+    a: "No, tail is a live stream from the moment you start it. For older records, use the logs features in the Cloudflare dashboard instead."
+  - q: "Can I filter the stream?"
+    a: "Yes, wrangler tail accepts options such as filtering by status. Filtering keeps a busy Worker readable while you hunt one failing path."
+---
+To watch live logs from a deployed Cloudflare Worker, run wrangler tail with your Worker name, then send test requests and read the lines as they stream in. Each request shows its path and outcome, so a failing route stands out quickly. Press Ctrl and C to stop the stream when you are done.
+
+Local testing cannot reproduce everything. Real traffic brings odd paths, missing headers and data shapes you never imagined. A live log stream shows the deployed Worker meeting those requests, which is exactly the evidence debugging needs.
+
+The course {{link:CRS-0001}} explains how requests travel across the internet. What Cloudflare is sits in {{link:BLG-10074}}, deploying a site for free is covered in {{link:BLG-10073}}, and finding why a site is slow is covered in {{link:BLG-10069}}.
+
+<KeyFacts facts={[
+  { label: "Command", value: "wrangler tail plus Worker name" },
+  { label: "Shows", value: "Live requests and console output" },
+  { label: "Stop with", value: "Ctrl and C in the terminal" },
+  { label: "History", value: "None, stream starts when you do" },
+  { label: "Log safely", value: "Path and status, never secrets" },
+  { label: "Busy Worker", value: "Filter by status or search text" },
+]} />
+
+## Why live logs beat guessing
+
+A deployed Worker fails in ways your laptop never sees. A reader requests a path with a trailing slash you did not expect. A form sends a field your code assumed always exists. The error only exists in production, so the evidence must come from production too.
+
+Live logs turn that evidence into a stream you can watch. You send a request, a line appears. You fix the code, deploy, send the same request, and watch the line change. That tight loop is the fastest honest debugging there is.
+
+Wrangler was not run for this article, because there is no Cloudflare account in the writing workspace. The commands below follow the wrangler documentation on developers.cloudflare.com. Output shapes are labelled as sample output, not captured from a real Worker.
+
+Storing a Worker secret safely is covered in {{link:BLG-12673}}. Secrets belong in that system, never in log lines, a point this article returns to shortly.
+
+## Step 1: add useful log lines first
+
+Tail can only show what your Worker prints. Before tailing, make sure the Worker logs the facts you will need. The path, the method and the status you returned cover most debugging. A short note on failure branches helps even more.
+
+```js
+export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    console.log("request", request.method, url.pathname);
+    if (url.pathname === "/api/count") {
+      console.log("count route ok");
+      return Response.json({ ok: true });
+    }
+    console.log("no route matched", url.pathname);
+    return new Response("Not found", { status: 404 });
+  },
+};
+```
+
+Notice what is not logged. No headers, no cookies, no request body. Those can carry tokens and personal details. Log the shape of the request, not its private contents.
+
+Keep log lines short and searchable. A consistent prefix or route name lets you filter later. Debugging a slow page in browser tools is covered in {{link:BLG-12245}}, and the same discipline applies here: measure first, change second.
+
+## Step 2: start the tail and send test requests
+
+Deploy the Worker, then start the stream from your project folder. The command names the Worker you want to watch.
+
+```bash
+npx wrangler tail my-worker
+```
+
+Leave that terminal open. In a second terminal, or in your browser, request the routes you care about. Request a known good path first, then the path you suspect. Each request should produce lines in the tail within moments.
+
+Sample output, labelled as sample because no live Worker was tailed here, looks like this in shape.
+
+```text
+GET https://my-worker.workers.dev/api/count - Ok
+  (log) request GET /api/count
+  (log) count route ok
+GET https://my-worker.workers.dev/api/missing - Ok
+  (log) request GET /api/missing
+  (log) no route matched /api/missing
+```
+
+Read the sample as a story. The count route matched and logged its success note. The missing route fell through to the not found branch, and the log names the exact path. That path is your clue: perhaps a link on your site points at the wrong address.
+
+Rolling back a bad deploy is covered in {{link:BLG-10674}}. If the tail shows every route failing after a deploy, rollback first and debug second, so readers stop hitting the broken version.
+
+## Step 3: filter when traffic is busy
+
+A popular Worker produces a river of lines. Reading the whole river is hopeless, so filter it. Wrangler tail accepts options, including filtering by outcome status and searching log text. Check the command reference for the exact flags in your wrangler version.
+
+A practical pattern is to filter for errors while you reproduce a problem. Send your test requests, watch only the failures, and fix until the failures stop. Then remove the filter for one final check that normal traffic looks healthy.
+
+Environment variables on Pages are covered in {{link:BLG-11473}}. The same care applies to Workers: a missing variable often shows up in logs as an undefined value on one route only, which the tail makes visible.
+
+<DataTable caption="What to log, what to filter, and what to never log" columns={["Kind", "Examples", "Why"]} rows={[["Always log", "Method, path, returned status", "Identifies the failing route fast"], ["Log on failure", "Branch name, short reason", "Shows which check rejected the request"], ["Filter by", "Error status, search text", "Keeps a busy stream readable"], ["Never log", "Tokens, passwords, cookies, bodies", "Logs get shared and stored"]]} />
+
+## Worked example: the counter route that 404s
+
+Imagine a view counter Worker that worked yesterday. Today the count on articles stopped moving. The code did not change, so something around it did. The tail is how you find out what.
+
+Start the tail and open an article. The stream shows requests arriving, but every line says no route matched, with a path ending in a trailing slash. Your page now calls the route with a slash, while the Worker matches the path without one. A site update changed the link shape.
+
+The fix is small. Normalise the path in the Worker by trimming a trailing slash before matching, or update the page to call the original path. Deploy, reload the article, and watch the tail show the count route succeeding.
+
+Choosing between Pages and Workers is covered in {{link:BLG-70035}}. Whichever hosts your code, this loop of tail, test request, fix and retest stays the same.
+
+<Callout type="warning" title="Stop the tail before sharing output">
+  Log lines can contain reader paths and other details you did not intend to publish. Stop the stream, review any output you paste into issues or chats, and remove anything private first.
+</Callout>
+
+## Reading failures like a detective
+
+Group the lines by outcome. A wall of successes with a few failures points at specific paths or inputs. Failures on every request point at the deploy itself, such as a syntax error or a missing binding.
+
+Match timestamps to your own actions. Lines that appear exactly when you send a test request are yours. Lines arriving without you explain real reader traffic, which may include bots probing paths that never existed. Bot 404s are noise, not bugs.
+
+When a failure surprises you, add one more log line at the decision point and redeploy. Debugging is a conversation with the running code. Each new line answers the question the last line raised.
+
+Keep the extra logging after the fix if it is cheap and safe. Path and status lines cost little and pay off at the next incident. Remove only the noisy temporary lines.
+
+## Tail limits to plan around
+
+Tail is live only. It cannot replay yesterday, so start it before you reproduce a problem, not after. For historical records, use the observability features in the Cloudflare dashboard, which the documentation describes alongside real time logs.
+
+The stream also depends on your connection. If your network drops, the tail ends, while the Worker keeps serving readers. Restart the tail and resend your test requests. Nothing about the Worker changed while you were disconnected.
+
+Very high traffic can overwhelm a terminal. Filters are the answer, plus short test windows. Tail for minutes while you investigate, not for hours as a background habit.
+
+## Building a small debugging routine
+
+Turn tail into a routine rather than a panic tool. When a report arrives, write down the exact path and time from the report. Start the tail, reproduce the request yourself, and compare the log line with the report. Matching path and outcome means you are looking at the same failure.
+
+Change one thing at a time between test requests. If you edit the route, the binding and the page link together, the log cannot tell you which change fixed it. Single changes keep the evidence clean, and the tail rewards that discipline with clear before and after lines.
+
+Write the finding down while the stream is still open. Note the failing path, the log line that exposed it, and the fix you deployed. That note becomes the first place to look when a similar report arrives, and it teaches teammates the pattern without a meeting.
+
+End the session deliberately. Send one final good request, watch it succeed, then stop the tail. Leaving streams running in forgotten terminals wastes resources and risks private output sitting on screen.
+
+## What good log lines look like
+
+A good log line answers three questions at a glance. Which route handled the request, what outcome was returned, and, for failures, which check decided it. If a line needs the code open beside it to make sense, it is too vague.
+
+Use steady wording across routes. The same prefix and the same field order make filtering and scanning fast. Free form sentences feel friendly while writing code and become noise during an incident.
+
+Include a short request marker when a route does several steps. One identifier repeated across its lines lets you follow a single request through a busy stream. Generate it per request and log it at each decision point.
+
+Review your log lines after the first real incident. The lines you wished existed are the ones to add. The lines you scrolled past every time are candidates for removal. Logging improves fastest when it is edited against real debugging, not imagined cases.
+
+## Common mistakes
+
+### 1. Tailing before adding log lines
+
+A silent Worker produces a silent stream. Add path and status logging first, deploy, then tail.
+
+### 2. Logging secrets and request bodies
+
+Tokens and personal details in logs spread further than you expect. Log the shape of requests, never their private contents.
+
+### 3. Expecting history from a live stream
+
+Tail starts when you start it. Reproduce the problem while it runs, or use dashboard logs for older events.
+
+### 4. Reading an unfiltered busy stream
+
+Thousands of lines hide the one failure you need. Filter by status or search text while you investigate.
+
+### 5. Sharing raw output without reviewing it
+
+Paths and details can leak into public issues. Stop the tail, review the text, and trim before sharing.
+
+## Go deeper
+
+Read the command reference: [Wrangler commands on Cloudflare Docs](https://developers.cloudflare.com/workers/wrangler/commands/)
+
+Read the logging guide: [Real time logs on Cloudflare Docs](https://developers.cloudflare.com/workers/observability/logs/real-time-logs/)
+
+Continue with {{link:BLG-10074}}, {{link:BLG-12673}} and {{link:BLG-10674}}. Practise by tailing a test Worker, requesting one good path and one missing path, and matching each log line to the request that caused it.
+
+## Frequently asked questions
+
+**What does wrangler tail do?**
+
+It streams log lines from your deployed Worker into your terminal as requests arrive. You watch real traffic and your own test requests in near real time.
+
+**How do I stop the tail?**
+
+Press Ctrl and C in the terminal. The stream ends, and the Worker keeps running normally for readers.
+
+**What should my Worker log?**
+
+Log the path, the status you returned, and a short note for failures. Never log passwords, tokens or personal details from readers.
+
+**Does tail show old logs from yesterday?**
+
+No, tail is a live stream from the moment you start it. For older records, use the logs features in the Cloudflare dashboard instead.
+
+**Can I filter the stream?**
+
+Yes, wrangler tail accepts options such as filtering by status. Filtering keeps a busy Worker readable while you hunt one failing path.

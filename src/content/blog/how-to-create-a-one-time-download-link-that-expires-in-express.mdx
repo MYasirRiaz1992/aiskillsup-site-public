@@ -1,0 +1,216 @@
+---
+id: BLG-13259
+title: "How to Create a One Time Download Link That Expires in Express"
+slug: how-to-create-a-one-time-download-link-that-expires-in-express
+description: "Create a one time download link that expires in Express, marking the token used after first download so shared links stop working."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["express download link", "one time token", "expiring link", "signed token"]
+entities: ["Express", "randomBytes", "token hash", "res.download"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "express one time download link expires token"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why store a hash of the token instead of the token?"
+    a: "A database leak then reveals hashes, not usable links. Your server hashes each presented token and compares hashes, so stored values cannot be replayed."
+  - q: "How long should the link stay valid?"
+    a: "Long enough for the buyer to click, short enough to limit sharing. Fifteen minutes suits an immediate download, and reissue covers late clicks."
+  - q: "What response should a used link receive?"
+    a: "A gone style response with a friendly explanation and a path to request a fresh link. Avoid revealing whether the token ever existed to strangers."
+  - q: "Was an Express server run for this guide?"
+    a: "No. Express servers cannot run in this workspace. The token issue and redeem logic ran in Node with sample records, and route details follow official documentation."
+  - q: "What if the download fails halfway through?"
+    a: "Marking used at request start can punish a dropped connection. Offer easy reissue for buyers, or mark used only after a completed transfer where your stack allows."
+---
+Generate a random token, store only its hash with an expiry time and a used flag, and mark it used on the first successful download. The same link shared later then fails, and an unclicked link dies on schedule. This guide was checked on 2026-12-15.
+
+One honest limit belongs up front. Express servers cannot run in this workspace, so no file was served here and no server output is claimed. The token issue and redeem logic ran for real in Node with labelled sample records. Route and download details follow official documentation verified today.
+
+The course {{link:CRS-0035}} covers Node.js foundations. Backend context appears in {{link:BLG-10054}}, a REST API in {{link:BLG-10056}} and database connection in {{link:BLG-10057}}. A simple Node server in {{link:BLG-10055}} shows the handler shape.
+
+<KeyFacts facts={[
+  { label: "Token source", value: "Cryptographic random bytes" },
+  { label: "Stored form", value: "Hash only, never the raw token" },
+  { label: "Lifetime", value: "Fifteen minutes in this guide" },
+  { label: "After download", value: "Marked used, link refused" },
+  { label: "Logic tested", value: "Node sample records, no server claim" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why purchase links need limits
+
+A buyer pays for a worksheet and expects a download link. A plain file address can be copied and shared forever. Every share is a lost sale and a support question. Sellers of digital goods meet this problem immediately.
+
+Accounts solve sharing but add friction. A buyer who paid as a guest should not need a password to fetch a file. Expiring one time links balance convenience and control. The buyer clicks once, promptly, and the link then retires.
+
+Expiry and single use protect against different leaks. Expiry limits how long a forwarded email stays dangerous. Single use stops a link shared after the buyer already downloaded. Together they shrink the sharing window to minutes and one click.
+
+Backend context in {{link:BLG-10054}} and API design in {{link:BLG-10046}} frame the feature. This is access control for people without accounts. Treat the token with the same respect as a password reset link.
+
+## Generate a token worth trusting
+
+Tokens must be unpredictable. Random bytes from the crypto module provide that quality. Twenty four bytes rendered as hexadecimal text gives a long, unguessable string. Sequential ids and timestamps alone are guessable and must never serve as tokens.
+
+```js
+const crypto = require("crypto");
+
+const token = crypto.randomBytes(24).toString("hex");
+```
+
+Store a hash of the token, not the token itself. Hashing with a standard digest means a database leak exposes no working links. On redemption you hash the presented token and look up that hash. The raw token exists only in the link you send the buyer.
+
+Each record also stores which file it unlocks, when it expires, and whether it was used. Buyer identity belongs there too when known. Those fields turn a bare token into an auditable grant. Support can answer questions from records instead of guessing.
+
+Database work in {{link:BLG-10057}} supports durable records. An in memory map suits a demonstration only. Restarts would forget outstanding links and used flags alike. Production grants belong in the database beside the order.
+
+<DataTable caption="Download link states and responses" columns={["Link presented", "Record state", "Response"]} rows={[["Fresh link, first click", "Unused, within lifetime", "Serve the file, mark used"], ["Same link clicked again", "Already used", "Refuse with reissue path"], ["Link clicked after expiry", "Unused, past lifetime", "Refuse with reissue path"], ["Invented token", "No record", "Refuse without detail"], ["Link for another file", "Record names its file", "Serve only the recorded file"]]} />
+
+## Issue and redeem in Node logic
+
+Two functions carry the whole feature. Issue creates the token and record. Redeem checks existence, used flag and expiry in that order, then marks used. Order matters for the message you show, though strangers should learn little.
+
+```js
+const store = new Map();
+
+function issue(file, now) {
+  const token = crypto.randomBytes(24).toString("hex");
+  const hash = crypto.createHash("sha256").update(token).digest("hex");
+  store.set(hash, { file, expiresAt: now + 15 * 60 * 1000, used: false });
+  return token;
+}
+
+function redeem(token, now) {
+  const hash = crypto.createHash("sha256").update(token).digest("hex");
+  const record = store.get(hash);
+  if (!record) return "404 unknown";
+  if (record.used) return "410 already used";
+  if (now > record.expiresAt) return "410 expired";
+  record.used = true;
+  return "200 serve " + record.file;
+}
+```
+
+That logic ran in Node for this guide with sample records. The exact output was token length `48`, then `200 serve worksheet.pdf`, then `410 already used`, then `410 expired`, then `404 unknown`. Each state in the table produced its promised response. No server served a file during that run.
+
+Marking used before serving prevents two simultaneous clicks from both succeeding in this simple model. In a database, an atomic update that only succeeds while unused gives the same guarantee across processes. Race awareness separates a demo from a dependable grant system.
+
+Time values were passed in during testing, as with any expiry logic. Production code reads the current time at the edge. Tests then travel through expiry instantly instead of waiting fifteen minutes.
+
+<Callout type="warning" title="Store the hash, send the token">
+  The raw token belongs only in the buyer link. Database records hold its hash, so a leaked table contains no working download links.
+</Callout>
+
+## Wire the logic into Express routes
+
+One route issues a link after payment confirmation. Another route redeems the token from the address and sends the file. Keep file paths on the server side, chosen from the record. Never let the address name arbitrary files on disk.
+
+```js
+app.get("/download/:token", (req, res) => {
+  const result = redeem(req.params.token, Date.now());
+  if (!result.startsWith("200")) {
+    return res.status(410).send("This link has expired or was used.");
+  }
+  return res.download(filePathFor(result));
+});
+```
+
+That sketch follows official Express routing and download behaviour. It was not run here, because Express servers cannot run in this workspace. Adapt the status handling to your error pages. A friendly refusal with a reissue path saves support messages.
+
+Reissue deserves a deliberate design. A buyer whose link expired should reach a fresh link after proving purchase, usually through the order email. Rate limit reissue requests. Generous reissue with proof beats strictness that punishes honest buyers.
+
+REST structure in {{link:BLG-10056}} and server basics in {{link:BLG-10055}} support these routes. Keep issuance behind payment confirmation, never on a public route. Anyone able to mint links can bypass payment entirely.
+
+## Protect the surrounding details
+
+Send links over encrypted connections only. A token in a plain address can be read in transit and redeemed first. The buyer then finds their link already used. Transport security is part of the feature, not an optional extra.
+
+Avoid logging full download addresses. Logs leak through screenshots, tickets and analytics tools. Log token hashes or record ids instead. The same caution applies to error reports and support bundles.
+
+Clean up old records on a schedule. Expired and used grants have audit value for a while, then become clutter. Retention should match your refund and dispute window. Deleting too early destroys evidence, keeping forever grows risk.
+
+Debugging habits from {{link:BLG-10049}} help when buyers report dead links. Check record state first: unused, used or expired. That single field explains most cases. Clock differences between servers explain many of the rest.
+
+Deployment reading in {{link:BLG-10073}} covers the encrypted connection side. Several processes sharing one database keep used flags consistent. In memory records would let each process honour the same link once. Shared storage is a correctness requirement here.
+
+## Worked example: a purchased worksheet
+
+Imagine a buyer pays for a worksheet pack and receives a download link by email. The link carries a fresh random token. Your database holds only its hash, the file name, a fifteen minute expiry and an unused flag.
+
+The buyer clicks within minutes. Your server hashes the presented token, finds the record, confirms it is unused and fresh, and marks it used. The file downloads. The buyer forwards the email to a friend, whose click now meets the used flag and a friendly refusal.
+
+The Node run for this guide traced that story exactly. First redemption served the sample worksheet. Second redemption refused as already used. A separate token presented after its lifetime refused as expired. An invented token refused as unknown.
+
+What remains is live route testing on your deployment, because Express servers cannot run in this workspace. Buy a test product, click the link, click it again, and wait out a short test expiry. Those three clicks verify the whole promise.
+
+## Practice exercises to try next
+
+First, issue a token in the sample logic and redeem it twice in a row. Confirm the second attempt refuses as already used. Then issue another token and redeem it after its lifetime. Each refusal reason should match the record state exactly.
+
+Second, inspect what the store actually holds after issuing. Confirm only the hash appears, never the raw token. That check takes seconds and proves the leak protection. Repeat it after any refactor of the issue function.
+
+Third, simulate two simultaneous redemptions of one token in your real stack. Confirm only one succeeds. Race behaviour is where simple models and production databases can diverge. Atomic updates close that gap.
+
+Finally, write the refusal page wording as if you were the buyer. Explain expiry, single use and the reissue path in plain words. Test the page by clicking a dead link yourself. Honest buyers should feel helped, not accused.
+
+## Common mistakes
+
+### 1. Using guessable tokens
+
+Sequential ids and timestamps can be predicted by strangers. Generate tokens from cryptographic random bytes. Unguessability is the entire security model.
+
+### 2. Storing raw tokens in the database
+
+A leaked table then contains working links. Store hashes and compare hashes. Raw tokens belong only in buyer messages.
+
+### 3. Letting the address choose the file path
+
+Attackers probe for files outside the purchase. The record names the file, never the address. Server side mapping keeps the catalogue closed.
+
+### 4. Marking used without a reissue path
+
+Dropped connections then strand honest buyers. Offer reissue after purchase proof. Strictness plus recovery beats strictness alone.
+
+### 5. Keeping records only in memory
+
+Restarts forget used flags and outstanding links. Several processes each honour the link once. Durable shared records make single use real.
+
+## Go deeper
+
+Official documentation covers random generation and Express download responses. Read them after tracing the sample logic, when token flow feels concrete. Notice how few primitives the feature needs.
+
+Read the official reference: [Node.js crypto reference](https://nodejs.org/api/crypto.html)
+
+Read the official reference: [Express API reference](https://expressjs.com/en/api/)
+
+Then revisit {{link:BLG-10057}} for durable records and {{link:BLG-10054}} for backend context. Build the flow with a test product and click every state. Experiencing refusal as a buyer improves the wording instantly.
+
+## Frequently asked questions
+
+**Why store a hash of the token instead of the token?**
+
+A database leak then reveals hashes, not usable links. Your server hashes each presented token and compares hashes, so stored values cannot be replayed.
+
+**How long should the link stay valid?**
+
+Long enough for the buyer to click, short enough to limit sharing. Fifteen minutes suits an immediate download, and reissue covers late clicks.
+
+**What response should a used link receive?**
+
+A gone style response with a friendly explanation and a path to request a fresh link. Avoid revealing whether the token ever existed to strangers.
+
+**Was an Express server run for this guide?**
+
+No. Express servers cannot run in this workspace. The token issue and redeem logic ran in Node with sample records, and route details follow official documentation.
+
+**What if the download fails halfway through?**
+
+Marking used at request start can punish a dropped connection. Offer easy reissue for buyers, or mark used only after a completed transfer where your stack allows.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

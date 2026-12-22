@@ -1,0 +1,190 @@
+---
+id: BLG-12729
+title: "How to split fine tuning examples into training and validation sets"
+slug: how-to-split-fine-tuning-examples-into-training-and-validation-sets
+description: "Split fine tuning examples so validation cases stay unseen and near duplicates do not leak. Follow a seeded shuffle of 200 labelled examples."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+articleType: "How to"
+topics: ["training validation split", "fine tuning data", "data leakage", "stratified split"]
+entities: ["validation set", "training set", "scikit-learn", "fine tuning"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "split fine tuning examples training validation sets"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why keep a validation set at all?"
+    a: "It measures how the tuned model handles examples it never trained on. Without it, you only know the model memorised the training set."
+  - q: "What split ratio should you use?"
+    a: "A common starting point is 80 percent training and 20 percent validation. Small datasets need care so validation still covers every category."
+  - q: "What is leakage in a split?"
+    a: "Leakage is when validation information reaches training, often through near duplicate examples landing on both sides of the split."
+  - q: "Should you shuffle before splitting?"
+    a: "Yes, with a recorded random seed. Shuffling spreads categories evenly, and the seed makes the split reproducible."
+  - q: "Can validation examples join training later?"
+    a: "Only after final evaluation, and then you lose your honest measuring set. Keep a fresh held out set for the next round."
+---
+
+To split fine tuning examples into training and validation sets, shuffle the labelled examples with a recorded seed, hold back a share the model never trains on, and keep near duplicate prompts on the same side of the split. The training set teaches. The validation set judges. If the judge has seen the lesson, the score lies.
+
+This article divides 200 invented labelled examples with a real seeded shuffle in Python and quotes the exact counts. The examples are sample data with invented labels. No model was fine tuned, so no training scores are claimed. The split arithmetic and the leakage check are real computed results.
+
+The course {{link:CRS-0022}} covers language models. Read {{link:BLG-10172}} for fine tuning, {{link:BLG-10171}} for the RAG alternative, and {{link:BLG-10165}} for the deep learning background.
+
+<KeyFacts facts={[
+  { label: "Sample size", value: "200 invented labelled examples" },
+  { label: "Split used", value: "160 training, 40 validation" },
+  { label: "Seed", value: "42, recorded for reproducibility" },
+  { label: "Categories", value: "4 intents, 50 examples each" },
+  { label: "Plain shuffle result", value: "Validation counts 14, 5, 9, 12" },
+  { label: "Stratified result", value: "Exactly 10 per category" },
+]} />
+
+## What each set is for
+
+The training set is the material the model learns from during fine tuning. The validation set is held back. After tuning, you run the model on validation examples and score the outputs. Because the model never trained on them, the score estimates performance on new, similar requests. A validation set in fine tuning is explained further in {{link:BLG-11131}}.
+
+Without validation, you can only measure training performance. A model can memorise training examples and score perfectly while failing on anything new. That is the same memorising trap dropout fights in {{link:BLG-12725}}, seen from the data side. Held out examples are how you catch it.
+
+Keep three roles separate in your head. Training teaches. Validation guides choices such as epochs, learning rate and checkpoint selection. A final test set, if you have one, is touched once at the end. Tuning decisions made by peeking at the test set quietly turn it into validation data. The general train and test split method is covered in {{link:BLG-10515}}.
+
+## Worked example: 200 examples, seeded shuffle
+
+The invented dataset holds 200 labelled support examples. Four intents appear 50 times each: refund, delivery, account and billing. The goal is an 80 to 20 split, which means 160 training examples and 40 validation examples. Shuffle the positions with seed 42, take the first 40 shuffled positions as validation, and count the intents on each side.
+
+```python
+import random
+from collections import Counter
+
+intents = ["refund", "delivery", "account", "billing"]
+examples = [intents[i // 50] for i in range(200)]
+
+rng = random.Random(42)
+order = list(range(200))
+rng.shuffle(order)
+validation = sorted(order[:40])
+training = sorted(order[40:])
+
+print("training", len(training), "validation", len(validation))
+print("validation counts", Counter(examples[i] for i in validation))
+print("training counts", Counter(examples[i] for i in training))
+```
+
+Running that code prints the exact result below.
+
+```text
+training 160 validation 40
+validation counts Counter({'refund': 14, 'billing': 12, 'account': 9, 'delivery': 5})
+training counts Counter({'delivery': 45, 'account': 41, 'billing': 38, 'refund': 36})
+```
+
+The sizes are exactly right and the mix is not. Validation holds 14 refund examples but only 5 delivery examples, even though the full dataset is balanced. Randomness does that at this scale. A validation score from this split mostly measures refund and billing behaviour. Delivery weakness could hide behind the small count.
+
+The fix is a stratified split. Shuffle within each category separately and take the same share from each. With 50 examples per intent and a 20 percent holdout, that is exactly 10 validation examples per intent, 40 in total, and 40 training examples per intent. Python confirms the stratified counts are 10, 10, 10 and 10. Scikit-learn documentation for train_test_split describes a stratify option that does this for you, and its cross validation guide explains related methods.
+
+<DataTable
+  caption="Intent counts for plain and stratified splits of the 200 sample examples"
+  columns={["Intent", "Plain shuffle validation", "Stratified validation"]}
+  rows={[
+    ["refund", "14", "10"],
+    ["delivery", "5", "10"],
+    ["account", "9", "10"],
+    ["billing", "12", "10"],
+    ["Total", "40", "40"],
+  ]}
+/>
+
+## Stop near duplicates leaking across
+
+Stratification fixes balance. It does not fix leakage. Suppose two validation prompts are near copies of training prompts, differing by one word or a swapped order number. The model effectively memorised them during training. Validation scores inflate, and you ship with false confidence.
+
+In the sample data, plant six near duplicate pairs at known positions and check the plain shuffle. Two of the six pairs land split across training and validation. That is leakage measured, not imagined. A third of the planted pairs crossed the line under an ordinary shuffle.
+
+The defence is group aware splitting. Give every near duplicate cluster a group identifier before splitting. Assign whole groups to one side only. The same rule applies to examples from one customer, one conversation or one source document, since those share phrasing and facts. Deduplicate exact copies first, then group the near copies that remain. Preparing the data file itself is covered in {{link:BLG-11929}} and {{link:BLG-10529}}.
+
+<Callout type="warning" title="Duplicates make validation flatter you">
+  If validation prompts resemble training prompts too closely, the score measures memory, not skill. Group near duplicates before you split, not after you celebrate.
+</Callout>
+
+## A repeatable splitting routine
+
+First, clean the dataset. Remove exact duplicates, fix labels and drop broken examples. A training example and what makes a good one is covered in {{link:BLG-11130}}. Second, attach group identifiers for near duplicates and shared sources. Third, choose the ratio. Eighty twenty is a sound default at this size. Very small datasets may need cross validation instead, explained in {{link:BLG-10519}}, where the holdout role rotates across folds.
+
+Fourth, shuffle with a recorded seed, stratified by category and respecting groups. Fifth, write the two sets to separate files and record the seed, ratio and counts with them. Future you must be able to rebuild the exact split. Sixth, freeze the validation set. Every later experiment uses the same judge, so scores stay comparable.
+
+How many examples you need overall is its own question, discussed in {{link:BLG-11728}}. Whatever the total, the validation share must cover every category you care about. Ten examples per intent can spot gross failure. It cannot measure small improvements precisely, so read small score differences with humility.
+
+## Using the split during tuning
+
+Train on the training set only. Evaluate checkpoints on validation. Pick the checkpoint with the best balanced validation result, watching per category scores, not only the average. A model that aces refunds and fails delivery needs data work, and the per intent counts tell you whether validation can even see the problem.
+
+Guard against forgetting at the same time. Add general behaviour prompts to your validation routine, as {{link:BLG-12728}} describes, so specialisation gains do not hide general losses. Whether tuning truly improved the model is judged in {{link:BLG-10729}}.
+
+Resist folding validation data back into training for a final run unless you replace it with a fresh holdout. The extra examples help slightly. Losing your honest judge hurts more, especially on the next iteration.
+
+## Checking the split before you train
+
+A split deserves the same inspection as the data itself. Start with counts. Confirm the total, the training size, the validation size and the per category counts on both sides. The worked example shows why: a correct total hid validation counts ranging from 5 to 14. Print the table and read it before any training run spends money.
+
+Next, check overlap directly. Confirm no example identifier appears on both sides. Confirm no group identifier appears on both sides. Search for exact duplicate texts across the boundary with a hash of the normalised prompt. These checks take minutes in Python and catch the silent errors that inflate scores for months.
+
+Then read a sample from each side with human eyes. Look for label errors, truncated prompts and categories that mean different things in different files. Look for time leakage too: if examples carry dates, a random split may train on next month phrasing and validate on last month, which flatters the model compared with real future use. When time order matters, split by date instead and accept the harder test.
+
+Record everything about the split in a small manifest file. Include the seed, the ratio, the grouping rule, the counts and the date the split was made. Store the manifest with the dataset version. When a score changes between experiments, the manifest tells you whether the data moved or the model did.
+
+Finally, sanity check difficulty. Run the untuned base model on the validation set and record its score. That baseline shows how much headroom tuning has and catches broken labels early, since a base model scoring near zero on easy categories usually means the labels or format are wrong. Judging improvement against that baseline is the subject of {{link:BLG-10729}}. A split you have inspected this way becomes a trustworthy judge for every later decision.
+
+## Common mistakes
+
+### Splitting without shuffling
+
+Ordered data puts whole categories on one side. The first 40 examples here would all be refund cases. Always shuffle, with a seed you record.
+
+### Ignoring category balance
+
+A plain shuffle gave validation counts from 5 to 14 across balanced categories. Stratify so every category is measured fairly.
+
+### Letting near duplicates cross the line
+
+Two of six planted pairs leaked under a plain shuffle. Group duplicates and shared sources before splitting.
+
+### Tuning against the test set
+
+Repeated decisions based on test scores turn the test set into training guidance. Keep it sealed until the end.
+
+### Changing the split between experiments
+
+New splits make scores incomparable. Freeze the split, record the seed and reuse the same validation set.
+
+## Go deeper
+
+Read the scikit-learn reference for the split function: [train_test_split](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.train_test_split.html)
+Read the scikit-learn cross validation guide: [Cross-validation](https://scikit-learn.org/stable/modules/cross_validation.html)
+Then prepare the training file with {{link:BLG-11929}} and guard general skills with {{link:BLG-12728}}.
+
+## Frequently asked questions
+
+**Why keep a validation set at all?**
+
+It measures how the tuned model handles examples it never trained on. Without it, you only know the model memorised the training set.
+
+**What split ratio should you use?**
+
+A common starting point is 80 percent training and 20 percent validation. Small datasets need care so validation still covers every category.
+
+**What is leakage in a split?**
+
+Leakage is when validation information reaches training, often through near duplicate examples landing on both sides of the split.
+
+**Should you shuffle before splitting?**
+
+Yes, with a recorded random seed. Shuffling spreads categories evenly, and the seed makes the split reproducible.
+
+**Can validation examples join training later?**
+
+Only after final evaluation, and then you lose your honest measuring set. Keep a fresh held out set for the next round.

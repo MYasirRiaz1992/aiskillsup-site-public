@@ -1,0 +1,222 @@
+---
+id: BLG-13047
+title: "How to Retry a Failed API Request After a Short Wait with Fetch"
+slug: how-to-retry-a-failed-api-request-after-a-short-wait-with-fetch
+description: "Retry a failed fetch request up to three times with a short wait between attempts, logging each try so a temporary failure does not break the page."
+category: "Programming and Coding"
+subcategory: "APIs"
+articleType: "How to"
+topics: ["fetch retry", "API requests", "JavaScript fetch", "error handling"]
+entities: ["Fetch API", "JavaScript", "Promise", "HTTP status"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "retry failed api request fetch wait attempt again"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "How many retries are sensible?"
+    a: "Two or three attempts suit most pages. More retries delay the failure message and load the server, so stop early and report clearly."
+  - q: "Does fetch reject on a 404 response?"
+    a: "No. Fetch resolves for HTTP error statuses and rejects mainly on network failure. Check the ok property yourself and treat bad statuses as failures."
+  - q: "How long should the wait between attempts be?"
+    a: "Start short, such as half a second, and grow the wait each attempt. Growing waits give a struggling server room to recover."
+  - q: "Which requests are safe to retry?"
+    a: "Reading data is usually safe to repeat. Requests that create or charge things need care, because a retry might repeat the action twice."
+  - q: "What should the user see while retrying?"
+    a: "Show a calm loading or retrying message. Silence looks like a frozen page, while a short status keeps trust during the wait."
+---
+Retry a failed fetch request up to three times, waiting briefly between attempts, and log each try. A temporary network hiccup then heals itself instead of breaking the page. This guide was checked on 2026-12-15, and the retry logic was tested with a stand in fetch function.
+
+Networks fail in ordinary ways. A train enters a tunnel, a server restarts, a request times out. Without retries, each blip becomes an error message. With a few patient retries, most blips pass unnoticed.
+
+Retries need limits and judgement. Endless retrying hammers a struggling server and traps the user in silence. This guide builds a small helper with a fixed attempt count, a growing wait and clear logging.
+
+The course {{link:CRS-0011}} covers fetch from the ground up. A first fetch walkthrough lives in {{link:BLG-10047}}, API basics in {{link:BLG-10046}}, and REST ideas in {{link:BLG-10247}}. Promises in {{link:BLG-10214}} underpin everything that follows.
+
+<KeyFacts facts={[
+  { label: "Attempts", value: "Three total" },
+  { label: "Wait pattern", value: "Short, then growing" },
+  { label: "Failure signal", value: "Throw or bad status" },
+  { label: "Test method", value: "Stand in fetch function" },
+  { label: "Final failure", value: "Report to the user" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## What counts as a failure
+
+Fetch surprises beginners here. A 404 or 500 response still resolves the promise, because the network trip succeeded. Only network level problems, like a lost connection, reject the promise automatically.
+
+So a retry helper must check two things. Catch thrown errors from the network layer. Also inspect the response ok property, and treat a false value as a failure worth retrying or reporting.
+
+Not every bad status deserves a retry. A 404 means the thing does not exist, and asking again changes nothing. Server errors and network failures are the retry worthy kind, because time may heal them.
+
+Failed fetch errors are decoded in {{link:BLG-10089}}. CORS failures in {{link:BLG-10088}} look similar but need a different fix. Status confusion in {{link:BLG-10299}} explains why code can look right while responses say otherwise.
+
+## A small wait helper
+
+JavaScript has no built in pause for async code, so build one from a promise and setTimeout. The helper returns a promise that resolves after the given milliseconds. Awaiting it pauses your function without freezing the page.
+
+```js
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+```
+
+That one line carries the whole waiting idea. Timers in the browser and Node both support setTimeout. Async and await habits from {{link:BLG-10215}} make the pause read like ordinary sequential code.
+
+Choose waits that grow. Half a second, then one second, then two seconds is a gentle pattern. Growing waits respect a recovering server and still feel responsive to the user.
+
+<DataTable caption="Retry attempts and waits in this guide" columns={["Attempt", "Wait before it", "If it fails"]} rows={[["First", "None", "Log and wait briefly"], ["Second", "Short wait", "Log and wait longer"], ["Third", "Longer wait", "Log and give up"], ["After third", "No more waits", "Show a clear message"]]} />
+
+The table shows the contract. Three attempts, two waits, then an honest failure message. Users prefer a clear ending over an endless spinner.
+
+<Callout type="tip" title="Log every attempt">
+  A short console line per attempt turns mystery failures into readable stories. Include the attempt number and the reason. Future you, reading logs at midnight, will be grateful.
+</Callout>
+
+## The retry helper
+
+Wrap fetch in a loop that counts attempts. Each pass tries the request, checks the status, and returns on success. Failures log, wait, and loop again until attempts run out.
+
+```js
+async function fetchWithRetry(url, attempts = 3) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return res;
+    } catch (error) {
+      console.log("attempt", attempt, "failed:", error.message);
+      if (attempt === attempts) throw error;
+      await wait(500 * attempt);
+    }
+  }
+}
+```
+
+Read the catch block carefully. It logs the failure, rethrows on the final attempt, and otherwise waits before looping. The wait grows with the attempt number, giving later tries more breathing room.
+
+Callers use the helper like ordinary fetch. Await it inside a try block, then read the response body. The final throw lands in the caller catch, where a user facing message belongs.
+
+Fetch with async await is expanded in {{link:BLG-10413}}. Posting data safely is covered in {{link:BLG-10456}}. JSON reading habits in {{link:BLG-10809}} finish the response handling story.
+
+## Worked example: failing twice, then succeeding
+
+Testing retries against a real flaky server is awkward, so the test used a stand in fetch function. It threw a network error on the first two calls and returned a healthy response on the third. The helper logic around it was the real code from this guide, with a shorter wait for the test.
+
+```js
+let calls = 0;
+async function fakeFetch() {
+  calls++;
+  if (calls < 3) throw new Error("network down");
+  return { ok: true, status: 200 };
+}
+```
+
+The tested output logged attempt 1 failing, attempt 2 failing, then attempt 3 succeeding. The final status printed as 200 with three calls counted. The loop, logging and stopping rules all behaved as designed.
+
+Be clear about the stand in. No real server was contacted in that run, so network behaviour itself was not tested. What was proven is the retry control flow, which is the part this guide teaches.
+
+Swap the stand in for real fetch in your project and keep the same shape. The helper does not care which function produces the response, as long as failures throw and statuses are checked.
+
+Loading messages during retries are covered in {{link:BLG-10458}}. Object printing surprises in {{link:BLG-10697}} help when responses look odd in logs. API keys in {{link:BLG-10446}} matter when the retried request needs authentication.
+
+## Retrying safely
+
+Reading data is safe to repeat. Fetching a profile three times changes nothing on the server. Requests that create orders or take payments are different, because a retry after a lost response might repeat the action.
+
+For such requests, ask whether the API supports idempotency keys or similar safeguards. If it does not, retry only when you are sure the first attempt never arrived. When unsure, show the user a careful message instead of guessing.
+
+Also respect the server signals. Some responses include guidance about when to try again. Honouring that guidance is both polite and practical, since ignoring it can trigger rate limits.
+
+Cap total waiting time as well as attempts. Three attempts with growing waits should finish within a few seconds. A page that retries for a minute feels broken even if it eventually succeeds.
+
+## Telling the user what is happening
+
+Retries happen in the gap between click and answer. That gap needs honest feedback. A short status such as loading, then still trying, keeps the page feeling alive without overpromising.
+
+Avoid alarming language during automatic retries. The system is handling a blip, not reporting a disaster. Save clear failure wording for the moment attempts truly run out.
+
+Offer a manual retry button after final failure. Users on flaky connections appreciate control, and the button restarts the same helper with fresh attempts. Disable it while a retry sequence is running to prevent overlapping calls.
+
+Accessibility belongs in this design. Status changes should reach screen readers through a polite live region. Visual spinners alone leave some users in silence, which is the very problem feedback exists to solve.
+
+## Testing retry code without a flaky server
+
+Stand in functions make retry logic testable on demand. A fake that fails a set number of times, then succeeds, exercises the happy recovery path. A fake that always fails exercises the giving up path.
+
+Count calls in the fake and assert the count afterwards. Three attempts should mean exactly three calls, no more. Off by one errors in loop bounds hide precisely here.
+
+Shorten waits in tests through a parameter. Real waits of seconds make test suites crawl, while tiny waits keep the logic identical. Design the helper to accept timing options from the start.
+
+Test the status check separately. A fake returning a server error status should trigger retries, while a not found status should fail fast if that is your policy. Policy decisions deserve their own named tests.
+
+Keep these tests beside the helper. Retry code is small, critical and easy to break during refactors. A handful of fast tests guards the behaviour users feel during every network blip.
+
+
+## Retries, timeouts and honest limits
+
+A request can hang instead of failing, and retries never start if the first attempt never ends. Pair retries with a timeout so each attempt has a deadline. The combination bounds total waiting time, which users experience as reliability.
+
+Set the timeout generously enough for slow networks, yet firmly enough to rescue stuck requests. Tune it from observed behaviour in your logs rather than guessing. Measured limits beat round numbers chosen in the abstract.
+
+Document the retry policy where teammates can find it: attempts, waits, timeout and which requests qualify. Consistent policy prevents each feature inventing its own behaviour. Users then meet one predictable pattern across the product.
+
+
+Retries are a promise to the user that brief trouble will not become their problem. Keep that promise bounded, logged and visible, and the feature earns trust quietly every day.
+
+## Common mistakes
+
+### 1. Retrying forever
+
+An unbounded loop traps users and loads servers. Fix the attempt count in advance. Three attempts with clear logging beats infinite hope.
+
+### 2. Forgetting the ok check
+
+Fetch resolves on 404 and 500 responses. Without checking ok, your code treats error pages as data. Throw on bad statuses inside the helper.
+
+### 3. Retrying requests that create things
+
+Blind retries can duplicate orders or messages. Retry reads freely, and treat writes with explicit safeguards or user confirmation.
+
+### 4. Waiting the same tiny gap every time
+
+Instant retries hit a struggling server at its weakest moment. Grow the wait between attempts. Patience is part of the protocol.
+
+### 5. Hiding the final failure
+
+After the last attempt, tell the user plainly and offer a manual retry button. Silence after retries feels like a frozen page.
+
+## Go deeper
+
+Read the MDN guide to using fetch: [Using the Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch)
+
+Read the MDN page for the ok property: [Response ok property](https://developer.mozilla.org/en-US/docs/Web/API/Response/ok)
+
+Then adapt the helper to one read only request in your project and log each attempt.
+
+## Frequently asked questions
+
+**How many retries are sensible?**
+
+Two or three attempts suit most pages. More retries delay the failure message and load the server, so stop early and report clearly.
+
+**Does fetch reject on a 404 response?**
+
+No. Fetch resolves for HTTP error statuses and rejects mainly on network failure. Check the ok property yourself and treat bad statuses as failures.
+
+**How long should the wait between attempts be?**
+
+Start short, such as half a second, and grow the wait each attempt. Growing waits give a struggling server room to recover.
+
+**Which requests are safe to retry?**
+
+Reading data is usually safe to repeat. Requests that create or charge things need care, because a retry might repeat the action twice.
+
+**What should the user see while retrying?**
+
+Show a calm loading or retrying message. Silence looks like a frozen page, while a short status keeps trust during the wait.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

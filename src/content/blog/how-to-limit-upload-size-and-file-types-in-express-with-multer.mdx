@@ -1,0 +1,219 @@
+---
+id: BLG-13058
+title: "How to Limit Upload Size and File Types in Express with Multer"
+slug: how-to-limit-upload-size-and-file-types-in-express-with-multer
+description: "Limit upload size and file types in Express with Multer, accept a profile photo safely, and return clear errors for oversized or wrong files."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["Express Multer", "upload limits", "file types", "profile photo"]
+entities: ["Multer", "fileFilter", "limits", "multipart form"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "express multer limit upload size file types"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "What does the fileFilter function decide?"
+    a: "It decides whether a file type may pass, based on the reported mimetype. Returning an error rejects the upload with your message."
+  - q: "How does the size limit report failure?"
+    a: "Multer raises an error with the LIMIT_FILE_SIZE code. Your error handler maps that code to a clear message about the cap."
+  - q: "Can I trust the mimetype check alone?"
+    a: "No, because the type comes from the client and can lie. Verify the real image content on the server before trusting the file."
+  - q: "Why is req.file sometimes empty?"
+    a: "The form field name and the server field name probably differ. Make them identical and send the form as multipart data."
+  - q: "What size cap suits profile photos?"
+    a: "Two megabytes works for many resized photos. Watch rejection rates and adjust if real camera photos keep failing the cap."
+---
+Configure Multer with a file size limit and a file filter so only image uploads within the cap reach your route. Oversized files and wrong types return a clear error instead of filling your disk. This guide was checked on 2026-12-15 against the official Multer references.
+
+The course {{link:CRS-0036}} covers Express. An Express API in {{link:BLG-10056}} hosts the route, fetch in {{link:BLG-10047}} sends the form, and JSON in {{link:BLG-10246}} shapes the error reply.
+
+<KeyFacts facts={[
+  { label: "Middleware", value: "Multer single file" },
+  { label: "Size cap", value: "2 MB in this example" },
+  { label: "Types allowed", value: "PNG, JPEG and WebP" },
+  { label: "Wrong type", value: "Clear error response" },
+  { label: "Trust check", value: "Verify content server side" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why upload limits come first
+
+An upload endpoint without limits invites trouble. One huge file can fill a disk, and one wrong type can break later processing. Limits turn those surprises into ordinary error responses.
+
+Decide the rules from the job itself. A profile photo needs a few megabytes at most and only image types. A document archive would choose different numbers for honest reasons.
+
+State the rules where readers can see them. Put the size cap and accepted types beside the file field. People then fix problems before uploading, not after failing.
+
+File uploads in Node in {{link:BLG-10259}} cover the wider flow. Forms in {{link:BLG-10227}} build the field itself. Limits are the guardrail between the two.
+
+## Configuring Multer with limits and a filter
+
+Multer parses multipart form data, which is how browsers send files. The limits option caps file size, and fileFilter decides which types may pass. Both checks run before your route handler sees the file.
+
+```js
+const multer = require('multer');
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+  fileFilter(req, file, cb) {
+    const allowed = ['image/png', 'image/jpeg', 'image/webp'];
+    if (allowed.includes(file.mimetype)) cb(null, true);
+    else cb(new Error('Only PNG, JPEG or WebP images are allowed.'));
+  }
+});
+```
+
+Express and Multer were not installed in the test environment for this article, so no live upload output is claimed here. The code follows the official Multer documentation checked on 2026-12-15. The filter and size decisions were tested in a labelled local model described below.
+
+Middleware ideas in {{link:BLG-10256}} explain where Multer sits in the chain. Writing middleware in {{link:BLG-10654}} shows the same pattern by hand. Multer is a specialist layer for file bodies.
+
+<DataTable caption="Upload checks and outcomes" columns={["Upload", "Result", "Reader message"]} rows={[["1 MB PNG photo", "Accepted", "Photo received"], ["3 MB PNG photo", "Rejected by size limit", "Photo must be 2 MB or smaller"], ["PDF document", "Rejected by file filter", "Only PNG, JPEG or WebP images"], ["No file chosen", "Rejected in route", "Choose a photo to upload"]]} />
+
+## Worked example: a profile photo route
+
+The route accepts one file from a field named photo. On success it can save the image and answer with a small JSON note. On failure, the error handler below turns Multer errors into readable replies.
+
+```js
+app.post('/api/profile/photo', upload.single('photo'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Choose a photo to upload.' });
+  res.json({ message: 'Photo received.', size: req.file.size });
+});
+```
+
+A labelled logic model of the checks was run in Node for this article. It printed png allowed true and pdf allowed false, and it accepted a 1 MB file while rejecting a 3 MB file against the 2 MB cap. That model mirrors the filter and limit decisions without claiming a live server run.
+
+Reading form data in {{link:BLG-10455}} covers ordinary fields beside the file. Keep the field name in HTML and server code identical. A mismatch is the most common reason req.file arrives empty.
+
+## Turning Multer errors into clear replies
+
+Limit errors arrive as MulterError instances with a code. The file size code tells you the cap was crossed. Map each case to a sentence a reader can act on.
+
+```js
+app.use((err, req, res, next) => {
+  if (err && err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(400).json({ error: 'Photo must be 2 MB or smaller.' });
+  }
+  if (err) return res.status(400).json({ error: err.message });
+  next();
+});
+```
+
+Express error handling in {{link:BLG-10655}} explains this final layer. Place it after the upload route so errors land there. A stack trace shown to readers helps nobody and leaks internals.
+
+Keep status codes honest. A wrong type or oversized file is a client error, so a 400 level reply fits. Server faults deserve a different code and a log entry.
+
+Test both failures on purpose. Send a document instead of an image, then send an image over the cap. Each should return its clear message with no file saved.
+
+## Why the type check is not the whole story
+
+The mimetype in an upload comes from the client and can lie. A renamed file can claim to be a PNG. Treat the filter as a first gate, not proof of content.
+
+Verify the real content before trusting the file. Image libraries can read dimensions and fail on fake images. Re-encoding the image on the server strips surprises hiding inside.
+
+Store uploads away from executable code. Serve them with safe content types, and never run uploaded files. A photo folder should only ever hand back pictures.
+
+Backend basics in {{link:BLG-10054}} and password storage in {{link:BLG-10260}} share this defensive mindset. Every input is untrusted until checked. Uploads simply carry larger risks than text fields.
+
+Name stored files yourself. Random names avoid collisions and path tricks from crafted filenames. Keep the original name only as display text, cleaned before showing.
+
+<Callout type="tip" title="The mimetype can lie">
+  A renamed file can claim to be an image. Verify real content and re-encode uploads before trusting or serving them.
+</Callout>
+
+## Choosing limits that fit your readers
+
+A 2 MB cap suits profile photos from most phones after resizing. If readers upload straight from cameras, offer client side resizing or a higher cap with server side shrinking. Rules should fit real behaviour, not wishful thinking.
+
+Tell readers the cap before they choose a file. Surprise rejections after a long upload on slow connections feel unfair. Early honesty saves time on both sides.
+
+Watch rejection rates after launch. Many size failures suggest the cap fights real photos. Many type failures suggest the guidance beside the field is unclear.
+
+Environment variables in {{link:BLG-10258}} can hold the cap per environment. Testing with a tiny cap makes error paths easy to trigger. Production uses the reader friendly value.
+
+Document the limits beside the route code. Future editors then change numbers deliberately, with the reader guidance updated to match. Limits, messages and help text must always agree.
+
+## Resizing on the client and storing safely
+
+Client side resizing can prevent many rejections. Shrinking a camera photo in the browser before upload saves bandwidth and fits the cap. Treat it as a courtesy, never as security, because the server must still enforce every rule. Readers on slow connections feel the benefit most.
+
+Choose storage with growth in mind. Memory storage suits small files you process and discard or forward. Disk storage suits files you keep, with random names and a folder outside the code. Object storage suits larger collections and multiple servers.
+
+Record upload metadata in your database. Owner, size, type and stored name help later cleanup and support. When a reader deletes a photo, you can find and remove the file. Orphaned files quietly eat storage budgets.
+
+Scan or re-encode images before serving them to others. Re-encoding strips embedded extras and confirms the file truly is an image. Serve the processed version, not the raw upload. That habit closes several attack paths at once.
+
+Set a total storage quota per account as well as a per file cap. Many small uploads can still exhaust a disk. Quotas keep one account from harming everyone else. Show readers their usage before they hit the ceiling.
+
+## Testing upload rules like an attacker
+
+Test the rules with files that try to break them. Rename a document to an image extension and send it. Send an image padded past the size cap. Each attempt should fail with a clear message and leave nothing stored.
+
+Also test honest edge cases. A photo exactly at the cap, a WebP image, and a form submitted with no file chosen. Boundary behaviour should match the guidance beside the field. Surprises at boundaries erode reader trust.
+
+Repeat the tests after dependency updates. Upload parsing is security sensitive code that changes over time. A small automated suite around the route catches regressions early. Treat upload tests as part of the feature, not an extra.
+
+Communicate limit changes to readers before tightening them. If a cap drops, people with larger photos need warning and resizing guidance. Silent tightening turns a security improvement into a support problem. Announce the new rules beside the field and in release notes. Readers adapt quickly when changes are explained plainly and early.
+
+Keep the help text, the error messages and the server limits in agreement whenever any one of them changes. A field promising five megabytes while the server allows two creates failures readers cannot predict. Review all three together during release checks. Consistency is part of the security feature, because clear rules help honest readers succeed on the first attempt.
+
+## Common mistakes
+
+### 1. No size limit at all
+
+One huge upload can fill the disk. Set a file size limit that fits the job. Show the cap beside the field.
+
+### 2. Trusting the mimetype as proof
+
+Client supplied types can be faked. Verify image content on the server and re-encode. The filter is only a first gate.
+
+### 3. Field name mismatch
+
+Different names in form and server leave req.file empty. Keep both sides identical. Test with a real browser form.
+
+### 4. Showing raw Multer errors
+
+Stack traces confuse readers and leak internals. Map error codes to clear sentences. Keep status codes honest.
+
+### 5. Storing uploads beside code
+
+Uploaded files must never be executable. Store them apart and serve with safe types. Random stored names prevent path tricks.
+
+## Go deeper
+
+Read the official reference: [Multer on GitHub](https://github.com/expressjs/multer)
+
+Read the official reference: [MDN file input](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/input/file)
+
+Read the official reference: [Express error handling](https://expressjs.com/en/guide/error-handling/)
+
+Then add the limited upload to one route and test three sends. Try a small image, an oversized image and a document. Each outcome should match the table exactly.
+
+## Frequently asked questions
+
+**What does the fileFilter function decide?**
+
+It decides whether a file type may pass, based on the reported mimetype. Returning an error rejects the upload with your message.
+
+**How does the size limit report failure?**
+
+Multer raises an error with the LIMIT_FILE_SIZE code. Your error handler maps that code to a clear message about the cap.
+
+**Can I trust the mimetype check alone?**
+
+No, because the type comes from the client and can lie. Verify the real image content on the server before trusting the file.
+
+**Why is req.file sometimes empty?**
+
+The form field name and the server field name probably differ. Make them identical and send the form as multipart data.
+
+**What size cap suits profile photos?**
+
+Two megabytes works for many resized photos. Watch rejection rates and adjust if real camera photos keep failing the cap.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

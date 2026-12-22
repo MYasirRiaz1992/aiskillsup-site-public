@@ -1,0 +1,209 @@
+---
+id: BLG-12668
+title: "How to Enable WAL Mode in SQLite So Readers Can Work While a Write Is Running"
+slug: how-to-enable-wal-mode-in-sqlite-so-readers-can-work-while-a-write-is-running
+description: "Switch a SQLite database to WAL mode with one PRAGMA, then prove a report query can read committed rows while a long import transaction stays open."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["SQLite WAL mode", "journal mode", "concurrent readers"]
+entities: ["SQLite", "WAL", "PRAGMA", "transactions"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sqlite wal mode readers while writing"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does WAL stand for in SQLite?"
+    a: "Write ahead logging. New changes are appended to a separate log file first, and readers keep using the last committed state of the main database file."
+  - q: "Does WAL mode stay on after closing the database?"
+    a: "Yes. The journal mode is stored in the database file itself. Reopening the database keeps WAL mode until you switch it back with another pragma."
+  - q: "Can two writers run at the same time in WAL mode?"
+    a: "No. WAL allows many readers with one writer. A second writer still waits or receives a busy error, so keep write transactions short."
+  - q: "What are the extra wal and shm files?"
+    a: "They hold the write ahead log and its shared memory index. Leave them beside the database file and let SQLite manage them. Deleting them by hand can lose data."
+  - q: "When is WAL mode a poor choice?"
+    a: "It needs shared memory access, so it suits one machine rather than a network file system. Read only media and some backup habits also need care with the extra files."
+---
+To enable WAL mode in SQLite, run the journal mode pragma once on your database and confirm it answers wal. From then on, readers can query the last committed state while a writer holds an open transaction. Reports stop queuing behind imports, and the switch survives closing and reopening the database.
+
+This article was tested for real. SQLite 3.45.1 ran every command below on `2026-12-15`, and the outputs shown are exact. Two connections to one database file proved the reader behaviour while a write transaction stayed open. No stand in was needed, because SQLite is installed here.
+
+The course {{link:CRS-0032}} teaches SQL foundations. Relational basics in {{link:BLG-10066}} explain tables and keys, {{link:BLG-10065}} helps choose a database, and {{link:BLG-10235}} covers inserting and updating rows safely. Transactions are explained in {{link:BLG-10825}} if that idea is new.
+
+<KeyFacts facts={[
+  { label: "Command", value: "PRAGMA journal_mode set to WAL" },
+  { label: "Confirmation", value: "The pragma answers wal" },
+  { label: "Readers during write", value: "Yes, last committed state" },
+  { label: "Writers at once", value: "Still one at a time" },
+  { label: "Persistence", value: "Stored in the database file" },
+  { label: "Tested in", value: "SQLite 3.45.1, 2026-12-15" },
+]} />
+
+## The problem: one writer blocks every reader
+
+In the default rollback journal mode, a writer locks the database in a way that blocks readers. A long import transaction can freeze every report query behind it. Readers wait, time out, or fail with a busy error, even though they only want to look at data that was committed long ago.
+
+That behaviour surprises people building small apps. A nightly import runs for a minute, and the dashboard dies for a minute. Nothing is wrong with the queries. The journal mode is simply strict, because the rollback journal needs exclusive access while changes are applied.
+
+WAL mode relaxes exactly that rule. Writes go into a separate log file first. Readers keep reading the main database plus the committed part of the log. One writer and many readers can work at the same time, which matches how small apps actually behave.
+
+## Turn WAL mode on and confirm it
+
+One pragma does the switch. Run it on the database file, and read the answer. The pragma returns the new mode, so confirmation is built in.
+
+```sql
+PRAGMA journal_mode=WAL;
+```
+
+Run for real in SQLite 3.45.1, it printed exactly this.
+
+```text
+wal
+```
+
+That single word is the receipt. If the answer comes back as a different mode, the switch did not happen, and you should find out why before trusting the behaviour. A read only file or an in memory database cannot use WAL, for example.
+
+The setting persists in the database file. Close the database, reopen it later, and a plain journal mode query still answers wal. You do not need to set it on every connection, though setting it at startup is harmless and makes intent clear. Many apps run the pragma once during setup or migration.
+
+## Prove a reader works during an open write
+
+Claims deserve a demonstration. The test below used two connections to one file. The writer connection created a table and committed one row. It then opened a transaction and inserted a second row without committing. While that transaction stayed open, the reader connection queried the table.
+
+```python
+import sqlite3
+
+writer = sqlite3.connect("wal-demo.db")
+reader = sqlite3.connect("wal-demo.db")
+print(writer.execute("PRAGMA journal_mode=WAL").fetchone()[0])
+writer.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, note TEXT)")
+writer.execute("INSERT INTO orders (note) VALUES ('committed row')")
+writer.commit()
+
+writer.execute("BEGIN IMMEDIATE")
+writer.execute("INSERT INTO orders (note) VALUES ('import row not yet committed')")
+print("reader sees:", reader.execute("SELECT note FROM orders").fetchall())
+print("writer sees:", writer.execute("SELECT note FROM orders").fetchall())
+writer.commit()
+print("after commit reader sees:", reader.execute("SELECT note FROM orders").fetchall())
+```
+
+The exact output was this.
+
+```text
+wal
+reader sees: [('committed row',)]
+writer sees: [('committed row',), ('import row not yet committed',)]
+after commit reader sees: [('committed row',), ('import row not yet committed',)]
+```
+
+Read those three lines slowly. During the open transaction, the reader saw the committed row and was not blocked. It did not see the uncommitted import row, which is correct isolation. The writer saw both rows, because a transaction sees its own changes. After commit, the reader saw both rows. That is WAL behaviour in miniature, proven rather than promised.
+
+<Callout type="tip" title="Readers see committed state, never half finished work">
+  WAL does not leak uncommitted rows to readers. A reader during a long import sees the database as of the last commit. Reports stay available and stay correct.
+</Callout>
+
+## Worked example: a report during a long import
+
+Picture a small shop app on SQLite. Each evening an import loads the day orders inside one transaction, so a failure rolls everything back cleanly. The owner also runs a sales report in the evening, often while the import is still going.
+
+In rollback mode, the report waits for the import or fails busy. The owner learns to avoid the report at import time, which is exactly when the numbers matter. In WAL mode, the report runs at once against the last committed state. It shows sales up to yesterday import, complete and consistent, while today import proceeds beside it.
+
+When the import commits, the next report run includes the new orders. Nobody coordinated schedules. Nobody retried a busy error. One pragma removed a recurring friction from the app, which is why WAL is the default recommendation for most app databases on a single machine.
+
+Keep write transactions as short as the work allows, even in WAL mode. A second writer still waits for the first. Batch the import, commit, and release the writer role promptly. Transactions for undoing bad changes are covered in {{link:BLG-10866}}.
+
+## The extra files, checkpoints and backups
+
+WAL mode adds two companion files beside the database. The wal file holds recently committed changes not yet merged into the main file. The shm file is a shared memory index that helps readers find data in the log. SQLite creates, manages and usually removes them on clean close.
+
+Treat the three files as one unit. Copying only the main database file while a wal file holds unmerged commits can produce a backup missing recent data. Use the SQLite backup command or close the database cleanly before copying files. Backing up safely matters more, not less, once WAL is on. Backup habits for another database are covered in {{link:BLG-11067}}, and the caution transfers.
+
+A checkpoint merges the log back into the main file. SQLite checkpoints automatically at intervals and on close. You can request one explicitly after a huge import if the wal file grows large. Most apps never need to think about it. Knowing the word helps when you read the official docs or inspect the folder.
+
+<DataTable
+  caption="Rollback journal mode compared with WAL mode"
+  columns={["Behaviour", "Rollback mode", "WAL mode"]}
+  rows={[
+    ["Reader during open write", "Blocked or busy", "Reads committed state"],
+    ["Writers at the same time", "One", "One"],
+    ["Extra files", "Temporary journal", "wal and shm companions"],
+    ["Mode stored in file", "Default behaviour", "Yes, persists on reopen"],
+    ["Network file system", "Works with care", "Not supported, needs shared memory"],
+  ]}
+  source="Official SQLite WAL documentation and local test, 2026-12-15"
+/>
+
+## When to choose something else
+
+WAL needs shared memory, so all connections must be on the same machine. A database file on a network share is the wrong home for WAL. Keep the file on local disk, which suits desktop apps, small servers and embedded use.
+
+Read only situations need thought too. Opening a WAL database read only can require the shm file or recovery steps. If you ship a database file for others to read, consider checkpointing and switching back, or test the read only open carefully.
+
+None of this makes WAL exotic. It is the standard choice for app databases that mix reads and writes on one machine. MySQL compared with SQLite in {{link:BLG-10387}} helps place SQLite in the wider landscape. Within SQLite, WAL is usually the right journal mode, and now you can prove why on your own machine.
+
+## Checking the mode in an existing app
+
+You may inherit a database and wonder which mode it uses. Ask it directly. A journal mode query with no value reports the current mode without changing anything. Run that check in a maintenance script or an admin page, and log the answer at startup. Knowing the mode beats assuming it, especially after a database file has been copied between machines.
+
+If the answer is not wal and your app mixes reads with writes, switch during a quiet moment. The pragma needs a brief exclusive moment to change modes, so run it when no long transaction is open. Confirm the answer reads wal, then run your reader during write test once against a copy of real data. Evidence on your own database settles the question better than any article, including this one.
+
+Also review how the app opens connections. WAL helps when readers and the writer use separate connections, as the demonstration showed. One shared connection serialises everything through a single handle and hides the benefit. Connection pools and per request connections both fit WAL well. The mode and the connection shape work together, so check both when readers still wait.
+
+Busy timeouts remain a sensible companion. A short wait lets a second writer queue briefly instead of failing at once. WAL reduces reader blocking, and a busy timeout smooths writer contention. Together they cover the two ways small apps usually feel locked.
+
+## Common mistakes
+
+### 1. Setting WAL and never checking the answer
+
+The pragma returns the resulting mode. If it does not answer wal, the switch failed. Always read the confirmation.
+
+### 2. Expecting two writers at once
+
+WAL allows many readers with one writer. A second writer still waits. Keep write transactions short and commit promptly.
+
+### 3. Copying only the main file for backup
+
+Recent commits may live in the wal file. Back up with the SQLite backup command, or close cleanly first, so no committed data is left behind.
+
+### 4. Deleting the wal or shm files by hand
+
+Those files hold real state. Deleting them can lose committed changes or corrupt the database. Let SQLite manage its own files.
+
+### 5. Putting a WAL database on a network share
+
+WAL relies on shared memory on one machine. Keep the database on local disk, or choose a different setup for shared storage.
+
+## Go deeper
+
+The official [SQLite WAL documentation](https://www.sqlite.org/wal.html), checked on `2026-12-15`, explains write ahead logging, checkpoints and the shared memory requirement. The official [SQLite pragma documentation](https://www.sqlite.org/pragma.html), checked on `2026-12-15`, defines the journal mode pragma and its return value.
+
+On this site, continue with {{link:BLG-10825}} for transactions, {{link:BLG-10235}} for safe writes, and {{link:BLG-10387}} for the SQLite comparison. The course {{link:CRS-0032}} practises SQL, and {{link:BLG-10098}} explains queries that return no rows.
+
+## Frequently asked questions
+
+**What does WAL stand for in SQLite?**
+
+Write ahead logging. New changes are appended to a separate log file first, and readers keep using the last committed state of the main database file.
+
+**Does WAL mode stay on after closing the database?**
+
+Yes. The journal mode is stored in the database file itself. Reopening the database keeps WAL mode until you switch it back with another pragma.
+
+**Can two writers run at the same time in WAL mode?**
+
+No. WAL allows many readers with one writer. A second writer still waits or receives a busy error, so keep write transactions short.
+
+**What are the extra wal and shm files?**
+
+They hold the write ahead log and its shared memory index. Leave them beside the database file and let SQLite manage them. Deleting them by hand can lose data.
+
+**When is WAL mode a poor choice?**
+
+It needs shared memory access, so it suits one machine rather than a network file system. Read only media and some backup habits also need care with the extra files.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.
