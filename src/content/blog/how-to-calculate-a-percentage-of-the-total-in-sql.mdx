@@ -1,0 +1,238 @@
+---
+id: BLG-11503
+title: "How to Calculate a Percentage of the Total in SQL Step by Step"
+slug: how-to-calculate-a-percentage-of-the-total-in-sql
+description: "Calculate a percentage of the total in SQL by city, avoid the integer division trap, and check that the shares add up to one hundred."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+topics: ["sql percentage of total", "sql share of total", "sql group by percentage", "integer division sql"]
+entities: ["SQL", "SQLite", "GROUP BY", "SUM"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: Tutorial
+mainPhrase: "calculate a percentage of the total in SQL"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "How do I calculate a percentage of the total in SQL?"
+    a: "Sum each group, divide by the sum of the whole table, and multiply by one hundred. Use a decimal number in the maths so the division keeps fractions. Round only at the end for display."
+  - q: "Why does my percentage come out as zero?"
+    a: "Integer division is the usual cause. Dividing one whole number by a larger whole number can give zero in some databases. Multiply by a decimal such as one hundred point zero to force decimal maths."
+  - q: "Should the percentages add up to one hundred?"
+    a: "Yes, when every row belongs to exactly one group and nothing is filtered out. Rounding can make the shown values sum to slightly above or below one hundred. That small gap is normal."
+  - q: "Can I use a window function for share of total?"
+    a: "Yes, a window sum over the grouped result gives the grand total beside each group. Many databases support this style. It keeps the query compact once grouping is done."
+  - q: "What if the total is zero?"
+    a: "Division by zero raises an error or returns null, depending on the database. Guard the division so a zero total returns a clear fallback. Decide that fallback with the report reader in mind."
+---
+
+To calculate a percentage of the total in SQL, divide each group sum by the sum of the whole table and multiply by one hundred. Use a decimal number in the maths so fractions survive. Then check that the shares add up to one hundred.
+
+Share of total turns raw money into a story. Sales of five hundred mean little alone. Forty percent of all sales means a lot. Readers grasp share at once, which is why this query appears in so many reports.
+
+The course {{link:CRS-0032}} teaches SQL on this site. The article {{link:BLG-10118}} introduces SQL queries for beginners. The article {{link:BLG-10125}} covers grouping in SQL. The article {{link:BLG-10131}} explains joins and careful column naming.
+
+<KeyFacts facts={[
+  { label: "Formula", value: "Group sum divided by grand total, times one hundred" },
+  { label: "Decimal guard", value: "Multiply by 100.0, not 100 alone" },
+  { label: "Grouping", value: "GROUP BY the category column" },
+  { label: "Check", value: "Shares sum to about one hundred" },
+  { label: "Tested in", value: "SQLite 3.45" },
+]} />
+
+## Build a small sales table
+
+Practise on four rows you can total by hand. Two rows belong to Lahore, one to Karachi and one to Islamabad. The grand total is one thousand two hundred fifty, a friendly number for checking.
+
+I ran the SQL here in SQLite before writing the outputs. The same shape works in most databases. Small syntax details, such as division behaviour, can differ, so the decimal guard below matters everywhere.
+
+```sql
+CREATE TABLE sales (city TEXT, amount REAL);
+INSERT INTO sales VALUES
+  ('Lahore', 300),
+  ('Karachi', 500),
+  ('Lahore', 200),
+  ('Islamabad', 250);
+SELECT city, SUM(amount) AS city_total
+FROM sales
+GROUP BY city;
+```
+
+Grouping collapses the two Lahore rows into one total of five hundred. Karachi also totals five hundred. Islamabad totals two hundred fifty. Those three numbers are the numerators for the percentage maths.
+
+```text
+Karachi    500.0
+Lahore     500.0
+Islamabad  250.0
+```
+
+Always run the grouped totals before adding percentages. If the totals are wrong, the percentages will be wrong in a polished way. Prove the simple query first, then extend it. The article {{link:BLG-10119}} covers data cleaning, which also belongs before reporting maths.
+
+## Worked example: share of total by city
+
+Now divide each city total by the grand total. A small subquery computes the grand total from the same table. Multiplying by one hundred point zero converts the fraction to a percentage and forces decimal maths.
+
+```sql
+SELECT
+  city,
+  SUM(amount) AS city_total,
+  ROUND(100.0 * SUM(amount) / (SELECT SUM(amount) FROM sales), 1) AS pct
+FROM sales
+GROUP BY city
+ORDER BY pct DESC, city;
+```
+
+Lahore and Karachi each hold forty percent. Islamabad holds twenty percent. The shares sum to one hundred, which confirms that every row was counted exactly once.
+
+```text
+city       city_total  pct
+Karachi    500.0       40.0
+Lahore     500.0       40.0
+Islamabad  250.0       20.0
+```
+
+Read the query from the inside out. The subquery returns one number, the grand total. Each grouped row then divides its own sum by that number. Rounding to one decimal place happens last, for display only.
+
+Order by the percentage so the biggest share leads. Add the city name as a second sort key, so ties appear in a stable order. Stable order makes reports easier to compare week to week.
+
+Filtering changes the meaning of total. If you filter to one month, the subquery must use the same filter. Otherwise each share divides a monthly part by an all time whole, and the shares will not sum to one hundred. That mismatch is a useful alarm when it appears. The article {{link:BLG-10129}} discusses reading summary numbers, including checks like this sum.
+
+## Avoid the integer division trap
+
+The classic failure returns zero for every share. It happens when the database divides whole numbers and drops the fraction. Five hundred divided by one thousand two hundred fifty is zero point four, but integer division can report zero.
+
+I tested the trap directly in SQLite. The first expression divides whole numbers and returns zero. The second multiplies by one hundred first, which rescues this case but still risks truncation in others. The third uses a decimal and is always safe.
+
+```sql
+SELECT 500 / 1250, 100 * 500 / 1250, 100.0 * 500 / 1250;
+```
+
+The output shows why the decimal point matters. One small character in the query decides between zero and the true share.
+
+```text
+0  40  40.0
+```
+
+Make the decimal a habit. Write one hundred point zero in every percentage query, even when the column already holds decimals. Habits survive tired evenings and copied queries. Cleverness does not.
+
+Some databases divide decimals by default and never show this trap. Writing the decimal anyway costs nothing and keeps the query portable. Portable queries survive a move between database systems. The article {{link:BLG-10127}} explains reading results carefully, which includes noticing a column of zeros.
+
+<DataTable
+  caption="Three ways to write the same percentage maths"
+  columns={["Style", "Example result", "Verdict"]}
+  rows={[
+    ["Whole number division", "0", "Trap, fraction is dropped"],
+    ["Multiply by 100 first", "40", "Works here, still risky"],
+    ["Multiply by 100.0", "40.0", "Safe decimal maths"],
+  ]}
+  source="Tested in SQLite 3.45, checked on 2026-12-14"
+/>
+
+## Use a window function when it fits
+
+A window function offers a second style. Group first, then let a window sum add the grouped totals beside each row. The division then uses that window total.
+
+```sql
+SELECT
+  city,
+  SUM(amount) AS city_total,
+  ROUND(100.0 * SUM(amount) / SUM(SUM(amount)) OVER (), 1) AS pct
+FROM sales
+GROUP BY city
+ORDER BY pct DESC, city;
+```
+
+The result matches the subquery version. Karachi and Lahore hold forty percent each, and Islamabad holds twenty percent. Same answer, different route, which is a good cross check while learning.
+
+```text
+city       city_total  pct
+Karachi    500.0       40.0
+Lahore     500.0       40.0
+Islamabad  250.0       20.0
+```
+
+Choose the style your team reads most easily. The subquery states the grand total plainly. The window version stays compact when several shares are needed. Either is correct when the decimal guard and the sum check are present.
+
+Guard against a zero total in production reports. An empty month can make the grand total zero, and division by zero may error or return null. Wrap the division so the report shows a clear fallback instead of breaking. Agree that fallback with readers, because zero percent and no data mean different things.
+
+Rounding deserves one final word. Rounded shares may sum to ninety nine point nine or one hundred point one. That is honest rounding, not an error. Do not force the last row to absorb the gap unless a finance rule demands it, and then say so in the report. The article {{link:BLG-10123}} covers summary work in Pandas, where the same rounding honesty applies.
+
+## Add a share column to a monthly report
+
+Monthly reports are where share of total earns its keep. Each month, group sales by city and compute the share with the same query shape. Because the formula never changes, month to month movement reflects the data, not shifting maths. Readers learn to read the column once and then scan it quickly.
+
+Filter both halves of the query to the same month. The grouped sums cover the month, and the grand total subquery must cover the month too. When those scopes match, shares sum to one hundred and the audit check passes. When they drift apart, the sum check fails loudly, which is exactly what you want.
+
+Keep the city list stable across months. A city with no sales in a quiet month may vanish from grouped output. Readers may read that absence as zero or as missing data. Decide which meaning your report uses, and keep it consistent. A reference list of cities joined to the results can hold every city in place with a zero share.
+
+Round for display at one decimal place and keep that choice fixed. Changing precision between months creates apparent movement that is only formatting. Consistency in small choices is what makes a report series trustworthy over time.
+
+## Test the query on known totals
+
+Before trusting the query on real data, run it on totals you already know. The four row table in this article is that test. Forty, forty and twenty percent are answers you can verify in your head. A query that fails the toy test will fail quietly on the real table.
+
+Add edge cases to the test as your report grows. A single group should return one hundred percent. Equal groups should return equal shares. A group with zero sales should return zero, not an error. Each case pins down one behaviour, so later edits cannot break it in silence.
+
+Keep the test queries in a file beside the report query. Rerun them after any edit, however small. Percentage maths looks simple, which is why edits slip past review. The toy test catches the slip in seconds.
+
+Share the test with whoever reviews your work. A reviewer who sees known inputs and known outputs can judge the query fast. That shared confidence is worth more than a long explanation of the formula.
+
+## Common mistakes
+
+### 1. Dividing whole numbers
+
+Integer division can return zero for every share. Multiply by one hundred point zero to force decimal maths. Test with a part smaller than the whole.
+
+### 2. Filtering only half the query
+
+A filter on the outer query but not the total subquery breaks the meaning of share. Apply the same filter in both places. Then confirm the shares sum to one hundred.
+
+### 3. Rounding before dividing
+
+Early rounding throws away precision the division needs. Keep full precision through the maths. Round once, at display time.
+
+### 4. Forgetting the sum check
+
+Shares that miss one hundred signal a filter, join or grouping problem. Add the percentages every time. Treat a mismatch as an alarm, not a nuisance.
+
+### 5. Letting a join multiply rows
+
+Joining before summing can duplicate amounts and inflate totals. Check row counts after joins. Sum from the cleanest table that holds the measure.
+
+<Callout type="tip" title="Let the shares audit the query">
+  Add the percentages before you share the report. A sum near one hundred is quick proof that grouping, filtering and division all agree.
+</Callout>
+
+## Go deeper
+
+The select guide at [sqlite.org](https://www.sqlite.org/lang_select.html), checked on `2026-12-14`, documents grouping and subqueries. The aggregate functions guide at [postgresql.org](https://www.postgresql.org/docs/current/functions-aggregate.html), checked on `2026-12-14`, covers sums in another major database.
+
+On this site, continue with the course {{link:CRS-0032}}, the article {{link:BLG-10125}} on grouping, and the article {{link:BLG-10118}} on SQL basics. The article {{link:BLG-10131}} helps when joins enter the query.
+
+## Frequently asked questions
+
+**How do I calculate a percentage of the total in SQL?**
+
+Sum each group, divide by the sum of the whole table, and multiply by one hundred. Use a decimal number in the maths so the division keeps fractions. Round only at the end for display.
+
+**Why does my percentage come out as zero?**
+
+Integer division is the usual cause. Dividing one whole number by a larger whole number can give zero in some databases. Multiply by a decimal such as one hundred point zero to force decimal maths.
+
+**Should the percentages add up to one hundred?**
+
+Yes, when every row belongs to exactly one group and nothing is filtered out. Rounding can make the shown values sum to slightly above or below one hundred. That small gap is normal.
+
+**Can I use a window function for share of total?**
+
+Yes, a window sum over the grouped result gives the grand total beside each group. Many databases support this style. It keeps the query compact once grouping is done.
+
+**What if the total is zero?**
+
+Division by zero raises an error or returns null, depending on the database. Guard the division so a zero total returns a clear fallback. Decide that fallback with the report reader in mind.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

@@ -1,0 +1,205 @@
+---
+id: BLG-11028
+title: "SQL LIMIT and OFFSET Explained for Beginners"
+slug: sql-limit-and-offset-explained-for-beginners
+description: "A table can hold far more rows than a page should show. Learn how LIMIT caps the rows and OFFSET skips ahead, so you can page through results."
+category: "Programming and Coding"
+subcategory: "SQL"
+topics: [SQL LIMIT, SQL OFFSET, SQL paging, pagination, SQL for beginners, top N queries]
+entities: [SQL, SQLite]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Explainer
+mainPhrase: "SQL LIMIT OFFSET for beginners"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-13
+faq:
+  - q: "What does LIMIT do in SQL?"
+    a: "LIMIT caps the number of rows a query returns. Add LIMIT 10 to a query and the database returns at most ten rows, even when the table holds far more."
+  - q: "What does OFFSET do in SQL?"
+    a: "OFFSET skips a number of rows before the result starts. OFFSET 10 skips the first ten rows, so the result starts at the eleventh row, which is how paging moves to the next page."
+  - q: "How do LIMIT and OFFSET work together for paging?"
+    a: "Each page uses the same page size in LIMIT and a growing skip in OFFSET. Page one uses LIMIT 10 OFFSET 0, page two uses LIMIT 10 OFFSET 10, and page three uses LIMIT 10 OFFSET 20."
+  - q: "Do I need ORDER BY with LIMIT?"
+    a: "Yes, always pair LIMIT with ORDER BY. Without a sort, the database promises no row order, so the top ten rows can change between runs and paging can repeat or skip rows."
+  - q: "Is OFFSET slow on very large tables?"
+    a: "Yes, OFFSET still reads and discards the skipped rows, so deep pages get slower as the skip grows. For very large tables, keyset paging on an indexed column is the faster method."
+---
+
+A table can hold a million rows, and no page should show them all at once. LIMIT caps the number of rows a query returns, and OFFSET skips a number of rows before the result starts. Together, they page through a table: ten rows at a time, then the next ten, then the next. This article explains both clauses, shows each page of results on a real table, and covers the two mistakes that break paging most often. Every query here was run for real in SQLite 3.45.1 on `2026-12-13`, and the results shown are the real output.
+
+The course {{link:CRS-0032|SQL}} teaches the language from the start, and the article {{link:BLG-10031|What is SQL and how does it work?}} explains what a database is. The article {{link:BLG-10032|How to filter rows in SQL with WHERE step by step}} covers filtering, and this article covers the next step: taking a slice of the filtered result.
+
+<KeyFacts facts={[
+  { label: 'LIMIT does', value: 'Caps the rows returned, at most N rows' },
+  { label: 'OFFSET does', value: 'Skips N rows before the result starts' },
+  { label: 'Paging rule', value: 'OFFSET equals page number minus one, times page size' },
+  { label: 'Always pair with', value: 'ORDER BY, or the pages can shift' },
+  { label: 'Tested with', value: 'SQLite 3.45.1, real output shown' },
+  { label: 'Checked on', value: '2026-12-13 against SQLite docs' },
+]} />
+
+## The table we will page through
+
+Every example reads from the same small table called `students`, with eight students, an id, a name, an age, a city, and a test score. Eight rows is small, and that is the point: with eight rows and a page size of three, the paging is easy to follow, and every page is short enough to read at a glance.
+
+```sql
+CREATE TABLE students (
+  id INTEGER PRIMARY KEY,
+  name TEXT,
+  age INTEGER,
+  city TEXT,
+  score INTEGER
+);
+
+INSERT INTO students VALUES
+  (1, 'Ayesha', 19, 'Lahore', 88),
+  (2, 'Bilal', 21, 'Karachi', 74),
+  (3, 'Sara', 20, 'Lahore', 92),
+  (4, 'Omar', 22, 'Islamabad', 65),
+  (5, 'Hina', 19, 'Karachi', 81),
+  (6, 'Ali', 23, 'Lahore', 59),
+  (7, 'Mina', 20, 'Islamabad', 95),
+  (8, 'Zain', 21, 'Karachi', 70);
+```
+
+Create this table in SQLite and insert the rows, and every query in this article will run as shown. The article {{link:BLG-10066|What is a relational database? Tables, keys and SQL explained for beginners}} explains the table idea.
+
+## LIMIT: take only the top rows
+
+LIMIT sits at the end of a query, after ORDER BY, and it caps the number of rows returned. A query that would return eight rows returns three when LIMIT 3 is added. The rows it returns are the first three in the sorted order, so LIMIT without ORDER BY takes an arbitrary three rows, and LIMIT with ORDER BY takes the top three by the sort.
+
+```sql
+SELECT name, score FROM students ORDER BY score DESC LIMIT 3;
+```
+
+The real output from SQLite is:
+
+```text
+Mina|95
+Sara|92
+Ayesha|88
+```
+
+The three highest scores, largest first. Mina leads with 95, Sara follows with 92, and Ayesha follows with 88. The other five students are not in the result, because the limit stopped the list at three. Change LIMIT 3 to LIMIT 5, and Hina with 81 and Bilal with 74 join the list. Change it to LIMIT 1, and only Mina remains. LIMIT answers the top N question directly: the top three scorers, the five newest orders, the ten cheapest items. It is the simplest clause in SQL, and one of the most used.
+
+LIMIT also protects a page from a runaway query. A query on a table with a million rows returns a million rows unless a limit stops it, and a million rows can freeze a page or fill a server memory. A LIMIT on every query that feeds a page is a cheap safety net. Even a generous limit, such as 1000, stops the worst case, while a tight limit, such as 10 or 20, matches what a reader can actually use.
+
+## OFFSET: skip rows before the result starts
+
+OFFSET skips a number of rows before the result starts. It sits after LIMIT, and it counts from the start of the sorted result. OFFSET 3 skips the first three rows, so the result starts at the fourth row. OFFSET 0 skips nothing, so the result starts at the first row, which is the same as writing no OFFSET at all.
+
+```sql
+SELECT name, score FROM students ORDER BY score DESC LIMIT 3 OFFSET 3;
+```
+
+The real output from SQLite is:
+
+```text
+Hina|81
+Bilal|74
+Zain|70
+```
+
+The first three rows, Mina, Sara and Ayesha, are skipped, and the next three appear: Hina with 81, Bilal with 74, and Zain with 70. The query read the same sorted list as before, skipped the top three, and returned the next three. OFFSET on its own, without LIMIT, returns everything after the skip, which is rarely what a page wants, so the two clauses almost always travel together.
+
+The order of the clauses matters. LIMIT comes first, then OFFSET, in the standard SQL form. SQLite also accepts a shorter form, `LIMIT 3, 3`, where the first number is the offset and the second is the limit, but that form reads backwards and confuses readers, so the LIMIT then OFFSET form is the one to learn and use. The article {{link:BLG-10035|SQL cheat sheet: the queries you will actually use}} holds both forms for reference, and the article {{link:BLG-10232|SQL GROUP BY and HAVING Explained for Beginners}} shows LIMIT used with grouped results.
+
+## Paging: LIMIT and OFFSET together
+
+Paging is the job the two clauses were made for. A page shows a fixed number of rows, the reader clicks next, and the next page shows the next set. The page size stays the same, and the offset grows by the page size on each page. The rule is one line: offset equals the page number minus one, times the page size.
+
+With a page size of three, the pages of the students table, sorted by score from largest to smallest, are:
+
+```sql
+-- Page 1: rows 1 to 3
+SELECT name, score FROM students ORDER BY score DESC LIMIT 3 OFFSET 0;
+
+-- Page 2: rows 4 to 6
+SELECT name, score FROM students ORDER BY score DESC LIMIT 3 OFFSET 3;
+
+-- Page 3: rows 7 to 8
+SELECT name, score FROM students ORDER BY score DESC LIMIT 3 OFFSET 6;
+```
+
+Page one returns Mina, Sara and Ayesha, as shown above. Page two returns Hina, Bilal and Zain, as shown above. Page three returns the last two rows:
+
+```text
+Omar|65
+Ali|59
+```
+
+Omar with 65 and Ali with 59, the last two of the eight. The third page holds only two rows, because the table runs out. That is normal: the last page is often short, and the code that shows it should handle a short page without complaint. Page four, with OFFSET 9, returns nothing at all, because the skip passes the end of the table. An empty result is the signal that there are no more pages, and a paging control should hide the next button when a page comes back empty.
+
+The same rule works at any size. A page size of ten gives page one as LIMIT 10 OFFSET 0, page two as LIMIT 10 OFFSET 10, page three as LIMIT 10 OFFSET 20, and page fifty as LIMIT 10 OFFSET 490. The offset is always the page number minus one, times the page size. A beginner mistake is to set the offset to the page number itself, which skips one row too few on every page after the first, and repeats a row at each page boundary. Another mistake is to forget ORDER BY, which makes the pages shift between requests, so a row can appear on two pages or on none.
+
+## Why ORDER BY is not optional with paging
+
+Without ORDER BY, the database returns rows in no promised order. The order can change between two runs of the same query, because the database is free to read the rows in whatever way is fastest at the time. On a small table the order may look stable, and on a large table it often is not. Paging without a sort is therefore broken in a quiet way: page one and page two can overlap, and a row can appear twice or never at all.
+
+The fix is to sort by a column that is unique, or by a column plus a unique tie breaker. Sorting by score alone leaves ties unresolved: two students with the same score can swap places between runs, and the swap moves a row across a page boundary. Sorting by score and then by id resolves every tie the same way on every run, because the id is unique. The rule is to end every paging sort with a unique column, so the order is fully decided and the pages are stable.
+
+```sql
+SELECT name, score FROM students ORDER BY score DESC, id ASC LIMIT 3 OFFSET 3;
+```
+
+This query sorts by score first, and by id when two scores tie, so the order is the same on every run, and the pages never shift. The article {{link:BLG-10098|Why your SQL query returns no rows when data exists}} covers the other quiet failures that make a query return the wrong rows, and the article {{link:BLG-10131|Top 10 Free SQL Practice Datasets for Beginners}} gives larger tables to practise paging on.
+
+The table below sums up the paging rule for a page size of ten.
+
+<DataTable
+  caption="Paging with LIMIT 10, page by page"
+  columns={['Page', 'Query ending', 'Rows returned']}
+  rows={[
+    ['Page 1', 'LIMIT 10 OFFSET 0', 'Rows 1 to 10'],
+    ['Page 2', 'LIMIT 10 OFFSET 10', 'Rows 11 to 20'],
+    ['Page 3', 'LIMIT 10 OFFSET 20', 'Rows 21 to 30'],
+    ['Page 10', 'LIMIT 10 OFFSET 90', 'Rows 91 to 100'],
+    ['Last page', 'OFFSET past the end', 'Fewer rows, or none'],
+  ]}
+  source="SQLite docs on SELECT, checked 2026-12-13"
+/>
+
+## Worked example: page through the class by score
+
+Take the students table and build a small leaderboard that shows three students per page, best score first, with a stable order. The page size is three, the sort is score descending with id as the tie breaker, and the pages follow the rule.
+
+Page one is LIMIT 3 OFFSET 0, and it returns Mina with 95, Sara with 92, and Ayesha with 88. Page two is LIMIT 3 OFFSET 3, and it returns Hina with 81, Bilal with 74, and Zain with 70. Page three is LIMIT 3 OFFSET 6, and it returns Omar with 65 and Ali with 59. Three pages cover all eight students, with no repeats and no gaps, and the last page is short by one row, which is expected.
+
+Now change the job. The teacher wants the leaderboard by city, three students per page, inside one city at a time. Add a WHERE clause for the city, keep the same paging, and the pages now cover only that city. Lahore has three students, so page one holds all three and page two is empty. Karachi has three students, so the same holds. Islamabad has two students, so page one holds both. The paging code does not change. Only the filter changes, and the pages follow the filtered rows. That is the pattern behind every list on the web: filter first, sort second, page third, and the same three clauses answer every list.
+
+A final check on the numbers. Count the rows the pages returned: three on page one, three on page two, and two on page three, which adds to eight, the size of the table. When paging is correct, the pages add up to the total. When they do not, a row was repeated or skipped, and the sort or the offset is the place to look.
+
+## Common mistakes
+
+### 1. Paging without ORDER BY
+
+A sort is not optional when paging. Without it, the row order can change between requests, and rows repeat or vanish across pages. Always sort, and end the sort with a unique column so ties resolve the same way every time.
+
+### 2. Setting the offset to the page number
+
+Page two with a size of ten needs OFFSET 10, not OFFSET 2. The offset counts rows skipped, not pages. The rule is the page number minus one, times the page size, and it is worth writing on a note until it is automatic.
+
+### 3. Using LIMIT without a sort to get the top rows
+
+The top three by score needs ORDER BY score DESC. LIMIT alone returns three rows in no promised order, which may or may not be the top three. Sort first, then limit.
+
+### 4. Forgetting that the last page is often short
+
+A table of 25 rows with a page size of ten has pages of ten, ten, and five. Code that expects every page to be full will break on the last one. Handle a short page, and hide the next button when a page comes back empty.
+
+<Callout type="tip" title="End every paging sort with a unique column">
+  Sort by the column you care about, then add the id as a tie breaker. Two rows with the same score can swap places between runs, and the swap moves a row across a page boundary. A unique tie breaker fixes the order for good.
+</Callout>
+
+## Go deeper
+
+Start with the official pages, all checked on `2026-12-13`: the SQLite docs on the SELECT statement at [sqlite.org](https://sqlite.org/lang_select.html), which cover LIMIT and OFFSET with examples, and the SQLite query planner page at [sqlite.org](https://sqlite.org/queryplanner.html), which explains how the database runs a query.
+
+On this site, continue with the course {{link:CRS-0032|SQL}} for the full language, the article {{link:BLG-10105|SQL Learning Path: From Your First Query to Job Ready Skills}} for the road from first queries to job ready skill, and the article {{link:BLG-10032|How to filter rows in SQL with WHERE step by step}} for filtering before paging. The article {{link:BLG-10033|SQL JOINs explained for beginners with tested examples}} shows paging across two tables, and the article {{link:BLG-10034|15 SQL tips that save time for beginners}} collects the small habits that make everyday queries faster to write.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

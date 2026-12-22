@@ -1,0 +1,241 @@
+---
+id: BLG-11454
+title: "How to add request logging to an Express API step by step"
+slug: add-request-logging-to-express-api
+description: "Add request logging to an Express API with one middleware that records method, path, status code and response time for every request."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["request logging express", "express middleware logging", "api response time log", "status code log"]
+entities: ["Express", "Node.js", "middleware"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: How to
+mainPhrase: "request logging express api"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "What should a request log line contain?"
+    a: "A useful line holds the method, the path, the status code and the response time. Those four facts answer most early questions about an API. Add a timestamp when logs need to line up with other systems."
+  - q: "Where does logging middleware sit in Express?"
+    a: "Register it near the top, before your routes. Middleware runs in registration order, so early placement lets it see every request. Routes registered before it would answer without being logged."
+  - q: "Why log on the finish event instead of right away?"
+    a: "The status code and response time are only final when the response finishes. Logging at the start would miss both facts. The finish event fires after the response is sent."
+  - q: "Should I log request bodies?"
+    a: "Usually no, because bodies can hold passwords and personal data. Log the shape of traffic, not its private contents. If you must inspect a body while debugging, do it locally and remove it after."
+  - q: "When do I need a logging library?"
+    a: "Reach for a library when you need log levels, file rotation or structured output for a log service. A hand written middleware covers small APIs well. Grow into a library when the questions outgrow plain lines."
+---
+
+The request logging express api habit turns guesswork into evidence. One small middleware records the method, path, status code and response time for every request. Slow routes and failing routes then stand out in plain sight. This guide builds that middleware by hand so you understand every line.
+
+Without logs, an API is a black box. A user reports that saving a note failed, and you have nothing to check. With logs, you can see the request arrive, the status it returned, and how long it took. That trail shortens almost every debugging session.
+
+You do not need a library to start. Express middleware is just a function that runs on each request. A timer, a finish listener and one log line cover the basics. Libraries add polish later, once you know what you need.
+
+The course {{link:CRS-0036}} teaches Express.js on this site. The article {{link:BLG-10054}} explains back end development for beginners. The article {{link:BLG-10056}} builds a REST API with Express that saves data. The article {{link:BLG-10055}} builds a simple Node.js server that returns JSON.
+
+<KeyFacts facts={[
+  { label: "Tool", value: "One Express middleware function" },
+  { label: "Logged", value: "Method, path, status, response time" },
+  { label: "Timing", value: "Measured from arrival to finish" },
+  { label: "Placement", value: "Before the routes it should watch" },
+  { label: "Privacy", value: "No bodies, no secrets in logs" },
+]} />
+
+## What middleware does in Express
+
+Middleware functions receive the request, the response, and a next function. They can inspect the request, change it, or answer it directly. Calling next passes control to the following handler. Forgetting that call leaves the request hanging.
+
+Logging middleware does two things. It notes the time when the request arrives. It also registers a listener that runs when the response finishes. Between those moments, it calls next and gets out of the way.
+
+The article {{link:BLG-10256}} explains what middleware in Express is and how it works. The article {{link:BLG-10654}} shows how to write your first Express middleware function. Read either one if the next function still feels mysterious.
+
+## Write the logging middleware
+
+Here is the whole logger. It starts a timer, waits for the finish event, and prints one line. The line holds the method, the full path, the status code and the elapsed milliseconds.
+
+```js
+function requestLogger(req, res, next) {
+  const start = Date.now();
+  res.on("finish", () => {
+    const ms = Date.now() - start;
+    console.log(req.method, req.originalUrl, res.statusCode, ms + "ms");
+  });
+  next();
+}
+```
+
+Each value earns its place. The method tells you whether the client read or wrote data. The originalUrl keeps the full path including any query text. The status code shows success, client error or server error at a glance. The milliseconds show how long the work took.
+
+Register the logger before your routes. Order is the whole trick. Express runs middleware in the order you add it, so an early logger sees everything.
+
+```js
+const express = require("express");
+const app = express();
+
+app.use(requestLogger);
+
+app.get("/notes", (req, res) => {
+  res.json({ notes: [] });
+});
+
+app.listen(3000);
+```
+
+## Worked example: three requests, three log lines
+
+I ran this logger in a real Express app on this machine. The app had a notes route and a slow route that waits thirty milliseconds. I sent three requests, including one to a path that does not exist.
+
+The server printed one line per request. Times vary by machine, so your numbers will differ a little. The shape of each line is the point.
+
+```text
+GET /notes 200 12ms
+GET /missing 404 3ms
+GET /slow 200 32ms
+```
+
+Read the lines like a story. The notes request succeeded with a 200 status. The missing path returned 404, which means no route matched. The slow route took about thirty milliseconds, matching its built in wait. A route that suddenly takes seconds would jump out of lines like these.
+
+Notice that the 404 was logged too. Because the logger sits before the routes, even unmatched requests pass through it. That matters when a client calls a wrong address. The log shows exactly what address they tried. The article {{link:BLG-10299}} explains why an API call returns 404 when the code looks right.
+
+Try the timer idea yourself in plain JavaScript. Measure a small task and print the elapsed time.
+
+<CodeRunner
+  language="javascript"
+  title="Try it: measure elapsed time"
+  code={`const start = Date.now();
+let total = 0;
+for (let i = 0; i < 100000; i++) total += i;
+console.log("total", total);
+console.log("took about", Date.now() - start, "ms");`}
+/>
+
+## Read status codes in the log
+
+Status codes group into families. Codes in the two hundreds mean success. Codes in the four hundreds mean the client sent something wrong. Codes in the five hundreds mean the server failed. Your log lines sort themselves by these families at a glance.
+
+A run of 404 lines often means a client uses an old address. A run of 400 lines means validation is rejecting input, which may be correct or may signal a client bug. Any 500 line deserves attention, because the server promised to handle that request and failed.
+
+The article {{link:BLG-10848}} explains the common HTTP status codes in plain words. Keep it open while you read your first real logs. Pattern spotting gets faster with practice.
+
+<DataTable
+  caption="Log line parts and the question each answers"
+  columns={["Part", "Example", "Question it answers"]}
+  rows={[
+    ["Method", "GET or POST", "Did the client read or write?"],
+    ["Path", "/notes", "Which route was called?"],
+    ["Status", "200, 404, 500", "Did it work, and whose fault if not?"],
+    ["Time", "12ms", "Was it fast enough?"],
+  ]}
+  source="Express run on this machine, checked on 2026-12-14"
+/>
+
+## Add a timestamp and a request id
+
+Plain lines serve a small API well. Two additions help as traffic grows. A timestamp lets you line logs up with user reports. A short request id lets you follow one request through many lines.
+
+```js
+function requestLogger(req, res, next) {
+  const start = Date.now();
+  const stamp = new Date().toISOString();
+  res.on("finish", () => {
+    const ms = Date.now() - start;
+    console.log(stamp, req.method, req.originalUrl, res.statusCode, ms + "ms");
+  });
+  next();
+}
+```
+
+Generate the id once per request and attach it to the request object. Later handlers can include the same id in their own log lines. When something fails, you search the id and read the whole story in order.
+
+Keep the format stable once other tools read it. Changing column order breaks searches and dashboards. Decide the shape early, then extend it by adding fields at the end.
+
+## Keep private data out of logs
+
+Logs have a long memory and many readers. Never print passwords, tokens or full request bodies. A login route body holds exactly the secret you must protect. The method and path already tell you the route was called.
+
+Query strings deserve care too. Some clients put tokens in the address, where your logger would copy them. Prefer tokens in headers, and consider logging only the path without the query. The article {{link:BLG-10258}} explains environment variables, where secrets belong instead of code or logs.
+
+Error logs need the same discipline. Print the error message and stack for server faults. Leave out the user data that happened to be nearby. You can debug almost everything from the route, status and timing alone.
+
+## Grow into structured logging
+
+Plain text lines suit human eyes. Log services prefer structured records, usually one JSON object per line. Each field gets a name, so searches can filter by status or route exactly. The article {{link:BLG-10246}} explains JSON and how it works.
+
+You can print JSON from the same middleware with little change. Build an object with named fields and stringify it. Many small teams stay at this level for a long time. Add a library only when you need levels, rotation or shipping to a service.
+
+Whatever the format, keep one line per request. Multi line entries tangle when requests overlap. One line each keeps the story readable under load.
+
+## Spot slow routes from the log
+
+Response times turn your log into a performance diary. Scan for lines where the milliseconds jump far above the usual range. One slow line may be a cold start or a busy moment. A route that is slow every time has a real problem worth chasing.
+
+Group the lines by route in your head or with a quick search. Compare the typical time for each route across a day. A notes list that grows slower each week hints at a query scanning more rows. Catching that drift early is far cheaper than fixing it during an outage.
+
+Set a personal alarm threshold. For a small API, any route regularly past five hundred milliseconds deserves a look. That number is a starting rule, not a law of nature. Heavy report routes may legitimately take longer, and their logs will show a steady pattern instead of spikes.
+
+Correlate slow lines with status codes too. Slow successes suggest heavy work. Slow failures suggest timeouts, retries or a struggling dependency. The pairing of time and status in one line makes both stories readable.
+
+Keep some history. Saving logs by day lets you compare this week with last week. When a user says the app got slower, you can check instead of arguing. Evidence settles questions that memory cannot.
+
+Decide early where the logs will live. Printing to the console suits local work and many hosting platforms, which capture console output for you. Writing to a file suits a server you manage yourself, but files grow and need rotation. Sending lines to a log service suits teams who search across many machines. The middleware does not care which home you choose, because it only produces lines. That separation is worth keeping. Produce clean lines in the app, and let the platform store them. When you outgrow one home, the move touches deployment settings rather than application code.
+
+## Common mistakes
+
+### 1. Registering the logger after the routes
+
+Routes registered first answer before the logger runs. Those requests vanish from the log. Put the logger near the top of the app setup.
+
+### 2. Logging before the response finishes
+
+At arrival time there is no status code yet. Wait for the finish event. Then every fact in the line is final.
+
+### 3. Forgetting to call next
+
+Without next, the request stops inside your middleware. The client waits until it times out. Always pass control onward.
+
+### 4. Printing request bodies
+
+Bodies carry passwords and personal details. Log the route and status instead. Debug body problems locally with test data.
+
+### 5. Logging only successes
+
+Failures are the lines you need most. Log every request, including 404 and 500 results. The pattern of failures points at the bug.
+
+<Callout type="tip" title="Watch the log while you test">
+  Keep the server terminal visible while you click through your app. Each action should print one line. A missing line means the request never arrived, which is itself a clue.
+</Callout>
+
+## Go deeper
+
+The middleware guide at [expressjs.com](https://expressjs.com/en/guide/using-middleware.html), checked on `2026-12-14`, explains how middleware runs in order. The error handling guide at [expressjs.com](https://expressjs.com/en/guide/error-handling.html), checked on `2026-12-14`, covers the failure side of requests.
+
+On this site, continue with the course {{link:CRS-0036}}, the article {{link:BLG-10256}} on middleware, and the article {{link:BLG-10654}} on writing your first middleware. The article {{link:BLG-10056}} builds the kind of API these logs watch.
+
+## Frequently asked questions
+
+**What should a request log line contain?**
+
+A useful line holds the method, the path, the status code and the response time. Those four facts answer most early questions about an API. Add a timestamp when logs need to line up with other systems.
+
+**Where does logging middleware sit in Express?**
+
+Register it near the top, before your routes. Middleware runs in registration order, so early placement lets it see every request. Routes registered before it would answer without being logged.
+
+**Why log on the finish event instead of right away?**
+
+The status code and response time are only final when the response finishes. Logging at the start would miss both facts. The finish event fires after the response is sent.
+
+**Should I log request bodies?**
+
+Usually no, because bodies can hold passwords and personal data. Log the shape of traffic, not its private contents. If you must inspect a body while debugging, do it locally and remove it after.
+
+**When do I need a logging library?**
+
+Reach for a library when you need log levels, file rotation or structured output for a log service. A hand written middleware covers small APIs well. Grow into a library when the questions outgrow plain lines.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

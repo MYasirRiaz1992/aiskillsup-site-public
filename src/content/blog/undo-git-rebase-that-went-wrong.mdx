@@ -1,0 +1,178 @@
+---
+id: BLG-11079
+title: "How to undo a Git rebase that went wrong"
+slug: undo-git-rebase-that-went-wrong
+description: "A rebase that went wrong can be undone before you push. This guide shows how to stop it, step back with the reflog, and restore your branch."
+category: "Troubleshooting and Fixes"
+subcategory: "Git Errors"
+topics: [git rebase, undo rebase, git reflog, git reset, ORIG_HEAD]
+entities: [Git, GitHub]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: How to
+mainPhrase: "undo git rebase that went wrong"
+level: Intermediate
+readingMinutes: 11
+checkedOn: 2026-12-13
+faq:
+  - q: "Can I undo a Git rebase?"
+    a: "Yes, if you have not pushed the result yet. A rebase only rewrites your local history, so the old commits are still in the reflog until Git cleans them up. You can point the branch back at the old commits and the rebase is undone."
+  - q: "What is the difference between rebase abort and rebase undo?"
+    a: "Abort stops a rebase that is still running and stuck on a conflict. Undo reverses a rebase that already finished and rewrote the history. Abort is for a rebase in progress, and undo is for a rebase that completed with the wrong result."
+  - q: "What is ORIG_HEAD in Git?"
+    a: "ORIG_HEAD is a name Git sets to the commit your branch pointed at before a risky move such as a rebase or a reset. After a rebase, it points at the old tip of the branch, so you can reset back to it in one command."
+  - q: "What if I already pushed the bad rebase?"
+    a: "Then the bad history is on the server, and undoing it needs a force push, which can disturb other people who pulled the branch. Tell your team first, agree on the fix, and force push only to a branch you own or a branch everyone agrees to rewrite."
+  - q: "Does a rebase delete my commits?"
+    a: "No, a rebase copies commits to new ones and leaves the old ones in the reflog for a while. The old commits are only gone when Git cleans up old reflog entries, which takes weeks by default. That window is what makes an undo possible."
+---
+
+A rebase that went wrong can be undone, as long as you have not pushed the result yet. A rebase rewrites your local history by copying your commits on top of another branch, and the old commits do not vanish at once. They stay in the reflog, which is Git log of every move the branch tip has made, and you can point the branch back at them. This article shows the undo in three situations: a rebase stuck on a conflict, a rebase that finished with the wrong result, and a rebase that was already pushed. Every command below was run in a practice repository on Git 2.43.0, and the outputs are quoted exactly as they appeared. The article {{link:BLG-10238|Git Rebase vs Merge Explained for Beginners}} explains what a rebase does, and the article {{link:BLG-10039|How to undo a Git commit without losing your work}} shows the undo habits that apply here too.
+
+A rebase moves your commits. You start on a branch with a few commits, and you ask Git to replay them on top of another branch, usually the main branch. Git takes each commit in turn, applies its change on the new base, and writes a new commit with a new hash. The old commits stay in the reflog until Git cleans them up, which takes weeks by default, so the undo window is wide. The danger is not the rebase itself. The danger is pushing the rewritten history, because a push shares the new commits, and other people may build on them. Undo before you push, and the mistake stays local. The course {{link:CRS-0014|Git}} teaches rebase and the reflog in full.
+
+<KeyFacts facts={[
+  { label: 'Undo window', value: 'Before you push the rebased branch' },
+  { label: 'Stuck rebase', value: 'git rebase --abort stops it safely' },
+  { label: 'Finished rebase', value: 'git reset --hard ORIG_HEAD restores it' },
+  { label: 'Safety net', value: 'The reflog keeps the old commits' },
+  { label: 'Checked on', value: '2026-12-13 in a practice repo, Git 2.43.0' },
+]} />
+
+## First: stop and look before you undo anything
+
+When a rebase goes wrong, the first step is to stop and look, not to run more commands. Run `git status` to see where you are. The status output tells you whether a rebase is still in progress, which files are in conflict, and which branch you are on. Run `git log --oneline` to see the commits as they stand now, and run `git reflog` to see the moves that led here. The reflog is the record that makes the undo possible, and reading it first means you know which commit to go back to.
+
+In the practice repository for this article, the setup was a main branch with two commits and a feature branch with one more commit, all changing the same file, so the rebase would conflict. The rebase was started, and Git stopped halfway with a conflict message and a hint that named the abort command.
+
+```text
+$ git rebase main
+Rebasing (1/1)
+Auto-merging f.txt
+CONFLICT (content): Merge conflict in f.txt
+error: could not apply eb0f20b... Three
+```
+
+The conflict is not damage. It means Git could not apply one commit cleanly on the new base, because both branches changed the same lines. The rebase is paused, not finished, and the undo for a paused rebase is the abort command, which is the next section. The article {{link:BLG-10078|How to fix a Git merge conflict step by step}} explains conflicts in full, and the article {{link:BLG-10038|Git branches explained for beginners with tested examples}} explains the branches a rebase moves between.
+
+## Situation one: the rebase is stuck on a conflict
+
+A rebase that is stuck on a conflict is the easiest undo, because Git has a command built for it. Run `git rebase --abort`, and Git stops the rebase, throws away the partial work, and returns your branch to the state it was in before the rebase started. Your files go back to the commits you had, and the conflict markers vanish. In the practice repository, the abort finished with exit code zero, and the log showed the original commits, unchanged.
+
+```text
+$ git rebase --abort
+$ git log --oneline
+eb0f20b Three
+5725fba Two
+fe10a24 One
+```
+
+The reflog after the abort shows the move clearly. The first line records the abort itself, and the lines below it record the rebase start and the commits before it. Reading the reflog after an abort confirms the branch is back where it started, and it shows you the commits you can return to if you need them again.
+
+```text
+$ git reflog
+eb0f20b HEAD@{0}: rebase (abort): returning to refs/heads/feature
+ac6acc5 HEAD@{1}: rebase (start): checkout main
+eb0f20b HEAD@{2}: checkout: moving from main to feature
+```
+
+Abort is always safe when the rebase has not finished, because it only throws away work the rebase itself started. It never touches commits you made before the rebase. Use it whenever a conflict looks too hard to resolve, whenever you started the rebase on the wrong branch, or whenever you simply want to think first and try again later. The article {{link:BLG-10237|Git Stash Explained: How to Save Work Without Committing}} shows how to set aside uncommitted work before you retry a rebase, so the next attempt starts from a clean tree.
+
+## Situation two: the rebase finished with the wrong result
+
+A rebase that finished looks normal at first, and the wrongness shows up when you read the log or test the code. The commits are in the wrong order, a change is missing, or the wrong branch was used as the base. The undo for a finished rebase is a reset to the commit the branch pointed at before the rebase, and Git keeps that commit under the name `ORIG_HEAD`. Git sets `ORIG_HEAD` before a risky move, and after a rebase it points at the old tip of the branch. One reset command puts the branch back there.
+
+In the practice repository, a clean rebase was run first, and the log showed the feature commit replayed on top of the main branch, with three commits from main below it. The reset to `ORIG_HEAD` then restored the branch to the state before the rebase, with the feature commit back on the old base.
+
+```text
+$ git rebase main
+Successfully rebased and updated refs/heads/feature.
+
+$ git log --oneline
+ba18876 Add b
+efbfa05 Three
+fe60491 Two
+939025b One
+
+$ git reset --hard ORIG_HEAD
+HEAD is now at 8049f3e Add b
+
+$ git log --oneline
+8049f3e Add b
+fe60491 Two
+939025b One
+```
+
+The reset is a hard reset, which means it also restores the files in the working tree to the old commit. That is what you want here, because the working tree holds the rebased result. But a hard reset also throws away uncommitted changes, so commit or stash your work before you run it. The article {{link:BLG-10039|How to undo a Git commit without losing your work}} explains the reset modes, and the `git reset` documentation at [git-scm.com](https://git-scm.com/docs/git-reset) lists what each mode does.
+
+If `ORIG_HEAD` does not point where you expect, the reflog is the backup plan. Read the reflog, find the line from before the rebase started, and reset to that commit by its hash or by its reflog name. In the practice run, the reflog showed the rebase start at `HEAD@{2}`, and the commit before it was the old tip. A reset to that entry works the same way as the reset to `ORIG_HEAD`, and it works even when several moves have happened since the rebase. The `git reflog` documentation at [git-scm.com](https://git-scm.com/docs/git-reflog) explains how to read the entries, and the Git book chapter on rebasing at [git-scm.com](https://git-scm.com/book/en/v2/Git-Branching-Rebasing) explains the rebase itself.
+
+## Situation three: the bad rebase was already pushed
+
+A pushed rebase is a different problem, because the rewritten history is now on the server, and other people may have pulled it. Undoing it locally is still one reset, but sharing the undo needs a force push, and a force push rewrites the shared history. On a branch only you use, that is fine: reset locally, force push, and the server matches your branch again. On a shared branch, it is not fine without agreement, because a colleague who pulled the bad rebase will see their history diverge from yours, and their next push will fail or, worse, bring the bad commits back.
+
+The safe order for a shared branch is: tell the team first, agree on the fix, and pick a time when nobody is working on the branch. Then reset locally, force push, and tell everyone to fetch and reset their own copies to the fixed branch. The alternative, which avoids a force push entirely, is to fix the code with a new commit on top of the bad rebase, and leave the history as it is. A fix commit is uglier in the log, but it is safe for a shared branch, and it never disturbs anyone. The article {{link:BLG-10239|GitHub Pull Requests Explained for Beginners Step by Step}} shows how a fix reaches the main project through a pull request, and the article {{link:BLG-10076|How to fix "error: failed to push some refs" in Git}} covers the push refusal that appears when histories diverge.
+
+## How to avoid it next time
+
+Three habits keep a bad rebase small. First, rebase only branches you own. A branch shared with others should be merged, not rebased, because a rebase rewrites history that others may have pulled. Second, check the log after every rebase, before you push. A quick read of `git log --oneline` shows whether the commits are in the right order and whether any are missing, and a quick test of the code shows whether the result works. A rebase that is checked before it is pushed can be undone in seconds. Third, make a backup branch before a risky rebase. One command copies the branch, and the copy holds the old history even if the reflog is cleaned up later.
+
+```text
+$ git branch feature-backup
+$ git rebase main
+```
+
+The backup branch costs nothing and it removes all doubt: if the rebase goes wrong, the old commits sit on the backup branch, and you can reset to them or merge them back. Delete the backup when the rebase is checked and pushed. The article {{link:BLG-10095|10 Git mistakes beginners make and how to fix them}} lists the rebase mistakes among the ten, and the article {{link:BLG-10049|How to debug code like a professional: a step by step method}} teaches the habit of checking the result before you share it.
+
+The table below sums up the three situations and the undo for each.
+
+<DataTable
+  caption="Undo a rebase: situation and fix"
+  columns={['Situation', 'What happened', 'Undo command']}
+  rows={[
+    ['Stuck on a conflict', 'Rebase paused, files in conflict', 'git rebase --abort'],
+    ['Finished, wrong result', 'Rebase done, history is wrong', 'git reset --hard ORIG_HEAD'],
+    ['Already pushed', 'Bad history is on the server', 'Reset, then force push with team agreement'],
+    ['Unsure where to go back', 'ORIG_HEAD looks wrong', 'Read git reflog, reset to the old entry'],
+  ]}
+  source="Practice repository runs on Git 2.43.0, 2026-12-13"
+/>
+
+## Worked example: a rebase onto the wrong branch
+
+Take a beginner called Ayesha who works on a feature branch and means to rebase it onto the main branch, but types the name of another feature branch by mistake. The rebase finishes, and the log shows her commits on top of the wrong branch, with changes she does not recognise. She has not pushed yet, so the mistake is still local. She runs `git log --oneline`, sees the wrong base, and runs `git reset --hard ORIG_HEAD`. The log shows her branch back on the old base, with her commits in the right place, and the working tree matches. She then runs the rebase again with the right branch name, checks the log, tests the code, and pushes.
+
+The same morning, her colleague faces the stuck version: a rebase that stops on a conflict in a file they do not know. They run `git rebase --abort`, and the branch returns to the state before the rebase, with no conflict markers and no lost work. They ask the file owner to resolve the conflict with them, and they retry the rebase together. Both undos took one command, and both worked because neither branch had been pushed yet. The article {{link:BLG-11075|How to fix "fatal: unable to checkout working tree" in Git}} covers the checkout error that can appear when a rebase leaves the tree in a mixed state, and the article {{link:BLG-11076|How to fix "fatal: not a valid object name" in Git}} covers the name error that appears when a reset target is mistyped.
+
+## Common mistakes
+
+### 1. Pushing before checking the rebased log
+
+A push shares the rewritten history, and an unchecked push shares a mistake. Read the log after every rebase, and test the code, before you push. The check takes a minute, and the undo after a push takes a team meeting.
+
+### 2. Resolving a conflict you do not understand
+
+A conflict in a file you do not know is a sign to stop and ask, not to guess. Abort the rebase, ask the person who wrote the code, and retry together. A guessed resolution can delete a change silently, and the loss shows up weeks later.
+
+### 3. Running a hard reset with uncommitted work
+
+A hard reset restores the files to the old commit, and uncommitted changes are gone. Commit your work or stash it before you reset. A reset that loses uncommitted work cannot be undone, because the work was never in the history.
+
+### 4. Force pushing a shared branch without telling anyone
+
+A force push rewrites the shared history, and colleagues who pulled the old history will diverge. Tell the team first, agree on the fix, and consider a fix commit instead. A shared branch belongs to the team, not to one person.
+
+<Callout type="tip" title="Make a backup branch before a risky rebase">
+  One command, git branch feature-backup, copies the branch before you rebase. If the rebase goes wrong, the old history sits on the backup branch, and the undo is a reset you can trust.
+</Callout>
+
+## Go deeper
+
+Start with the official pages, all checked on `2026-12-13`: the `git rebase` documentation at [git-scm.com](https://git-scm.com/docs/git-rebase), the `git reflog` documentation at [git-scm.com](https://git-scm.com/docs/git-reflog), and the Git book chapter on rebasing at [git-scm.com](https://git-scm.com/book/en/v2/Git-Branching-Rebasing). Each page explains the commands used in this article, and the book chapter shows when to rebase and when to merge instead.
+
+On this site, continue with the article {{link:BLG-10238|Git Rebase vs Merge Explained for Beginners}} for the rebase habit, the article {{link:BLG-10039|How to undo a Git commit without losing your work}} for the reset modes, and the article {{link:BLG-10078|How to fix a Git merge conflict step by step}} for conflicts. The course {{link:CRS-0014|Git}} teaches the Git commands, and the article {{link:BLG-11076|How to fix "fatal: not a valid object name" in Git}} covers the name error that appears when a reset target is wrong.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

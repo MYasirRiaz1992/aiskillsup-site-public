@@ -1,0 +1,216 @@
+---
+id: BLG-11447
+title: "How to Handle an API Rate Limit Without Breaking Your App"
+slug: how-to-handle-an-api-rate-limit-without-breaking-your-app
+description: "Handle an API rate limit 429 response with a wait and a capped retry, respect the Retry-After header, and keep your app calm under load."
+category: "Programming and Coding"
+subcategory: "APIs"
+topics: ["api rate limit", "429 too many requests", "retry after header", "exponential backoff"]
+entities: ["HTTP 429", "REST API", "fetch API"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: How to
+mainPhrase: "handle api rate limit 429 retry wait"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-14
+faq:
+  - q: "What does a 429 status code mean?"
+    a: "A 429 status means too many requests in a short span. The server asks your app to slow down. Wait, then retry the same request."
+  - q: "What is the Retry-After header?"
+    a: "Retry-After tells you how long to wait before the next try. It may hold a number of seconds or a date. Obey it when the server sends it."
+  - q: "What is exponential backoff?"
+    a: "Backoff means each wait grows longer than the last. Waits of one, two, then four seconds are a common shape. Growing waits give the server room to recover."
+  - q: "How many times should my app retry?"
+    a: "Cap the retries at a small number, such as three or four attempts in total. After the cap, report the problem clearly. Endless retries can worsen the limit."
+  - q: "Should I retry every failed request?"
+    a: "No, retry only failures that may pass with time, such as a rate limit or a server stumble. A wrong address or bad data will fail again. Fix those instead of retrying."
+---
+
+To handle api rate limit 429 retry wait behaviour well, do three things. Read the status code, wait for the time the server asks, and retry a capped number of times. Your app then slows down politely instead of hammering the server or crashing for the user.
+
+A rate limit caps how many requests you may send in a span of time. Servers set these caps to stay fair and stay up. Hitting a cap is not a disgrace. Every busy app meets one. The skill lies in the response.
+
+The course {{link:CRS-0037}} teaches REST API design on this site. The article {{link:BLG-10046}} explains what an API is and how it works. The article {{link:BLG-10047}} shows how to call an API with JavaScript fetch step by step.
+
+<KeyFacts facts={[
+  { label: "Signal", value: "Status code 429, too many requests" },
+  { label: "Wait hint", value: "Retry-After header, when present" },
+  { label: "Retry shape", value: "Growing waits, such as 1, 2, then 4 seconds" },
+  { label: "Safety cap", value: "Stop after a few attempts and report" },
+  { label: "Tested", value: "Waits simulated locally, no real API called" },
+]} />
+
+## What the server is telling you
+
+Status code 429 means too many requests. Your request was understood, but you sent too many in the allowed span. The server refuses this one and asks you to slow down. The article {{link:BLG-10848}} explains the common status codes, and 429 sits in the client error family because the client must change its pace.
+
+The reply may carry a `Retry-After` header. That header states how long to wait before trying again, either as a count of seconds or as a date and time. When the header exists, obey it. The server knows its own recovery needs better than your guess does.
+
+Some APIs also send headers that report your remaining allowance and the reset time. Names vary by provider, so read the docs for the API you use. Checking remaining allowance lets your app slow down before it hits the wall.
+
+Treat a 429 as a pause signal, not a failure of your data. The same request, sent later, will usually succeed. That is what makes retrying sensible here, while retrying a wrong address would waste calls. The article {{link:BLG-10299}} explains 404 replies, which need a fix rather than a wait.
+
+## The retry pattern that stays polite
+
+A polite retry loop has four parts. It sends the request. It checks the status code. On a 429, it waits, then tries again. It counts attempts and stops at a cap, reporting the problem instead of looping forever.
+
+Waits should grow between attempts. This growth is called exponential backoff. A common shape waits one second, then two, then four. Growing waits spread your retries out and give the server breathing room. If many apps retry at the same instant, they collide again, so some designs add a small random extra wait, called jitter, to spread the load.
+
+When `Retry-After` is present, it overrides your planned wait. If the header says wait thirty seconds, waiting one second only earns another 429 and may extend your penalty. Read the header first, and fall back to backoff when it is absent.
+
+Cap the attempts. Three or four tries in total suit most apps. After the cap, show the user a calm message and offer a manual retry. An app that retries forever drains battery, fills logs, and can deepen the rate limit for everyone.
+
+## Worked example: two refusals, then success
+
+I simulated the pattern locally in Python. No real third party API was called. The fake server refused twice with 429, then accepted with 200. Waits were computed and printed, not slept through, so the run finished at once while still showing the timing plan.
+
+```python
+attempts = [429, 429, 200]
+waits = []
+for attempt, status in enumerate(attempts):
+    if status == 429:
+        wait = 2 ** attempt
+        waits.append(wait)
+        print(f"attempt {attempt + 1}: 429, wait {wait}s")
+    else:
+        print(f"attempt {attempt + 1}: 200, done. total wait {sum(waits)}s")
+```
+
+The real output from that simulation shows the growing waits and the total.
+
+```text
+attempt 1: 429, wait 1s
+attempt 2: 429, wait 2s
+attempt 3: 200, done. total wait 3s
+```
+
+The user waited three extra seconds and got the data. No crash, no error screen, no manual refresh. That quiet recovery is the goal. Most rate limit hits should feel like a brief pause, not a breakdown.
+
+Now picture the cap. With a maximum of four attempts, the waits run one, two, and four seconds between tries. Total waiting stays near seven seconds. After the fourth refusal, the app stops and reports. Bounded waiting keeps the user informed and the server respected.
+
+Try the timing maths yourself. Change the refusal count and predict the total wait.
+
+<CodeRunner
+  language="python"
+  title="Try it: backoff waits for a rate limit"
+  code={`refusals = 3
+total = 0
+for attempt in range(refusals):
+    wait = 2 ** attempt
+    total += wait
+    print("attempt", attempt + 1, "refused, wait", wait, "seconds")
+print("total wait", total, "seconds")`}
+/>
+
+## Write the loop in real fetch code
+
+In browser code, the fetch call returns a response object with a status property. Check that status before you read the body as data. A 429 body is an error message, not your data, and treating it as data causes confusing faults downstream.
+
+Read the `Retry-After` header from the response headers. The value may be a count of seconds. Convert it to a number, and guard against a missing or strange value with a fallback wait. Then pause with a timer promise before the next attempt.
+
+Keep the request details ready for reuse. A retry sends the same address, method, and body. Rebuilding the request from scratch each time invites small differences. One stored request shape, sent again after a wait, keeps retries honest.
+
+The article {{link:BLG-10089}} explains the failed to fetch error in JavaScript. That error means the request never completed, which differs from a 429 reply. Handle both shapes. A completed reply gives you a status to read, while a network failure gives you an exception to catch. The course {{link:CRS-0007}} teaches JavaScript on this site.
+
+The article {{link:BLG-10246}} explains JSON, which many error replies use. Reading the error body can reveal a message about your limit or reset time. Log that message for your own debugging, and show the user a shorter, calmer version.
+
+<DataTable
+  caption="Retry plan for a rate limited request"
+  columns={["Attempt", "Reply", "Wait before next try", "Action"]}
+  rows={[
+    ["1", "429", "Retry-After value, or 1 second", "Wait, then retry"],
+    ["2", "429", "Retry-After value, or 2 seconds", "Wait, then retry"],
+    ["3", "429", "Retry-After value, or 4 seconds", "Wait, then retry"],
+    ["4", "429", "No more waits", "Stop and report clearly"],
+    ["Any", "200", "No wait needed", "Use the data"],
+  ]}
+  source="Simulation in this article, checked on 2026-12-14"
+/>
+
+## Reduce how often you hit the limit
+
+Retries treat the symptom. Better pacing prevents the hit. Cache replies that change slowly, so repeat views reuse data instead of refetching. Batch work where the API allows it, sending one call for many items instead of many calls for one item each.
+
+Spread bulk work over time. A paging walk through thousands of items can pause briefly between batches. The article {{link:BLG-11446}} in this batch explains pagination, and its walks are exactly the loops that meet rate limits. A small planned pause beats a forced long wait.
+
+Watch your own call count during development. A loop bug can fire hundreds of calls in seconds. Log the count while you build, and add a safety stop in test code. The article {{link:BLG-10656}} explains endpoint design, which helps you see where calls cluster. The article {{link:BLG-10247}} explains REST APIs and their conventions.
+
+Respect the provider rules in the docs. Limits, headers, and retry guidance differ between APIs. Building to the documented rules keeps your access safe. Accounts that ignore limits can face stricter caps or suspension, so polite pacing protects your product as well as the server.
+
+## Tell the user what is happening
+
+A waiting app should say so. A short note that data is loading, or that the service asked for a pause, beats a frozen screen. After the retry cap, explain the problem in plain words and offer a button to try again.
+
+Never show raw status codes as the whole message. A bare 429 means nothing to most readers. Pair the plain message with the option to retry, and keep the technical detail in your logs for debugging.
+
+The article {{link:BLG-10088}} explains CORS errors with fetch. Those errors look different from rate limits and need a different fix. Clear user messages help support teams tell the two apart from a screenshot alone.
+
+## Test your retry loop without a real limit
+
+You do not need a real rate limit to test retry code. Build a fake responder in your test setup that returns 429 twice and then success. Your loop should wait, retry, and deliver the data. A second fake that always refuses should end at the cap with a clear report.
+
+Use tiny waits in tests so the suite stays fast. Make the wait lengths settings that tests can shrink. Production values stay polite, while test values run in a blink. This separation keeps both safety and speed.
+
+Assert the call count in each test. A loop that retries once too often will show up as a wrong count. A loop that never retries shows up the same way. Counts make timing behaviour testable without watching a clock.
+
+Also test the header path. A fake reply with a `Retry-After` value should drive the wait length. If your code ignores the header, the test catches it before a real server does.
+
+## Common mistakes
+
+### 1. Retrying at once with no wait
+
+An instant retry hits the same limit and may extend it. Always wait, and grow the wait between attempts. Patience is the fix here.
+
+### 2. Ignoring the `Retry-After` header
+
+The header carries the server own timing. Guessing a shorter wait earns another refusal. Read the header and obey it.
+
+### 3. Retrying forever
+
+An uncapped loop can run for hours and deepen the penalty. Cap attempts at a small number. Then report and let the user decide.
+
+### 4. Retrying faults that need a fix
+
+A wrong address or bad data fails the same way every time. Retry only time based faults, such as 429 or a brief server stumble. Fix the rest.
+
+### 5. Treating the error body as data
+
+A 429 reply body is an error message. Check the status before you parse the body as data. This order prevents strange downstream faults.
+
+<Callout type="warning" title="Cap every retry loop">
+  Decide the maximum attempts before you write the loop. A cap turns a possible endless hammering into a bounded pause with a clear report at the end.
+</Callout>
+
+## Go deeper
+
+The 429 reference at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429), checked on `2026-12-14`, defines the status code. The `Retry-After` reference at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/`Retry-After`), checked on `2026-12-14`, documents the wait header. The fetch guide at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch), checked on `2026-12-14`, shows response handling.
+
+On this site, continue with the course {{link:CRS-0037}}, the article {{link:BLG-11446}} on pagination, the article {{link:BLG-10047}} on calling an API with fetch, and the article {{link:BLG-10848}} on status codes. The article {{link:BLG-10046}} explains APIs from the ground up.
+
+## Frequently asked questions
+
+**What does a 429 status code mean?**
+
+A 429 status means too many requests in a short span. The server asks your app to slow down. Wait, then retry the same request.
+
+**What is the Retry-After header?**
+
+Retry-After tells you how long to wait before the next try. It may hold a number of seconds or a date. Obey it when the server sends it.
+
+**What is exponential backoff?**
+
+Backoff means each wait grows longer than the last. Waits of one, two, then four seconds are a common shape. Growing waits give the server room to recover.
+
+**How many times should my app retry?**
+
+Cap the retries at a small number, such as three or four attempts in total. After the cap, report the problem clearly. Endless retries can worsen the limit.
+
+**Should I retry every failed request?**
+
+No, retry only failures that may pass with time, such as a rate limit or a server stumble. A wrong address or bad data will fail again. Fix those instead of retrying.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

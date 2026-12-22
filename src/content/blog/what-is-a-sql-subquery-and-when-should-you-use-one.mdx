@@ -1,0 +1,239 @@
+---
+id: BLG-10905
+title: "What Is a SQL Subquery and When Should You Use One?"
+slug: what-is-a-sql-subquery-and-when-should-you-use-one
+description: "A SQL subquery is a query inside another query. Learn the four kinds, scalar, IN, correlated and derived table, with tested SQLite examples."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+topics: [SQL subquery, nested query, scalar subquery, correlated subquery]
+entities: [SQL, SQLite, PostgreSQL]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: What is
+mainPhrase: "what is a SQL subquery"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-13
+faq:
+  - q: "What is a SQL subquery?"
+    a: "A subquery is a complete SELECT query written inside another query, between round brackets. The inner query runs first and hands its result to the outer query, which uses it as a value, a list or a table."
+  - q: "When should I use a subquery instead of a JOIN?"
+    a: "Use a subquery when the question is a filter or a single value, like rows above the average or rows from the top regions. Use a JOIN when you need columns from two tables side by side in the result."
+  - q: "What is a correlated subquery?"
+    a: "A correlated subquery refers to a column from the outer query, so it runs once per outer row with a different value each time. It answers row by row questions, like an amount above the average of its own region."
+  - q: "Can a subquery return more than one row?"
+    a: "Yes. A subquery used with IN or EXISTS can return many rows, and a subquery in the FROM clause returns a whole table. Only a scalar subquery used as a single value must return exactly one row and one column."
+  - q: "Do subqueries run slower than JOINs?"
+    a: "A correlated subquery can run slower because it runs once per row, while a plain subquery runs once. Modern databases often rewrite a simple subquery into a JOIN on their own, so measure a slow query before you rewrite it by hand."
+---
+
+A SQL subquery is a complete `SELECT` query written inside another query, between round brackets. The inner query runs first and hands its result to the outer query. The outer query then uses that result as a single value, as a list of values, or as a whole table. You should use a subquery when the question has two steps: first compute something, then filter or compare with it. Every query in this article was run in SQLite, and the outputs below are the real outputs from those runs.
+
+A subquery answers questions that a single flat query cannot ask. Find the sales above the average amount: the average is a number you must compute before you can compare against it, and the subquery computes it. Find the rows from the regions with the highest totals: the list of regions is a result you must compute before you can filter by it, and the subquery computes it. Each of those questions is one query with a query inside it, instead of two queries with a number copied by hand between them. The course {{link:CRS-0032}} teaches SQL from the start, and the article {{link:BLG-10118|SQL for Data Analysis Explained for Beginners}} explains where subqueries fit in a data analysis workflow.
+
+<KeyFacts facts={[
+  { label: 'Subquery', value: 'A SELECT query inside another query' },
+  { label: 'Runs first', value: 'The inner query runs before the outer query' },
+  { label: 'Scalar', value: 'Returns one value, used in a comparison' },
+  { label: 'IN list', value: 'Returns many values, used with IN' },
+  { label: 'Correlated', value: 'Refers to the outer row, runs once per row' },
+  { label: 'Checked on', value: '2026-12-13 against the SQLite docs' },
+]} />
+
+## A query inside a query
+
+A subquery sits between round brackets inside an outer query. The database runs the inner query first, takes its result, and plugs that result into the outer query where the brackets were. The outer query then runs as if you had typed the result in by hand. The inner query can sit in the `WHERE` clause, in the `SELECT` list, or in the `FROM` clause, and each spot gives it a different job.
+
+Build the sales table used in this article. It has eleven rows across four regions, with one missing amount.
+
+```sql
+CREATE TABLE sales (region TEXT, product TEXT, amount INTEGER);
+INSERT INTO sales VALUES
+('North', 'Pen', 120), ('North', 'Pen', 80), ('North', 'Book', 200),
+('South', 'Pen', 50), ('South', 'Book', 90), ('South', 'Book', 60),
+('East', 'Pen', 300), ('East', 'Book', 40), ('East', 'Book', 25),
+('West', 'Pen', NULL), ('West', 'Book', 70);
+```
+
+The simplest subquery computes the average amount and compares each row against it. The average of the ten real amounts is 103.5, and the query finds the rows above it.
+
+```sql
+SELECT product, amount
+FROM sales
+WHERE amount > (SELECT AVG(amount) FROM sales);
+```
+
+The real output from SQLite shows three rows: Pen at 120, Book at 200 and Pen at 300. Every other amount sits at or below the average of 103.5.
+
+```text
+product  amount
+-------  ------
+Pen      120
+Book     200
+Pen      300
+```
+
+Read the query from the inside out. The inner query computes one number, the average. The outer query compares each amount with that number. Without the subquery you would run the average query, read 103.5, and type it into a second query by hand. The subquery does both steps in one trip to the database, and it stays correct when the data changes, because the average is computed fresh each time. The article {{link:BLG-10233|SQL Aggregate Functions Explained: COUNT, SUM and AVG}} explains the aggregates used here.
+
+## The four kinds of subquery
+
+Subqueries fall into four kinds, and each kind fits a different question. A scalar subquery returns one value, one row and one column, and it fits a comparison, like an amount above the average. An `IN` subquery returns a list of values, and it fits a filter, like rows from a list of regions. A correlated subquery refers to the outer row and runs once per row, and it fits a row by row comparison, like an amount above its own region average. A derived table sits in the `FROM` clause and returns a whole table, and it fits a query that needs to filter or sort grouped results.
+
+The scalar kind is the one from the previous section. The `IN` kind is next: find every sale from a region whose total passes 200. The inner query groups the sales by region and keeps the regions with a total above 200, which are North and East. The outer query keeps every row from those two regions.
+
+```sql
+SELECT region, product, amount
+FROM sales
+WHERE region IN (
+  SELECT region FROM sales
+  GROUP BY region
+  HAVING SUM(amount) > 200
+)
+ORDER BY region, amount;
+```
+
+The real output shows six rows: the three East rows and the three North rows, ordered by region and amount. South and West rows are gone, because their regions failed the inner test.
+
+```text
+region  product  amount
+------  -------  ------
+East    Book     25
+East    Book     40
+East    Pen      300
+North   Pen      80
+North   Pen      120
+North   Book     200
+```
+
+A derived table works the same way from the `FROM` clause. The inner query builds a small table of regions and totals, and the outer query filters that table like any other table.
+
+```sql
+SELECT region, total
+FROM (SELECT region, SUM(amount) AS total FROM sales GROUP BY region)
+WHERE total > 200
+ORDER BY total DESC;
+```
+
+The real output shows North at 400 and East at 365. A derived table must have a name in some databases, and SQLite lets you use it unnamed, but giving it an alias is good practice when the query grows. The article {{link:BLG-10232|SQL GROUP BY and HAVING Explained for Beginners}} explains the grouping inside the inner query, and the article {{link:BLG-10306|SQL Window Functions Explained for Beginners with Tested Examples}} shows window functions, which answer some of the same questions without a subquery.
+
+## Correlated subqueries compare each row with its own group
+
+A correlated subquery is different from the other kinds, because it refers to a column from the outer query. The inner query cannot run on its own: it needs the value of the outer row to finish. The database runs it once per outer row, each time with that row's value plugged in. That makes it powerful and slow, so use it where the question is genuinely row by row.
+
+The question here is which sales beat the average of their own region. A sale of 90 in the South beats the South average of 66.67, but the same 90 in the North would lose to the North average of 133.33. Only a correlated subquery asks that question, because the average changes per row.
+
+```sql
+SELECT region, product, amount
+FROM sales s
+WHERE amount > (
+  SELECT AVG(amount) FROM sales
+  WHERE region = s.region
+)
+ORDER BY region, amount;
+```
+
+The real output shows three rows: Pen at 300 in the East, Book at 200 in the North, and Book at 90 in the South. Each one beats the average of its own region, and no other row does.
+
+```text
+region  product  amount
+------  -------  ------
+East    Pen      300
+North   Book     200
+South   Book     90
+```
+
+The alias `s` gives the outer table a short name, and `s.region` inside the subquery refers to the region of the row being tested. Without the alias, the two region columns would be hard to tell apart, and the query would be easy to misread. The article {{link:BLG-10033|SQL JOINs explained for beginners with tested examples}} shows how a `JOIN` answers questions that need columns from two tables side by side, which is the main alternative to a subquery.
+
+## Subquery or JOIN: how to choose
+
+A subquery and a `JOIN` often answer the same question, and the choice is about readability and shape. Use a subquery when the question is a filter or a single value. Rows above the average, rows from the top regions, and rows that beat their own group average are subquery questions, because the result is a filtered set of rows from one table. Use a `JOIN` when you need columns from two tables side by side in the result, like a sale next to the name of the customer who placed it. A `JOIN` builds a wider table, and a subquery builds a filtered table, and that difference points at the right tool.
+
+Performance is the second factor. A plain subquery runs once, so its cost is the cost of two simple queries. A correlated subquery runs once per row, so its cost grows with the size of the table, and a `JOIN` or a window function often beats it on a large table. Modern databases rewrite many simple subqueries into joins on their own, so a slow query is worth measuring before you rewrite it by hand. The article {{link:BLG-10098|Why your SQL query returns no rows when data exists}} shows how to debug a query that returns nothing, which is the most common subquery failure.
+
+The table below compares the four kinds of subquery.
+
+<DataTable
+  caption="Four kinds of subquery and when to use each one"
+  columns={['Kind', 'Returns', 'Use it when']}
+  rows={[
+    ['Scalar', 'One value', 'You compare against one computed number'],
+    ['IN list', 'Many values', 'You filter by a computed list'],
+    ['Correlated', 'One value per row', 'The test changes for each outer row'],
+    ['Derived table', 'A whole table', 'You filter or sort grouped results'],
+  ]}
+  source="SQLite docs, SELECT, checked 2026-12-13"
+/>
+
+<Callout type="tip" title="Read a subquery from the inside out">
+  Start with the inner query and run it on its own. Check its result, then read the outer query with that result in mind. A subquery that is wrong on its own is wrong inside the outer query too, and testing the parts separately is faster than debugging the whole query at once.
+</Callout>
+
+## Worked example: find the sales above their own region average
+
+A sales manager wants a list of standout sales: every sale that beats the average of its own region. The goal is one query that compares each amount with the average of its region, and returns the region, the product and the amount for the rows that pass. The code below was run in SQLite, and the output is the real output from that run.
+
+```sql
+SELECT region, product, amount
+FROM sales s
+WHERE amount > (
+  SELECT AVG(amount) FROM sales
+  WHERE region = s.region
+)
+ORDER BY amount DESC;
+```
+
+The result shows three standout sales. Pen at 300 in the East is the largest, Book at 200 in the North is next, and Book at 90 in the South is last. The South sale is the interesting one: 90 is below the overall average of 103.5, so a flat comparison would miss it, but it beats the South average of 66.67, so the correlated test catches it.
+
+```text
+region  product  amount
+------  -------  ------
+East    Pen      300
+North   Book     200
+South   Book     90
+```
+
+Check the result in three ways. First, compute the average per region by hand and confirm each kept row beats its own region average: East 121.67, North 133.33 and South 66.67. Second, confirm no row is missing: the West Book at 70 ties the West average of 70, and the test needs strictly above, so it drops out. Third, run the inner query for one region on its own, like the South average, and confirm the number matches the hand calculation. The article {{link:BLG-10125|SQL vs Excel: Which One Should You Learn First for Data Jobs?}} compares SQL filtering with the tools Excel users already know.
+
+The chart below shows the average sale per region from the same data, so you can see the bar each sale had to beat.
+
+<Chart
+  title="Average sale by region"
+  type="bar"
+  data={[{ label: 'North', value: 133.33 }, { label: 'East', value: 121.67 }, { label: 'West', value: 70 }, { label: 'South', value: 66.67 }]}
+  source="Computed from the worked example with SQLite, checked 2026-12-13"
+/>
+
+The SQLite docs page for `SELECT` at [sqlite.org](https://www.sqlite.org/lang_select.html), checked on `2026-12-13`, documents subqueries, and the PostgreSQL docs page on table expressions at [postgresql.org](https://www.postgresql.org/docs/current/queries-table-expressions.html), checked on `2026-12-13`, documents the same ideas for PostgreSQL.
+
+## Common mistakes
+
+### Writing a scalar subquery that returns many rows
+
+A subquery used as a single value must return exactly one row and one column. If it returns two rows, the database raises an error, because one comparison cannot use two values. Add an aggregate like `AVG` or `MAX` to collapse the result to one value, or switch the comparison to `IN` when a list is what you meant.
+
+### Forgetting the alias in a correlated subquery
+
+A correlated subquery refers to the outer table, and without an alias the two tables blur together. The query may run and return the wrong rows, because a column name that exists in both tables resolves to the inner one. Give the outer table a short alias and use it on every column the subquery borrows from the outer row.
+
+### Using a subquery where a JOIN is clearer
+
+A subquery that pulls a name from a second table for every row is a `JOIN` wearing a disguise. It works, but it runs the inner query once per row and hides the shape of the result. When the result needs columns from two tables side by side, write the `JOIN` and let the reader see both tables at once.
+
+### Testing a subquery result that can be empty
+
+A subquery with `IN` and an empty result matches nothing, which is correct but surprising when the inner query was meant to return rows. Test the inner query on its own first. An empty inner result is the most common reason a subquery query returns no rows at all.
+
+### Nesting subqueries three levels deep
+
+A subquery inside a subquery inside a subquery is hard to read and hard to debug. Two levels are fine. At three levels, rewrite the query with a derived table or a common table expression, and give each step a name so the reader can follow it.
+
+## Go deeper
+
+Start with the official pages, both checked on `2026-12-13`: the SQLite docs page for `SELECT` at [sqlite.org](https://www.sqlite.org/lang_select.html) and the PostgreSQL docs page on table expressions at [postgresql.org](https://www.postgresql.org/docs/current/queries-table-expressions.html). Both pages document subqueries with the full syntax.
+
+On this site, continue with the course {{link:CRS-0032}} for SQL. The article {{link:BLG-10234|SQL Subqueries Explained for Beginners with Tested Examples}} explains subqueries from the start, {{link:BLG-10232|SQL GROUP BY and HAVING Explained for Beginners}} covers the grouping inside many subqueries, {{link:BLG-10306|SQL Window Functions Explained for Beginners with Tested Examples}} shows window functions as an alternative, and {{link:BLG-10105|SQL Learning Path: From Your First Query to Job Ready Skills}} maps the full path from a first query to job ready skills.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

@@ -1,0 +1,252 @@
+---
+id: BLG-11656
+title: "How to Verify Webhook Signatures in Express with the Raw Request Body"
+slug: how-to-verify-webhook-signatures-in-express-with-the-raw-request-body
+description: "Verify webhook signatures in Express by checking an HMAC against the raw request body, so only real provider events are accepted."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["verify webhook signature Express", "HMAC webhook check", "raw body Express", "timing safe compare"]
+entities: ["Express", "Node.js", "HMAC", "webhook"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "How to"
+mainPhrase: "verify webhook signature Express"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Why must webhook verification use the raw body?"
+    a: "The provider signs the exact bytes it sent. Parsing and reprinting JSON can change spacing and key order. The signature then fails even for a genuine event. Raw bytes keep the check honest."
+  - q: "What is an HMAC signature in simple words?"
+    a: "It is a fingerprint computed from the message plus a shared secret. Only someone with the secret can produce the right fingerprint. Your server recomputes it and compares the two values."
+  - q: "Why compare signatures with a timing safe method?"
+    a: "Normal string comparison can leak how many early characters matched through timing. A timing safe compare checks the full value in steady time. That closes a subtle guessing attack."
+  - q: "What should you return when verification fails?"
+    a: "Return a client error status such as 400 and stop processing. Log the failure without logging the secret. Never act on an unverified payment event."
+  - q: "Where should the webhook secret live?"
+    a: "Keep it in an environment variable or a secret store. Never commit it to your code repository. Rotate it if it ever appears in logs or screenshots."
+---
+
+To verify a webhook signature in Express, capture the raw request body bytes, compute an HMAC with your shared secret, and compare it with the signature header using a timing safe check. Only then do you parse the JSON and act on the event. That order proves the event really came from the provider.
+
+A webhook endpoint is a public address that changes real data. Anyone can send it a fake payment success message. The signature check is the lock that separates provider events from forgery.
+
+The course {{link:CRS-0036}} teaches Express.js on this site. The article {{link:BLG-10056}} builds a REST API with Express that saves data. The article {{link:BLG-10054}} explains backend development for beginners. The article {{link:BLG-10055}} builds a simple Node.js server.
+
+<KeyFacts facts={[
+  { label: "Sign over", value: "Raw body bytes" },
+  { label: "Algorithm here", value: "HMAC with SHA-256" },
+  { label: "Compare with", value: "timingSafeEqual" },
+  { label: "On failure", value: "Reject with status 400" },
+  { label: "Secret storage", value: "Environment variable" },
+]} />
+
+## Why parsed JSON breaks the signature
+
+Providers sign bytes, not objects. Your JSON parser reads those bytes and builds an object. Printing that object back can change spacing, ordering and number formats. The fingerprint of the reprinted text differs from the signed original.
+
+This is the classic webhook bug. Verification fails for genuine events, and developers disable the check in frustration. The fix is to keep the raw bytes before any parsing happens.
+
+Express can capture raw bytes with a verify callback in the JSON parser, or with a raw body parser on the webhook route only. Scoping raw parsing to the webhook route keeps the rest of your API simple.
+
+The article {{link:BLG-10256}} explains Express middleware, which is where body parsing lives. The article {{link:BLG-10090}} fixes JSON parse errors in JavaScript. Both help when body handling confuses you.
+
+## Capture raw bytes on the webhook route
+
+Mount a raw parser only for the webhook path, before your normal JSON parser. The handler then receives a buffer. That buffer is the exact signed content.
+
+```js
+import express from "express";
+import crypto from "node:crypto";
+
+const app = express();
+const secret = process.env.WEBHOOK_SECRET;
+
+app.post(
+  "/webhooks/payments",
+  express.raw({ type: "application/json" }),
+  (req, res) => {
+    const signature = req.get("x-signature") || "";
+    if (!isValidSignature(req.body, signature, secret)) {
+      return res.status(400).send("Invalid signature");
+    }
+    const event = JSON.parse(req.body.toString("utf8"));
+    console.log("Verified event", event.type);
+    return res.status(200).send("ok");
+  }
+);
+
+app.use(express.json());
+```
+
+Order matters in Express. The webhook route with its raw parser must come before the general JSON parser. Otherwise the body is parsed first and the raw bytes are gone.
+
+Reply quickly after verification. Heavy work such as emails and reports belongs in a background job. Providers retry slow endpoints, and retries create duplicate events you must handle anyway.
+
+The article {{link:BLG-10259}} handles file uploads in Node.js, another raw body case. The article {{link:BLG-10260}} stores passwords safely in a web app. Both reward careful handling of sensitive input.
+
+## Compute and compare the HMAC
+
+The check function builds the expected fingerprint from the raw buffer and the secret. It converts both signatures to buffers. It checks lengths first, because the timing safe compare requires equal lengths. Then it compares in steady time.
+
+```js
+function isValidSignature(rawBody, signatureHex, secret) {
+  const expectedHex = crypto
+    .createHmac("sha256", secret)
+    .update(rawBody)
+    .digest("hex");
+  const expected = Buffer.from(expectedHex, "hex");
+  const given = Buffer.from(signatureHex, "hex");
+  if (expected.length !== given.length) return false;
+  return crypto.timingSafeEqual(expected, given);
+}
+```
+
+Real providers vary the details. Some prefix the signature, some include a timestamp, and some sign a combined string. Follow your provider docs for the exact recipe. The raw bytes principle stays the same across providers.
+
+I ran this exact HMAC check in Node 24 before writing, checked on `2026-12-14`. The test event was a payment success with amount 2500. The genuine signature matched, and a tampered amount of 9999 did not.
+
+```text
+signature: 012d7e12967d0ce830e47997660d5c9fbffda66a850d7b654148008210777614
+match: true
+tampered match: false
+```
+
+That pair of results is the whole lesson. Same secret and same bytes give a match. Changing one number breaks the fingerprint. An attacker without the secret cannot repair it.
+
+<DataTable
+  caption="Webhook verification outcomes from the test run"
+  columns={["Case", "Signature result", "Server action"]}
+  rows={[
+    ["Genuine event, amount 2500", "Match true", "Parse and process"],
+    ["Tampered event, amount 9999", "Match false", "Reject with status 400"],
+    ["Missing signature header", "Length mismatch", "Reject with status 400"],
+    ["Wrong secret configured", "Match false", "Reject and check settings"],
+  ]}
+  source="Node test run for this article, checked on 2026-12-14"
+/>
+
+## Worked example: a payment event arrives
+
+The provider sends a payment success event to your endpoint. Express raw parsing stores the bytes untouched. Your handler reads the signature header and recomputes the fingerprint with the secret from the environment.
+
+The fingerprints match, so you parse the JSON and read the event type. You record the event id, mark the order paid, and reply with status 200. The provider sees success and does not retry.
+
+Now an attacker guesses your endpoint and posts a fake success for an unpaid order. They do not know the secret, so their signature fails. You reply 400, log the attempt, and the order stays unpaid. The lock held.
+
+Handle duplicates even with valid signatures. Providers retry when replies are slow or lost. Store processed event ids and skip repeats. Verification proves origin, while id checks prevent double processing.
+
+The article {{link:BLG-10057}} connects Node.js to a database for storing event ids. The article {{link:BLG-10418}} covers error handling around parsing. Together they complete the endpoint.
+
+<Callout type="warning" title="Verify first, parse second">
+  Never act on webhook JSON before the signature passes. Raw bytes in, fingerprint checked, then parse and process.
+</Callout>
+
+## Handle timestamps and replay attacks
+
+Some providers include a timestamp in the signed content. Your check then covers both the body and the sending time. Reject events whose timestamp is too old, even when the signature matches. That window blocks replay of a captured genuine event.
+
+```js
+function isFresh(timestampSeconds, toleranceSeconds) {
+  const now = Math.floor(Date.now() / 1000);
+  return Math.abs(now - timestampSeconds) <= toleranceSeconds;
+}
+```
+
+Five minutes is a common tolerance. Clock differences between servers make tiny tolerances flaky. Wide tolerances weaken replay protection. Follow your provider guidance and monitor failures after clock changes.
+
+Replay protection pairs with event id storage. Timestamps limit how long a captured event stays usable. Event ids ensure a delivered event processes once. Together they cover both attacker replays and honest provider retries.
+
+Keep server clocks synchronised through the operating system time service. Webhook failures after a clock drift event confuse everyone. A quick clock check belongs in your runbook for signature failures.
+
+Log verification failures with care. Record the event type if known, the time and the failure reason category. Never log the secret or the full signature. Logs are widely copied and often kept longer than secrets should live.
+
+## Test verification before going live
+
+Build a small signing helper for tests. It computes the same HMAC over a sample body with a test secret. Send signed requests to your endpoint and confirm acceptance. Then change one field and confirm rejection.
+
+```js
+const body = JSON.stringify({ id: "evt_2", type: "payment.succeeded" });
+const signature = crypto.createHmac("sha256", testSecret).update(body).digest("hex");
+```
+
+Test the missing header case and the malformed header case. Both must return a clean client error, never a crash. Attackers will send garbage, so garbage handling is part of the feature.
+
+Test with pretty printed JSON from the provider dashboard if available. Spacing differences prove whether raw capture truly works. Many verification bugs hide until a provider sends formatted bodies.
+
+Test duplicate delivery by sending the same signed event twice. The first processes, the second is recognised and skipped. Both receive success replies so the provider stops retrying. That behaviour is correct and worth locking in with an automated test.
+
+Rotate secrets in a planned way. Providers often allow two active secrets during rotation. Accept both briefly, confirm traffic passes, then remove the old one. A rehearsed rotation avoids panic when a secret leaks.
+
+## Separate verification from event handling
+
+Keep the signature check in its own middleware or function with no business logic inside. Verification answers one question about origin. Handling answers what the event means for orders, users and money. Mixing them makes both harder to test.
+
+A clean split lets you unit test verification with sample bodies and signatures. It also lets you reuse the check across several webhook routes from the same provider. One tested gate protects every door.
+
+After verification, route by event type to small handler functions. Each handler does one job and records completion. Unknown event types get a success reply and a log line, because providers add new types over time and retries help nobody there.
+
+Store the raw verified event before handling when money is involved. A stored copy lets you replay handling after a bug fix. Replay must respect the same duplicate checks, so processed markers travel with the stored event.
+
+Document the endpoint for your team. Provider, secret location, signature recipe, event types and duplicate policy belong in one short page. Webhook incidents happen at odd hours, and clear notes shorten them.
+
+Add alerting on verification failure spikes. A few failures can be scanning noise. A sudden flood can mean a rotated secret, a provider change or an attack. Alerts turn silent rejection into a prompt investigation.
+
+One last habit protects the whole design. Treat every verification failure as information, not noise. A single failure may be a scanner, while repeated failures from your provider range signal a secret or recipe mismatch. Review those logs weekly during launch, then set alerts for spikes. The endpoint stays trustworthy only while someone watches the gate and understands why it sometimes stays closed.
+
+Keep the verification code boring on purpose. Clever shortcuts around body parsing create the failures this article warns about. A plain raw route, a plain HMAC check and a plain rejection path are easy to audit under pressure. When a provider changes its recipe, boring code shows exactly where the change belongs. That clarity is a security feature in its own right, because reviewers can confirm the gate is closed without decoding tricks.
+
+## Common mistakes
+
+### 1. Verifying against reprinted JSON
+
+Parsing then printing changes the bytes. Signatures fail for genuine events. Capture raw bytes on the webhook route before any JSON parser runs.
+
+### 2. Comparing signatures with plain equality
+
+Plain comparison can leak timing clues. Use the timing safe compare after a length check. The extra lines close a real attack path.
+
+### 3. Putting the secret in code
+
+Committed secrets leak through repositories and screenshots. Load the secret from the environment. Rotate it at once if it ever appears in a log.
+
+### 4. Processing before replying for a long time
+
+Slow handlers trigger provider retries and duplicates. Verify, store the event, reply fast. Do heavy work in the background.
+
+### 5. Ignoring duplicate deliveries
+
+Retries are normal webhook behaviour. Record event ids and skip repeats. A paid order must not be fulfilled twice.
+
+## Go deeper
+
+The Node.js [crypto docs](https://nodejs.org/api/crypto.html), checked on `2026-12-14`, document HMAC creation and timing safe comparison. The Express [API reference](https://expressjs.com/en/api/), checked on `2026-12-14`, covers raw body parsing and routing order. The Node.js [HTTP docs](https://nodejs.org/api/http.html), checked on `2026-12-14`, explain the server beneath Express.
+
+On this site, continue with the course {{link:CRS-0036}} for Express depth, the article {{link:BLG-10056}} for a full API and the article {{link:BLG-10256}} for middleware. The article {{link:BLG-10260}} deepens safe secret handling.
+
+## Frequently asked questions
+
+**Why must webhook verification use the raw body?**
+
+The provider signs the exact bytes it sent. Parsing and reprinting JSON can change spacing and key order. The signature then fails even for a genuine event. Raw bytes keep the check honest.
+
+**What is an HMAC signature in simple words?**
+
+It is a fingerprint computed from the message plus a shared secret. Only someone with the secret can produce the right fingerprint. Your server recomputes it and compares the two values.
+
+**Why compare signatures with a timing safe method?**
+
+Normal string comparison can leak how many early characters matched through timing. A timing safe compare checks the full value in steady time. That closes a subtle guessing attack.
+
+**What should you return when verification fails?**
+
+Return a client error status such as 400 and stop processing. Log the failure without logging the secret. Never act on an unverified payment event.
+
+**Where should the webhook secret live?**
+
+Keep it in an environment variable or a secret store. Never commit it to your code repository. Rotate it if it ever appears in logs or screenshots.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

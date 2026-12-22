@@ -1,0 +1,269 @@
+---
+id: BLG-11255
+title: "How to add rate limiting to an Express API step by step"
+slug: add-rate-limiting-to-express-api
+description: "Rate limiting stops one user from flooding your Express API. Add a limit step by step with express-rate-limit and test it with curl."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["add rate limiting express api", "express rate limit", "express rate limit middleware", "429 too many requests express", "protect express api from abuse"]
+entities: ["Express.js", "Node.js", "express-rate-limit", "HTTP"]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: How to
+mainPhrase: "add rate limiting express api"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-13
+faq:
+  - q: "What is rate limiting in an Express API?"
+    a: "Rate limiting is a cap on how many requests one client can send in a set time, such as 100 requests per 15 minutes. Requests above the cap get a 429 answer until the window ends."
+  - q: "Why should I add rate limiting to my API?"
+    a: "Rate limiting protects your server from floods of requests, whether they come from a bug, a script, or an attack. Without a limit, one client can use all your server power and slow the API for everyone else."
+  - q: "What status code does a rate limited request return?"
+    a: "A rate limited request returns status 429, which means Too Many Requests. The answer should also carry headers that tell the client the limit, how many requests are left, and when the window resets."
+  - q: "Does rate limiting block real users?"
+    a: "No, a fair limit does not block real users, because real users send far fewer requests than the cap. Set the limit above normal use and below abuse, and only floods and runaway scripts will hit it."
+  - q: "Where should the rate limit sit in an Express app?"
+    a: "The rate limit should sit as middleware early in the app, before the routes it protects. Put a strict limit on login and password routes, and a looser limit on public read routes."
+---
+
+Rate limiting caps how many requests one client can send to your Express API in a set time. When a client passes the cap, the API answers with status 429, which means Too Many Requests, until the time window ends. This guide adds a limit to a real Express API step by step, using the express-rate-limit package, and tests it live with curl. The course {{link:CRS-0036}} teaches Express.js, and the article {{link:BLG-10056}} shows how to build a REST API with Express that saves data.
+
+An API without a limit is open to floods. A bug in a client can send a thousand requests a second. A script can hammer your login route to guess passwords. A loop in your own front end can call the same endpoint forever. Each of these uses server power, fills logs, and slows the API for everyone else. A rate limit stops the flood at the door, before your route code runs. The article {{link:BLG-10256}} explains what middleware is in Express and how it works, which is the mechanism a rate limit uses.
+
+<KeyFacts facts={[
+  { label: "What it is", value: "A cap on requests per client per time window, enforced by middleware" },
+  { label: "Package", value: "express-rate-limit version 8.7.6, tested with Express 5.3.0" },
+  { label: "Blocked answer", value: "Status 429 Too Many Requests with a plain JSON error" },
+  { label: "Example limit", value: "5 requests per minute in the test, 100 per 15 minutes in real use" },
+  { label: "Test tool", value: "curl, with seven requests in a row to watch the limit bite" },
+]} />
+
+## What rate limiting does
+
+A rate limiter counts requests from each client inside a time window. The window is a fixed length, such as one minute or fifteen minutes. The limiter keeps a count per client, usually keyed by IP address. Each request adds one to the count. When the count passes the limit, the limiter answers 429 and skips the route handler. When the window ends, the count resets to zero and the client can send requests again.
+
+The limiter also sends headers that tell the client the rules. The RateLimit header shows the limit, the remaining count, and the seconds until reset. The RateLimit-Policy header shows the limit and the window size. A polite client reads these headers and slows down before it hits the cap. The test output later in this article shows both headers on a real response.
+
+Rate limiting is not a login system. It does not check who the client is, and it does not block bad requests. It only counts. A limit of 100 requests per 15 minutes will stop a flood, but it will not stop a slow attack that sends 99 requests every 15 minutes. For login routes, pair the limit with account lockout and strong passwords. The article {{link:BLG-10260}} explains how to store passwords safely in a web app, which is the other half of login protection.
+
+## Step 1: set up the project
+
+Start a new folder, start an npm project, and install Express and express-rate-limit. The versions used here are Express 5.3.0 and express-rate-limit 8.7.6, installed and run on `2026-12-13`. The article {{link:BLG-10055}} shows how to build a simple Node.js server that returns JSON, which is the starting point for this API.
+
+```bash
+mkdir rate-limit-api
+cd rate-limit-api
+npm init -y
+npm install express express-rate-limit
+```
+
+The two packages do different jobs. Express is the web framework that serves routes. The express-rate-limit package is middleware, which is a function that runs before your route handler and can stop the request early. The article {{link:BLG-10256}} explains middleware in Express, and the article {{link:BLG-10054}} explains backend development for beginners, including servers, APIs, and databases.
+
+## Step 2: add the limiter to the app
+
+Create a file called `app.mjs` with a small API and a limiter. The limiter allows 5 requests per minute, which is a low number chosen so the test shows the limit quickly. A real API would use a higher number, such as 100 requests per 15 minutes.
+
+```javascript
+import express from 'express';
+import rateLimit from 'express-rate-limit';
+
+const app = express();
+const limiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many requests, please try again later.' },
+});
+app.use(limiter);
+app.get('/hello', (req, res) => {
+  res.json({ message: 'Hello from the API' });
+});
+app.listen(3101, () => {
+  console.log('Rate limited API on port 3101');
+});
+```
+
+Each option has a job. The `windowMs` option sets the window to 60,000 milliseconds, which is one minute. The `limit` option sets the cap to 5 requests per window. The `standardHeaders` option turns on the modern RateLimit headers and the `legacyHeaders: false` option turns off the older headers, so the answers are clean. The `message` option sets the JSON body that a blocked client receives. The `app.use(limiter)` line applies the limiter to every route in the app.
+
+One detail matters. The file uses the `.mjs` extension, because express-rate-limit is an ES module package and the import statement needs module mode. A `.js` file in a plain npm project uses CommonJS mode, where import does not work unless the project sets the type to module. The `.mjs` extension is the simpler choice for a small test app.
+
+## Step 3: run the API and test the limit
+
+Start the app, then send seven requests in a row with curl. The first five should succeed, and the sixth and seventh should be blocked. The output below is the real output from the test run, with the headers that matter shown for each request.
+
+```bash
+node app.mjs
+```
+
+```bash
+for i in 1 2 3 4 5 6 7; do curl -s -i http://localhost:3101/hello; done
+```
+
+The first five requests return 200 with the count falling:
+
+```text
+--- request 1
+HTTP/1.1 200 OK
+RateLimit-Policy: 5;w=60
+RateLimit: limit=5, remaining=4, reset=60
+{"message":"Hello from the API"}
+--- request 2
+HTTP/1.1 200 OK
+RateLimit-Policy: 5;w=60
+RateLimit: limit=5, remaining=3, reset=60
+{"message":"Hello from the API"}
+--- request 3
+HTTP/1.1 200 OK
+RateLimit-Policy: 5;w=60
+RateLimit: limit=5, remaining=2, reset=60
+{"message":"Hello from the API"}
+--- request 4
+HTTP/1.1 200 OK
+RateLimit-Policy: 5;w=60
+RateLimit: limit=5, remaining=1, reset=60
+{"message":"Hello from the API"}
+--- request 5
+HTTP/1.1 200 OK
+RateLimit-Policy: 5;w=60
+RateLimit: limit=5, remaining=0, reset=60
+{"message":"Hello from the API"}
+```
+
+The sixth and seventh requests are blocked with 429:
+
+```text
+--- request 6
+HTTP/1.1 429 Too Many Requests
+RateLimit-Policy: 5;w=60
+RateLimit: limit=5, remaining=0, reset=60
+{"error":"Too many requests, please try again later."}
+--- request 7
+HTTP/1.1 429 Too Many Requests
+RateLimit-Policy: 5;w=60
+RateLimit: limit=5, remaining=0, reset=60
+{"error":"Too many requests, please try again later."}
+```
+
+Read the headers on the first request. The policy header says 5 requests per window of 60 seconds. The limit header says the limit is 5, there are 4 left, and the window resets in 60 seconds. On the fifth request the remaining count hits zero. On the sixth request the status flips to 429, and the body carries the error message from the limiter options. After 60 seconds the count resets, and the client can send five more requests.
+
+## Choosing a fair limit
+
+A limit that is too low blocks real users. A limit that is too high stops nothing. The right number depends on the route. Public read routes, such as a list of articles, can allow 100 requests per 15 minutes per IP, because a normal reader loads a few pages and stops. Login routes should allow far fewer, such as 5 attempts per 15 minutes, because a real user tries a password once or twice, while a guessing script tries hundreds.
+
+The table below gives starting points for common routes. These are starting points, not rules. Watch your logs for a week, find the busiest real client, and set the limit above that number with room to spare.
+
+<DataTable
+  caption="Starting rate limits by route type"
+  columns={["Route type", "Suggested limit", "Why"]}
+  rows={[
+    ["Public read routes", "100 per 15 minutes", "Readers load a few pages and stop"],
+    ["Login route", "5 per 15 minutes", "Real users try once or twice"],
+    ["Password reset route", "3 per hour", "Real users request once"],
+    ["Create or post route", "20 per 15 minutes", "Real users post rarely"],
+    ["Search route", "30 per minute", "Search is cheap and users retry often"],
+    ["File upload route", "10 per hour", "Uploads are heavy and rare"],
+  ]}
+  source="Limits chosen for this article from the 429 and middleware docs, checked 2026-12-13"
+/>
+
+Test the limit from the client side too. A single user behind a shared network, such as a school or an office, shares one public IP with many others, so a limit keyed by IP can block the whole network at once. If your users sit behind shared IPs, consider a higher limit, or key the limit by user account for logged in routes. The article {{link:BLG-10046}} explains what an API is and how it works, which helps when you decide which routes need which limit.
+
+## Worked example: a strict limit on login only
+
+Most apps need two limits, not one. A loose limit protects the whole API, and a strict limit protects the login route. Here is an app with both. The loose limiter applies to every route, and the strict limiter applies only to the login route, because it is added as middleware on that route alone.
+
+```javascript
+import express from 'express';
+import rateLimit from 'express-rate-limit';
+
+const app = express();
+app.use(express.json());
+
+const generalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 100,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+});
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many login attempts, please try again later.' },
+});
+
+app.use(generalLimiter);
+app.get('/articles', (req, res) => {
+  res.json({ articles: [] });
+});
+app.post('/login', loginLimiter, (req, res) => {
+  res.json({ message: 'Login checked' });
+});
+app.listen(3101, () => {
+  console.log('API with two limits on port 3101');
+});
+```
+
+The key line is the login route. The limiter sits between the path and the handler, so it runs only for login requests. A client that hits the login cap can still read articles, because the general limit is separate and looser. A client that floods the article list will hit the general cap, but the login route stays open for real users. This split is the most useful pattern in rate limiting, and it costs only a few extra lines.
+
+## Common mistakes
+
+### 1. Using the test limit in production
+
+A limit of 5 requests per minute is a test number that shows the 429 quickly. In production it will block real users within seconds. Raise the limit before you deploy, and test again with the production number to confirm that normal use stays under it.
+
+### 2. Adding the limiter after the routes
+
+Middleware runs in the order it is added. If you add the limiter after the routes, the routes run first and the limiter never sees the request. Add the limiter with app use before the routes it should protect, or pass it directly on the route as in the login example.
+
+### 3. Returning an HTML error page for an API
+
+An API client expects JSON. If the limiter returns an HTML page, the client cannot read the error. Set the message option to a JSON object, as in this article, so every client gets a body it can parse.
+
+### 4. Trusting the IP address blindly
+
+Behind a proxy or a load balancer, the IP the app sees is the proxy IP, not the client IP. Every client then shares one count, and one flood blocks everyone. If your app sits behind a proxy, set the Express trust proxy option so the limiter reads the real client IP from the forwarded header. The Express middleware guide explains this option, at [expressjs.com](https://expressjs.com/en/guide/using-middleware.html).
+
+### 5. Forgetting the limit resets
+
+A blocked client is not blocked forever. The count resets when the window ends, which is 60 seconds in the test app and 15 minutes in the production example. Tell your users this in the error message, and do not build a second block list on top of the limiter unless you have a clear reason.
+
+<Callout type="tip" title="Test with seven requests">
+  After you add a limiter, send seven requests in a row with curl. The first five should return 200 and the sixth should return 429. If all seven return 200, the limiter is not running.
+</Callout>
+
+## Go deeper
+
+The Express guide to using middleware explains how middleware runs in order and how to apply it to single routes, at [expressjs.com](https://expressjs.com/en/guide/using-middleware.html). The MDN page for status 429 explains the Too Many Requests answer and the headers that go with it, at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429). Both pages were checked on `2026-12-13`.
+
+On this site, continue with the article {{link:BLG-10256}} for middleware in Express, the article {{link:BLG-10056}} for building a REST API with Express, and the course {{link:CRS-0036}} for the full Express path. The article {{link:BLG-10057}} shows how to connect Node.js to a database step by step, which is the next piece of a real API.
+
+## Frequently asked questions
+
+**What is rate limiting in an Express API?**
+
+Rate limiting is a cap on how many requests one client can send in a set time, such as 100 requests per 15 minutes. Requests above the cap get a 429 answer until the window ends.
+
+**Why should I add rate limiting to my API?**
+
+Rate limiting protects your server from floods of requests, whether they come from a bug, a script, or an attack. Without a limit, one client can use all your server power and slow the API for everyone else.
+
+**What status code does a rate limited request return?**
+
+A rate limited request returns status 429, which means Too Many Requests. The answer should also carry headers that tell the client the limit, how many requests are left, and when the window resets.
+
+**Does rate limiting block real users?**
+
+No, a fair limit does not block real users, because real users send far fewer requests than the cap. Set the limit above normal use and below abuse, and only floods and runaway scripts will hit it.
+
+**Where should the rate limit sit in an Express app?**
+
+The rate limit should sit as middleware early in the app, before the routes it protects. Put a strict limit on login and password routes, and a looser limit on public read routes.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

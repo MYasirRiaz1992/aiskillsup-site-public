@@ -1,0 +1,206 @@
+---
+id: BLG-11670
+title: "What Is Interaction to Next Paint and How Do You Improve Your INP Score?"
+slug: what-is-interaction-to-next-paint-and-how-do-you-improve-your-inp-score
+description: "Learn what Interaction to Next Paint measures, what INP score counts as good, and how to split long tasks so taps and clicks feel fast."
+category: "Web Development"
+subcategory: "Performance"
+topics: ["Interaction to Next Paint INP score", "INP good score milliseconds", "improve INP long tasks", "Core Web Vitals responsiveness"]
+entities: ["Interaction to Next Paint", "INP", "Core Web Vitals", "Chrome DevTools", "JavaScript"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: "Explainer"
+mainPhrase: "Interaction to Next Paint INP score"
+level: Intermediate
+readingMinutes: 10
+checkedOn: 2026-12-14
+faq:
+  - q: "What is a good INP score?"
+    a: "A good INP score is 200 milliseconds or less at the 75th percentile of page loads. Above 200 and up to 500 milliseconds needs improvement. Above 500 milliseconds is poor."
+  - q: "Does INP measure scrolling?"
+    a: "No. INP observes clicks, taps and key presses. Scrolling and hovering alone do not create an INP value, which is why some visits report no INP at all."
+  - q: "Why is my INP worse on phones?"
+    a: "Phones often have slower processors than desktop machines. The same handler takes longer, and long tasks block the next paint for more time. Test with throttling or a real modest phone."
+  - q: "Can a lab test prove my INP is fixed?"
+    a: "A lab recording can show that one interaction got faster. The field score needs real visits over time. Use the lab to find causes and field data to judge the result."
+  - q: "What is the first fix to try for a slow button?"
+    a: "Show feedback at once, then split the handler work into chunks that yield to the browser. Also remove work the handler does not need. Measure before and after with the same interaction."
+---
+
+Interaction to Next Paint, shortened to INP, measures how fast your page shows visual feedback after a click, tap or key press. A good INP score is 200 milliseconds or less. You improve it by finding the slowest interaction, cutting the long task behind it, and measuring again.
+
+Think of a filter button on a shop page. The visitor taps it and expects the list to change at once. If nothing moves for half a second, the page feels broken, even when the final result is correct. INP puts a number on that wait. It watches interactions through the whole visit, not only the first one.
+
+The course {{link:CRS-0059}} places INP inside technical search work on this site. The article {{link:BLG-10068}} gives broad speed checks that support this topic. The article {{link:BLG-10069}} helps you find why a site feels slow. The article {{link:BLG-10070}} covers image weight, which can also delay the next paint.
+
+<KeyFacts facts={[
+  { label: "Good INP", value: "200 milliseconds or less" },
+  { label: "Needs improvement", value: "Above 200 and up to 500 milliseconds" },
+  { label: "Poor INP", value: "Above 500 milliseconds" },
+  { label: "Interactions counted", value: "Clicks, taps and key presses" },
+  { label: "Field value", value: "75th percentile of page loads" },
+]} />
+
+## What INP actually measures
+
+INP starts when the visitor acts. It ends when the browser can paint the next frame after that action. Three parts sit inside the wait. First comes input delay, while the browser is busy with earlier work. Next comes processing time, while your event handlers run. Last comes presentation delay, while the browser works out layout and paints.
+
+This split matters because each part has a different cure. Input delay points to a long task that was already running. Processing time points to heavy code inside the handler itself. Presentation delay points to a large page update, costly layout or many elements changing at once. Guessing wastes time. Naming the part tells you where to look.
+
+The final INP for a visit is close to the worst interaction, with a small allowance for rare outliers on pages with many interactions. Field reports then use the 75th percentile across page loads. In plain words, most visits should be at or below the reported value. One fast test on your own laptop does not settle the question. The article {{link:BLG-10467}} explains where INP sits among the Core Web Vitals.
+
+## Find the slow interaction before you change code
+
+Start with field data when you have it. PageSpeed Insights can show INP from real Chrome visits when the page or site has enough traffic. Note the device group, because a phone and a desktop machine can tell very different stories. A score that looks fine on desktop may still fail for phone visitors.
+
+Then reproduce the problem in the lab. Open Chrome DevTools and use the Performance panel. Record while you click the suspect button, tap the menu or type in the search box. Look for a long task on the main thread around that moment. The article {{link:BLG-10668}} walks through DevTools speed work, and {{link:BLG-10053}} covers basic inspection if the panel is new to you.
+
+Write down the interaction, the page, the device and the time you saw. That short note becomes your before picture. Without it, you cannot prove that a later change helped. You may only prove that the page felt different on a quiet afternoon.
+
+<DataTable
+  caption="INP score bands from the official web.dev guide"
+  columns={["Band", "INP value", "What you should do"]}
+  rows={[
+    ["Good", "200 milliseconds or less", "Keep watching real visits"],
+    ["Needs improvement", "Above 200 and up to 500 milliseconds", "Find and split the slow interaction"],
+    ["Poor", "Above 500 milliseconds", "Treat the slow interaction as urgent"],
+  ]}
+  source="web.dev INP guide, checked on 2026-12-14"
+/>
+
+## Why one long task blocks the next paint
+
+The browser main thread handles clicks, runs much of your JavaScript and prepares each frame. It can do one thing at a time. When a single task runs for a long stretch, the browser cannot paint in the middle of it. The visitor has acted, but the screen stays still.
+
+A filter handler can create this problem in a simple way. It reads thousands of items, builds a large list, updates many cards and then recalculates prices. Each step sounds harmless alone. Together they form one long block. The button cannot even show its pressed state until the block ends.
+
+Third party code can add its own long tasks too. Chat widgets, tag managers and embeds compete for the same main thread. That is why a page can have a slow interaction even when your own handler looks small. The article {{link:BLG-10672}} shows how to read a PageSpeed report with this in mind.
+
+## Worked example: split a slow filter task
+
+Here is the shape of the fix. The first version filters every item in one go. The second version works in chunks and yields between chunks, so the browser gets chances to paint and to handle new input. In a real page you would also show feedback before the first chunk starts.
+
+I tested the logic in Node 24 on `2026-12-14`, because this writing environment has no real browser paint to measure. That limit matters. The test proves both versions return the same result. It does not prove a field INP score, and I claim no browser timing from it.
+
+```js
+const items = Array.from({ length: 5000 }, (_, i) => ({ name: "item " + i, price: i % 100 }));
+function filterAll(max) { return items.filter(x => x.price <= max); }
+const result = filterAll(20);
+console.log(result.length);
+async function filterInChunks(max, size = 500) {
+  const out = [];
+  for (let i = 0; i < items.length; i += size) {
+    for (const x of items.slice(i, i + size)) if (x.price <= max) out.push(x);
+    await new Promise(r => setTimeout(r, 0));
+  }
+  return out;
+}
+const chunked = await filterInChunks(20);
+console.log("chunked", chunked.length, chunked.length === result.length);
+```
+
+```text
+1050
+chunked 1050 true
+```
+
+Both versions found 1050 items. The chunked version gives the browser breathing room between groups of 500. On your page, measure the real interaction in DevTools before and after the change. Keep the chunk size large enough that the work still finishes promptly. Tiny chunks can add overhead and make the total job slower.
+
+## Give feedback in the first frame
+
+Fast feedback is not decoration. It is part of the metric and part of trust. When a visitor taps a button, change its label, disable repeat taps or show a small progress note at once. Then start the heavy work. The first paint tells the visitor that the page heard them.
+
+Keep that first update small. A class change on the button is cheap. Rebuilding the whole results area before the work starts is not. Separate the acknowledgement from the result. The acknowledgement should be instant. The result can arrive in pieces.
+
+Also protect against double taps. A slow page invites a second tap, and two runs of the same job make the wait worse. Disable the control or ignore repeats while work runs. The article {{link:BLG-10870}} shows how a Lighthouse audit can support this checking habit, though a lab audit alone cannot replace field INP.
+
+<Callout type="tip" title="Paint first, finish later">
+  Show a pressed state, a spinner or a short message in the first frame. Then do the heavy work in smaller pieces. The visitor sees proof that the tap worked.
+</Callout>
+
+## Cut the work itself, not only its shape
+
+Splitting a task helps, but removing work helps more. Ask what the handler truly needs. Can the server return fewer items? Can the page filter a smaller list that is already on screen? Can prices be worked out once and stored, instead of on every tap? Each removed step is time the visitor never waits for.
+
+Watch the size of the page update as well. Replacing a huge block of markup forces layout and paint work. Updating only the cards that changed can be far cheaper. Images inside the new content should have known sizes, so the layout does not jump while they load.
+
+Cache repeat work with care. If the visitor returns to the same filter, a stored result can appear at once. Clear that store when the underlying data changes. A fast wrong answer is worse than a slower right one.
+
+## Recheck the score the honest way
+
+After the fix, repeat the same recording in DevTools. Use the same page, the same control and similar data. Compare the long task length and the time to the next paint. Then watch field data over the following days, because the 75th percentile needs enough real visits to move.
+
+Test on a modest phone or with CPU throttling in DevTools. Your development machine is likely faster than many visitor devices. A handler that takes 80 milliseconds for you may take far longer on a cheap phone. INP failures often hide in that gap.
+
+Keep a short record of each change and its result. Note the date, the interaction and the before and after values. That record stops the team from undoing a good fix during a later redesign.
+
+## Separate input delay from handler time
+
+When you read a recording, ask where the wait sits. If the click lands while another task is running, the handler starts late. That is input delay, and the cure is to break up or remove the earlier task. Your handler may be innocent.
+
+If the handler starts at once but runs long, the cure sits inside it. Split the work, cache repeat results or move heavy calculation off the main thread where the platform allows. A worker can crunch data while the page stays responsive, though moving data to and from a worker has its own cost.
+
+If both are short but paint is late, look at the page update. Huge markup changes, forced layout reads inside a loop and large images without sizes all stretch presentation delay. Measure each part before choosing a cure. The three parts look identical to a frustrated visitor, but they ask for different work from you.
+
+## Set a responsiveness budget for new features
+
+INP often gets worse one feature at a time. A new widget adds a task here, a bigger menu adds layout there, and nobody notices until the field score crosses a band. A budget stops that drift. Agree that key interactions stay under a stated time on a modest phone profile.
+
+Test the budget in review. When a feature adds a handler, record the interaction and attach the result to the change. That small habit makes responsiveness a shared concern rather than a rescue project for one person.
+
+Keep the list of key interactions short. The main button, the menu, the search box and the checkout step usually matter most. Protect those first, and let rare admin screens carry more weight.
+
+## Common mistakes
+
+### 1. Only testing the first click
+
+INP watches the whole visit. A menu that opens fast at load can still fail later, when the page carries more data. Test late interactions too.
+
+### 2. Trusting one lab run
+
+Lab tools depend on what you click during the test. Use field data for the score and lab recordings to find the cause.
+
+### 3. Splitting work without feedback
+
+Chunks alone do not tell the visitor that the tap worked. Paint a small acknowledgement first, then run the chunks.
+
+### 4. Making chunks too small
+
+Yielding after every few items adds overhead. Choose a chunk size that keeps each task short while the total job stays prompt.
+
+### 5. Ignoring third party tasks
+
+Your handler may be lean while a widget blocks the main thread. Read the full recording, not only your own code.
+
+## Go deeper
+
+The [web.dev INP guide](https://web.dev/articles/inp), checked on `2026-12-14`, defines the score bands and the parts of an interaction. The [web.dev guide to improving INP](https://web.dev/articles/optimize-inp), checked on `2026-12-14`, gives practical steps for long tasks and presentation delay. The [Chrome DevTools Performance panel guide](https://developer.chrome.com/docs/devtools/performance), checked on `2026-12-14`, shows how to record and read main thread work.
+
+On this site, revisit the course {{link:CRS-0059}} and the articles {{link:BLG-10068}}, {{link:BLG-10069}} and {{link:BLG-10070}}. The article {{link:BLG-10467}} is a useful next step on this site. The article {{link:BLG-10668}} is a useful next step on this site. The article {{link:BLG-10870}} is a useful next step on this site.
+
+## Frequently asked questions
+
+**What is a good INP score?**
+
+A good INP score is 200 milliseconds or less at the 75th percentile of page loads. Above 200 and up to 500 milliseconds needs improvement. Above 500 milliseconds is poor.
+
+**Does INP measure scrolling?**
+
+No. INP observes clicks, taps and key presses. Scrolling and hovering alone do not create an INP value, which is why some visits report no INP at all.
+
+**Why is my INP worse on phones?**
+
+Phones often have slower processors than desktop machines. The same handler takes longer, and long tasks block the next paint for more time. Test with throttling or a real modest phone.
+
+**Can a lab test prove my INP is fixed?**
+
+A lab recording can show that one interaction got faster. The field score needs real visits over time. Use the lab to find causes and field data to judge the result.
+
+**What is the first fix to try for a slow button?**
+
+Show feedback at once, then split the handler work into chunks that yield to the browser. Also remove work the handler does not need. Measure before and after with the same interaction.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

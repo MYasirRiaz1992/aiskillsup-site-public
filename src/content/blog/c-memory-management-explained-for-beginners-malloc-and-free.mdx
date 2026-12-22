@@ -1,0 +1,171 @@
+---
+id: BLG-11040
+title: "C Memory Management Explained for Beginners: Malloc and Free"
+slug: c-memory-management-explained-for-beginners-malloc-and-free
+description: "Learn how malloc claims memory and free hands it back in C. See each step traced, with a tested program, common leaks, and clear rules for safe code."
+category: "Programming and Coding"
+subcategory: "C and C++"
+topics: [C memory management, malloc, free, dynamic memory, pointers, C programming]
+entities: [C, malloc, free]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: Explainer
+mainPhrase: "C malloc and free for beginners"
+level: Beginner
+readingMinutes: 11
+checkedOn: 2026-12-13
+faq:
+  - q: "What does malloc do in C?"
+    a: "Malloc asks the system for a block of memory of a size you choose. It returns a pointer to the first byte of that block, or a null pointer when no memory is free. You use the block like an array and you must hand it back with free when you are done."
+  - q: "What happens if I forget to call free?"
+    a: "The memory stays claimed until the program ends. A program that keeps claiming memory without freeing it grows larger over time and this is called a leak. Short programs may hide the leak, but long running programs slow down and can run out of memory."
+  - q: "Can I use memory after I call free on it?"
+    a: "No. After free, the memory no longer belongs to your program. Reading or writing it is a bug and the result is not defined by the language. Set the pointer to null right after free so a later use fails in a clear way instead of corrupting memory."
+  - q: "Why does malloc not set the memory to zero?"
+    a: "Malloc leaves the old contents in place because clearing it costs time. If you need memory that starts at zero, use calloc instead. Never read from malloc memory before you write to it, because the values there are leftovers from earlier use."
+  - q: "Do I need malloc for every variable in C?"
+    a: "No. Normal variables live on the stack and C frees them for you when the function returns. Use malloc only when the size is not known until the program runs, or when the data must outlive the function that made it."
+---
+
+In C, `malloc` claims a block of memory while your program runs, and `free` hands that block back when you are done. You ask for the number of bytes you need, `malloc` returns a pointer to the block, and you use the block like an array. When you call `free` on the pointer, the memory becomes free for other uses. That is the whole deal, and this article traces each step so a leak is easy to spot.
+
+C does not clean up after you. In Python, a system called the garbage collector frees memory you no longer use. In C, there is no such system. Every block you claim with `malloc` stays claimed until you call `free`, or until the program ends. That rule sounds harsh, but it is also the reason C programs can be fast and small. You control exactly when memory is claimed and when it is returned. The course {{link:CRS-0027|Programming Fundamentals}} explains how programs use memory in general, and the article {{link:BLG-10241|C Pointers Explained in Plain Words for Beginners}} explains the pointers that `malloc` returns.
+
+<KeyFacts facts={[
+  { label: 'malloc', value: 'Claims a block of memory and returns a pointer to it' },
+  { label: 'free', value: 'Hands a claimed block back to the system' },
+  { label: 'Null check', value: 'Always test the pointer before you use it' },
+  { label: 'Leak', value: 'Memory claimed but never freed' },
+  { label: 'Zeroed memory', value: 'Use calloc when the block must start at zero' },
+  { label: 'Checked on', value: '2026-12-13 against the C docs' },
+]} />
+
+## What malloc does
+
+`malloc` is short for memory allocation. You pass it a number of bytes, and it finds a free block of that size. It returns a pointer to the first byte of the block. The pointer has the type `void *`, which means it points to raw memory with no type attached. You store it in a pointer of the type you want, such as `int *`, and then you use it like an array.
+
+A common call looks like this: `malloc(5 * sizeof(int))`. The `sizeof` operator tells you how many bytes one `int` takes on your machine, which is usually four. Five times four is twenty, so the call asks for twenty bytes. The result holds five integers. If you wrote `malloc(5)` instead, you would get only five bytes, which is not enough for five integers, and writing past the end would corrupt nearby memory. Always multiply by `sizeof` for the type you store.
+
+`malloc` can fail. When the system has no block of the size you asked for, `malloc` returns a null pointer. A null pointer is the value zero used as a pointer, and it means there is no block. A program that uses a null pointer crashes. So the first thing you do after a `malloc` call is test the pointer. If it is null, print a clear message and stop, or handle the failure in another honest way. Never skip the test, even in a small program. The habit you build in small programs is the habit you keep in large ones.
+
+The memory that `malloc` returns is not set to zero. It holds whatever bytes were left there by earlier use. That is why you must write to every slot before you read it. If you read a slot you never wrote, you get a leftover value, and your program will behave in a way that looks random. The leftover values change from run to run, so the bug is hard to repeat and hard to find. Write first, read second, every time.
+
+## What free does
+
+`free` takes a pointer that came from `malloc` and returns the block to the system. After the call, the block is free again, and the system may hand it to a later `malloc` call. The pointer itself still holds the old address, but that address no longer belongs to you. Using the pointer after `free` is a bug called a use after free, and it can corrupt data or crash the program.
+
+A safe habit is to set the pointer to null right after you free it. A null pointer is easy to test, and a program that uses a null pointer fails at once with a clear crash, instead of quietly corrupting memory. The pattern looks like this in words: call `free` on the pointer, then set the pointer to null. Two lines, and they remove a whole class of bugs.
+
+You must free each block exactly once. If you free the same block twice, the system gets confused, because it already marked the block as free. A double free can crash the program at once, or it can corrupt the memory manager so the program fails later in a place that looks unrelated. Keep the rule simple: one `malloc`, one `free`, and a null assignment after the free.
+
+You must also free only pointers that came from `malloc` or its relatives. If you pass `free` a pointer to a normal variable on the stack, or a pointer to the middle of a block, the program breaks. The memory manager tracks blocks by their start address, and a wrong address makes it misread its own records. So the rule is strict: `free` only takes a pointer that `malloc` returned, unchanged.
+
+## Stack memory and heap memory
+
+C programs use two kinds of memory, and the difference explains why `malloc` exists at all. The stack holds local variables. When you call a function, its variables go on the stack. When the function returns, those variables vanish at once. The stack is fast and automatic, and you do not manage it by hand. The catch is that stack memory dies with the function that made it.
+
+The heap holds memory that `malloc` claims. Heap memory lives until you call `free`, no matter which function claimed it. That is the key difference. If a function builds a list of numbers and the caller needs that list after the function returns, the function must put the list on the heap. A list built on the stack would vanish the moment the function returned, and the caller would read dead memory.
+
+The heap is also the place for sizes you do not know in advance. A program that reads a file does not know how many lines the file has until it reads it. A program that takes user input does not know how many names the user will type. In both cases, you claim memory on the heap after you learn the size, and you free it when you are done. The stack cannot do that job, because stack variables need a fixed size known when the code is written.
+
+The table below sums up the two kinds of memory.
+
+<DataTable
+  caption="Stack memory compared with heap memory"
+  columns={['Memory', 'Who frees it', 'How long it lives', 'When to use it']}
+  rows={[
+    ['Stack', 'C frees it when the function returns', 'Until the function returns', 'Small values with a known size'],
+    ['Heap', 'You free it with free', 'Until you call free or the program ends', 'Sizes known only while the program runs'],
+    ['Heap', 'You free it with free', 'Until you call free or the program ends', 'Data that must outlive the function'],
+    ['Stack', 'C frees it when the function returns', 'Until the function returns', 'Short lived working values'],
+  ]}
+  source="C standard library docs and the Microsoft Learn malloc reference, checked 2026-12-13"
+/>
+
+The article {{link:BLG-10245|How to Write Your First C Program Step by Step}} shows how to set up a first C program, and the article {{link:BLG-10634|C Functions Explained for Beginners with Tested Examples}} explains the functions that claim and return memory in this article.
+
+## How malloc and free work together
+
+Think of the heap as a row of boxes in a store room. `malloc` asks the store keeper for a box of a given size. The keeper finds a free box, marks it as taken, and hands you the key. You put your things in the box. When you are done, you call `free` and hand the key back. The keeper marks the box as free, and the next person can use it.
+
+A leak happens when you lose the key. If you overwrite the pointer that holds the address, or if the pointer goes out of scope while the block is still claimed, no one can free the block again. The box stays marked as taken until the program ends. One lost box is small, but a program that loses a box every time it handles a request will slowly fill the store room. That is why long running programs, such as servers, are hurt most by leaks. A short program that leaks a little memory still works, because the system takes all memory back when the program ends. A server that runs for weeks does not get that fresh start.
+
+The other relatives of `malloc` are worth knowing. `calloc` claims memory and sets every byte to zero, which is useful when the data must start clean. It takes two numbers, a count and a size, so `calloc(5, sizeof(int))` claims room for five integers, all zero. `realloc` grows or shrinks a block you already claimed, keeping the old contents in place. It is useful when a list grows past its first size. Both return a null pointer when they fail, and both blocks must be handed back with `free`.
+
+## Worked example: a list of scores in C
+
+Here is a small program that claims room for five scores, fills them, prints them, and frees the memory. It was compiled with `gcc` and run, so the output shown is real output from a real run.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    int *scores = malloc(5 * sizeof(int));
+    if (scores == NULL) {
+        printf("Memory request failed.\n");
+        return 1;
+    }
+    for (int i = 0; i < 5; i++) {
+        scores[i] = (i + 1) * 10;
+    }
+    printf("Scores:");
+    for (int i = 0; i < 5; i++) {
+        printf(" %d", scores[i]);
+    }
+    printf("\n");
+    free(scores);
+    printf("Memory returned.\n");
+    return 0;
+}
+```
+
+The output of the run was:
+
+```text
+Scores: 10 20 30 40 50
+Memory returned.
+```
+
+Walk through the program line by line. The `malloc` call asks for room for five integers. The `if` test checks the result, and the program stops with a clear message when the request fails. The first loop writes the values 10, 20, 30, 40 and 50 into the five slots. The second loop prints them. Then `free` hands the block back, and the program prints a line to prove the free happened.
+
+Notice what the program does not do. It does not read a slot before writing it. It does not free the block twice. It does not use the pointer after the free. Each of those habits keeps the program safe. Now change one thing in your head: remove the `free` line. The program still prints the same scores, and you would never notice the leak from the output. That is the trap with leaks. A leak is silent, and the only way to catch it is to read the code and check that every `malloc` has a matching `free`.
+
+A second example shows `calloc` and the zero start. Replace the `malloc` line with `calloc(5, sizeof(int))`, and skip the loop that writes the values. The program would print five zeros, because `calloc` clears the block. That is the difference in one line: `malloc` leaves leftovers, `calloc` starts clean. Use `calloc` when the program reads the values before it writes them, and use `malloc` when the program writes every slot first.
+
+## Common mistakes
+
+### 1. Forgetting to free the memory
+
+This is the most common mistake, and it is also the quietest. The program works, the output looks right, and the leak hides. Make a habit of writing the `free` call right after the `malloc` call, before you write the code in between. Then the pair is never lost. The article {{link:BLG-10049|How to debug code like a professional: a step by step method}} gives a method for finding leaks when a program grows large.
+
+### 2. Using memory after free
+
+A pointer still holds the old address after `free`, and the address may still hold your old data for a while. That makes the bug tempting: the program seems to work. Then a later `malloc` call reuses the same block, and your old pointer now points at new data. Set the pointer to null right after `free`, and the bug becomes a clear crash instead of silent corruption.
+
+### 3. Freeing the same block twice
+
+A double free confuses the memory manager, and the crash may show up far from the real cause. The null assignment after `free` protects you here too. Calling `free` on a null pointer is safe and does nothing, so a pointer set to null after its first free can be freed again without harm.
+
+### 4. Writing past the end of the block
+
+If you claim room for five integers and write a sixth, you write into memory that belongs to something else. The program may crash at once, or it may corrupt data that fails later. Count the slots, and check the loop bounds. The article {{link:BLG-10008|Python mistakes beginners make and how to fix them}} shows the same off by one habit in a different language, and the lesson transfers.
+
+### 5. Skipping the null check
+
+A failed `malloc` is rare on a modern machine with lots of memory, but it is not impossible. A program that asks for a huge block, or a program that runs on a small device, can hit it. The null check costs one line, and it turns a crash into a clear message. Always test the pointer.
+
+<Callout type="tip" title="Write free first, then the code in between">
+  When you write a malloc call, write the matching free call at once, before you write the code that uses the block. The pair stays together, and you never have to hunt for a missing free later. This one habit prevents more leaks than any tool.
+</Callout>
+
+## Go deeper
+
+Start with the official pages, all checked on `2026-12-13`: the article on C dynamic memory allocation at [en.wikipedia.org](https://en.wikipedia.org/wiki/C_dynamic_memory_allocation) and the malloc reference at [learn.microsoft.com](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/malloc). Both pages list the full set of allocation functions and their rules.
+
+On this site, continue with the course {{link:CRS-0027|Programming Fundamentals}} for the memory ideas behind this article, the article {{link:BLG-10241|C Pointers Explained in Plain Words for Beginners}} for pointers, and the article {{link:BLG-10245|How to Write Your First C Program Step by Step}} for a first C setup. The article {{link:BLG-10042|C++ explained for beginners: what it is and where it is used}} shows how C++ handles the same ideas with its own tools, the article {{link:BLG-10634|C Functions Explained for Beginners with Tested Examples}} covers the functions used here, and the course {{link:CRS-0031|Data Structures and Algorithms}} shows the lists and trees that need heap memory most.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

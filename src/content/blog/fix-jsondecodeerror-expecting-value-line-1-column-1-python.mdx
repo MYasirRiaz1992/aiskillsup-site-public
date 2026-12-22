@@ -1,0 +1,227 @@
+---
+id: BLG-11482
+title: "How to fix \"json.decoder.JSONDecodeError: Expecting value: line 1 column 1\" in Python"
+slug: fix-jsondecodeerror-expecting-value-line-1-column-1-python
+description: "Fix the Python JSONDecodeError expecting value error by printing the first characters of the reply and checking whether HTML arrived instead."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+topics: ["python jsondecodeerror", "expecting value line 1 column 1", "json loads error", "fix json python"]
+entities: ["Python", "JSON", "JSONDecodeError", "json module"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: Fix an error
+mainPhrase: "fix jsondecodeerror expecting value python"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does expecting value line 1 column 1 mean?"
+    a: "It means the JSON parser found no valid JSON value at the very first character. The text is often empty, plain words, or an HTML page. Print the first characters to see what arrived."
+  - q: "Why did I get an HTML page instead of JSON?"
+    a: "Servers return HTML error pages for wrong addresses, login walls and some failures. Your code then feeds that HTML to the JSON parser. Check the status code and the address you called."
+  - q: "How do I see what the server actually sent?"
+    a: "Print the status code and the first few hundred characters of the body before parsing. That print shows HTML tags, plain text or empty content at once. Remove the print once the cause is clear."
+  - q: "Can an empty response cause this error?"
+    a: "Yes. An empty string has no JSON value at column 1, so the parser raises the same error. Guard against empty bodies before parsing, or treat empty as no data."
+  - q: "Should I catch JSONDecodeError in my code?"
+    a: "Catch it where bad data is possible, such as network replies and user files. Log the status and a short body sample, then show a clear message. Do not hide the error silently."
+---
+
+To fix jsondecodeerror expecting value python errors, print the first characters of the text before you parse it. Line 1 column 1 means the parser failed at the very first character, so the text is not JSON at all. Most often you received an HTML error page, an empty body or plain words where JSON was promised.
+
+The parser is rarely the problem. The data arriving at the parser is the problem. Your job is to look at that data instead of guessing.
+
+The course {{link:CRS-0029}} teaches Python on this site. The related guides {{link:BLG-10211}}, {{link:BLG-10204}} and {{link:BLG-10083}} cover nearby ground. Sibling fixes here include {{link:BLG-11481}} on unhashable lists and {{link:BLG-11483}} on relative imports.
+
+<KeyFacts facts={[
+  { label: "Error", value: "JSONDecodeError expecting value" },
+  { label: "Position", value: "Line 1 column 1 means the first character" },
+  { label: "Usual cause", value: "HTML page, empty body or plain text" },
+  { label: "First step", value: "Print status and first characters" },
+  { label: "Tested", value: "HTML body reproduced the exact error" },
+]} />
+
+## Read the position in the message
+
+The message carries a position. Line 1 column 1 points at the first character of the text. The parser looked for the start of a JSON value there and found something else, or found nothing.
+
+A JSON value starts with a curly brace, a square bracket, a quote, a digit, or the words true, false and null. Anything else at the first character fails at once. An angle bracket from an HTML tag fails. A letter from a plain sentence fails. An empty string fails because there is no character at all.
+
+Later positions tell a different story. An error deep inside the text means the start was valid JSON and something broke further in. Column 1 is the special case where nothing was JSON from the start. That distinction saves you from hunting through a long document that never existed.
+
+The exception object carries details you can print. The message, the line, the column and the character position are all available as attributes. Printing them during debugging turns a vague crash into a located fact.
+
+## Worked example: an HTML page fed to the parser
+
+Servers love returning HTML error pages. A wrong address, a login wall or a crashed back end can all send a web page where your code expects JSON. I reproduced that shape locally with Python 3.12.3, using a small HTML body in place of a network reply:
+
+```python
+import json
+
+body = "<html><body><h1>404 Not Found</h1></body></html>"
+print(repr(body[:40]))
+data = json.loads(body)
+```
+
+The print shows the truth before the crash. The real output was:
+
+```text
+'<html><body><h1>404 Not Found</h1></body'
+JSONDecodeError Expecting value: line 1 column 1 (char 0)
+```
+
+The first character is an angle bracket. That single fact explains the whole error. No JSON parser setting will turn an HTML page into data. The fix lives upstream, in the request that produced this body.
+
+Now feed the parser real JSON and watch it succeed:
+
+```python
+import json
+
+body = '{"name": "Sara", "score": 90}'
+data = json.loads(body)
+print(data)
+```
+
+The output was the expected dictionary:
+
+```text
+{'name': 'Sara', 'score': 90}
+```
+
+Try both shapes yourself. Change the body text and predict the result before running.
+
+<CodeRunner
+  language="python"
+  title="Try it: parse JSON and catch the error"
+  code={`import json
+
+for body in ['{"score": 90}', "<html>error</html>", ""]:
+    try:
+        print(json.loads(body))
+    except json.JSONDecodeError as error:
+        print("bad JSON:", error)`}
+/>
+
+## The usual suspects behind column 1
+
+An HTML error page is suspect one. The status code usually gives it away, with values like 404 for a wrong address or 500 for a server fault. A login page often arrives with a success status after a redirect, which makes it sneakier. The body print exposes both.
+
+An empty body is suspect two. Some endpoints return no content on success, and some failures return nothing at all. I tested an empty string and a string of spaces. Both raised expecting value, the empty one at column 1 and the spaces one a little further along. Guard for empty text before parsing when empty is a valid answer in your program.
+
+Plain text is suspect three. A health check endpoint may answer with a single word. A misconfigured service may answer with an error sentence. Plain words are not JSON unless they are quoted, so the parser refuses them at the first letter.
+
+A Python dictionary written as text is suspect four. Single quotes around keys look like JSON to human eyes, but JSON demands double quotes. I tested that shape too, and it failed with a message about property names at column 2. That message differs from column 1, which helps you tell the suspects apart.
+
+<DataTable
+  caption="What arrived, and what the parser says"
+  columns={["Body starts with", "Parser message", "Likely cause"]}
+  rows={[
+    ["Angle bracket of a tag", "Expecting value at column 1", "HTML error or login page"],
+    ["Nothing at all", "Expecting value at column 1", "Empty reply body"],
+    ["Plain words", "Expecting value at column 1", "Text endpoint or error sentence"],
+    ["Curly brace, single quotes", "Expecting property name", "Python style text, not JSON"],
+    ["Curly brace, double quotes", "Parses cleanly", "Real JSON, as promised"],
+  ]}
+  source="Each shape tested on this machine with Python 3.12.3, checked on 2026-12-14"
+/>
+
+## Debug in the right order
+
+First, print the status code when the text came from a network call. A failure status means you should handle the failure, not parse the body as data. Many libraries can raise an error for bad status codes, which stops HTML pages from reaching the parser at all.
+
+Second, print the first few hundred characters of the body. Use the repr form so spaces and empty text become visible. An empty print with quotes around nothing tells you the body was empty. Tags tell you it was HTML.
+
+Third, check the address and the request shape. A wrong path, a missing trailing part or a call to the web page address instead of the API address all return HTML. Compare your address with the service docs character by character.
+
+Fourth, check headers when the service offers both HTML and JSON. Some services choose the reply format from an Accept header. Asking for JSON explicitly can turn an HTML reply into the data you wanted.
+
+Only after those checks should you touch parser code. Wrapping the parse in a try block is good practice, but it is a safety net, not a fix. The guide {{link:BLG-11484}} shows the same pattern in another form, where handling the error well still requires fixing the cause.
+
+## Handle bad JSON without hiding it
+
+Catch JSONDecodeError where outside data enters your program. Network replies and user supplied files are the classic borders. Inside the handler, log the status code if you have one, plus a short sample of the body. Then show the user a clear message or return a safe default that the caller understands.
+
+Never swallow the error and continue with empty data by default. Silent empty data turns a loud, fixable failure into wrong results that nobody notices. A clear failure at the border beats a quiet lie downstream.
+
+Keep body samples short in logs. A few hundred characters identify the problem. Whole pages bloat logs and can carry private content. Sample, identify, fix, then remove the debug print.
+
+## Build a small debugging ritual for API replies
+
+Every API integration deserves the same first ritual. Print the status code. Print the content type header when one exists. Print the first few hundred characters of the body in repr form. Those three prints answer most questions before any parsing code runs.
+
+The content type header deserves attention. A reply that claims to be HTML while you asked for JSON tells you the server chose a different format, or an error page intervened. A reply that claims JSON while the body starts with a tag tells you something stranger is happening, such as a proxy or gateway rewriting replies.
+
+Save a sample of a good reply while things work. A saved sample becomes your reference when things break. Comparing a fresh body with the sample shows at a glance whether the shape changed, the values changed, or the whole format changed.
+
+Automate the ritual in a helper during development. One function that fetches, checks status, samples the body on failure and parses on success keeps every call site clean. When the integration stabilises, keep the status check and the error sample, and drop the routine prints.
+
+Share the sample when you ask for help. A status code plus the first characters of the body lets another person diagnose in seconds. Saying only that JSON parsing failed forces them to guess. Good samples are the difference between a quick answer and a long thread.
+
+Keep samples free of secrets. Tokens and personal data can hide in bodies and headers. Trim samples to the smallest part that shows the shape, and replace private values before sharing. Debugging speed never justifies leaking credentials.
+
+## Decide what failure should look like for users
+
+A parse failure at the border is a product question as much as a technical one. A dashboard might show a retry message. A background job might log and skip the record. A form import might name the file and stop. Choosing the behaviour deliberately beats inheriting a crash.
+
+Whatever you choose, keep the technical sample in the log. Users need a calm message, while you need the status code and body sample. Serving both audiences from one handler is straightforward and pays off at the first real incident.
+
+The sibling guide {{link:BLG-11480}} covers a load time error with the same lesson about reading the message literally. Retries deserve the same deliberation. Retrying helps when a server stumbled briefly. Retrying a wrong address just repeats the HTML page. Check the status and body first, then decide whether another attempt could possibly help.
+
+## Common mistakes
+
+### 1. Retrying the same call without looking at the body
+
+If the address is wrong, every retry returns the same HTML page. Print the body once and fix the request.
+
+### 2. Parsing before checking the status code
+
+Error replies are not data. Check the status first, and only parse bodies from successful replies.
+
+### 3. Treating an empty body as JSON
+
+Empty text always fails at column 1. Decide what empty means in your program and handle it before parsing.
+
+### 4. Writing JSON by hand with single quotes
+
+JSON strings need double quotes. Build data as Python objects and let the json module write the text.
+
+### 5. Catching the error and returning empty data silently
+
+The crash disappears and wrong results take its place. Log a sample and fail clearly instead.
+
+<Callout type="warning" title="Column 1 means look upstream">
+  An error at the first character means the text was never JSON. Print the status and the first characters, then fix the request or the source. Parser settings cannot help.
+</Callout>
+
+## Go deeper
+
+The json module reference at [docs.python.org](https://docs.python.org/3/library/json.html), checked on `2026-12-14`, documents the parser and its error type. The errors tutorial at [docs.python.org](https://docs.python.org/3/tutorial/errors.html), checked on `2026-12-14`, explains catching exceptions cleanly.
+
+On this site, continue with the course {{link:CRS-0029}}, the related guides {{link:BLG-10211}} and {{link:BLG-10204}}, and the sibling fixes {{link:BLG-11481}} and {{link:BLG-11483}}. The guide {{link:BLG-10083}} adds more nearby Python reading.
+
+## Frequently asked questions
+
+**What does expecting value line 1 column 1 mean?**
+
+It means the JSON parser found no valid JSON value at the very first character. The text is often empty, plain words, or an HTML page. Print the first characters to see what arrived.
+
+**Why did I get an HTML page instead of JSON?**
+
+Servers return HTML error pages for wrong addresses, login walls and some failures. Your code then feeds that HTML to the JSON parser. Check the status code and the address you called.
+
+**How do I see what the server actually sent?**
+
+Print the status code and the first few hundred characters of the body before parsing. That print shows HTML tags, plain text or empty content at once. Remove the print once the cause is clear.
+
+**Can an empty response cause this error?**
+
+Yes. An empty string has no JSON value at column 1, so the parser raises the same error. Guard against empty bodies before parsing, or treat empty as no data.
+
+**Should I catch JSONDecodeError in my code?**
+
+Catch it where bad data is possible, such as network replies and user files. Log the status and a short body sample, then show a clear message. Do not hide the error silently.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

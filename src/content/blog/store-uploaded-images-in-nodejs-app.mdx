@@ -1,0 +1,281 @@
+---
+id: BLG-11258
+title: "How to store uploaded images in a Node.js app step by step"
+slug: store-uploaded-images-in-nodejs-app
+description: "Store uploaded images in a Node.js app with Express and Multer. Save the file, show it back on a page, and block files that are not images."
+category: "Web Development"
+subcategory: "Backend"
+topics: ["store uploaded images nodejs app", "nodejs file upload multer", "express multer upload example", "show uploaded image nodejs", "validate image upload nodejs"]
+entities: ["Node.js", "Express.js", "Multer", "HTML"]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: How to
+mainPhrase: "store uploaded images nodejs app"
+level: Intermediate
+readingMinutes: 11
+checkedOn: 2026-12-13
+faq:
+  - q: "How do I store an uploaded image in a Node.js app?"
+    a: "Use the Multer package with Express. Multer reads the uploaded file from the form, checks it, and saves it to a folder on your server. Your route then returns the saved file name."
+  - q: "What is Multer in Node.js?"
+    a: "Multer is middleware for Express that handles file uploads. It reads multipart form data, which is the format browsers use to send files, and it gives your route a file object with the name, size, and type."
+  - q: "How do I stop users from uploading files that are not images?"
+    a: "Add a file filter to Multer that checks the file type and rejects anything that is not an image. Also check the file size, and serve the files from a folder that cannot run code."
+  - q: "Where should uploaded images be stored?"
+    a: "Store uploaded images in a plain folder on the server for a small app, such as an uploads folder, and serve that folder as static files. For a large app, use object storage and store only the file path in your database."
+  - q: "How do I show an uploaded image back on a page?"
+    a: "Serve the uploads folder as static files with Express, then put the file path in an image tag. The browser requests the image from your server and shows it like any other image."
+---
+
+You can store an uploaded image in a Node.js app with Express and Multer. Multer reads the file from the upload form, checks it, and saves it to a folder on your server. Your route then returns the saved file name, and the page shows the image back from that folder. This guide builds the whole flow step by step and tests it live, including a check that blocks files that are not images. The course {{link:CRS-0035}} teaches Node.js, and the article {{link:BLG-10259}} explains how to handle file uploads in a Node.js app step by step.
+
+Uploads are different from normal form fields. A text field sends a short string, but a file sends binary data, which is the raw bytes of the image. Browsers pack files into a format called multipart form data, which splits the request into parts, one per field, with the file bytes in one part. Express cannot read that format on its own. Multer is the middleware that reads it, and it is the standard choice for uploads in Express apps. The article {{link:BLG-10046}} explains what an API is and how it works, and the article {{link:BLG-10256}} explains what middleware is in Express and how it works.
+
+<KeyFacts facts={[
+  { label: "What it is", value: "Saving an uploaded image to a folder with Express and Multer" },
+  { label: "Package", value: "Multer version 2.5.0 with Express 5.3.0, tested live" },
+  { label: "Real test", value: "A 69 byte PNG saved, a text file rejected with a 400 answer" },
+  { label: "File check", value: "Only image types pass the filter, with a 2 MB size cap" },
+  { label: "Show it back", value: "Serve the uploads folder as static files and link to it" },
+]} />
+
+## How an upload travels
+
+An upload has four stops. The first stop is the browser form. The form needs the multipart encoding type, which tells the browser to pack the file bytes into the request. Without it, the browser sends only the file name as text, and the server receives no file at all. The second stop is Multer, which reads the multipart request and pulls out the file. The third stop is the folder, where Multer writes the file bytes to disk with a new name. The fourth stop is the route handler, which receives a file object with the saved name, the size, and the type, and answers the browser.
+
+Here is the form. The encoding type is the line that makes the upload work, and the file input is the control the user clicks to pick an image.
+
+```html
+<form action="/upload" method="post" enctype="multipart/form-data">
+  <label for="photo">Choose a photo</label>
+  <input type="file" id="photo" name="photo" accept="image/*">
+  <button type="submit">Upload</button>
+</form>
+```
+
+The accept attribute hints to the browser that only images should be picked, but it is only a hint. A user can still pick another file type, so the server must check the file itself. Never trust the browser check alone. The article {{link:BLG-10227}} explains HTML forms, including inputs, labels, and buttons, and the article {{link:BLG-10025}} shows how to structure an HTML page.
+
+## Step 1: set up the project
+
+Start a new folder, start an npm project, and install Express and Multer. The versions used here are Express 5.3.0 and Multer 2.5.0, installed and run on `2026-12-13`. The article {{link:BLG-10055}} shows how to build a simple Node.js server that returns JSON, which is the starting point for this app.
+
+```bash
+mkdir image-upload-app
+cd image-upload-app
+npm init -y
+npm install express multer
+```
+
+Multer needs no extra setup beyond the install. It plugs into Express as middleware, which means it runs before your route handler and attaches the file to the request object. The article {{link:BLG-10054}} explains backend development for beginners, including servers, APIs, and databases.
+
+## Step 2: build the upload route
+
+Create a file called `app.js` with the upload route. The code sets up a storage engine that saves files to an uploads folder with a timestamp in the name, a filter that only accepts image files, and a size cap of 2 MB. The route takes one file from the field called photo and answers with JSON about the saved file.
+
+```javascript
+const express = require('express');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+
+const uploadDir = path.join(__dirname, 'uploads');
+fs.mkdirSync(uploadDir, { recursive: true });
+
+const storage = multer.diskStorage({
+  destination: uploadDir,
+  filename: (req, file, cb) => {
+    cb(null, Date.now() + '-' + file.originalname);
+  },
+});
+function imageOnly(req, file, cb) {
+  if (file.mimetype.startsWith('image/')) {
+    cb(null, true);
+  } else {
+    cb(new Error('Only image files are allowed'));
+  }
+}
+const upload = multer({
+  storage,
+  fileFilter: imageOnly,
+  limits: { fileSize: 2 * 1024 * 1024 },
+});
+
+const app = express();
+app.post('/upload', upload.single('photo'), (req, res) => {
+  res.json({
+    message: 'Upload saved',
+    filename: req.file.filename,
+    size: req.file.size,
+    mimetype: req.file.mimetype,
+  });
+});
+app.use((err, req, res, next) => {
+  res.status(400).json({ error: err.message });
+});
+app.listen(3102, () => console.log('Upload app on port 3102'));
+```
+
+Each part has a job. The storage engine decides where the file goes and what it is called. The timestamp in the name stops two uploads with the same file name from overwriting each other. The file filter checks the MIME type, which is the type label the browser sends with the file, such as image/png. The size cap stops huge files from filling the disk. The upload single call says the route expects one file from the field called photo. The error handler at the end turns a filter rejection into a 400 answer with a plain JSON error.
+
+One detail matters. The uploads folder is created at startup with mkdirSync, so the first upload does not fail because the folder is missing. A missing folder is a common first run bug, and one line prevents it. The Multer repository documents the storage and filter options in full, at [github.com](https://github.com/expressjs/multer).
+
+## Step 3: test the upload with curl
+
+Start the app, then upload a real image with curl. The test for this article used a small red PNG image, one pixel by one pixel, 69 bytes, built with Python and checked with the file command, which reported PNG image data. The curl flag for a file upload is the capital F flag, followed by the field name, an equals sign, and the file path with an at sign in front.
+
+```bash
+node app.js
+```
+
+```bash
+curl -s -F "photo=@red.png" http://localhost:3102/upload
+```
+
+The real output from the test run is below. The message says the upload was saved, the file name has a timestamp in front of the original name, the size is 69 bytes, and the type is image/png.
+
+```text
+{"message":"Upload saved","filename":"1797174866123-red.png","size":69,"mimetype":"image/png"}
+```
+
+The file is on the disk in the uploads folder, with the same name and the same size. The listing from the test run shows it there.
+
+```text
+-rw-rw---- 1 root root  69 Dec 13 15:14 1797174866123-red.png
+```
+
+Now test the rejection. Upload a text file instead of an image, and the filter should refuse it with a 400 answer and a plain error message. The output below is the real output from that test.
+
+```bash
+curl -s -F "photo=@notes.txt" http://localhost:3102/upload
+```
+
+```text
+{"error":"Only image files are allowed"}
+```
+
+The text file was not saved, and the uploads folder still holds only the PNG. That is the check working. A filter that only warns and still saves the file is not a filter. The rejection must stop the save, and the test proves it does. The article {{link:BLG-10057}} shows how to connect Node.js to a database step by step, which is the next step if you want to store the file path with a user record.
+
+## Showing the image back on a page
+
+Saving the file is only half the job. The page must show it back. Express can serve a folder as static files with one line, which makes every file in that folder reachable by its name. Add the line below to the app, and the uploaded PNG is reachable at the uploads path with its file name.
+
+```javascript
+app.use('/uploads', express.static(uploadDir));
+```
+
+Then the page shows the image with a normal image tag that points at the saved file. The file name comes from the upload answer, so a real app would store it and pass it to the page template.
+
+```html
+<img src="/uploads/1797174866123-red.png" alt="Uploaded photo">
+```
+
+The MDN page for the FormData interface explains how browsers pack files into a request, at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/API/FormData). The Node.js file system guide explains the file tools used in this app, at [nodejs.org](https://nodejs.org/api/fs.html). Both pages were checked on `2026-12-13`.
+
+One warning about serving uploads. The uploads folder must serve files only, never run them. A user who uploads a script and then opens it as a web page could run code on your server if the folder is set up to execute files. Keep the folder plain, serve it as static files, and never put uploaded files in a folder where your app runs code. The size cap and the type filter are the other two guards, and all three should be in place before the app goes live.
+
+## Upload checks at a glance
+
+The table below lists the four checks a safe upload flow needs, what each one stops, and where it lives in the code. Use it as a checklist before you deploy an upload route. A route with all four checks is safe for a small app, and a route with only one or two is not finished.
+
+<DataTable
+  caption="Four checks a safe upload flow needs"
+  columns={["Check", "What it stops", "Where it lives"]}
+  rows={[
+    ["Image type filter", "Text and script files saved as images", "Multer fileFilter"],
+    ["Size cap", "Huge files that fill the disk", "Multer limits option"],
+    ["Unique file name", "Two uploads overwriting each other", "Storage filename function"],
+    ["Static only folder", "Uploaded files running as code", "Express static serving"],
+  ]}
+  source="Checks from the upload app tested in this article, checked 2026-12-13"
+/>
+
+## Worked example: a profile photo upload
+
+A profile photo is the most common image upload. A user picks a photo, the app saves it, and the profile page shows it back. Here is that flow in a small app with two routes. The first route serves the form, and the second route takes the upload, remembers the saved file name, and sends the user to the profile page.
+
+```javascript
+let savedPhotoName = '';
+
+app.get('/profile-photo', (req, res) => {
+  res.send(`
+    <form action="/upload-photo" method="post" enctype="multipart/form-data">
+      <label for="photo">Choose a profile photo</label>
+      <input type="file" id="photo" name="photo" accept="image/*">
+      <button type="submit">Upload</button>
+    </form>
+  `);
+});
+
+app.post('/upload-photo', upload.single('photo'), (req, res) => {
+  savedPhotoName = req.file.filename;
+  res.redirect('/profile');
+});
+```
+
+The profile page then shows the photo with a normal image tag. The path is the uploads folder plus the saved file name, so a photo saved as 1797174866123-red.png is shown like this.
+
+```html
+<h1>Your profile</h1>
+<img src="/uploads/1797174866123-red.png" alt="Profile photo">
+```
+
+In a real app the file name would be saved with the user record in the database, and the profile page would read it from there and build the path from it, instead of keeping it in a variable. The article {{link:BLG-10056}} shows how to build a REST API with Express that saves data, which is the pattern for storing the file path.
+
+## Common mistakes
+
+### 1. Forgetting the multipart encoding type
+
+A form without the multipart encoding sends only the file name as text, and Multer receives no file. The upload fails with a confusing error about a missing file. Check the form tag first when an upload fails, and confirm the encoding type is set.
+
+### 2. Trusting the file extension
+
+A file called photo.png can hold anything. The extension is only a name, and a user can rename any file. Check the MIME type in the filter, and for important apps check the first bytes of the file, which carry the real format signature. The extension alone is not a check.
+
+### 3. Using the original file name as the saved name
+
+Two users who upload a file called photo.jpg will overwrite each other if the saved name is the original name. Add a timestamp or a random string to the front of the name, as in this article, so each upload gets its own file.
+
+### 4. Letting uploads fill the disk
+
+Without a size cap, one user can upload a huge file and fill the server disk, which stops the whole app. Set a size cap in Multer, and set a storage quota for the uploads folder on the server. The 2 MB cap in this article fits photos for a profile page, and a larger cap fits print quality images.
+
+### 5. Serving the uploads folder as code
+
+An uploads folder that can run scripts is a security hole. Serve it as static files only, keep it outside the folder where your app code lives, and never let an uploaded file name change where the file is written. A file name with folder traversal characters could escape the uploads folder, so let Multer set the name, not the user.
+
+<Callout type="tip" title="Test the rejection too">
+  After your upload works, test it with a text file. The server must answer 400 and save nothing. An upload that accepts everything is not finished, whatever the happy path looks like.
+</Callout>
+
+## Go deeper
+
+The Multer repository documents the storage engine, the file filter, and the size limits used in this article, at [github.com](https://github.com/expressjs/multer). The MDN page for the FormData interface explains how browsers pack files into a request, at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/API/FormData). Both pages were checked on `2026-12-13`.
+
+On this site, continue with the article {{link:BLG-10259}} for file uploads in a Node.js app, the article {{link:BLG-10056}} for a REST API with Express, and the course {{link:CRS-0035}} for the full Node.js path. The article {{link:BLG-10258}} explains environment variables, which is where your storage settings belong as the app grows.
+
+## Frequently asked questions
+
+**How do I store an uploaded image in a Node.js app?**
+
+Use the Multer package with Express. Multer reads the uploaded file from the form, checks it, and saves it to a folder on your server. Your route then returns the saved file name.
+
+**What is Multer in Node.js?**
+
+Multer is middleware for Express that handles file uploads. It reads multipart form data, which is the format browsers use to send files, and it gives your route a file object with the name, size, and type.
+
+**How do I stop users from uploading files that are not images?**
+
+Add a file filter to Multer that checks the file type and rejects anything that is not an image. Also check the file size, and serve the files from a folder that cannot run code.
+
+**Where should uploaded images be stored?**
+
+Store uploaded images in a plain folder on the server for a small app, such as an uploads folder, and serve that folder as static files. For a large app, use object storage and store only the file path in your database.
+
+**How do I show an uploaded image back on a page?**
+
+Serve the uploads folder as static files with Express, then put the file path in an image tag. The browser requests the image from your server and shows it like any other image.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

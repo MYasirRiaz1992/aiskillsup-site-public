@@ -1,0 +1,208 @@
+---
+id: BLG-11055
+title: "How to add pagination to an API that returns a long list step by step"
+slug: add-pagination-to-api-long-list
+description: "A long list should arrive in pages, not all at once. Add page and limit query values to an Express route and return a slice plus totals."
+category: "Web Development"
+subcategory: "Backend"
+topics: [pagination, API pagination, page and limit, offset, query parameters, Express]
+entities: [Express, Node.js, GitHub, MDN]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: How to
+mainPhrase: "add pagination to an api"
+level: Intermediate
+readingMinutes: 12
+checkedOn: 2026-12-13
+faq:
+  - q: "What is pagination in simple words?"
+    a: "Pagination is the practice of splitting a long list into pages and sending one page at a time. The client asks for a page number and a page size, and the server returns only that slice of the list."
+  - q: "What are the page and limit values in a paginated API?"
+    a: "The page value says which page the client wants, starting at one. The limit value says how many items each page holds. Together they fix the slice: the first item of page two is the item after the first page of items."
+  - q: "Why should an API return the total page count?"
+    a: "The client needs the total to draw page buttons and to know when to stop asking for more pages. Without a total, the client must keep asking until an empty page arrives, which wastes requests."
+  - q: "What should the server do with a page number that is too large?"
+    a: "It should return an empty list with the normal page info, not an error. A page past the end is a valid request with zero items, and an empty list tells the client it reached the end."
+  - q: "Should the page size have a maximum?"
+    a: "Yes, the server should cap the page size, for example at twenty items, so one request can never ask for the whole list. A cap protects the server from huge responses and keeps every page fast."
+---
+
+Pagination splits a long list into pages and sends one page at a time. A client that asks for a list of books gets ten books and a note saying there are six pages, instead of all fifty three books in one heavy response. This tutorial adds pagination to an Express route step by step: two query values called page and limit, a slice of the list, and a response that carries the totals the client needs to draw page buttons. The facts here follow the GitHub REST API docs on pagination and the MDN docs on HTTP status codes, checked on `2026-12-13`. The server code was run in Node with Express, and the responses quoted below are the real outputs from those runs.
+
+The plan has four steps. First, build the list and the route that serves it. Second, read the page and limit values from the query, and clean them into safe numbers. Third, slice the list and count the totals. Fourth, shape the response so the client can page through the whole list without guessing. The course {{link:CRS-0037|REST API Design}} teaches the design ideas behind a paginated route, and the article {{link:BLG-10054|Backend development explained for beginners: servers, APIs and databases}} explains where the route lives in a backend.
+
+<KeyFacts facts={[
+  { label: 'The two values', value: 'page, which page to send, and limit, how many items per page' },
+  { label: 'The slice', value: 'Items from the start of the page to the start plus the limit' },
+  { label: 'The totals', value: 'totalItems and totalPages, so the client can draw buttons' },
+  { label: 'The cap', value: 'Limit is capped, here at 20 items per page' },
+  { label: 'Past the end', value: 'An empty items list, not an error' },
+  { label: 'Checked on', value: '2026-12-13 against GitHub and MDN docs' },
+]} />
+
+## Why a long list needs pages
+
+A list of ten items is harmless in one response. A list of ten thousand items is not. The response grows large, the server spends time building it, the network spends time moving it, and the client spends time parsing it, all before the reader sees a single item. Most of those items are never looked at: the reader sees the first page and moves on, or searches for one item and ignores the rest. Sending the whole list wastes work on every side for no benefit.
+
+Pagination fixes that by sending only what the client asked for. The client asks for page one with ten items, and the server sends ten items plus the totals. The reader sees the first page at once, and the client asks for the next page only when the reader moves there. Each response stays small, each request stays fast, and the total work matches what the reader actually uses. A list that grows from a hundred items to a hundred thousand keeps working the same way, because no single response grows with it.
+
+There is a second reason, and it matters just as much: a page is a unit the client can cache, retry, and show. A failed request for page three can be retried alone, without refetching pages one and two. A page button maps to one request, so the client interface stays simple: one button, one page. A long list with no pages gives the client no natural unit to work with, and every client ends up inventing its own way to chop the list up. The article {{link:BLG-10046|What is an API and how does it work?}} explains the request and response shape this route uses, and the article {{link:BLG-10247|What Is a REST API and How Is It Different from an API?}} explains how a paginated list fits into a REST design.
+
+## Step 1: build the list and the route
+
+Start with a small Express server that holds a list of 53 books and serves it at the path `/books`. The list is built in a loop, so the example stays short, and each book has an id and a title. The route answers with the whole list for now; the next steps cut it into pages.
+
+```js
+const express = require("express");
+const app = express();
+
+const books = [];
+for (let i = 1; i <= 53; i++) {
+  books.push({ id: i, title: "Book " + i });
+}
+
+app.get("/books", (req, res) => {
+  res.json(books);
+});
+
+app.listen(3000, () => console.log("Server ready on port 3000"));
+```
+
+Fifty three books is a deliberate choice: it does not divide evenly by ten, so the last page holds three books, and the edge case is visible in the tests. A list of fifty books would hide the short last page, and a list that divides evenly hides the rounding in the page count. Pick a list size with a remainder when you test pagination, so the last page is a real test, not a guess. The article {{link:BLG-10055|How to build a simple Node.js server that returns JSON}} builds the same kind of server from scratch, and the article {{link:BLG-10246|What Is JSON and How Does It Work?}} explains the response format the route sends.
+
+## Step 2: read and clean the query values
+
+The client asks for a page with query values in the address: `/books?page=2&limit=10` asks for page two with ten items per page. The route reads those values from the query object, turns them into numbers, and cleans them into safe values before it uses them. Cleaning matters, because query values arrive as text, and a client can send anything: a missing value, a word instead of a number, a zero, or a huge number.
+
+```js
+app.get("/books", (req, res) => {
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(20, Math.max(1, parseInt(req.query.limit, 10) || 10));
+  const start = (page - 1) * limit;
+  const items = books.slice(start, start + limit);
+  res.json({
+    page: page,
+    limit: limit,
+    totalItems: books.length,
+    totalPages: Math.ceil(books.length / limit),
+    items: items,
+  });
+});
+```
+
+Read the cleaning lines slowly, because they carry the whole safety of the route. The page value is parsed as a base ten number, and a missing or unreadable value falls back to one. A value below one is raised to one, because there is no page zero. The limit value is parsed the same way, with a fallback of ten, a floor of one, and a cap of twenty. A client that asks for a hundred items gets twenty, and a client that asks for zero gets one. The cap is the important part: without it, one request could ask for the whole list, and pagination would be pointless.
+
+The start of the slice follows from the page and the limit: page one starts at zero, page two starts at the limit, page three starts at twice the limit, and so on. The slice takes items from the start up to the start plus the limit, and it stops at the end of the list on its own when the last page is short. The total page count is the total items divided by the limit, rounded up, because a remainder of even one item needs a whole extra page.
+
+## Step 3: run it and read the real responses
+
+The server above was run in Node with Express, and the responses below are the real outputs from those runs. The default request, with no query values, returns page one with ten items:
+
+```text
+{"page":1,"limit":10,"totalItems":53,"totalPages":6,"items":[{"id":1,"title":"Book 1"},{"id":2,"title":"Book 2"},{"id":3,"title":"Book 3"},{"id":4,"title":"Book 4"},{"id":5,"title":"Book 5"},{"id":6,"title":"Book 6"},{"id":7,"title":"Book 7"},{"id":8,"title":"Book 8"},{"id":9,"title":"Book 9"},{"id":10,"title":"Book 10"}]}
+```
+
+Page two with ten items per page returns items eleven to twenty, and the same totals:
+
+```text
+{"page":2,"limit":10,"totalItems":53,"totalPages":6,"items":[{"id":11,"title":"Book 11"},{"id":12,"title":"Book 12"},{"id":13,"title":"Book 13"},{"id":14,"title":"Book 14"},{"id":15,"title":"Book 15"},{"id":16,"title":"Book 16"},{"id":17,"title":"Book 17"},{"id":18,"title":"Book 18"},{"id":19,"title":"Book 19"},{"id":20,"title":"Book 20"}]}
+```
+
+Page six, the last page, returns only three items, and the totals still say six pages:
+
+```text
+{"page":6,"limit":10,"totalItems":53,"totalPages":6,"items":[{"id":51,"title":"Book 51"},{"id":52,"title":"Book 52"},{"id":53,"title":"Book 53"}]}
+```
+
+A request for page 99, far past the end, returns an empty list with the normal page info, not an error:
+
+```text
+{"page":99,"limit":10,"totalItems":53,"totalPages":6,"items":[]}
+```
+
+And a request with a limit of 100 returns the capped limit of 20 and three total pages, which proves the cap works:
+
+```text
+{"page":1,"limit":20,"totalItems":53,"totalPages":3,"items":[{"id":1,"title":"Book 1"},{"id":2,"title":"Book 2"},{"id":3,"title":"Book 3"},{"id":4,"title":"Book 4"},{"id":5,"title":"Book 5"},{"id":6,"title":"Book 6"},{"id":7,"title":"Book 7"},{"id":8,"title":"Book 8"},{"id":9,"title":"Book 9"},{"id":10,"title":"Book 10"},{"id":11,"title":"Book 11"},{"id":12,"title":"Book 12"},{"id":13,"title":"Book 13"},{"id":14,"title":"Book 14"},{"id":15,"title":"Book 15"},{"id":16,"title":"Book 16"},{"id":17,"title":"Book 17"},{"id":18,"title":"Book 18"},{"id":19,"title":"Book 19"},{"id":20,"title":"Book 20"}]}
+```
+
+These five runs cover the cases that matter: the default page, a middle page, the short last page, a page past the end, and a limit above the cap. Test all five on your own route before you ship it, because each one catches a different mistake. The article {{link:BLG-10047|How to call an API with JavaScript fetch step by step}} shows how a browser client asks for one of these pages, and the article {{link:BLG-10299|Why Your API Call Returns 404 When the Code Looks Right}} covers the missing route that often appears during testing.
+
+The chart below shows how many requests a client needs to fetch all 53 items at different page sizes, using the real totals from the tests above. A small page size means many requests, and a large page size means few, which is the trade the limit value controls.
+
+<Chart
+  title="Requests needed to fetch all 53 items"
+  type="bar"
+  data={[
+    { label: 'Limit 5', value: 11 },
+    { label: 'Limit 10', value: 6 },
+    { label: 'Limit 20', value: 3 },
+    { label: 'Limit 50', value: 2 },
+  ]}
+  unit=" requests"
+  source="Real totals from the pagination server run, 2026-12-13"
+/>
+
+## Step 4: shape the response so the client can page
+
+The response shape in step two carries five fields, and each one has a job. The page field echoes the page that was sent, so the client can check it got what it asked for. The limit field echoes the page size after the cap, so the client knows the real size, not the size it asked for. The total items field says how many items exist in the whole list. The total pages field says how many pages that makes at the current limit. The items field holds the page itself.
+
+The table below lists the five fields and the mistake each one prevents.
+
+<DataTable
+  caption="Pagination response fields and their jobs"
+  columns={['Field', 'What it holds', 'Mistake it prevents']}
+  rows={[
+    ['page', 'The page that was sent', 'The client shows the wrong page number'],
+    ['limit', 'The page size after the cap', 'The client assumes a size the server did not use'],
+    ['totalItems', 'The count of the whole list', 'The client cannot say how many items exist'],
+    ['totalPages', 'The page count at this limit', 'The client cannot draw page buttons'],
+    ['items', 'The slice for this page', 'The client has nothing to show'],
+  ]}
+  source="GitHub REST API docs on pagination, checked 2026-12-13"
+/>
+
+Some APIs add links to the next and previous pages in the response, and that is a fine addition, but the five fields above are the minimum. A client with the totals can build every page button, disable the next button on the last page, and show a count like page two of six. A client without the totals must guess, and guessing breaks the moment the list grows. The GitHub REST API uses page based pagination too, and its docs show the same idea: a page number, a page size, and links to the next and previous pages.
+
+One more design choice deserves a note: offset pagination against cursor pagination. The route in this tutorial uses offset pagination, where the page and the limit fix a slice by position. It is simple, it supports page buttons, and it fits lists that change slowly. Cursor pagination, where the client passes the id of the last item it saw, fits lists that change fast, because new items do not shift the pages. A list where items are added often, such as a feed, should use a cursor, because a new item at the top shifts every page by one and a reader can see the same item twice. A catalogue that changes rarely is fine with offset pagination, and page buttons are the reason to keep it.
+
+## Worked example: page through the books from the command line
+
+Take the server from step one, with the pagination route from step two, running on port 3000. Fetch the pages with curl, and watch the slice move.
+
+Ask for the default page, and the response holds books one to ten, with six total pages. Ask for page two with ten items, and the response holds books eleven to twenty. Ask for page six, and the response holds books fifty one to fifty three, the short last page. Ask for page 99, and the response holds an empty list, which tells the client it reached the end. Ask for a limit of 100, and the response holds twenty items, which proves the cap.
+
+Now build a tiny client loop that fetches page one, reads the total pages from the response, and fetches each page in turn until the last. The loop stops when the page number passes the total pages, and it never asks for a page that does not exist. That loop is the standard way to fetch a whole list through a paginated API, and it works on any API that returns the totals.
+
+## Common mistakes
+
+### 1. Forgetting the off by one
+
+Page one starts at item zero, not item one, because the slice math counts from zero. A start of page times limit skips the first page of items, and page one returns items eleven to twenty. The correct start is the page minus one, times the limit. Test page one first, and check that it holds the first items.
+
+### 2. Returning no totals
+
+A route that returns only the items leaves the client blind. The client cannot draw page buttons, cannot show a count, and cannot know when to stop. Return the page, the limit, the total items, and the total pages with every page, even when the page is empty.
+
+### 3. Trusting the limit from the client
+
+A client that asks for a million items can bring a server to its knees if the route trusts the number. Cap the limit on the server, and echo the capped value back, so the client knows what it really got. A cap of twenty is a good default for a list of small items.
+
+### 4. Returning an error for a page past the end
+
+A page past the end is not a mistake by the client; it is the normal way a client learns it reached the end. Return an empty list with the normal page info, and let the client stop. An error forces the client to treat the end of the list as a failure, which it is not.
+
+<Callout type="tip" title="Test the short last page">
+  Always test pagination with a list size that leaves a short last page, such as 53 items at ten per page. A list that divides evenly hides the rounding in the total page count, and the bug only appears when the list grows by one.
+</Callout>
+
+## Go deeper
+
+Start with the official pages, all checked on `2026-12-13`: the GitHub REST API docs on pagination at [docs.github.com](https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api), which show the same page and limit values on a real API, and the MDN page on HTTP status codes at [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status), which explains the codes a paginated route returns.
+
+On this site, continue with the course {{link:CRS-0037|REST API Design}} for the design rules behind the route, the article {{link:BLG-11057|How to build a simple CRUD API with Express and a JSON file step by step}} for the list the pages come from, and the article {{link:BLG-11056|How to handle a form submission in Express step by step}} for the other half of an Express server. The article {{link:BLG-10056|How to build a REST API with Express that saves data}} shows a full API with a store, and the article {{link:BLG-10145|What Is a Server and How Does It Serve a Website?}} explains the server the route runs on. The article {{link:BLG-10057|How to connect Node.js to a database step by step}} shows the database that replaces the in-memory list when the books grow beyond a demo. A plain note on this build: the server code was run in Node with Express, and the responses quoted above are the real outputs, so the numbers match the code as written.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

@@ -1,0 +1,226 @@
+---
+id: BLG-11067
+title: "How to back up a MySQL database step by step"
+slug: back-up-mysql-database
+description: "A database with no backup is one mistake from gone. Back up a MySQL database to a file with mysqldump, check the file, and practise the restore."
+category: "Web Development"
+subcategory: "Databases"
+topics: ["MySQL backup", "mysqldump", "MySQL restore", "database backup", "MySQL dump file"]
+entities: ["MySQL", "mysqldump", "SQL"]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: How to
+mainPhrase: "back up mysql database"
+level: Beginner
+readingMinutes: 13
+checkedOn: 2026-12-13
+faq:
+  - q: "What is the simplest way to back up a MySQL database?"
+    a: "Run mysqldump with the database name and send the output to a file. The file holds SQL statements that rebuild the database, and you restore it by feeding the file back into the mysql client."
+  - q: "What does mysqldump put in the backup file?"
+    a: "The file holds CREATE TABLE statements that rebuild the tables, and INSERT statements that refill them with the data. It is plain text, so you can open it and read it before you trust it."
+  - q: "How do I back up all of my MySQL databases at once?"
+    a: "Use the --all-databases option with mysqldump. It dumps every database on the server into one file, including the system databases, so one file covers the whole server."
+  - q: "How do I restore a MySQL backup?"
+    a: "Feed the dump file into the mysql client with the database name, using input redirection. The client runs the statements in the file, which rebuild the tables and refill the data."
+  - q: "How do I know my backup actually works?"
+    a: "Restore it to a test database and count the rows. A backup you never restored is a guess, and a restore test turns the guess into proof. Test on a schedule, not only after a failure."
+---
+
+A database with no backup is one mistake from gone. A deleted table, a bad update, or a failed disk can erase data that took months to build, and without a backup there is no way back. A backup is a copy of the database saved as a file, and the tool that makes it in MySQL is called `mysqldump`. This article backs up a MySQL database to a file step by step, checks the file, and practises the restore, so the backup is proof rather than hope. The commands follow the official MySQL 8.0 Reference Manual, checked live on `2026-12-13`.
+
+One honest limit applies to this article. No live MySQL server was available in this environment, so the `mysqldump` commands were checked against the official MySQL docs, not run against a live server here. The file check commands in step four were run on a real file, and their outputs are real. Run the backup and the restore test on your own server before you trust the setup, because a backup you never tested is a guess.
+
+<KeyFacts facts={[
+  { label: 'The tool', value: 'mysqldump, ships with MySQL' },
+  { label: 'The backup', value: 'A plain text file of SQL statements' },
+  { label: 'One database', value: 'mysqldump dbname, then a file name' },
+  { label: 'All databases', value: 'mysqldump with --all-databases' },
+  { label: 'The restore', value: 'mysql dbname, reading the file back' },
+  { label: 'The proof', value: 'A restore test on a test database' },
+  { label: 'Checked on', value: '2026-12-13 against the MySQL 8.0 docs' },
+]} />
+
+## What a backup is
+
+A backup is a copy of your data, saved somewhere safe, so you can rebuild the database after a failure. The failure can be small, such as a deleted row, or large, such as a dead disk. The backup answers both, because it holds the full database as it was when the backup ran. A good backup is recent, complete, and tested. Recent means it was taken close to the failure, so little work is lost. Complete means it holds every table and every row. Tested means someone restored it and checked the result, so the file is known to work.
+
+MySQL offers two kinds of backup. A logical backup is a file of SQL statements that rebuild the database, and `mysqldump` makes that kind. A physical backup is a copy of the data files themselves, and tools such as MySQL Enterprise Backup make that kind. A logical backup is plain text, easy to read, easy to move to another server, and slow to restore on a very large database, because the server must run every statement again. A physical backup is fast to restore, because the files are copied back as they are, and it is harder to read or to move to a different server. This article uses the logical kind, because it is the kind every MySQL install can make, and it is the right kind for small and medium databases. The MySQL docs chapter on backup and recovery at [dev.mysql.com](https://dev.mysql.com/doc/refman/8.0/en/backup-and-recovery.html) explains both kinds and when each one fits.
+
+## Step 1: check that mysqldump is available
+
+The `mysqldump` program ships with MySQL, and it sits beside the `mysql` client on the server. Open a terminal on the machine that runs MySQL, and check that the program is there by asking it for its version. The command below prints the version and exits, and it needs no login.
+
+```bash
+mysqldump --version
+```
+
+The output names the program and its version, which should match the MySQL server version. A mismatch is not always a problem, but a large gap between the client and the server can cause trouble with newer features, so keep them close. If the command is not found, the MySQL client programs are not installed on that machine, or they are not on the path. Install them from the same source as the server, and try again.
+
+You also need a MySQL user with the right privileges. The docs say `mysqldump` needs at least the SELECT privilege for the tables it dumps, SHOW VIEW for views, TRIGGER for triggers, and LOCK TABLES when the `--single-transaction` option is not used. A user with full rights on the database usually has all of these. The MySQL docs page on `mysqldump` at [dev.mysql.com](https://dev.mysql.com/doc/refman/8.0/en/mysqldump.html) lists every privilege for every option, and it is the source for the rules in this article.
+
+## Step 2: back up one database
+
+Back up one database with one command. The command names the database, and it sends the output to a file. The example below backs up a database named `shop` to a file named `shop-backup.sql`. Replace `shop` with your database name, and replace the file name with a name that holds the date, so old backups do not overwrite each other.
+
+```bash
+mysqldump -u root -p shop > shop-backup-2026-12-13.sql
+```
+
+Read the command from the left. The program is `mysqldump`. The `-u root` part names the MySQL user, here `root`, and the `-p` part asks for the password, so the password is typed at a prompt and never appears in the command history. The database name is `shop`. The `>` sign sends the output to the file named after it, instead of printing it on the screen. The file name holds the date, so a backup taken tomorrow gets a different name, and the old file stays in place.
+
+The terminal shows nothing while it runs, and it returns to the prompt when the file is done. Check the file exists and has a size above zero.
+
+## Step 3: back up safely while the app runs
+
+A database that is in use changes while the backup runs. A new order arrives, a row is updated, and the backup can catch the database halfway through a change, with some tables from before the change and some from after it. That mixed backup restores a database that never existed, and it can break the links between tables. The `--single-transaction` option fixes this for tables that use the InnoDB engine, which is the default engine in MySQL. It starts one transaction, reads the whole database as it was when the transaction started, and lets the app keep writing while the backup runs.
+
+```bash
+mysqldump -u root -p --single-transaction shop > shop-backup-2026-12-13.sql
+```
+
+The option adds one word to the command, and it changes the backup from a moving picture to a snapshot. The app keeps running, users keep working, and the backup holds a consistent view of the database. The option works only for InnoDB tables. A database with MyISAM tables needs a lock instead, and the docs explain that case. The article {{link:BLG-10066|What is a relational database? Tables, keys and SQL explained for beginners}} explains the tables and engines, and the article {{link:BLG-10236|What Is a Primary Key and a Foreign Key in SQL?}} explains the keys that link the tables together.
+
+Two more options are worth knowing. The `--routines` option adds stored procedures and functions to the dump, and the `--events` option adds scheduled events. Both are left out by default, so a database that uses them needs those options, or the restore will miss them. The `--all-databases` option dumps every database on the server into one file, which is the right choice for a whole server backup.
+
+```bash
+mysqldump -u root -p --single-transaction --all-databases > all-databases-2026-12-13.sql
+```
+
+Compress the file when the database is large. A dump file is plain text, and text compresses well. On the small example file in this article, gzip shrank 470 bytes to 294 bytes, and larger text files compress far better, because the repeated words and structure give the compressor more to work with. The command below pipes the dump through `gzip`, which compresses it as it is written, and the file ends with `.gz`.
+
+```bash
+mysqldump -u root -p --single-transaction shop | gzip > shop-backup-2026-12-13.sql.gz
+```
+
+The table below sums up the options in this article.
+
+<DataTable
+  caption="mysqldump options used in this article"
+  columns={['Option', 'What it does', 'When to use it']}
+  rows={[
+    ['-u user -p', 'Logs in and asks for the password', 'Every backup'],
+    ['--single-transaction', 'Reads a consistent snapshot', 'InnoDB tables, app stays live'],
+    ['--routines', 'Adds stored procedures and functions', 'Database uses routines'],
+    ['--events', 'Adds scheduled events', 'Database uses events'],
+    ['--all-databases', 'Dumps every database', 'Whole server backup'],
+  ]}
+  source="MySQL 8.0 Reference Manual, mysqldump page, checked 2026-12-13"
+/>
+
+## Step 4: check the backup file
+
+A backup file is only useful when it holds the whole database, and the check takes a minute. Open the top of the file first, and look at the header. The command below prints the first three lines, and the output from a real check run is shown after it. The check ran on a small example dump file with two tables, and the commands and their outputs are real.
+
+```bash
+head -3 shop-backup-2026-12-13.sql
+```
+
+```text
+-- MySQL dump 10.13
+-- Host: localhost    Database: shop
+CREATE TABLE `customers` (
+```
+
+The first line names the dump program and its version. The second line names the host and the database. The third line starts the first table definition. A file that starts with an error message instead of those lines is not a backup, and the dump failed. A file that starts with those lines holds a real dump.
+
+Count the tables and the data rows next. The command below counts the lines that create a table, and the command after it counts the lines that insert data. The outputs are from the same real check run, on the example file with two tables and two insert lines.
+
+```bash
+grep -c "CREATE TABLE" shop-backup-2026-12-13.sql
+grep -c "^INSERT INTO" shop-backup-2026-12-13.sql
+```
+
+```text
+2
+2
+```
+
+Two tables and two insert lines, which matches the example file. Compare the counts with your own database. The number of tables should match the number of tables in the database, and the number of insert lines should be at least one per table that holds data. A table with no rows has no insert line, and that is normal. A table with rows and no insert line is a missing table, and the backup is incomplete.
+
+Check the size and the line count as well, so you have numbers to compare next time. The commands below print the line count and the file size, and the outputs are from the same real check run.
+
+```bash
+wc -l < shop-backup-2026-12-13.sql
+```
+
+```text
+15
+```
+
+A file that is much smaller than the last backup, or much shorter, is a warning. A database does not shrink without a reason, and a sudden shrink usually means a table was missed. Keep a note of the table count, the line count, and the file size after each backup, and compare them each time. The article {{link:BLG-10033|SQL JOINs explained for beginners with tested examples}} shows the queries that read the data a backup saves, and the article {{link:BLG-10034|15 SQL tips that save time for beginners}} shows the habits that keep a database healthy.
+
+## Step 5: practise the restore
+
+A backup you never restored is a guess. The restore test turns the guess into proof, and it takes a few minutes. Create a test database, feed the dump file into it, and count the rows. The test database must be empty, and it must have a different name from the live database, so a mistake cannot touch the live data.
+
+```bash
+mysql -u root -p -e "CREATE DATABASE shop_test;"
+mysql -u root -p shop_test < shop-backup-2026-12-13.sql
+```
+
+The first command creates the test database. The second command feeds the dump file into it, using input redirection to send the file as input. The client runs the statements in the file, which rebuild the tables and refill the data. The terminal shows nothing while it runs, and it returns to the prompt when the restore is done. An error prints on the screen, and a clean restore prints nothing.
+
+Count the rows in the test database, and compare them with the live database. The commands below count the rows in one table, and the numbers should match. Run the count for each table that matters, and compare each one.
+
+```bash
+mysql -u root -p -e "SELECT COUNT(*) FROM shop_test.customers;"
+mysql -u root -p -e "SELECT COUNT(*) FROM shop.customers;"
+```
+
+The two numbers should be equal. A match means the backup holds the data. A mismatch means the backup is stale or incomplete, and the backup setup needs a look. Delete the test database when the check is done, so it does not sit beside the live database and confuse the next person.
+
+```bash
+mysql -u root -p -e "DROP DATABASE shop_test;"
+```
+
+A compressed backup restores the same way, with one extra step. The file must be decompressed first, and the command below pipes the decompressed text into the client, so the file is never unpacked on disk.
+
+```bash
+gunzip < shop-backup-2026-12-13.sql.gz | mysql -u root -p shop_test
+```
+
+Run the restore test on a schedule, not only after a failure. A monthly test is the minimum, and a weekly test is better for a database that changes fast. The test takes minutes, and it answers the one question that matters: does this backup work. The article {{link:BLG-11068|What is a database schema and how do you design one?}} explains the tables the backup rebuilds, and the article {{link:BLG-10035|SQL cheat sheet: the queries you will actually use}} holds the statements used in the checks.
+
+## Worked example: a nightly backup for a small shop
+
+Take a small shop with a database named `shop`, three tables, and a few thousand orders. The backup runs every night at 2 in the morning, when the shop is quiet. A script on the server runs the `mysqldump` command with `--single-transaction`, writes the file with the date in the name, compresses it, and copies it to a second machine. The script keeps seven days of backups, and it deletes the older ones, so the disk does not fill up.
+
+Each morning, the shop owner checks one thing: the file for last night exists, and its size looks right. Once a month, the owner runs the restore test on a test database, counts the rows in the three tables, and deletes the test database. The whole routine takes ten minutes a month, and it answers the question that matters. If the disk fails on a Tuesday, the shop restores Monday night backup, and it loses at most one day of orders.
+
+## Common mistakes
+
+### 1. Never testing the restore
+
+A backup file can be empty, truncated, or corrupt, and the dump command may not report it. The restore test is the only proof the file works. Run it on a schedule, and run it after any change to the backup setup.
+
+### 2. Typing the password in the command
+
+A password written in the command line is saved in the shell history, where anyone with access to the account can read it. Use `-p` with no password after it, and type the password at the prompt. A backup script should read the password from a protected option file, not from the command line.
+
+### 3. Backing up without the snapshot option
+
+A dump taken without `--single-transaction` on a live database can mix tables from different moments, and the restore can break the links between them. Use the option for InnoDB tables, and check the docs for the right lock when the database uses other engines.
+
+### 4. Keeping the backup on the same disk
+
+A backup on the same disk as the database dies with the disk. Copy the file to a second machine or to storage elsewhere, and check that the copy arrives. A backup that never leaves the server is a copy, not a backup.
+
+### 5. Letting old backups pile up
+
+A nightly backup with no cleanup fills the disk, and a full disk stops the database. Keep a set number of days, delete the older files, and check the disk space after each backup.
+
+<Callout type="warning" title="A backup you never restored is a guess">
+  Run the restore test on a test database and count the rows. A file that restores cleanly and holds the right row counts is proof. A file that was never tested is a hope, and hope is not a backup plan.
+</Callout>
+
+## Go deeper
+
+Start with the official MySQL docs, all checked on `2026-12-13`: the page on `mysqldump` at [dev.mysql.com](https://dev.mysql.com/doc/refman/8.0/en/mysqldump.html), which lists every option and the privileges each one needs, and the chapter on backup and recovery at [dev.mysql.com](https://dev.mysql.com/doc/refman/8.0/en/backup-and-recovery.html), which explains logical and physical backups and how to choose between them.
+
+On this site, continue with the course {{link:CRS-0032|SQL}} for the language, the article {{link:BLG-10031|What is SQL and how does it work?}} for the database idea, and the article {{link:BLG-10066|What is a relational database? Tables, keys and SQL explained for beginners}} for the tables a backup saves. The article {{link:BLG-10065|How to choose a database for your web app in 2026}} helps you pick the right database in the first place. The article {{link:BLG-11068|What is a database schema and how do you design one?}} explains the design the backup rebuilds, and the article {{link:BLG-10067|What is MongoDB and how does it work?}} covers the other database in this series.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.

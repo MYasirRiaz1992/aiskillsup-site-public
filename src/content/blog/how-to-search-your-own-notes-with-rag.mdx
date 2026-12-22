@@ -1,0 +1,239 @@
+---
+id: BLG-11328
+title: "How to Search Your Own Notes with RAG Step by Step"
+slug: how-to-search-your-own-notes-with-rag
+description: "Learn to search your own notes with RAG step by step. Split notes into chunks, score them against a question, and answer from the best match."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+topics: ["search your own notes with RAG", "retrieval augmented generation", "notes search", "cosine similarity", "embeddings basics"]
+entities: ["RAG", "Embeddings", "NumPy"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: Tutorial
+mainPhrase: "search your own notes with RAG"
+level: Beginner
+readingMinutes: 11
+checkedOn: 2026-12-14
+faq:
+  - q: "What does RAG stand for?"
+    a: "RAG stands for retrieval augmented generation. Retrieval means fetching relevant text first. Generation means the model writes an answer using that fetched text. The answer is grounded in your documents."
+  - q: "Do I need a special database to start?"
+    a: "No, a small set of notes fits in a simple list in memory. Score each chunk against the question and keep the best matches. A vector database helps when the collection grows large."
+  - q: "Why split notes into chunks?"
+    a: "Chunks let the search return the exact passage that matches, not a whole long note. Smaller chunks give sharper matches. Chunks that are too small lose context, so aim for a paragraph or a short section."
+  - q: "Does RAG stop wrong answers completely?"
+    a: "No, it reduces them by grounding the model in your text. The model can still misread a chunk or blend facts. Keep the source chunk visible and check the answer against it."
+  - q: "What is cosine similarity in plain words?"
+    a: "Cosine similarity scores how closely two number lists point in the same direction. A score near one means very similar. A score near zero means unrelated. It is the usual way to rank chunks."
+---
+
+To search your own notes with RAG, you split the notes into chunks, turn each chunk into numbers, and score every chunk against your question. The best scoring chunks go to the model with the question. The model then answers from your text instead of from memory alone.
+
+RAG stands for retrieval augmented generation. Retrieval is the fetching step. Generation is the writing step. The fetching step is where your notes take control. A model that answers from fetched passages can cite them, and you can check the answer against the source.
+
+This tutorial builds the retrieval half with plain Python and NumPy. No API keys, no external services. Five class notes, two questions, and real scores you can reproduce. If embeddings are new, read {{link:BLG-10169}} first. The course {{link:CRS-0022}} teaches large language models on this site. The article {{link:BLG-10170}} explains RAG in full, and {{link:BLG-10175}} explains vector databases for larger collections.
+
+<KeyFacts facts={[
+  { label: "RAG", value: "Fetch relevant chunks first, then generate from them" },
+  { label: "Chunk", value: "A paragraph sized piece of a note, stored with its source" },
+  { label: "Ranking score", value: "Cosine similarity between question and chunk vectors" },
+  { label: "Tutorial result", value: "Both test questions return the right note first" },
+  { label: "Tested", value: "Python 3.12 and NumPy 1.26 run on 2026-12-14" },
+]} />
+
+## Why search your notes this way
+
+A model answering from memory alone may invent details. It does not know your class notes, your project files, or your personal records. Pasting every note into every prompt is slow, costly, and often impossible. The notes may exceed the context window, and most of them are irrelevant to any single question.
+
+RAG solves both problems. The search step finds the few chunks that match the question. Only those chunks enter the prompt. The model reads focused evidence and answers from it. Your whole folder stays searchable, while each request stays small.
+
+There is a trust benefit too. Because the answer comes from named chunks, you can show the source beside the answer. A reader can verify the claim in seconds. That habit separates a grounded assistant from a confident guesser. The article {{link:BLG-10176}} gives a routine for checking AI answers, and source chunks make that routine fast.
+
+## Step 1: collect and chunk your notes
+
+Gather the notes as plain text. Keep a title or file name with each note, because you will cite it later. Then split long notes into chunks. A chunk should hold one idea, roughly a paragraph or a short section. Too large, and the match gets diluted by unrelated text. Too small, and the chunk lacks the context needed to answer.
+
+Overlap helps at chunk borders. Let each chunk repeat the last sentence or two of the previous chunk. A fact that straddles a border then appears whole in at least one chunk. For this tutorial each note is one short chunk, which keeps the numbers easy to follow.
+
+```python
+import numpy as np
+
+notes = {
+    "Photosynthesis": "Plants use sunlight water and carbon dioxide to make glucose and oxygen",
+    "Gravity": "Gravity pulls objects toward Earth and keeps planets in orbit",
+    "Fractions": "A fraction has a numerator on top and a denominator below",
+    "Volcanoes": "Magma rises through a volcano and lava flows on the surface",
+    "Cells": "The mitochondria releases energy inside a cell",
+}
+print("notes:", len(notes))
+```
+
+Output:
+
+```text
+notes: 5
+```
+
+Five notes cover five topics. A real folder might hold hundreds of chunks. The method does not change. Only the storage and speed needs grow.
+
+## Step 2: turn text into number lists
+
+Search needs numbers. An embedding is a list of numbers that captures the meaning of a piece of text. Real embedding models produce hundreds of numbers per chunk, trained so that similar meanings land close together. This tutorial uses a simpler stand in that you can inspect. It counts words.
+
+Build a vocabulary from all the notes. Each chunk becomes a list with one slot per vocabulary word. The slot holds how many times that word appears in the chunk. The question gets the same treatment. Chunks that share words with the question will score higher. This is keyword flavoured, and a later article in this series shows how meaning based vectors go further. The ranking maths, however, is exactly what real RAG systems use.
+
+```python
+vocab = sorted(set(" ".join(notes.values()).lower().split()))
+print("vocabulary size:", len(vocab))
+
+def vector(text):
+    words = text.lower().split()
+    return np.array([words.count(word) for word in vocab], dtype=float)
+```
+
+The vocabulary holds 41 distinct words across the five notes. Each chunk vector has 41 slots, mostly zeros. Real embeddings are denser and shorter relative to their power, but the idea is the same. Text becomes a point in a space, and closeness means relevance.
+
+The Google embeddings lesson at [developers.google.com](https://developers.google.com/machine-learning/crash-course/embeddings) explains how learned embeddings capture meaning. The article {{link:BLG-10330}} explains semantic search, which is this matching idea used for search results. The article {{link:BLG-10185}} covers the vector maths underneath.
+
+## Step 3: score chunks with cosine similarity
+
+Cosine similarity compares two vectors by direction. Multiply matching slots and add the products. That is the dot product. Then divide by the lengths of the two vectors. The result sits between minus one and one for general vectors, and between zero and one for word counts. Near one means the texts point the same way. Near zero means they share almost nothing.
+
+Dividing by length matters. A long chunk contains more words, so its raw dot product runs larger. The division removes that size advantage. A short chunk that matches the question closely can outrank a long chunk that mentions the topic once.
+
+```python
+def cosine(a, b):
+    return float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b)))
+
+def search(question):
+    q = vector(question.replace("?", ""))
+    scores = [(cosine(q, vector(text)), name) for name, text in notes.items()]
+    return sorted(scores, reverse=True)
+```
+
+The NumPy dot product reference is at [numpy.org](https://numpy.org/doc/stable/reference/generated/numpy.dot.html). The norm reference, which measures vector length, is at [numpy.org](https://numpy.org/doc/stable/reference/generated/numpy.linalg.norm.html). Both were checked on `2026-12-14`.
+
+## Step 4: ask questions and check the ranking
+
+Now test the search. Ask two questions whose answers live in known notes. The right note should rank first, with a clear gap over the rest. This checking habit is not optional. A search you never tested will fail silently in real use.
+
+```python
+for question in ["How do plants make glucose from sunlight?",
+                 "What releases energy in a cell?"]:
+    ranking = search(question)
+    print(question)
+    for score, name in ranking[:3]:
+        print(" ", name, round(score, 3))
+```
+
+Output:
+
+```text
+How do plants make glucose from sunlight?
+  Photosynthesis 0.535
+  Volcanoes 0.0
+  Gravity 0.0
+What releases energy in a cell?
+  Cells 0.676
+  Fractions 0.325
+  Gravity 0.141
+```
+
+Read the results. The glucose question returns Photosynthesis first with a score of 0.535. Every other note scores zero, because none shares the key words. The energy question returns Cells first at 0.676. Fractions scores 0.325, because the words a and in appear in both texts. Common words create that background noise. Real systems reduce it with better vectors and word weighting. Even with the noise, the right note wins clearly.
+
+That gap between first and second is your confidence signal. A top score near zero means no chunk matches, and the honest answer is that your notes do not cover the question. Set a minimum score threshold. Below it, say the notes have no answer instead of forcing a weak chunk into the prompt.
+
+## Step 5: answer from the fetched chunk
+
+With retrieval working, the generation step is simple to describe. Build a prompt with three parts. First, an instruction to answer only from the provided text and to say so when the text lacks the answer. Second, the top chunks with their note titles. Third, the question. The model writes the answer, and you display the source title beside it.
+
+In this tutorial there is no model call, by design. The fetched chunk itself is the answer source. For the glucose question, the chunk says plants use sunlight, water, and carbon dioxide to make glucose and oxygen. A model would phrase that as a sentence. You can already see that the retrieved text contains the answer, which is the part that must work before any model enters the picture.
+
+Keep the number of chunks small. Two or three strong chunks beat ten weak ones. Weak chunks add cost and can pull the answer off topic. Rank, threshold, and take the best few. The article {{link:BLG-10171}} compares RAG with fine tuning, for when you wonder whether search is the right tool at all. The article {{link:BLG-10166}} explains the model that would write the final answer.
+
+## Growing beyond five notes
+
+Three upgrades take this toy to a real tool. First, replace word counts with a true embedding model. Meaning based vectors match questions that share no words with the note. Second, store chunk vectors in a vector database once the folder grows. It searches fast and handles updates. The article {{link:BLG-10175}} explains that storage layer. Third, refresh chunks when notes change. Stale chunks answer with stale facts.
+
+Also log the questions that score below threshold. Those gaps show what your notes fail to cover. Writing a note for a repeated gap improves every future answer. Retrieval quality is a content problem as much as a code problem.
+
+Privacy deserves a sentence. Searching your own notes locally, as this tutorial does, keeps the text on your machine. Sending chunks to a hosted model shares those chunks with the provider. Know which design you are running before you load personal notes.
+
+## Worked example: one folder, two questions, two right notes
+
+The folder holds five class notes. The first question asks how plants make glucose from sunlight. The search scores Photosynthesis at 0.535 and everything else at zero. The fetched chunk contains the full answer. The second question asks what releases energy in a cell. Cells scores 0.676, ahead of Fractions at 0.325. The fetched chunk names the mitochondria. Both questions return the right note first, with a clear margin. The retrieval half of RAG is proven on this folder. Adding a model to phrase answers is now a small, safe step.
+
+<DataTable
+  caption="Search results for the two test questions"
+  columns={["Question", "Top note", "Top score", "Runner up", "Runner up score"]}
+  rows={[
+    ["How do plants make glucose from sunlight?", "Photosynthesis", "0.535", "Volcanoes", "0.0"],
+    ["What releases energy in a cell?", "Cells", "0.676", "Fractions", "0.325"],
+  ]}
+  source="Tested example in this article, run 2026-12-14"
+/>
+
+## Keeping the index fresh
+
+Notes change, and the index must follow. When you edit a note, rebuild its chunks and vectors. When you delete a note, remove its chunks, or the search will keep quoting text you threw away. A simple habit is to rebuild the whole index on a schedule while the collection is small. Rebuilding five notes takes a blink. Rebuilding thousands takes planning, which is when a vector database earns its place.
+
+Version your chunks with the note title and a date. When an answer cites a chunk, you can find the exact source text and confirm it is current. That traceability turns arguments about answers into quick lookups.
+
+## Common mistakes
+
+### 1. Chunking whole long notes as one piece
+
+One giant chunk matches weakly and floods the prompt. Split by heading or paragraph. Aim for one idea per chunk, with slight overlap at the borders.
+
+### 2. Never testing the ranking
+
+Untested search fails quietly. Write questions with known answers and check that the right chunk ranks first. Repeat after every change to chunking or vectors.
+
+### 3. Forcing an answer from a weak match
+
+A top score near zero means the notes lack the answer. Say so plainly. Forcing a weak chunk into the prompt invites invented detail.
+
+### 4. Sending too many chunks
+
+Ten chunks cost more and confuse more than three strong ones. Rank, apply a threshold, and take the best few. Focus beats volume.
+
+### 5. Hiding the source
+
+An answer with no source cannot be checked. Show the note title beside the answer. The article {{link:BLG-10181}} explains the invention risk that sources help you catch.
+
+<Callout type="tip" title="Prove retrieval before adding a model">
+  If the right chunk ranks first for test questions, generation is easy. If retrieval fails, no model can save the answer. Test the fetching step on its own.
+</Callout>
+
+## Go deeper
+
+Start with the official sources checked on `2026-12-14`: the Google embeddings lesson at [developers.google.com](https://developers.google.com/machine-learning/crash-course/embeddings), the NumPy dot product reference at [numpy.org](https://numpy.org/doc/stable/reference/generated/numpy.dot.html), and the NumPy norm reference at [numpy.org](https://numpy.org/doc/stable/reference/generated/numpy.linalg.norm.html).
+
+On this site, continue with {{link:BLG-10170}} for RAG explained, {{link:BLG-10169}} for embeddings, and {{link:BLG-10175}} for vector databases. The article {{link:BLG-10330}} explains semantic search. The course {{link:CRS-0022}} builds toward answering from your own documents.
+
+## Frequently asked questions
+
+**What does RAG stand for?**
+
+RAG stands for retrieval augmented generation. Retrieval means fetching relevant text first. Generation means the model writes an answer using that fetched text. The answer is grounded in your documents.
+
+**Do I need a special database to start?**
+
+No, a small set of notes fits in a simple list in memory. Score each chunk against the question and keep the best matches. A vector database helps when the collection grows large.
+
+**Why split notes into chunks?**
+
+Chunks let the search return the exact passage that matches, not a whole long note. Smaller chunks give sharper matches. Chunks that are too small lose context, so aim for a paragraph or a short section.
+
+**Does RAG stop wrong answers completely?**
+
+No, it reduces them by grounding the model in your text. The model can still misread a chunk or blend facts. Keep the source chunk visible and check the answer against it.
+
+**What is cosine similarity in plain words?**
+
+Cosine similarity scores how closely two number lists point in the same direction. A score near one means very similar. A score near zero means unrelated. It is the usual way to rank chunks.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

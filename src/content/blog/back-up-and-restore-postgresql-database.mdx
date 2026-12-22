@@ -1,0 +1,214 @@
+---
+id: BLG-11466
+title: "How to back up and restore a PostgreSQL database step by step"
+slug: back-up-and-restore-postgresql-database
+description: "Back up a PostgreSQL database to one file with pg_dump, restore it into a fresh database with pg_restore, and prove the backup works."
+category: "Web Development"
+subcategory: "Databases"
+topics: ["postgresql backup", "pg_dump restore", "database restore test", "backup file check"]
+entities: ["PostgreSQL", "pg_dump", "pg_restore"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: How to
+mainPhrase: "backup restore postgresql database"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "Which tool backs up a PostgreSQL database?"
+    a: "The pg_dump tool writes one database to a backup file. It runs while the database stays online. The matching pg_restore tool loads custom format backups back in."
+  - q: "What format should the backup file use?"
+    a: "The custom format suits most backups. It compresses the data and lets pg_restore pick what to restore. Plain SQL text also works and stays readable by eye."
+  - q: "How do I prove a backup actually works?"
+    a: "Restore it into a fresh test database and query the result. Count rows in key tables and compare with the source. A backup you never restored is only a hope."
+  - q: "Can I restore over an existing database?"
+    a: "You can, but a fresh empty database is safer for testing. Restoring over live data can clash with existing tables. Practice on a throwaway database first."
+  - q: "How often should I back up?"
+    a: "Match the schedule to how much data you can afford to lose. Daily backups suit many small apps. Busy systems may need more frequent backups or continuous archiving."
+---
+
+Backup restore postgresql database work uses two official tools: pg_dump writes the backup file, and pg_restore loads it back. You back up to one file, restore into a fresh database, and query the result. That restore test is what turns a file into a proven backup.
+
+A backup that has never been restored is a guess. Files corrupt, commands get mistyped, and permissions drift. The only proof is a successful restore with data you can query. This guide builds that proof into the routine from the start.
+
+The course {{link:CRS-0032}} teaches SQL on this site. The article {{link:BLG-10065}} helps you choose a database for your web app. The article {{link:BLG-10066}} explains relational databases, tables, keys, and SQL for beginners.
+
+<KeyFacts facts={[
+  { label: "Backup tool", value: "pg_dump writes one database to a file" },
+  { label: "Restore tool", value: "pg_restore loads custom format backups" },
+  { label: "Proof", value: "Restore into a fresh database and query it" },
+  { label: "Schedule", value: "Match how much data you can lose" },
+  { label: "Honest limit", value: "Commands from official docs, not run here" },
+]} />
+
+## Honest limit before the commands
+
+PostgreSQL is not installed in this workspace, so I could not run pg_dump or pg_restore here. The commands below come from the official PostgreSQL documentation, linked at the end. I claim no captured output from those tools.
+
+One supporting step did run locally: a checksum of a sample file. Checksums help you confirm a backup file survived copying without damage. That small run appears later with its real output.
+
+Run every command against your own database, ideally a test copy first. Read the output of each step before moving on. Backup work rewards patience and punishes copy and paste haste.
+
+## Worked example: dump one database to a file
+
+The pg_dump command names the database and the output file. The custom format flag gives you compression and selective restore. A date in the filename keeps backups sorted and identifiable.
+
+```bash
+pg_dump --format=custom --file=shop-backup-2026-12-14.dump shopdb
+```
+
+Read the command piece by piece. The format flag selects the custom archive format. The file flag names the output. The final word is the database name. Connection options such as host and user can be added when the defaults do not fit your setup.
+
+pg_dump runs while the database stays online. It takes a consistent snapshot, so the backup reflects one moment in time. Readers and writers keep working during the dump. For a small database the dump finishes in seconds; large databases take longer and deserve a quiet window.
+
+The article {{link:BLG-10192}} covers related database operations on this site. The article {{link:BLG-10057}} shows how to connect Node.js to a database, which is the app side of the same system.
+
+Check the file exists and note its size. A backup file of zero bytes means something failed, whatever the command seemed to say. A size wildly different from yesterday deserves a question before you trust it.
+
+## Verify the file with a checksum
+
+A checksum fingerprints the file contents. Record it when you create the backup, then compare it after copying the file anywhere. A mismatch means the copy is damaged and should not be trusted.
+
+I ran this check locally on a small sample file to show the shape of the output.
+
+```bash
+printf 'sample backup bytes\n' > backup.dump
+sha256sum backup.dump
+ls -l backup.dump
+```
+
+The run printed the fingerprint and the file size.
+
+```text
+f4b98370563cf3bd77ce2d6c76d54fa07e0df43b922e278e1912efa4584ba390  backup.dump
+-rw-rw---- 1 root root 20 Dec 14 07:22 backup.dump
+```
+
+Your real backup will be far larger, and the fingerprint will differ. The habit is what matters: size plus checksum, recorded beside the backup, checked after every copy. Store backups away from the database server, so one machine failure cannot take both.
+
+## Restore into a fresh database
+
+Create an empty database for the restore test. Then load the backup into it with pg_restore. Restoring into a fresh target avoids clashes with existing tables and keeps your live data untouched while you practise.
+
+```bash
+createdb shopdb_restore_test
+pg_restore --dbname=shopdb_restore_test shop-backup-2026-12-14.dump
+```
+
+Watch the output closely. pg_restore reports errors as it works. A clean run with no errors is the first good sign. Errors about existing objects usually mean the target was not empty, which is why the fresh database matters.
+
+Now query the restored database. Count rows in your most important tables and compare with the source counts. Open a few records and confirm they look right. Check that indexes and constraints came back too, not only the rows.
+
+The article {{link:BLG-11465}} in this batch deletes duplicate rows in SQL. A restored test database is the safe place to practise that kind of cleanup. The article {{link:BLG-11464}} in this batch explains connection pooling for the live app.
+
+Drop the test database when the check passes, or keep it clearly named as a test copy. A stale restore that looks like production invites dangerous mistakes. Names should make the purpose obvious at a glance.
+
+<DataTable
+  caption="Backup formats at a glance"
+  columns={["Format", "Restore tool", "Good for"]}
+  rows={[
+    ["Custom", "pg_restore", "Most backups, selective restore"],
+    ["Plain SQL text", "psql", "Reading and editing by eye"],
+    ["Directory", "pg_restore", "Very large databases, parallel work"],
+  ]}
+  source="PostgreSQL backup documentation, checked on 2026-12-14"
+/>
+
+## Schedule backups and keep history
+
+One manual backup protects you today only. Schedule the dump so it runs without you, and keep several generations. A problem discovered on Friday may need the backup from Tuesday, before the damage happened.
+
+Match frequency to loss tolerance. If losing a day of orders is unacceptable, daily backups are too rare. Busy systems add continuous archiving for point in time recovery. Small apps often start with daily dumps and grow from there.
+
+Monitor the schedule. A backup job that fails silently is worse than no job, because it breeds false confidence. Alert on failure, and review file sizes for sudden changes. Test a restore on a regular rhythm, not only after incidents.
+
+The article {{link:BLG-10054}} explains back end development, where backup jobs usually live. Treat backups as part of the application, with the same care as the code that writes the data.
+
+## Restore during a real incident
+
+Incident restores feel different from practice. Slow down and identify the right backup file first: the newest one from before the problem began. Restoring the latest file can restore the damage along with the data.
+
+Restore into a fresh database even during an incident, when time allows. Verify the data, then point the app at the restored database. This keeps the damaged database available for investigation and avoids overwriting evidence.
+
+Write down what you did as you go. Times, filenames, and commands form the record you will want during the review. Calm notes also stop a second person from repeating a destructive step.
+
+After the incident, ask what the backup routine missed. Maybe the schedule was too sparse, or the restore test had lapsed. Fix the routine while the lesson is fresh.
+
+## Know what a dump does not include
+
+A pg_dump backup covers one database: its tables, data, indexes, and other objects inside it. Cluster wide items such as roles and tablespaces live outside a single database dump. A full server rebuild may need those pieces from a separate globals dump.
+
+Plan for that gap before an incident. If your app depends on specific roles and permissions, back those up too, or document how to recreate them. Discovering a missing role during a restore wastes the most stressful hour of the incident.
+
+Extensions deserve a note as well. A database using extensions needs those extensions available on the restore target. List them in your runbook with their versions. The restore can then prepare the target before loading data.
+
+Write the runbook while things are calm. Commands, file locations, credentials process, and verification queries belong in one document. During an incident, people follow documents; they do not invent procedures well under pressure.
+
+## Protect backup files like production data
+
+A backup file holds everything your database holds, including personal data. Store it with the same care: restricted access, encryption where your tools support it, and no casual copying to laptops or chat threads.
+
+Name an owner for the backup routine. Schedules, storage, restore tests, and alerts need one accountable person or team. Shared ownership with no name attached is how routines quietly die.
+
+Review who can read the backups as staff change. Access that made sense last year may be too broad today. A short quarterly review keeps the list honest.
+
+The article {{link:BLG-10065}} helps you choose a database for your web app. Whatever you choose, the backup discipline in this guide applies: dump, copy away, checksum, and prove the restore.
+
+## Common mistakes
+
+### 1. Never testing the restore
+
+An untested backup is a hope, not a plan. Restore into a fresh database and query the data. Repeat the test on a schedule.
+
+### 2. Keeping backups beside the database
+
+One disk failure can take the database and its backups together. Copy backups to separate storage. Check the checksum after copying.
+
+### 3. Restoring over live data while practising
+
+Practice restores belong in a throwaway database. Clashes and overwrites put real data at risk. Keep test targets clearly named.
+
+### 4. Ignoring job failures
+
+Silent backup failures breed false confidence. Alert when a scheduled dump fails. Review file sizes for sudden drops.
+
+### 5. Keeping only the newest backup
+
+Damage may predate the latest file. Keep several generations of backups. Older files are your path back before the problem.
+
+<Callout type="warning" title="A backup is proven only by restoring it">
+  Schedule restore tests with the same seriousness as the backups themselves. The test catches corrupt files, wrong commands, and missing permissions while the stakes are low.
+</Callout>
+
+## Go deeper
+
+The backup and restore guide at [postgresql.org](https://www.postgresql.org/docs/current/backup-dump.html), checked on `2026-12-14`, explains dump based backups. The pg_dump reference at [postgresql.org](https://www.postgresql.org/docs/current/app-pgdump.html), checked on `2026-12-14`, lists every option. The pg_restore reference at [postgresql.org](https://www.postgresql.org/docs/current/app-pgrestore.html), checked on `2026-12-14`, covers restore options and error handling.
+
+On this site, continue with the course {{link:CRS-0032}}, the article {{link:BLG-10066}} on relational databases and SQL, and the article {{link:BLG-11465}} in this batch on deleting duplicate rows safely. The article {{link:BLG-10065}} helps you choose a database for your app.
+
+## Frequently asked questions
+
+**Which tool backs up a PostgreSQL database?**
+
+The pg_dump tool writes one database to a backup file. It runs while the database stays online. The matching pg_restore tool loads custom format backups back in.
+
+**What format should the backup file use?**
+
+The custom format suits most backups. It compresses the data and lets pg_restore pick what to restore. Plain SQL text also works and stays readable by eye.
+
+**How do I prove a backup actually works?**
+
+Restore it into a fresh test database and query the result. Count rows in key tables and compare with the source. A backup you never restored is only a hope.
+
+**Can I restore over an existing database?**
+
+You can, but a fresh empty database is safer for testing. Restoring over live data can clash with existing tables. Practice on a throwaway database first.
+
+**How often should I back up?**
+
+Match the schedule to how much data you can afford to lose. Daily backups suit many small apps. Busy systems may need more frequent backups or continuous archiving.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

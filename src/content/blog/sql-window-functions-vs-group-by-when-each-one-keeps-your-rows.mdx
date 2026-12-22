@@ -1,0 +1,287 @@
+---
+id: BLG-11421
+title: "SQL Window Functions vs GROUP BY: When Each One Keeps Your Rows"
+slug: sql-window-functions-vs-group-by-when-each-one-keeps-your-rows
+description: "Compare SQL window functions vs group by on one sales table, see row counts side by side, and learn simple rules for choosing the right tool."
+category: "Programming and Coding"
+subcategory: "SQL"
+topics: ["SQL window functions", "group by in SQL", "partition by explained", "keep detail rows in SQL"]
+entities: ["SQL", "SQLite", "PostgreSQL", "sales table"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: Comparison
+mainPhrase: "sql window functions vs group by"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What is the main difference between window functions and group by?"
+    a: "Group by collapses rows into one row per group. A window function keeps every row and adds a computed value beside it. Row count is the fastest way to see the difference."
+  - q: "When should I choose group by?"
+    a: "Choose group by when the answer is one row per category, such as total sales per city. Detail rows are not needed in that answer. The result stays small and clear."
+  - q: "When should I choose a window function?"
+    a: "Choose a window function when each detail row must stay visible with a group value beside it. Ranking rows inside a group is a classic case. Running totals also need windows."
+  - q: "Can I use both in one query?"
+    a: "Yes, many reports group first and then rank the grouped rows with a window. You can also window first and filter later with a subquery. Each tool handles the step it suits."
+  - q: "Does partition by mean the same as group by?"
+    a: "No, partition by defines the group a window looks at, but it does not collapse rows. Group by defines output rows. The similar names cause much beginner confusion."
+---
+
+The sql window functions vs group by choice comes down to rows. Group by collapses rows into one row per group. A window function keeps every row and adds a computed column beside it. If your answer needs detail rows, choose a window. If your answer is one row per category, choose group by.
+
+Those two rules settle most cases. This article proves them on one small sales table. You will run both forms, compare row counts, and see exactly where detail rows survive or vanish.
+
+The course {{link:CRS-0032}} teaches SQL on this site. The article {{link:BLG-10232}} explains group by and having in depth. The article {{link:BLG-10233}} explains count, sum, and average. Read those first if grouping is still new.
+
+<KeyFacts facts={[
+  { label: "Group by", value: "One output row per group, detail rows collapse" },
+  { label: "Window function", value: "Every row stays, a computed column is added" },
+  { label: "Choose group by", value: "Totals per category with no detail needed" },
+  { label: "Choose a window", value: "Ranking, running totals, share of group" },
+  { label: "Tested", value: "Queries run with SQLite on 2026-12-14" },
+]} />
+
+## Selection rules up front
+
+Use group by when the question starts with words like total per, count per, or average per. The answer has one row for each category. Nobody needs the original detail rows in that answer.
+
+Use a window function when the question asks about each row in context. Examples include the rank of each sale inside its city. Another example is each sale beside its city total. A third example is a running total across dates.
+
+Use both when a report needs two stages. Group first to build category totals. Then rank those totals with a window. Or window first to rank detail rows, then filter to the top rows with a subquery.
+
+Avoid windows when a plain group answers the question. Extra columns confuse readers. Avoid group by when detail must survive, because collapsed rows cannot come back later in the same query.
+
+## The shared test table
+
+Our sales table has two columns, city and amount. It holds four sales. Lahore appears twice, with amounts 100 and 65. Karachi appears once with 180. Islamabad appears once with 60.
+
+```sql
+create table sales (
+  city text,
+  amount integer
+);
+
+insert into sales values
+  ('Lahore', 100),
+  ('Lahore', 65),
+  ('Karachi', 180),
+  ('Islamabad', 60);
+```
+
+Four rows in, and the two approaches will give different row counts out. That difference is the whole lesson. Keep the numbers small so you can verify every total by hand. Lahore totals 165, Karachi totals 180, and Islamabad totals 60.
+
+The article {{link:BLG-10031}} explains what SQL is and how queries work. The article {{link:BLG-11228}} shows how to create a table. The article {{link:BLG-10032}} teaches filtering with where, which both approaches can use.
+
+## Group by: one row per city
+
+Ask for total sales per city with group by. The query groups rows by city, counts them, and sums the amounts. Four input rows become three output rows, one per city.
+
+```sql
+select city, count(*) as sales_count, sum(amount) as total
+from sales
+group by city
+order by city;
+```
+
+Run with SQLite, the result was:
+
+```text
+Islamabad|1|60
+Karachi|1|180
+Lahore|2|165
+```
+
+The two Lahore sales merged into one row. You can no longer see the separate amounts 100 and 65. That loss is correct here, because the question asked for totals only. The result is compact and ready for a chart or a summary report.
+
+Notice what you cannot ask after grouping. You cannot show each sale beside the city total, because the sales are gone. You cannot rank sales inside a city, because only totals remain. Grouping answers summary questions and closes detail questions.
+
+Having filters groups after summarising. For example, keep only cities with a total above 100. Where filters rows before grouping. The article {{link:BLG-10232}} walks through that order with examples. The article {{link:BLG-10823}} covers and, or, and not in filters.
+
+## Window function: every row stays
+
+Now ask for each sale beside its city total. The sum function moves inside an over clause. Partition by city tells the window which rows belong to the same group. No rows collapse.
+
+```sql
+select city, amount,
+       sum(amount) over (partition by city) as city_total
+from sales
+order by city, amount;
+```
+
+Run with SQLite, the result was:
+
+```text
+Islamabad|60|60
+Karachi|180|180
+Lahore|65|165
+Lahore|100|165
+```
+
+Four rows in, four rows out. Both Lahore sales appear, and each carries the city total 165 beside it. From here you can compute each sale as a share of its city total. That question is impossible after grouping, and trivial with a window.
+
+Read the over clause as instructions for the function. Partition by city means restart the sum for each city. Without partition by, the sum would cover the whole table. With it, each city gets its own window.
+
+## Ranking needs a window
+
+Ranking is the clearest window only job. Row number assigns 1, 2, 3 inside each partition. Order by inside the over clause sets the ranking order. Here we rank sales inside each city from largest to smallest.
+
+```sql
+select city, amount,
+       row_number() over (
+         partition by city
+         order by amount desc
+       ) as rank_in_city
+from sales
+order by city, rank_in_city;
+```
+
+Run with SQLite, the result was:
+
+```text
+Islamabad|60|1
+Karachi|180|1
+Lahore|100|1
+Lahore|65|2
+```
+
+The largest Lahore sale ranks first in Lahore. The smaller one ranks second. Cities with one sale give that sale rank one. Group by cannot produce this, because ranking needs the detail rows to exist.
+
+A common next step keeps only rank one rows. Wrap the window query in a subquery or a named step, then filter on the rank column. The article {{link:BLG-10234}} explains subqueries. The article {{link:BLG-10626}} explains named steps with common table expressions.
+
+<DataTable
+  caption="Window functions and group by compared"
+  columns={["Feature", "Group by", "Window function"]}
+  rows={[
+    ["Output rows", "One per group", "Same count as input"],
+    ["Detail rows", "Collapsed away", "Kept beside the result"],
+    ["Typical question", "Total sales per city", "Rank of each sale in its city"],
+    ["Group keyword", "group by city", "partition by city"],
+    ["Filter groups", "having after grouping", "Filter in an outer query"],
+    ["Running total", "Not available", "Sum over ordered rows"],
+  ]}
+  source="Queries in this article, checked on 2026-12-14"
+/>
+
+## Worked example: top sale per city
+
+Combine the ideas into a small report. The question is: show the largest sale in each city, with the city total beside it. A window can rank and total in one pass. An outer filter then keeps rank one.
+
+```sql
+select city, amount, city_total
+from (
+  select city, amount,
+         sum(amount) over (partition by city) as city_total,
+         row_number() over (
+           partition by city
+           order by amount desc
+         ) as rn
+  from sales
+) ranked
+where rn = 1
+order by city;
+```
+
+The inner query keeps all four rows and adds two computed columns. The outer query keeps the three rank one rows. You get Islamabad 60 with total 60, Karachi 180 with total 180, and Lahore 100 with total 165. Detail and summary sit side by side, which grouping alone cannot do.
+
+Try to answer the same question with group by alone. Max amount per city gives the largest sale. Sum per city gives the total. But joining those back to detail rows takes extra work. The window version states the intent directly.
+
+The article {{link:BLG-10033}} explains joins, which the group based route would need. The article {{link:BLG-10034}} collects time saving SQL tips. The window tutorial at [postgresql.org](https://www.postgresql.org/docs/current/tutorial-window.html) introduces windows with more examples.
+
+## Where each tool struggles
+
+Group by struggles when a report mixes levels. Totals plus detail in one result force awkward joins. It also struggles with order based questions, such as comparing a row with the previous row.
+
+Windows struggle when the answer should be small. A window over a huge table returns a huge result. Readers who wanted three totals get thousands of rows. Windows also confuse beginners when partition and order clauses mix.
+
+Performance rarely decides this choice for learning size tables. Correct row shape decides it. Pick the tool whose output rows match the question, then optimise only if a real problem appears.
+
+The article {{link:BLG-10625}} explains views for storing a chosen query. The article {{link:BLG-10035}} is a SQL cheat sheet for syntax checks. The window reference at [sqlite.org](https://www.sqlite.org/windowfunctions.html) documents every window function SQLite supports.
+
+## A decision walkthrough with real questions
+
+Suppose a manager asks for total sales per city for a chart. The chart needs one bar per city. Group by gives exactly three rows, ready to plot. A window would give four rows with repeated totals, and the chart tool would need extra work.
+
+Suppose the same manager then asks which single sale drove the Lahore total. Now detail matters. A window ranks the Lahore sales and shows 100 above 65. Group by cannot answer, because it already merged those rows away.
+
+Suppose the next question asks for each sale as a share of its city total. The window sum sits beside each amount, so division is one step. After grouping, the amounts are gone and the share cannot be computed. The question shape chooses the tool every time.
+
+Write the expected row count in a comment above the query. Three rows for the chart, four rows for the ranked detail. When the result count disagrees, you chose the wrong tool or added a filter in the wrong place. This tiny habit prevents the most common confusion in this area.
+
+Also watch where filters belong. Filtering cities by total needs having after grouping, or an outer filter after a window. Filtering sales by amount before either tool uses where. Stating the stage of each filter keeps both query forms honest.
+
+## Common mistakes
+
+### 1. Expecting detail after group by
+
+Grouped output has no detail rows left. Selecting a raw amount beside a group total fails or misleads. Switch to a window when detail must stay.
+
+### 2. Forgetting partition by
+
+A window without partition by covers the whole table. Every row then shows the grand total. Add partition by when the group matters.
+
+### 3. Filtering a window in where
+
+Where runs before windows compute, so it cannot test a rank column. Wrap the query and filter in the outer select. This order surprises almost every beginner once.
+
+### 4. Confusing partition by with group by
+
+The names sound alike, but the effects differ. Partition by scopes a calculation. Group by shapes output rows. Say the row count aloud before you write the query.
+
+### 5. Ranking without an order
+
+Row number needs an order inside the over clause. Without it, ranks follow an arbitrary order. Always state what first place means.
+
+<Callout type="tip" title="Count rows first">
+  Before writing either query, say the expected output row count. Three rows means group by. Four rows means a window. The count chooses the tool for you.
+</Callout>
+
+## Practice ideas
+
+Add a second Karachi sale of 40 to the table. Predict the group by result and both window results before you run them. Karachi should total 220 across two rows.
+
+Next, compute each sale as a share of its city total. Divide amount by the window sum. Then rank cities by total using a window over grouped rows. That last exercise uses both tools in one query, in the right order.
+
+The article {{link:BLG-11229}} explains null handling in results. The article {{link:BLG-10624}} compares union and union all. Both help when reports grow beyond one table.
+
+## A short checklist before you write
+
+Ask what one output row represents. If it represents a category, group by is your tool. If it represents an original sale, order, or event, a window is your tool. That single question resolves most hesitation.
+
+Ask whether order inside the group matters. Ranking and running totals depend on order, so they need windows with an order clause. Plain totals do not care about order, so grouping stays simpler.
+
+Ask where filters belong. Row filters go in where before either tool runs. Group total filters go in having, or in an outer query after a window. Writing the stage beside each filter prevents silent wrong results.
+
+Finally, predict the row count and one sample value. Run the query and compare both. Agreement means the tool choice and the logic are probably right. Disagreement points at the exact stage to inspect.
+
+## Go deeper
+
+Read the window tutorial, checked on `2026-12-14`, at [postgresql.org](https://www.postgresql.org/docs/current/tutorial-window.html), and the window reference, checked on `2026-12-14`, at [sqlite.org](https://www.sqlite.org/windowfunctions.html). Run the sales queries from this article in either system.
+
+On this site, continue with the course {{link:CRS-0032}}, the article {{link:BLG-10232}} on group by and having, the article {{link:BLG-10233}} on aggregate functions, and the article {{link:BLG-10034}} for beginner SQL tips. Together they cover both sides of this comparison.
+
+## Frequently asked questions
+
+**What is the main difference between window functions and group by?**
+
+Group by collapses rows into one row per group. A window function keeps every row and adds a computed value beside it. Row count is the fastest way to see the difference.
+
+**When should I choose group by?**
+
+Choose group by when the answer is one row per category, such as total sales per city. Detail rows are not needed in that answer. The result stays small and clear.
+
+**When should I choose a window function?**
+
+Choose a window function when each detail row must stay visible with a group value beside it. Ranking rows inside a group is a classic case. Running totals also need windows.
+
+**Can I use both in one query?**
+
+Yes, many reports group first and then rank the grouped rows with a window. You can also window first and filter later with a subquery. Each tool handles the step it suits.
+
+**Does partition by mean the same as group by?**
+
+No, partition by defines the group a window looks at, but it does not collapse rows. Group by defines output rows. The similar names cause much beginner confusion.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

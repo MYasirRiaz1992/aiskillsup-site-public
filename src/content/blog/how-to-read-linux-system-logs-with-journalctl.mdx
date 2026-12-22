@@ -1,0 +1,241 @@
+---
+id: BLG-11594
+title: "How to Read Linux System Logs with journalctl"
+slug: how-to-read-linux-system-logs-with-journalctl
+description: "Read Linux system logs with journalctl using time filters, service names and priority levels to find errors after a restart or failure."
+category: "Cloud, DevOps and IT"
+subcategory: "Monitoring"
+topics: ["journalctl", "linux system logs", "systemd journal", "log filters"]
+entities: ["journalctl", "systemd", "journal", "service logs"]
+priority: P1
+status: published
+datePublished: 2026-12-14
+dateModified: 2026-12-14
+author: Quill
+articleType: Tutorial
+mainPhrase: "read Linux system logs with journalctl"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-14
+faq:
+  - q: "What does journalctl do on Linux?"
+    a: "Journalctl reads the systemd journal, which collects log messages from the system and its services. It can filter by time, service, priority and boot. It is the first tool to open when a Linux service misbehaves."
+  - q: "How do I see only errors with journalctl?"
+    a: "Add the priority option with the err level. That shows errors and anything more serious. Combine it with a time filter so old errors do not drown the new ones."
+  - q: "How do I read logs for one service only?"
+    a: "Use the unit option with the service name. Journalctl then shows messages from that service alone. Add a line count to see only the newest entries."
+  - q: "Why does journalctl show no entries for my service?"
+    a: "The service name may be wrong, or the service may write its own log file instead of the journal. Check the exact unit name first. Some services, such as web servers, often keep separate log files."
+  - q: "Can journalctl follow new log lines live?"
+    a: "Yes. The follow option prints new lines as they arrive, much like tail with its follow option. Start the follow, trigger the problem once, and read the fresh lines."
+---
+
+To read Linux system logs with journalctl, run journalctl with a filter for time, service or priority, and read the newest matching lines. The journal collects messages from the system and its services in one place. Filters turn that flood into a short, useful story.
+
+This matters after every restart and every strange failure. A service that will not start usually explains itself in the journal. The explanation is already written down. Your job is to ask for the right slice of it.
+
+The course {{link:CRS-0013}} teaches command line basics on this site. The article {{link:BLG-10134}} explains why servers run Linux. The article {{link:BLG-10146}} covers monitoring a website so failures reach you early. The article {{link:BLG-10142}} lists the first Linux commands every beginner should know.
+
+<KeyFacts facts={[
+  { label: "Tool", value: "journalctl" },
+  { label: "Log store", value: "The systemd journal" },
+  { label: "Service filter", value: "The unit option" },
+  { label: "Error filter", value: "Priority set to err" },
+  { label: "Live view", value: "The follow option" },
+]} />
+
+## What the journal collects
+
+Modern Linux systems use systemd to start and supervise services. The journal is its log store. Boot messages, service output, login events and kernel notes all land in one indexed place.
+
+That single store is the gift. Older setups scattered logs across many files with many formats. The journal gives every message a time, a source and a priority. Filters then work the same way for every service.
+
+Not every program writes to the journal. Some services keep their own log files by design. Web servers are the classic case, with separate access and error logs. When journalctl shows nothing for a service, check whether that service keeps its own files. The article {{link:BLG-10145}} explains what a server does, which helps you guess where its logs live.
+
+Access rules apply as well. Regular users may see only their own messages on some systems. Administrator rights open the full journal. If results look strangely thin, permissions may be the reason. The article {{link:BLG-10144}} explains permission denied errors in the terminal.
+
+## Start with the newest lines
+
+The plainest useful command asks for the last few lines with no pager. A pager is the full screen reader that waits for key presses. Turning it off keeps output simple for copying and for scripts.
+
+I ran the commands in this article in the writing workspace, where journalctl works and holds real entries. The output below is captured, with the message text only. That view comes from the cat output style, which prints the message and drops the time and host fields.
+
+```bash
+journalctl -n 3 --no-pager -o cat
+```
+
+```text
+Starting home-assistant-ensure.service - Start Home Assistant while it is installed and enabled...
+home-assistant-ensure.service: Deactivated successfully.
+Finished home-assistant-ensure.service - Start Home Assistant while it is installed and enabled.
+```
+
+Three lines already tell a story. A service started, deactivated and finished cleanly. No error words appear. On a troubled machine, the same command surfaces the newest complaints at once.
+
+The default output style adds the date, time, host name and process to each line. That shape is better for real diagnosis, because time order matters. Learn to read the time first, then the service name, then the message. Most lines surrender their meaning in that order.
+
+A line count keeps you sane on busy systems. Ask for fifty lines while exploring. Ask for five hundred when a fault needs history. Without a count or a filter, journalctl may try to show the whole journal. The article {{link:BLG-10135}} gives a steady plan for building terminal habits like this one.
+
+## Filter by time, service and priority
+
+Time filters answer the question every incident asks: what changed, and when. The since option accepts friendly values such as today, yesterday or a clock time. The until option closes the window. Together they frame the minutes around a failure.
+
+```bash
+journalctl --since today -n 20 --no-pager
+```
+
+A service filter answers a narrower question: what did this one service say. The unit option takes the service name. Combine it with a line count and a time window for the cleanest view.
+
+```bash
+journalctl -u ssh -n 20 --no-pager
+```
+
+In the writing workspace, that command answered with a short honest line. The service had written nothing to the journal there. Knowing how to read an empty result matters as much as reading a full one.
+
+```text
+-- No entries --
+```
+
+Priority filters cut noise. Levels run from emerg, the most serious, down to debug, the most chatty. Asking for err shows errors and everything more serious. Asking for warning adds warnings to the view.
+
+```bash
+journalctl -p err --since today -n 5 --no-pager -o cat
+```
+
+That command ran in the workspace too. The captured lines show a repeated failure to reach the system bus. Even without deep context, the pattern is clear: the same fault, again and again, at the error level.
+
+```text
+pam_systemd(su:session): Failed to connect to system bus: No such file or directory
+pam_systemd(su:session): Failed to connect to system bus: No such file or directory
+pam_systemd(su:session): Failed to connect to system bus: No such file or directory
+```
+
+Repetition is a clue in itself. One error may be a hiccup. The same error every few seconds is a loop that needs a fix. Count the repeats before you chase the cause.
+
+## Worked example: find why a service failed after a restart
+
+Picture a server that restarted overnight. A website on it will not load in the morning. The owner knows the restart time, roughly. That rough time is enough to start.
+
+First, list the boots the journal remembers. Each boot has an index, with zero for the current boot and negative numbers for earlier ones. The workspace journal listed one boot, with its first and last entry times. Your server may list several.
+
+```bash
+journalctl --list-boots --no-pager
+```
+
+Next, read errors from the current boot only. The boot option with no number means this boot. Priority set to err keeps the view short. The newest errors since the restart are your suspects.
+
+```bash
+journalctl -b -p err -n 50 --no-pager
+```
+
+Suppose the lines blame one service that failed to start. Now read that service alone, with a wider priority so warnings show too. The service view often names the missing file, the busy port or the bad setting in plain words.
+
+```bash
+journalctl -u myapp -b -n 100 --no-pager
+```
+
+Fix the named cause, start the service, and follow the journal while it starts. The follow option prints lines as they arrive. A clean start writes calm lines. A repeat failure writes the same error again, at once, in front of you.
+
+```bash
+journalctl -u myapp -f
+```
+
+Press Ctrl and C together to stop following. Then load the website to confirm the repair from the visitor side. Log silence plus a loading page is the proof you want. The article {{link:BLG-10370}} shows how to connect to a server for checks like these.
+
+<DataTable
+  caption="Journalctl filters and the questions they answer"
+  columns={["Filter", "Question it answers", "Example shape"]}
+  rows={[
+    ["Line count", "What happened most recently", "journalctl -n 50"],
+    ["Since and until", "What happened in this window", "journalctl --since today"],
+    ["Unit", "What did this service say", "journalctl -u ssh"],
+    ["Priority", "Where are the real errors", "journalctl -p err"],
+    ["Boot", "What happened since the restart", "journalctl -b -p err"],
+    ["Follow", "What happens when I retry now", "journalctl -f"],
+  ]}
+  source="Options from the official journalctl manual, checked on 2026-12-14"
+/>
+
+## Read output styles and search text
+
+Output styles change how much context each line carries. The default style suits human reading. The cat style prints messages only, which suits quick scanning and copying. A style with full dates helps when you compare logs from two machines in different time zones.
+
+Text search narrows by words. The grep option matches a pattern inside messages. Searching for failed or denied gathers the unhappy lines from a long window. Combine text search with a time filter so the result stays short.
+
+```bash
+journalctl --since today -g "failed" --no-pager
+```
+
+Disk use deserves one check as well. The journal grows until rotation trims it. A disk usage report shows how much space the journal holds. On a small server, a runaway service can fill the disk with repeats. The fix is the loop, not the log, but the report proves the scale.
+
+```bash
+journalctl --disk-usage
+```
+
+Keep notes during an incident. Record the time window, the filters you ran and the lines that mattered. Those notes become the repair report. They also teach you which filter to reach for next time. The article {{link:BLG-10143}} explains the networking basics that many service errors refer to.
+
+## Build a small incident routine
+
+Turn these filters into a routine you run the same way every time. Note the clock time when the fault was noticed. Read errors since that window first. Then read the blamed service alone, with warnings included. Then follow the journal while you retry the failing action once.
+
+Write the routine on a card near your desk. Under pressure, memory narrows and steps get skipped. A written order keeps evidence ahead of action. The article {{link:BLG-10368}} covers installing Linux, where journal habits start early.
+
+After the repair, record three lines in your notes: the symptom, the log line that named the cause, and the fix. That tiny record turns one bad morning into training material. Next time, the same shape will look familiar at once.
+
+Practice these filters on a healthy day, not only during an outage. Calm practice builds speed, and speed under pressure comes from repetition. Five minutes a week keeps the commands fresh.
+
+## Common mistakes
+
+### 1. Reading the whole journal with no filter
+
+An unfiltered journal can hold months of lines. Start with a count, a time window or a service name. Narrow first, widen only when the narrow view is empty.
+
+### 2. Forgetting that some services log elsewhere
+
+An empty result may mean the service keeps its own files. Web servers often do. Check the service settings before you declare the journal broken.
+
+### 3. Ignoring the time on each line
+
+Old errors look identical to new ones without their times. Frame every search with a window. Match line times to the moment the fault was noticed.
+
+### 4. Treating one warning as the cause
+
+Warnings are common on healthy systems. Look for errors near the failure time, and for repeats. The cause usually stands out by level, timing or repetition.
+
+### 5. Fixing without watching the retry
+
+A fix you do not watch is a guess. Follow the journal while the service starts again. Calm lines plus a working site close the case.
+
+<Callout type="tip" title="Filter first, read second">
+  Time window, service name and priority level turn a flood of lines into a short story. Set the filters before you start reading.
+</Callout>
+
+## Go deeper
+
+The journalctl manual at [freedesktop.org](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html), checked on `2026-12-14`, lists every filter and output style. The journal service guide at [freedesktop.org](https://www.freedesktop.org/software/systemd/man/latest/systemd-journald.service.html), checked on `2026-12-14`, explains how the journal collects and stores messages.
+
+On this site, continue with the course {{link:CRS-0013}}, the article {{link:BLG-10134}} on why servers run Linux, and the article {{link:BLG-10142}} on first Linux commands. The article {{link:BLG-10146}} helps you catch the next failure before users do.
+
+## Frequently asked questions
+
+**What does journalctl do on Linux?**
+
+Journalctl reads the systemd journal, which collects log messages from the system and its services. It can filter by time, service, priority and boot. It is the first tool to open when a Linux service misbehaves.
+
+**How do I see only errors with journalctl?**
+
+Add the priority option with the err level. That shows errors and anything more serious. Combine it with a time filter so old errors do not drown the new ones.
+
+**How do I read logs for one service only?**
+
+Use the unit option with the service name. Journalctl then shows messages from that service alone. Add a line count to see only the newest entries.
+
+**Why does journalctl show no entries for my service?**
+
+The service name may be wrong, or the service may write its own log file instead of the journal. Check the exact unit name first. Some services, such as web servers, often keep separate log files.
+
+**Can journalctl follow new log lines live?**
+
+Yes. The follow option prints new lines as they arrive, much like tail with its follow option. Start the follow, trigger the problem once, and read the fresh lines.
+
+Checked on `2026-12-14`. Updated on `2026-12-14`.

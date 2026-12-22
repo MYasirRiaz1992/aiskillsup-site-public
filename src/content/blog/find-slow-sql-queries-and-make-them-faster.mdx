@@ -1,0 +1,268 @@
+---
+id: BLG-11269
+title: "How to find slow SQL queries and make them faster step by step"
+slug: find-slow-sql-queries-and-make-them-faster
+description: "Learn to find slow SQL queries and make them faster step by step. Use EXPLAIN to see the plan, add an index, and check the before and after results."
+category: "Web Development"
+subcategory: "Databases"
+topics: ["find slow sql queries faster", "sql slow query fix", "sql explain query plan", "sql index speed up query", "sql performance beginner"]
+entities: ["SQL", "SQLite", "PostgreSQL", "EXPLAIN", "Index"]
+priority: P1
+status: published
+datePublished: 2026-12-13
+dateModified: 2026-12-13
+author: Quill
+articleType: How to
+mainPhrase: "find slow sql queries faster"
+level: Intermediate
+readingMinutes: 12
+checkedOn: 2026-12-13
+faq:
+  - q: "What makes a SQL query slow?"
+    a: "A query is slow when the database reads far more rows than it returns. The usual cause is a missing index on the column in the filter, so the database scans the whole table. A second cause is a query that asks for more data than the page needs."
+  - q: "What is EXPLAIN in SQL?"
+    a: "EXPLAIN is a command that shows the plan the database will use for a query. It tells you whether the database will scan the table or use an index, and which index it will use. Read the plan before you change anything, so you fix the real cause."
+  - q: "Does an index always make a query faster?"
+    a: "No, an index helps queries that filter or sort on the indexed column, and it does little for queries that read the whole table. Each index also slows writes a little, because the database must update the index too. Add indexes for slow reads, not for every column."
+  - q: "How do I know the fix worked?"
+    a: "Run the plan before the fix and after the fix, and compare them. The plan should change from a full scan to an index search. Then run the query and check that it returns the same rows as before, because a faster wrong answer is worse than a slow right one."
+  - q: "Should beginners worry about query speed?"
+    a: "Beginners should learn the habit early, but they should not tune every query. Small tables are fast with or without an index. Learn the plan, the scan, and the index now, and use them when a real query feels slow."
+---
+
+A slow SQL query is usually a query that reads far more rows than it returns. The database scans the whole table to find a few rows, because no index points it at the right ones. This article finds such a query step by step, shows the fix, and checks the before and after results, with tested queries in SQLite.
+
+Slow queries hurt in a way that grows with the table. A scan of a hundred rows is instant. A scan of a million rows takes seconds, and a page that waits seconds feels broken. The fix is often one index, which is a small structure that lets the database jump to the right rows instead of reading them all. The hard part is not the fix. The hard part is finding which query is slow and proving the fix worked.
+
+You need basic SQL to follow this article. You should know how to read rows with a filter and how to count them. The article {{link:BLG-10066}} explains what a relational database is, with tables, keys, and SQL for beginners, and the course {{link:CRS-0032}} teaches SQL on this site. The article {{link:BLG-10032}} shows how to filter rows in SQL with WHERE step by step. The article {{link:BLG-10267}} explains what a database index is and why it speeds up queries.
+
+<KeyFacts facts={[
+  { label: "What you do", value: "Find the slow query, read its plan, add an index, check the fix" },
+  { label: "Core tool", value: "EXPLAIN QUERY PLAN, which shows how the database will run a query" },
+  { label: "Usual cause", value: "A missing index on the filtered column, so the database scans the table" },
+  { label: "The fix", value: "One index on the filtered column, then a plan check" },
+  { label: "Tested", value: "All queries run in sqlite3 version 3.45 on 2026-12-13" },
+]} />
+
+## The plan in five steps
+
+The plan has five steps. First, you find the slow query. Second, you read its plan. Third, you add an index on the filtered column. Fourth, you read the plan again. Fifth, you check that the query returns the same rows as before. Each step is short, and the checks at the end of each step tell you it works before you move on.
+
+<DataTable
+  caption="Five steps to a faster query"
+  columns={["Step", "What you do", "How you check it"]}
+  rows={[
+    ["1. Find", "Pick the slow query", "You can name the query and its filter"],
+    ["2. Plan", "Run EXPLAIN on it", "The plan shows a full scan"],
+    ["3. Index", "Add an index on the filter column", "The index is created"],
+    ["4. Plan again", "Run EXPLAIN again", "The plan shows an index search"],
+    ["5. Check rows", "Run the query and count the rows", "Same rows as before the fix"],
+  ]}
+  source="Steps from the worked example in this article, tested 2026-12-13"
+/>
+
+The idea to hold onto is measure, fix, measure. A guess about which query is slow wastes time. A plan tells you the truth about one query. A second plan tells you whether the fix worked. The row count tells you the fix did not change the answer. All four facts fit in one short session.
+
+## Step 1: find the slow query
+
+A slow query is a query that feels slow in real use. A page that takes seconds to load, a report that takes a minute to run, a search that stalls while the user waits: each of these points at a query. Start with the one the user feels most, not the one that looks worst in the code.
+
+In a small app, you find the slow query by watching the app. The page that loads slowly holds the query. In a larger app, the database keeps logs of slow queries, and the slowest one sits at the top. Either way, you need one query to work on. Do not try to fix five at once. Fix one, measure it, and move to the next.
+
+The worked example in this article uses a simple query: find all orders for one customer. It filters on the customer id column, which is the kind of filter that appears in almost every app. The article {{link:BLG-10098}} explains why a SQL query returns no rows when data exists, which is the first thing to check when a query behaves oddly.
+
+## Step 2: read the plan
+
+EXPLAIN is a command that shows the plan the database will use for a query. It tells you whether the database will scan the table or use an index, and which index it will use. Read the plan before you change anything, so you fix the real cause and not a guess.
+
+```sql
+EXPLAIN QUERY PLAN SELECT * FROM orders WHERE customer_id = 7;
+```
+
+The output of this command is short. On a table with no index, it says SCAN, which means the database reads every row in the table and keeps the ones that match. On a table with an index, it says SEARCH USING INDEX, which means the database jumps to the matching rows. The two words, SCAN and SEARCH, are the whole story. The SQLite docs describe the query planner in full at [sqlite.org](https://www.sqlite.org/queryplanner.html), and the PostgreSQL docs describe their plan tool at [postgresql.org](https://www.postgresql.org/docs/current/using-explain.html).
+
+A scan is not always bad. A scan of a hundred rows is instant, and the database may choose it even when an index exists, because reading a small table is cheaper than reading an index and then the table. The plan is a guide, not a verdict. What matters is the size of the table and the number of rows the query returns.
+
+## Step 3: add an index on the filtered column
+
+An index is a small structure that maps values to rows. It works like the index at the back of a book: instead of reading every page to find a word, you look the word up and jump to the page. An index on the customer id column lets the database jump to the orders for one customer instead of reading all of them.
+
+```sql
+CREATE INDEX idx_orders_customer ON orders(customer_id);
+```
+
+The command names the index and the column it covers. The name is a convention: idx for index, then the table, then the column. A clear name helps the next developer who reads the list of indexes and wonders what each one is for. The article {{link:BLG-10267}} explains indexes in depth, including when they help and when they do not.
+
+An index costs something. Each write to the table must also update the index, so writes get a little slower. An index also takes disk space. That is why you add indexes for slow reads, not for every column. A table with ten indexes is a table that writes slowly and is hard to understand. Start with one index on the column in the slow query, and measure before you add more.
+
+## Step 4: read the plan again
+
+After the index, run the plan command again on the same query. The plan should change from SCAN to SEARCH USING INDEX. That change is the proof that the fix worked at the planning level. If the plan still says SCAN, the database decided the scan was cheaper, which happens on small tables, or the index covers the wrong column.
+
+```sql
+EXPLAIN QUERY PLAN SELECT * FROM orders WHERE customer_id = 7;
+```
+
+The before and after plans are the core of this article. Keep them both. When you report the fix to your team, show the two plans side by side. They prove the change did something, and they show exactly what changed. A fix with no before and after proof is a guess, and guesses do not survive review.
+
+## Step 5: check that the query returns the same rows
+
+A faster query that returns different rows is worse than a slow query. After the fix, run the query and count the rows. Compare the count with the count from before the fix. The counts must match, and a sample of the rows should match too.
+
+```sql
+SELECT COUNT(*) AS matches FROM orders WHERE customer_id = 7;
+```
+
+The count is the cheapest proof in SQL. It takes one line, and it catches most mistakes. If the count changed, the index did not cause it, because an index never changes the rows a query returns. Something else changed, and you must find it before you ship the fix. The article {{link:BLG-10233}} explains aggregate functions such as COUNT, SUM, and AVG, which are the tools for checks like this one.
+
+## Worked example: a scan becomes an index search
+
+Here is the worked example for this article, run end to end in sqlite3 version 3.45. The commands below are the real commands, and the output below them is the real output. The database started empty, and the example built a table of 5,000 orders across 50 customers.
+
+First, create the orders table and fill it with 5,000 rows.
+
+```sql
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, total REAL, created TEXT);
+WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x < 5000)
+INSERT INTO orders (customer_id, total, created)
+SELECT (x % 50) + 1, x * 1.5, '2026-01-01' FROM n;
+SELECT COUNT(*) AS orders FROM orders;
+```
+
+Output:
+
+```text
+5000
+```
+
+Next, read the plan for the slow query. This is the before picture.
+
+```sql
+EXPLAIN QUERY PLAN SELECT * FROM orders WHERE customer_id = 7;
+```
+
+Output:
+
+```text
+QUERY PLAN
+`--SCAN orders
+```
+
+The plan says SCAN, which means the database reads all 5,000 rows to find the ones for customer 7. That is the slow path. Now add the index and read the plan again. This is the after picture.
+
+```sql
+CREATE INDEX idx_orders_customer ON orders(customer_id);
+EXPLAIN QUERY PLAN SELECT * FROM orders WHERE customer_id = 7;
+```
+
+Output:
+
+```text
+QUERY PLAN
+`--SEARCH orders USING INDEX idx_orders_customer (customer_id=?)
+```
+
+The plan now says SEARCH USING INDEX, which means the database jumps to the rows for customer 7 through the index. The scan is gone. Last, check that the query returns the same rows it always did.
+
+```sql
+SELECT COUNT(*) AS matches FROM orders WHERE customer_id = 7;
+```
+
+Output:
+
+```text
+100
+```
+
+The query returns 100 rows, which is right: 5,000 orders across 50 customers gives 100 orders per customer. The fix changed the path, not the answer. That is the result you want from every speed fix: same rows, faster path.
+
+The table below sums up the before and after. Keep a table like this whenever you report a speed fix, because it shows the proof in one glance.
+
+<DataTable
+  caption="Before and after the index"
+  columns={["Check", "Before the index", "After the index"]}
+  rows={[
+    ["Plan", "SCAN orders", "SEARCH USING INDEX idx_orders_customer"],
+    ["Rows read", "All 5,000 rows", "Only the matching rows"],
+    ["Rows returned", "100", "100"],
+    ["Answer changed?", "No", "No"],
+  ]}
+  source="Plans and counts from the worked example in this article, 2026-12-13"
+/>
+
+<CodeRunner language="javascript" title="Try it: scan against index search" code={`const rows = 5000;
+const customers = 50;
+const perCustomer = rows / customers;
+console.log("rows in table:", rows);
+console.log("rows returned for one customer:", perCustomer);
+console.log("rows read without index:", rows);
+console.log("rows read with index: about", perCustomer);
+console.log("share read with index:", (perCustomer / rows) * 100 + "%");`} />
+
+## Other causes of slow queries
+
+An index fixes the most common cause, but not every cause. A query that asks for more data than the page needs is slow for a different reason. Selecting every column when the page shows two is waste. Ask only for the columns you use, and the database reads less.
+
+A query that joins many tables can be slow when the join has no index on the joining column. The fix is the same: an index on the column the join uses. The article {{link:BLG-10307}} explains how to join three tables in SQL step by step, and the article {{link:BLG-10298}} explains why a join returns duplicate rows, which is a common surprise when joins grow.
+
+A query with a function on the filtered column can also be slow. When the filter wraps the column in a function, the database cannot use an index on that column, because the index holds the plain values and the query asks for transformed ones. Rewrite the filter so the column stands alone, and the index works again. The article {{link:BLG-10305}} explains how to count and group data in SQL, which is the background for reading grouped results.
+
+## Common mistakes
+
+### 1. Adding an index to every column
+
+The most common mistake is indexing everything. Each index slows writes a little and takes disk space, and a table with ten indexes is slow to write and hard to understand. Add an index for a slow query you measured, not for a column you might filter one day. One index at a time, with a plan check after each one.
+
+### 2. Guessing which query is slow
+
+A guess about which query is slow wastes time. The slow query is the one the user feels, or the one at the top of the slow query log. Find it first, read its plan, and fix that one. A fix applied to the wrong query helps no one and adds an index no one needed.
+
+### 3. Skipping the plan check
+
+A fix with no before and after plan is a guess. The plan is the proof. Run it before the fix and after the fix, and keep both. If the plan did not change, the fix did not work, and you need a different fix. Never ship a speed change without the two plans.
+
+### 4. Forgetting to check the row count
+
+A faster query that returns different rows is worse than a slow query. Count the rows before and after the fix, and compare them. The counts must match. If they differ, stop and find why before you ship. The count is one line, and it catches most mistakes.
+
+### 5. Selecting every column
+
+A query that selects every column when the page shows two reads more than it needs. Ask only for the columns you use. The fix is one line, and it helps every query, with or without an index. The article {{link:BLG-10035}} gives a SQL cheat sheet with the queries you will actually use.
+
+### 6. Tuning a tiny table
+
+A table with a hundred rows is fast with or without an index. Tuning it wastes time and adds clutter. Learn the plan, the scan, and the index now, and use them when a real query on a real table feels slow. Small tables do not need indexes, and small queries do not need tuning.
+
+<Callout type="tip" title="Keep the two plans">
+  Whenever you fix a slow query, save the plan from before and the plan from after. The two plans are the proof that the fix worked, and they teach the next developer what a scan and an index search look like.
+</Callout>
+
+## Go deeper
+
+Start with the two official plan docs used for this article, both checked on `2026-12-13`: the SQLite query planner at [sqlite.org](https://www.sqlite.org/queryplanner.html) and the PostgreSQL EXPLAIN guide at [postgresql.org](https://www.postgresql.org/docs/current/using-explain.html).
+
+On this site, continue with the article {{link:BLG-10267}} for what a database index is and why it speeds up queries, the article {{link:BLG-10032}} for filtering rows with WHERE, the article {{link:BLG-10233}} for aggregate functions such as COUNT, and the article {{link:BLG-10034}} for 15 SQL tips that save time for beginners. The course {{link:CRS-0032}} teaches SQL step by step, and the article {{link:BLG-10105}} gives a SQL learning path from the first query to job ready skills.
+
+## Frequently asked questions
+
+**What makes a SQL query slow?**
+
+A query is slow when the database reads far more rows than it returns. The usual cause is a missing index on the column in the filter, so the database scans the whole table. A second cause is a query that asks for more data than the page needs.
+
+**What is EXPLAIN in SQL?**
+
+EXPLAIN is a command that shows the plan the database will use for a query. It tells you whether the database will scan the table or use an index, and which index it will use. Read the plan before you change anything, so you fix the real cause.
+
+**Does an index always make a query faster?**
+
+No, an index helps queries that filter or sort on the indexed column, and it does little for queries that read the whole table. Each index also slows writes a little, because the database must update the index too. Add indexes for slow reads, not for every column.
+
+**How do I know the fix worked?**
+
+Run the plan before the fix and after the fix, and compare them. The plan should change from a full scan to an index search. Then run the query and check that it returns the same rows as before, because a faster wrong answer is worse than a slow right one.
+
+**Should beginners worry about query speed?**
+
+Beginners should learn the habit early, but they should not tune every query. Small tables are fast with or without an index. Learn the plan, the scan, and the index now, and use them when a real query feels slow.
+
+Checked on `2026-12-13`. Updated on `2026-12-13`.
