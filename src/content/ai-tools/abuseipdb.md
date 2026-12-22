@@ -41,6 +41,7 @@ pricing:
   currency: USD
 platforms: [web]
 alternatives: [greynoise, shodan, virustotal]
+factsCheckedOn: 2026-12-14
 kind: tool
 ---
 
