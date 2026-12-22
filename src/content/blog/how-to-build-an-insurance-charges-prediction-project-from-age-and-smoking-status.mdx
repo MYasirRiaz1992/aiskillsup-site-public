@@ -1,0 +1,211 @@
+---
+id: BLG-12916
+title: "How to build an insurance charges prediction project from age and smoking status"
+slug: how-to-build-an-insurance-charges-prediction-project-from-age-and-smoking-status
+description: "Predict yearly insurance charges from age, body mass index and smoking status with a hand built numpy model, then check errors on held out people."
+category: "Data and Analytics"
+subcategory: "ML Projects"
+articleType: "Tutorial"
+topics: ["insurance charges prediction", "regression project", "numpy model", "held out error"]
+entities: ["numpy", "least squares", "mean absolute error", "smoking status"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "insurance charges prediction project age smoking"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does this project predict?"
+    a: "The project predicts yearly insurance charges for one person from age, body mass index, and smoking status. Predictions come from a hand built numpy regression model."
+  - q: "Is the data in this project real?"
+    a: "No. The 120 people are invented sample data with a known generating pattern. The project teaches method, and real pricing work needs real governed data."
+  - q: "Why hold out 30 people from training?"
+    a: "Held out people test the model on cases it never saw. Error on training data flatters the model, while held out error estimates performance on new people."
+  - q: "How accurate is the sample model?"
+    a: "Mean absolute error on held out people is about 771 currency units. A baseline that always predicts the training average has error near 2,116, so the model helps a lot."
+  - q: "Why does smoking status dominate the prediction?"
+    a: "In the sample, smokers average about 14,136 in charges against about 5,722 for non smokers. The fitted smoking coefficient near 8,831 reflects that large gap."
+---
+To build an insurance charges prediction project from age and smoking status, collect one row per person with age, body mass index, smoking status, and yearly charges, then fit a regression model and test it on people the model never saw. In this tutorial, a hand built numpy model trained on 90 invented people predicts charges for 30 held out people with a mean absolute error of about 771 currency units. A baseline that always guesses the average misses by about 2,116, so the features clearly carry signal.
+
+Regression means predicting a number rather than a category. Charges are a number, so regression fits. The model learns a weight for each feature, and a prediction is a weighted sum plus a starting value. Smoking status enters as 1 for smoker and 0 for non smoker, which lets one weight capture the average charge gap between the groups.
+
+The course {{link:CRS-0414}} builds Python for AI skills behind projects like this. Read {{link:BLG-10130}} for a first machine learning project walkthrough, {{link:BLG-10117}} for Python in data analysis, and {{link:BLG-10164}} for machine learning concepts in plain words.
+
+<KeyFacts facts={[
+  { label: "Sample size", value: "120 invented people" },
+  { label: "Features", value: "Age, body mass index, smoking status" },
+  { label: "Training and held out split", value: "90 train, 30 held out" },
+  { label: "Held out mean absolute error", value: "About 771 currency units" },
+  { label: "Baseline mean absolute error", value: "About 2,116 currency units" },
+  { label: "Model type", value: "Hand built numpy least squares" },
+]} />
+
+## Honesty about tools and data
+
+Scikit-learn is not installed in this writing environment, so this tutorial builds the model by hand with numpy least squares. That is a teaching model, not a production pricing engine. The maths matches what a linear regression library computes, and building it by hand exposes every moving part. No scikit-learn output is claimed anywhere in this article.
+
+The data is invented sample data, generated from a known pattern with random noise. Age runs from 19 to 63. Body mass index runs from 17.3 to 42.6. Twenty six of the 120 people smoke. Charges average about 7,545 currency units and range from 1,395 to 20,390. Real insurance data carries consent, fairness, and regulation duties that invented data does not, and this project teaches method only.
+
+Your first regression model steps are covered in {{link:BLG-10715}}. Linear regression through a study hours example is covered in {{link:BLG-11719}}.
+
+## Explore before modelling
+
+Look at group averages before fitting anything. Smokers in the sample average about 14,136 currency units in charges. Non smokers average about 5,722. The gap near 8,414 already tells you smoking status will carry the largest weight. A model that ignored smoking would miss the main structure in the data.
+
+Check ranges and odd values next. Age and body mass index ranges look plausible for adults. Charges have no negative values and no extreme outliers beyond the smoking group. Exploration like this catches data entry errors while they are still cheap to fix. Feature engineering ideas for richer inputs are covered in {{link:BLG-10516}}.
+
+Also decide the error measure before training. Mean absolute error reports the typical miss in currency units, which managers can read directly. Root mean square error punishes large misses harder. This tutorial reports both, with mean absolute error as the headline.
+
+## Generate the sample and split it
+
+The code below generates the invented sample with a fixed random seed, so rerunning it reproduces the same people. Charges follow a pattern with age, body mass index, a large smoking term, and noise. The split shuffles people, then holds out 30 for testing. Training uses the other 90.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(42)
+n = 120
+age = rng.integers(19, 65, n)
+bmi = np.round(rng.normal(28, 5, n), 1)
+smoker = rng.choice([0, 1], n, p=[0.8, 0.2])
+charges = (800 + 95 * age + 140 * (bmi - 22) + 8500 * smoker
+           + 220 * smoker * np.maximum(bmi - 28, 0)
+           + rng.normal(0, 900, n))
+charges = np.round(np.maximum(charges, 500), 0)
+
+print("smokers", smoker.sum())
+print("mean charge", round(charges.mean(), 1))
+print("smoker mean", round(charges[smoker == 1].mean(), 1))
+print("non smoker mean", round(charges[smoker == 0].mean(), 1))
+
+index = rng.permutation(n)
+test_index = index[:30]
+train_index = index[30:]
+```
+
+This code ran for real in numpy 1.26.4 on 2026-12-15. It printed 26 smokers, a mean charge near 7,544.6, a smoker mean near 14,135.7, and a non smoker mean near 5,721.5. Splitting before fitting is the discipline that keeps the final error honest. Cross validation, which repeats the split several times, is covered in {{link:BLG-12719}}.
+
+## Fit the hand built regression model
+
+Least squares chooses weights that minimise squared prediction errors on the training people. The design matrix holds one row per person and one column per feature, plus a column of ones for the intercept. The numpy lstsq function solves for the weights directly.
+
+```python
+def design(age, bmi, smoker):
+    return np.column_stack([np.ones(len(age)), age, bmi, smoker])
+
+X = design(age, bmi, smoker)
+coef, *_ = np.linalg.lstsq(X[train_index], charges[train_index], rcond=None)
+print("coefficients", np.round(coef, 2))
+
+predictions = X[test_index] @ coef
+errors = charges[test_index] - predictions
+mae = np.mean(np.abs(errors))
+rmse = np.sqrt(np.mean(errors ** 2))
+print("held out MAE", round(mae, 1))
+print("held out RMSE", round(rmse, 1))
+
+baseline = np.full(30, charges[train_index].mean())
+print("baseline MAE", round(np.mean(np.abs(charges[test_index] - baseline)), 1))
+```
+
+The fitted coefficients were an intercept near minus 4,673.91, an age weight near 105.72 per year, a body mass index weight near 210.40 per point, and a smoking weight near 8,830.74. Read them as average effects. Each extra year of age adds about 106 currency units, holding the other features fixed. Smoking adds about 8,831, which dwarfs the other weights, exactly as exploration suggested.
+
+The negative intercept is not a price quote for a newborn. It is the mathematical anchor where age and body mass index both equal zero, far outside the data. Predictions inside the data range stay sensible. Judging a model only inside the range it trained on is a core modelling habit.
+
+<Callout type="warning" title="Coefficients describe the sample, not fairness">
+  A large smoking weight reflects the invented generating pattern. Real pricing models face legal and fairness review, and a coefficient alone never justifies a price.
+</Callout>
+
+## Worked example: score the held out people
+
+Held out mean absolute error came to about 770.9 currency units. Root mean square error came to about 961.2, higher than the mean absolute error because a few larger misses weigh more in the squared measure. The baseline that predicts the training average for everyone scored a mean absolute error near 2,115.6. The model cuts typical error by roughly two thirds.
+
+Inspect individual held out predictions to see where the model struggles. One held out person aged 48 with body mass index 23.0, a non smoker, actually paid 4,445 against a prediction near 5,240. Another aged 59 with body mass index 25.9 paid 7,627 against a prediction near 7,013. A third aged 39 with body mass index 42.6 paid 7,399 against a prediction near 8,412. Misses run in both directions, which is healthier than a model that always overshoots one group.
+
+<DataTable
+  caption="Held out results for the sample insurance model"
+  columns={["Measure", "Model", "Average baseline"]}
+  rows={[
+    ["Mean absolute error", "770.9", "2,115.6"],
+    ["Root mean square error", "961.2", "Not reported"],
+    ["People scored", "30 held out", "30 held out"],
+    ["Training people", "90", "90"],
+  ]}
+  source="Invented sample fitted with numpy least squares, 2026-12-15"
+/>
+
+Try one manual prediction to feel the weights. A 45 year old with body mass index 31 who does not smoke predicts near 6,606 currency units. The same person as a smoker predicts near 15,437. The difference is the smoking weight, about 8,831, applied in full. Spotting overfitting in a first model is covered in {{link:BLG-10916}}, and overfitting concepts are covered in {{link:BLG-10321}}.
+
+## Improve the project honestly
+
+The generating pattern included an interaction, where smoking costs more at high body mass index. The fitted model lacks that term, so smokers with high body mass index may be underpredicted. Adding a product feature for smoking times body mass index, then rechecking held out error, is a clean next experiment. Keep the same held out set while comparing, or the comparison stops being fair.
+
+More features help only when they carry real signal. Region, number of dependants, and plan type could matter in real data. Each addition must earn its place through held out error, not training error. Training error almost always improves with more features, even useless ones, which is the overfitting trap.
+
+Report limits beside results. This model assumes straight line effects, treats every smoker alike, and knows nothing about medical history. Its error near 771 currency units is typical, not a guarantee for any one person. A project write up that states data source, split, error, baseline, and limits lets readers judge the work without guessing.
+
+## Write the project up like a scientist
+
+A project is not finished when the code runs. It is finished when another person can judge and reproduce it. Open the write up with the question, the data source, and the sample label. State that 120 invented people stand in for real records, with 26 smokers, ages from 19 to 63, and charges averaging about 7,545 currency units. Readers then know exactly what the results can and cannot support.
+
+Report the method in order. Features were age, body mass index, and smoking status coded as 0 or 1. The split held out 30 people before fitting. The model was hand built numpy least squares, chosen because scikit-learn was unavailable in the environment. Error measures were mean absolute error and root mean square error, with an average baseline for scale. Each choice is small, and together they make the result auditable.
+
+Close with limits and next experiments. The model assumes straight line effects, ignores medical history, and was never tested on real people. The interaction experiment comes next, followed by cross validation across several splits. That honest ending invites trust far better than inflated claims, and it shows employers the judgement that real modelling work demands.
+
+Keep the code, seed, and data generation together in one file. A fixed seed means reruns reproduce the same sample, split, coefficients, and errors. Reproducibility turns a tutorial exercise into portfolio evidence.
+
+## Common mistakes
+
+### 1. Testing on training data
+
+Error on people the model trained on flatters the result. Hold out a test set before fitting, and touch it only for final scoring.
+
+### 2. Skipping the baseline
+
+An error of 771 means little alone. Against a baseline error near 2,116, the improvement is clear. Always report a simple baseline beside model error.
+
+### 3. Reading the intercept as a real price
+
+The intercept anchors the line outside the data range. Interpret weights for features inside the observed range, and keep predictions inside that range too.
+
+### 4. Adding features without held out proof
+
+Extra features always help training error and often hurt new data. Keep a feature only when held out error improves across a fair comparison.
+
+### 5. Presenting invented data as real findings
+
+Sample data teaches method. Claims about real charges need real governed data, documented sources, and fairness review. Label teaching data plainly, as this tutorial does.
+
+## Go deeper
+
+Read the official [numpy lstsq documentation](https://numpy.org/doc/stable/reference/generated/numpy.linalg.lstsq.html), checked on `2026-12-15`, for the least squares solver used here. Read the official [pandas DataFrame documentation](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.html), checked on `2026-12-15`, for holding person level data in a table.
+
+On this site, continue with {{link:BLG-10130}} for a first machine learning project, {{link:BLG-10715}} for a first regression model, and {{link:BLG-12719}} for cross validation. The course {{link:CRS-0414}} practises Python for AI. For practice, add the smoking and body mass index interaction feature, refit on the same split, and report whether held out error improves.
+
+## Frequently asked questions
+
+**What does this project predict?**
+
+The project predicts yearly insurance charges for one person from age, body mass index, and smoking status. Predictions come from a hand built numpy regression model.
+
+**Is the data in this project real?**
+
+No. The 120 people are invented sample data with a known generating pattern. The project teaches method, and real pricing work needs real governed data.
+
+**Why hold out 30 people from training?**
+
+Held out people test the model on cases it never saw. Error on training data flatters the model, while held out error estimates performance on new people.
+
+**How accurate is the sample model?**
+
+Mean absolute error on held out people is about 771 currency units. A baseline that always predicts the training average has error near 2,116, so the model helps a lot.
+
+**Why does smoking status dominate the prediction?**
+
+In the sample, smokers average about 14,136 in charges against about 5,722 for non smokers. The fitted smoking coefficient near 8,831 reflects that large gap.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

@@ -1,0 +1,205 @@
+---
+id: BLG-12523
+title: "How to get an LLM to return valid JSON for a product list"
+slug: how-to-get-an-llm-to-return-valid-json-for-a-product-list
+description: "Ask for JSON with a clear schema, parse the reply in Python, and retry when fields go missing. A tested pattern for product lists."
+category: "AI Concepts"
+subcategory: "LLMs and Tokens"
+articleType: "How to"
+topics: ["LLM JSON output", "structured output", "Python parsing"]
+entities: ["JSON", "large language model", "schema validation"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "llm return valid json product list"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does an LLM sometimes return invalid JSON?"
+    a: "The model predicts text, not data structures. Extra prose, trailing commas or cut off output can all break strict JSON parsing rules."
+  - q: "What should the prompt include for JSON output?"
+    a: "State the exact shape, name every field and its type, give one short example, and say to return JSON only with no extra text."
+  - q: "How do you handle a reply that fails parsing?"
+    a: "Catch the error, then retry with a repair prompt that shows the problem. Cap the retries so a bad reply cannot loop forever."
+  - q: "Is parsing enough, or do you need validation too?"
+    a: "You need both. Parsing checks syntax. Validation checks that required fields exist and hold sensible types and values."
+  - q: "Do structured output features remove the need for checks?"
+    a: "They reduce failures a lot, but checks still matter. Truncation and wrong values can survive, so keep parsing and validation in place."
+---
+To get valid JSON from an LLM, describe the exact shape you want, ask for JSON only, then parse and validate the reply in code. For a product list, name each field, give one example item, and retry with a repair prompt when a field is missing or the syntax breaks.
+
+Prompting alone is not enough. Models predict text, so prose, code fences and missing fields all happen. The reliable pattern is prompt, parse, validate, and retry a limited number of times. Your code, not the model, decides whether a reply is usable.
+
+Honest limit: this article did not call a live LLM. The replies below are simulated strings parsed in Python to test the checking logic. Provider structured output features vary, so confirm current options in the documentation of your service.
+
+The course {{link:CRS-0024}} covers working with AI APIs. The article {{link:BLG-10166}} explains what a large language model is. The article {{link:BLG-10211}} explains working with JSON data in Python. The article {{link:BLG-10246}} explains what JSON is and how it works.
+
+<KeyFacts facts={[
+  { label: "Prompt", value: "Exact shape plus one example" },
+  { label: "Parse", value: "Check JSON syntax in code" },
+  { label: "Validate", value: "Check fields, types and values" },
+  { label: "Retry", value: "Repair prompt, capped attempts" },
+  { label: "Guidance date", value: "2026-12-15" },
+]} />
+
+## Write a prompt that leaves no room to guess
+
+Start with the shape. Say the reply must be one JSON object with a products array. Each product needs a name as text and a price as a number. State the count you want, such as five products.
+
+Add one short example item. Models copy patterns well, so a correct example anchors field names and types. Keep the example small and clearly separate from the real request, so the model does not just repeat it.
+
+Say JSON only, with no explanation and no code fences. Many failures are friendly prose wrapped around good data. A strict instruction cuts those failures, even if it cannot remove them all. The course {{link:CRS-0021}} covers prompt engineering. The article {{link:BLG-10168}} explains how LLMs predict tokens.
+
+Where your provider offers a structured output or JSON mode, use it. Those features constrain generation toward valid syntax. Still keep your own checks, because valid syntax does not guarantee correct fields or values.
+
+## Worked example: parse, validate, retry
+
+The simulation below feeds three canned replies through one checking function. The first reply is clean. The second misses a price field. The third wraps JSON in prose, which strict parsing rejects.
+
+```python
+import json
+
+replies = [
+    '{"products": [{"name": "Mug", "price": 8},'
+    ' {"name": "Plate", "price": 12}]}',
+    '{"products": [{"name": "Mug"},'
+    ' {"name": "Plate", "price": 12}]}',
+    'Here are products: {"products": []}',
+]
+
+def check(text):
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return "parse error"
+    for product in data.get("products", []):
+        if "name" not in product or "price" not in product:
+            return "missing field"
+    return f"ok {len(data['products'])}"
+
+for reply in replies:
+    print(check(reply))
+```
+
+The run printed three results in order. The clean reply passed with two products. The second reply failed validation with a missing field message. The third reply failed parsing, because prose before the opening brace is not valid JSON.
+
+Notice the two failure kinds. Parse errors mean the text is not JSON at all. Validation errors mean the JSON parsed but the content is wrong. Your retry prompt should name the exact problem, so the model can fix that specific fault.
+
+A repair prompt can be short. Quote the error, restate the required shape, and ask for the full corrected JSON only. Cap attempts at two or three. After that, fail loudly or fall back to a safe default, rather than looping and paying for endless retries.
+
+<Callout type="tip" title="Validate values, not only fields">
+  A price can exist and still be wrong, such as text instead of a number or a negative value. Check types and sensible ranges for every field. Syntax checks alone let bad data through.
+</Callout>
+
+## Make validation strict and boring
+
+Check the top level shape first. The reply should be an object, products should be a list, and the list length should match your request or a sane range. Reject surprises early, before deeper checks run.
+
+Then check each item. Name should be non empty text. Price should be a number at or above zero. Extra fields can be ignored or rejected, but decide once and stay consistent. Quiet inconsistency here becomes data bugs later.
+
+Keep error messages specific. Missing price in item two helps a repair prompt. Invalid output helps nobody. Specific errors also make logs useful when you review failure rates. The article {{link:BLG-10176}} gives a routine for checking AI answers. The article {{link:BLG-10046}} explains APIs.
+
+Watch truncation as a separate cause. If the reply hits the output limit, brackets stay open and parsing fails. Check the finish reason where your provider reports one. Raising the limit or asking for fewer products fixes that class of failure.
+
+<DataTable
+  caption="JSON reply failures and the right response"
+  columns={["Failure", "Likely cause", "Response"]}
+  rows={[
+    ["Parse error with prose", "Model added explanation text", "Retry asking for JSON only"],
+    ["Parse error, cut off text", "Output limit reached", "Raise limit or request less"],
+    ["Missing field", "Model skipped part of schema", "Retry naming the field"],
+    ["Wrong type", "Price sent as text", "Retry stating the type"],
+    ["Wrong count", "Model returned too few items", "Retry stating the count"],
+  ]}
+/>
+
+## Test the pipeline before users do
+
+Build a small set of canned replies, like the simulation above, and run your checker against them in tests. Include clean, prose wrapped, truncated and missing field cases. Your handling code should behave sensibly for each one.
+
+Log failure kinds in production. If parse errors spike, your prompt or provider changed. If missing fields spike, the schema may be too complex for the model you chose. Simplify the shape or split the request.
+
+Prefer flat, simple schemas. Deeply nested structures fail more often and cost more to repair. A product list with name and price is a good shape. Add fields only when the feature truly needs them. The article {{link:BLG-10167}} explains tokens and output length. The course {{link:CRS-0022}} covers large language models.
+
+## Design the schema for the model you have
+
+Schema design decides failure rates before prompting begins. Flat objects with a few fields succeed far more often than nested structures with optional branches. If your product list needs variants, consider a separate call per product or a flatter representation with one row per variant.
+
+Field names should be short, plain and consistent. Names like price and name are hard to misread. Long names with mixed conventions invite typos that validation then rejects. Keep one naming style across the whole schema, and spell it out in the prompt example.
+
+Types deserve the same care. Ask for numbers as numbers, not text with currency symbols. Ask for dates in one stated format. Every format decision you leave open becomes a variation your parser must handle. Narrow choices in the prompt, and validate them in code.
+
+Optional fields are a common trap. Models fill them inconsistently, sometimes with empty text, sometimes with null, sometimes by omitting them. Decide which forms you accept, normalise them in code, and test each form. Better still, split optional data into a separate request when the feature allows it.
+
+Enums need the allowed values listed in full. If category must be one of five values, name all five in the prompt and validate against the same list. A model that invents a sixth category is usually filling a gap your prompt left open.
+
+Finally, version your schema. When fields change, update the prompt, the validator and the tests together. A prompt asking for the new shape with a validator expecting the old shape fails every request, and the error logs will blame the model.
+
+## Common mistakes
+
+### 1. Trusting the prompt alone
+
+Even a clear prompt fails sometimes. Always parse and validate in code. Treat the model reply as untrusted input.
+
+### 2. Stripping prose with fragile string tricks
+
+Cutting text between braces can corrupt strings that contain braces. Prefer strict parsing plus a repair retry. Use provider structured modes where available.
+
+### 3. Retrying without a cap
+
+Endless retries burn time and money. Cap attempts at two or three. Then fail with a clear error or a safe fallback.
+
+### 4. Checking syntax but not values
+
+Valid JSON can hold nonsense prices and empty names. Validate types and ranges. Data quality is your code responsibility.
+
+### 5. Asking for a huge nested schema at once
+
+Complex shapes fail more often. Keep the schema flat and small. Split large requests into several simpler calls.
+
+## Measure failure rates like an engineer
+
+Track three numbers for every JSON feature. First attempt success rate shows prompt and schema quality. Success after retry shows whether repair prompts work. Final failure rate shows what users actually experience. Together they tell you where to invest effort.
+
+Break failures down by kind. Parse errors, missing fields, wrong types and wrong counts have different fixes. A dashboard that merges them into one error bucket hides the cheapest fix. Specific error messages in code make this breakdown almost free.
+
+Watch rates after every change. A new model version, a schema edit or a prompt tweak can shift failure patterns overnight. Compare rates before and after on similar traffic. Roll back changes that raise final failures, however elegant they looked in review.
+
+Set an alert threshold on final failures. A sudden spike usually means a provider change, a bad deploy or traffic hitting an edge case. Early alerts turn a silent data quality problem into a short incident. Users should never be your monitoring system.
+
+## Go deeper
+
+Read the Python json module documentation. It covers parsing, error types and encoding rules. [Python json module](https://docs.python.org/3/library/json.html) checked on `2026-12-15`.
+
+Check the JSON specification site for the exact grammar. It shows why prose and trailing commas break parsing. [JSON specification](https://www.json.org/json-en.html) checked on `2026-12-15`.
+
+Review the OpenAI structured outputs guide for one provider approach. Compare it with the options your own service documents. [OpenAI structured outputs](https://platform.openai.com/docs/guides/structured-outputs) checked on `2026-12-15`.
+
+For related reading, the article {{link:BLG-10247}} explains REST APIs. The article {{link:BLG-10047}} shows calling an API with fetch. The article {{link:BLG-10181}} explains hallucinations. The article {{link:BLG-10178}} defines common AI terms.
+
+## Frequently asked questions
+
+**Why does an LLM sometimes return invalid JSON?**
+
+The model predicts text, not data structures. Extra prose, trailing commas or cut off output can all break strict JSON parsing rules.
+
+**What should the prompt include for JSON output?**
+
+State the exact shape, name every field and its type, give one short example, and say to return JSON only with no extra text.
+
+**How do you handle a reply that fails parsing?**
+
+Catch the error, then retry with a repair prompt that shows the problem. Cap the retries so a bad reply cannot loop forever.
+
+**Is parsing enough, or do you need validation too?**
+
+You need both. Parsing checks syntax. Validation checks that required fields exist and hold sensible types and values.
+
+**Do structured output features remove the need for checks?**
+
+They reduce failures a lot, but checks still matter. Truncation and wrong values can survive, so keep parsing and validation in place.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

@@ -1,0 +1,210 @@
+---
+id: BLG-12891
+title: "How to Fix \"npm error code EUSAGE\" When npm ci Cannot Find a Lockfile"
+slug: how-to-fix-npm-error-code-eusage-when-npm-ci-cannot-find-a-lockfile
+description: "Fix npm error code EUSAGE from npm ci by generating package-lock.json with a normal install, committing it, then rerunning the clean install."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+articleType: "Fix an error"
+topics: ["npm ci error", "package-lock.json", "ci install"]
+entities: ["npm ci", "EUSAGE", "lockfile", "package.json"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "npm ci eusage missing package lock file ci"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does npm error code EUSAGE mean with npm ci?"
+    a: "It means npm ci was used in a way it does not support. The common cause is a missing package-lock.json file in the project folder."
+  - q: "How do I create package-lock.json?"
+    a: "Run npm install in the project folder. npm resolves the dependencies and writes package-lock.json beside package.json."
+  - q: "Should package-lock.json be committed to git?"
+    a: "Yes, for applications. Committing the lockfile lets npm ci install the exact same versions on every machine and in every pipeline run."
+  - q: "What is the difference between npm install and npm ci?"
+    a: "npm install resolves versions and can update the lockfile. npm ci deletes node_modules and installs exactly what the lockfile records, without changing it."
+  - q: "Why does npm ci fail in CI but work on my machine?"
+    a: "Your machine has the lockfile locally, but it was never committed. The CI checkout has only committed files, so npm ci finds no lockfile there."
+---
+When npm ci fails with "npm error code EUSAGE", the project has no package-lock.json for the clean install to follow. Run a normal npm install once to generate the lockfile, commit that file, and npm ci will work locally and in your pipeline. The error and the fix were both reproduced for real in a temporary folder for this article, and the exact output is quoted below.
+
+This error usually appears in a CI pipeline, minutes after you pushed code that worked on your own machine. That timing is the clue. Your machine has a lockfile sitting in the project folder. The pipeline checks out only committed files, and if the lockfile was never committed, the pipeline folder has package.json and nothing for npm ci to read.
+
+The course {{link:CRS-0013}} covers the terminal basics behind these commands. A missing file install error is explained in {{link:BLG-10090}}, a missing node command is covered in {{link:BLG-10091}}, and what CI and CD mean sits in {{link:BLG-10138}}.
+
+<KeyFacts facts={[
+  { label: "Error code", value: "EUSAGE from npm ci" },
+  { label: "Root cause", value: "No package-lock.json in the project" },
+  { label: "Fix command", value: "npm install, then commit the lockfile" },
+  { label: "Practice result", value: "Error reproduced, then ci passed" },
+  { label: "npm ci promise", value: "Exact lockfile versions, no changes" },
+  { label: "Golden rule", value: "Commit the lockfile with package.json" },
+]} />
+
+## What npm ci is trying to do
+
+The ci command stands for clean install. According to the npm documentation, it installs from the lockfile only, deletes the existing node_modules folder first, and never writes to package.json or the lockfile. If the lockfile and package.json disagree, it errors instead of guessing.
+
+That strictness is the point. A pipeline should install the exact versions you tested, not whatever versions happen to be newest that morning. The lockfile records those exact versions, including every nested dependency.
+
+Without a lockfile, there is nothing exact to follow. npm ci refuses to improvise, and reports the refusal as a usage error, EUSAGE. The message sounds like you typed the command wrong. In this case you typed it right, in a folder that is missing a file.
+
+How a CI and CD pipeline works step by step is covered in {{link:BLG-10139}}. Building a first pipeline with GitHub Actions is explained in {{link:BLG-11391}}.
+
+## Reproducing the error for real
+
+The practice folder held one file, a minimal package.json with a name, a version and the private flag. No dependencies, no lockfile. Running the clean install there produced the error exactly as pipelines show it.
+
+```bash
+npm ci
+```
+
+The output began with these lines, and the command exited with code 1.
+
+```text
+npm error code EUSAGE
+npm error
+npm error The `npm ci` command can only install with an existing package-lock.json or
+npm error npm-shrinkwrap.json with lockfileVersion >= 1. Run an install with npm@5 or
+npm error later to generate a package-lock.json file, then try again.
+```
+
+Read the message closely, because it contains the whole fix. It names the two files it accepts, package-lock.json or npm-shrinkwrap.json. It states the minimum lockfile version. Then it tells you the remedy in plain words: run an install to generate the lockfile, then try again.
+
+After the error, the folder still held only package.json. The failed command created nothing and changed nothing, which matches the clean install promise. A usage error is npm refusing to start, not npm failing halfway.
+
+<DataTable caption="npm install compared with npm ci" columns={["Behaviour", "npm install", "npm ci"]} rows={[["Reads lockfile", "Yes, and may update it", "Yes, and never updates it"], ["Works without lockfile", "Yes, creates one", "No, fails with EUSAGE"], ["Deletes node_modules first", "No", "Yes"], ["Changes package.json", "Only when adding packages", "Never"], ["Best place", "Local development", "CI pipelines and clean setups"]]} />
+
+## Worked example: generating the lockfile and rerunning ci
+
+The fix follows the error message literally. In the same practice folder, a lockfile only install generated package-lock.json without touching anything else. In a normal project you would simply run npm install, which also fills node_modules.
+
+```bash
+npm install --package-lock-only
+ls
+```
+
+The output was exactly this.
+
+```text
+up to date, audited 1 package in 368ms
+
+found 0 vulnerabilities
+package-lock.json
+package.json
+```
+
+The new lockfile recorded the project name, version and lockfile version 3, with an empty dependency tree because the practice project has no dependencies. In a real project it would list every package with its exact version and download address.
+
+With the lockfile present, the clean install ran cleanly in the same folder.
+
+```bash
+npm ci
+```
+
+```text
+up to date, audited 1 package in 319ms
+
+found 0 vulnerabilities
+```
+
+Same folder, same command, opposite result. The only difference was the presence of package-lock.json. That is the whole diagnosis confirmed: EUSAGE here means missing lockfile, and generating plus committing the lockfile is the complete fix.
+
+<Callout type="warning" title="Generating the lockfile is only half the fix">
+  The pipeline cannot see a lockfile that exists only on your machine. Commit package-lock.json to git and push it, or the next pipeline run will fail with the same EUSAGE error.
+</Callout>
+
+## Making the fix stick in your project and pipeline
+
+In a real project, run npm install in the project root, the folder holding package.json. Check that package-lock.json appears beside it. Then commit both files together, so the pair always travels as one unit.
+
+Check your ignore rules too. Some project templates ignore the lockfile by mistake. If git status does not show package-lock.json as a new file after the install, look at the ignore file before assuming the install failed. A lockfile that git ignores will never reach the pipeline.
+
+Then rerun the pipeline step. The checkout now includes the lockfile, npm ci deletes any stale node_modules, and installs the recorded versions. If it still fails, read the new message carefully. A disagreement between package.json and the lockfile produces a different error, and the remedy is a fresh local install so the two files agree again, followed by committing both.
+
+Why npm install adds hundreds of files to a project is explained in {{link:BLG-10493}}. An outdated lockfile error in a different package manager is covered in {{link:BLG-12490}}.
+
+## When the lockfile exists but ci still refuses
+
+Three variations are worth knowing. First, an old lockfile with a lockfile version below 1 is rejected with the same message. A modern npm install upgrades it when it regenerates the file.
+
+Second, running npm ci in the wrong folder looks identical to a missing lockfile. If your pipeline changes into a subfolder, or the project lives in a subfolder of the repository, the command must run where package.json and the lockfile actually sit. Printing the folder contents in the pipeline log settles this in seconds.
+
+Third, a shrinkwrap file also satisfies the command. npm-shrinkwrap.json is the published form of the lockfile, used mainly by packages that ship to others. For an application, package-lock.json is the normal file, and having both is unnecessary.
+
+Install failures with conflicting versions are a separate family, covered in {{link:BLG-10294}}. Permission errors on global installs are explained in {{link:BLG-10094}}.
+
+## Keeping installs reproducible after the fix
+
+The lockfile only helps if it stays current. When you add, remove or update a package locally, the install updates the lockfile in the same moment. Commit that change with the code change that needed it. Reviewers can then see exactly which versions moved.
+
+Avoid editing the lockfile by hand. It is a generated record, and hand edits create disagreements that npm ci will reject. If the file looks wrong, delete node_modules, run a fresh install, and let npm rewrite it.
+
+Treat a pipeline that falls back to npm install as a smell. It hides missing lockfiles and lets versions drift between runs. The strict failure you just fixed is protecting you from the much harder bug where the pipeline installs different code from the code you tested.
+
+A hanging install is covered in {{link:BLG-10490}}, and a package that cannot be found is explained in {{link:BLG-11090}}.
+
+## Reading the rest of the error output
+
+The first lines of the error carry the diagnosis, but the lines after them are worth one read. npm prints a short usage summary for the ci command, listing its options. That summary appears for every usage error, so its presence does not mean you typed a wrong flag. Beginners sometimes chase the options list, adding flags at random, when the real problem is the missing file named in the first lines.
+
+The final line points to a debug log file on your machine. That log records the command, the folder it ran in and the exact failure. In a pipeline, the equivalent evidence is the job log plus a listing of the checked out files. Comparing that listing with your local folder usually reveals the missing lockfile in seconds, because package.json is present and package-lock.json is not.
+
+A useful habit is to print the folder contents as an early pipeline step while debugging install failures. One listing line settles questions about working directories, missing files and ignore rules at the same time. Remove the extra step once the pipeline is green, or keep it if your team finds the evidence helpful during future failures.
+
+Also note the exit code. The failed clean install exited with code 1, which is how the pipeline knew to stop. A command that prints an error but exits with code 0 would let the pipeline continue into stranger failures later. Checking exit codes is part of reading install errors well, and it separates a refused command from a half finished one.
+
+## Common mistakes
+
+### 1. Generating the lockfile but never committing it
+
+The local fix works and the pipeline keeps failing. The lockfile must be in git for the checkout to contain it.
+
+### 2. Ignoring the lockfile in git
+
+An ignore rule for package-lock.json silently blocks the fix. Check git status after installing, and remove the rule for applications.
+
+### 3. Running npm ci in the wrong folder
+
+The command looks for the lockfile beside package.json in the current folder. A pipeline working directory mistake produces the same EUSAGE message.
+
+### 4. Switching the pipeline to npm install
+
+That silences the error and gives up exact versions. Fix the missing file instead of weakening the install.
+
+### 5. Editing package.json without reinstalling
+
+Hand edits make package.json and the lockfile disagree, and npm ci rejects the pair. Run an install after editing, then commit both files.
+
+## Go deeper
+
+Read the clean install reference: [npm ci on the npm docs](https://docs.npmjs.com/cli/v10/commands/npm-ci/)
+
+Read what the lockfile records: [package-lock.json on the npm docs](https://docs.npmjs.com/cli/v10/configuring-npm/package-lock-json/)
+
+Continue with {{link:CRS-0013}}, {{link:BLG-10138}} and {{link:BLG-10139}}. Practise by making a temporary folder with a small package.json, running npm ci to see EUSAGE, then installing once and running npm ci again to watch it pass.
+
+## Frequently asked questions
+
+**What does npm error code EUSAGE mean with npm ci?**
+
+It means npm ci was used in a way it does not support. The common cause is a missing package-lock.json file in the project folder.
+
+**How do I create package-lock.json?**
+
+Run npm install in the project folder. npm resolves the dependencies and writes package-lock.json beside package.json.
+
+**Should package-lock.json be committed to git?**
+
+Yes, for applications. Committing the lockfile lets npm ci install the exact same versions on every machine and in every pipeline run.
+
+**What is the difference between npm install and npm ci?**
+
+npm install resolves versions and can update the lockfile. npm ci deletes node_modules and installs exactly what the lockfile records, without changing it.
+
+**Why does npm ci fail in CI but work on my machine?**
+
+Your machine has the lockfile locally, but it was never committed. The CI checkout has only committed files, so npm ci finds no lockfile there.

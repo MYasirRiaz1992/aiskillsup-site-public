@@ -1,0 +1,207 @@
+---
+id: BLG-13067
+title: "How to Stop Double Bookings in PostgreSQL by Locking Rows with SELECT FOR UPDATE"
+slug: how-to-stop-double-bookings-in-postgresql-by-locking-rows-with-select-for-update
+description: "Lock the seat row inside a PostgreSQL transaction while a booking is checked and saved so two buyers cannot claim the same seat."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "Tutorial"
+topics: ["PostgreSQL row locking", "SELECT FOR UPDATE", "double booking", "transactions"]
+entities: ["PostgreSQL", "SELECT FOR UPDATE", "transaction", "row lock"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql select for update lock rows double booking"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does checking then updating fail without a lock?"
+    a: "Two buyers can both read the seat as free before either writes. Both checks pass, and both bookings save for the same seat."
+  - q: "How long does the row lock last?"
+    a: "The lock lasts until the transaction commits or rolls back. Keep the transaction short so other buyers are not kept waiting."
+  - q: "What does the second buyer experience?"
+    a: "The second transaction waits at the locking read. After the first commits, it sees the seat as booked and can reject politely."
+  - q: "Should you also add a unique constraint?"
+    a: "Yes, where the rules allow one. A constraint is a final guard that rejects duplicates even if application code has a bug."
+  - q: "What is NOWAIT used for?"
+    a: "NOWAIT makes the locking read fail at once instead of waiting. It suits cases where a fast rejection beats a short wait."
+---
+Lock the seat row with SELECT FOR UPDATE inside a transaction, then check and save the booking before committing. A second buyer targeting the same seat waits at the lock instead of racing you. When the first transaction commits, the second sees the seat as taken. This guide was checked on 2026-12-15 against the official PostgreSQL docs.
+
+Double bookings are a timing bug, not a logic bug. Each buyer runs correct looking code. The failure appears only when two requests overlap. That overlap is guaranteed eventually on any popular seat, room or appointment slot.
+
+The SQL course {{link:CRS-0032}} covers the foundations used here. Relational database ideas are explained in {{link:BLG-10066}}. Safe inserts and updates are covered in {{link:BLG-10235}}, and joins in {{link:BLG-10033}}.
+
+<KeyFacts facts={[
+  { label: "Lock syntax", value: "SELECT ... FOR UPDATE" },
+  { label: "Lock scope", value: "The selected seat row" },
+  { label: "Lock release", value: "Commit or rollback" },
+  { label: "Second buyer", value: "Waits, then sees seat taken" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why check then update races
+
+The naive booking flow reads the seat, checks it is free, then updates it. Between the read and the update, another transaction can do the same. Both reads see a free seat. Both updates succeed, and one seat now has two owners.
+
+This gap between checking and writing is the whole problem. Faster code only shrinks the gap, never removes it. Under load, gaps get hit. Correctness must come from the database, not from hoping requests miss each other.
+
+Application level locks in one server process do not solve it either. Two app servers hold separate memory and separate locks. The database is the one place all buyers share. Locking there covers every server at once.
+
+Transactions are explained in {{link:BLG-10825}}. Undoing changes safely appears in {{link:BLG-10866}}. Locking builds directly on transaction understanding.
+
+## What SELECT FOR UPDATE actually does
+
+Adding FOR UPDATE to a select locks the returned rows for your transaction. Other transactions that try to lock or update those rows must wait. Plain reads without locking can still see the last committed version. The lock guards writers, not readers.
+
+The lock releases when your transaction ends. Commit publishes your booking and frees the row. Rollback discards your changes and also frees the row. Either way, waiting transactions then proceed and see the final state.
+
+That waiting is the feature, not a side effect. The second buyer pauses at the locking read. After release, that read returns the updated row. Your code then sees the seat as booked and rejects with a clear message.
+
+Filtering rows with WHERE is covered in {{link:BLG-10032}}. Keys are explained in {{link:BLG-10236}}. Locking by primary key targets exactly one seat row.
+
+## Design the booking transaction step by step
+
+Start the transaction, then lock the seat row by its id. Check the booked marker on the locked row. If free, update it with the buyer details and commit. If taken, roll back or commit without changes and tell the buyer plainly.
+
+Keep everything between lock and commit as short as possible. Do not call payment services or send email while holding the lock. Those slow calls block every other buyer for that seat. Reserve first, then do slow work after commit, or model holds explicitly.
+
+Handle errors by rolling back. A failed transaction must never leave a half saved booking. Database drivers usually roll back on connection loss, but explicit handling is clearer. Test the failure path, not only the happy path.
+
+Insert and update safety is covered in {{link:BLG-10235}}. SQL basics appear in {{link:BLG-10031}}. Small careful statements beat clever ones in booking code.
+
+<DataTable caption="Two buyers, one seat, with locking" columns={["Step", "Buyer one", "Buyer two"]} rows={[["Lock seat row", "Lock granted", "Waits at lock"], ["Check seat state", "Seat is free", "Still waiting"], ["Save and commit", "Booking saved, lock released", "Lock granted, sees booked"], ["Outcome", "Seat confirmed", "Polite rejection"]]} />
+
+## Worked example: booking seat A1 once
+
+No PostgreSQL server was available while writing this guide. The SQL follows the official PostgreSQL docs checked on 2026-12-15. The booking logic was modelled in SQLite: the first buyer booked seat A1, the second was rejected, and seat A2 stayed free.
+
+```sql
+BEGIN;
+
+SELECT id, label, booked_by
+FROM seats
+WHERE id = 1
+FOR UPDATE;
+
+-- Application checks booked_by here.
+-- If it is NULL, run the update below.
+-- If it is set, roll back and reject.
+
+UPDATE seats
+SET booked_by = 'Ana'
+WHERE id = 1;
+
+COMMIT;
+```
+
+The SQLite model used a guarded update that only succeeds while the seat is free. Ana booked successfully. Ben then tried the same seat and was rejected because it was taken. Final state showed A1 booked by Ana and A2 still free.
+
+That model proves the check logic, not PostgreSQL locking itself. Lock waiting behaviour needs a real PostgreSQL server with two sessions. Run that test in your own environment before shipping booking code. Two terminal sessions make the wait visible.
+
+Grouping and counting bookings is covered in {{link:BLG-10232}}. Aggregate functions appear in {{link:BLG-10233}}. Reports should read committed bookings, not in flight attempts.
+
+<Callout type="warning" title="Keep the locked section short">
+  Never wait on email, payments or user input while holding a row lock. Lock, check, write and commit quickly. Slow work belongs outside the transaction.
+</Callout>
+
+## Add a unique constraint as the final guard
+
+Locking handles the race when code follows the pattern. A unique constraint handles the day code does not. If each seat can have one active booking, enforce that shape in the schema. The database then rejects duplicates no matter which path writes them.
+
+Constraints also document the rule where future developers will see it. Application checks can be bypassed by scripts and admin tools. Schema rules cannot. Defence in depth is cheap here and pays out during incidents.
+
+Design the constraint around your real rules. A seat booked once per event needs uniqueness across seat and event together. A room booked per night needs date range care beyond a simple unique key. Model the rule you actually mean.
+
+Duplicate rows and finding them is covered in {{link:BLG-10308}}. Indexes are explained in {{link:BLG-10665}}. Unique constraints use indexes under the hood.
+
+## Waiting, NOWAIT and lock timeouts
+
+By default, a locking read waits until the row frees. Short waits are fine for bookings. Long waits usually mean a stuck transaction or slow code holding locks. Monitoring lock waits reveals those problems early.
+
+NOWAIT changes waiting into an immediate error. That suits interfaces that prefer a fast retry message. The application catches the error and asks the buyer to try again. Choose waiting or failing based on user experience, not habit.
+
+SKIP LOCKED serves queue like work instead. Workers claim the next free row without queueing behind each other. Booking a specific seat is not queue work, because the buyer wants that seat. Use the right variant for the job.
+
+Query ordering habits appear in {{link:BLG-10465}}. Limit and offset are covered in {{link:BLG-11028}}. Queue claims often combine ordering with skip locked.
+
+## Deadlocks and lock ordering
+
+Deadlocks happen when transactions lock rows in opposite orders. Each waits for the other, and PostgreSQL aborts one to break the cycle. Booking several seats at once raises this risk. Lock seats in a consistent order, such as ascending id, in every transaction.
+
+Consistent ordering is a team rule, not a personal preference. One code path locking in reverse can deadlock against all others. Document the order where booking code lives. Review new paths against it.
+
+When a deadlock abort happens, retry the whole transaction. The booking either succeeds cleanly on retry or finds seats taken. Partial retries inside a broken transaction do not work. Whole transaction retry is the safe unit.
+
+Joining three tables is covered in {{link:BLG-10307}}. Window functions appear in {{link:BLG-10306}}. Booking reports often need both.
+
+## Test with two real sessions
+
+Open two database sessions against a test database. In the first, begin and lock the seat row without committing. In the second, run the same locking read and watch it wait. Commit the first session and watch the second return the booked row.
+
+That five minute test teaches more than pages of theory. You see waiting, release and final state with your own eyes. Repeat it with a rollback to see the seat stay free. Both endings should feel boring and predictable.
+
+Automate the test if bookings matter to revenue. Concurrent tests are harder to write, but a simple two session script is enough. Run it whenever booking code changes. Race fixes deserve regression protection.
+
+SQL mistakes for beginners are covered in {{link:BLG-11030}}. A cheat sheet of everyday queries appears in {{link:BLG-10035}}. Locking joins that everyday toolkit for booking work.
+
+## Holds and expiry need explicit modelling
+
+Many booking systems hold a seat while payment completes. A hold is a state with an expiry time, not a long held lock. Store the hold owner and expiry in the row, then release expired holds in a cleanup job. Row locks protect the moment of claiming the hold, while the hold itself lives as data. That split keeps transactions short and behaviour understandable for support staff.
+
+## Common mistakes
+
+### 1. Checking without locking
+
+A plain select followed by update leaves the race open. Both buyers can pass the check. Lock the row inside the transaction before checking.
+
+### 2. Holding the lock during slow work
+
+Payment calls and emails inside the transaction block other buyers. Keep the locked section to check, write and commit. Move slow steps outside.
+
+### 3. Locking rows in inconsistent orders
+
+Multi seat bookings locked in different orders invite deadlocks. Always lock in ascending id order. Document the rule for the whole team.
+
+### 4. Relying on locks without constraints
+
+One buggy code path can bypass locking discipline. Add a unique constraint matching the booking rule. The schema becomes the final guard.
+
+### 5. Forgetting rollback on rejection paths
+
+Taken seats and errors must end the transaction cleanly. Roll back or commit without changes on purpose. Dangling transactions hold locks and confuse everyone.
+
+## Go deeper
+
+Read the official PostgreSQL select reference: [PostgreSQL SELECT](https://www.postgresql.org/docs/current/sql-select.html)
+
+Read the official PostgreSQL locking guide: [PostgreSQL explicit locking](https://www.postgresql.org/docs/current/explicit-locking.html)
+
+Then run the two session test on a scratch database. Watch the second session wait, commit the first, and confirm the rejection path.
+
+## Frequently asked questions
+
+**Why does checking then updating fail without a lock?**
+
+Two buyers can both read the seat as free before either writes. Both checks pass, and both bookings save for the same seat.
+
+**How long does the row lock last?**
+
+The lock lasts until the transaction commits or rolls back. Keep the transaction short so other buyers are not kept waiting.
+
+**What does the second buyer experience?**
+
+The second transaction waits at the locking read. After the first commits, it sees the seat as booked and can reject politely.
+
+**Should you also add a unique constraint?**
+
+Yes, where the rules allow one. A constraint is a final guard that rejects duplicates even if application code has a bug.
+
+**What is NOWAIT used for?**
+
+NOWAIT makes the locking read fail at once instead of waiting. It suits cases where a fast rejection beats a short wait.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

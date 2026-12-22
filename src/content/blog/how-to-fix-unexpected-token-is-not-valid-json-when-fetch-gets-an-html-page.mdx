@@ -1,0 +1,219 @@
+---
+id: BLG-12686
+title: "How to Fix \"Unexpected token '<' is not valid JSON\" When fetch Gets an HTML Page"
+slug: how-to-fix-unexpected-token-is-not-valid-json-when-fetch-gets-an-html-page
+description: "Fix the JavaScript unexpected token is not valid JSON fetch error by checking the response status and content type before calling the json method."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+articleType: "Fix an error"
+topics: ["JavaScript fetch JSON error", "unexpected token not valid JSON", "fetch response status check"]
+entities: ["JavaScript", "fetch", "JSON", "SyntaxError"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "javascript unexpected token doctype not valid json fetch"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What causes unexpected token is not valid JSON in fetch?"
+    a: "The server returned an HTML page instead of JSON, often a styled error page. The json method tries to parse markup as JSON and fails on the first angle bracket."
+  - q: "Why does fetch not throw on a 404 response?"
+    a: "Fetch only rejects on network failure. A 404 response is still a successful delivery, so your code must check the status or the ok flag before parsing the body."
+  - q: "How do you check a fetch response before parsing JSON?"
+    a: "Check response ok first and throw with the status if it is false. Then check the content type header includes application json before calling the json method."
+  - q: "How do you debug what the server actually returned?"
+    a: "Read the body as text once and log the first part, along with status and content type. The text usually reveals an error page, a login page or a wrong address."
+  - q: "What are common causes of an HTML response from an API?"
+    a: "A wrong path, a missing trailing part, an expired session redirecting to a login page, or a server error page. All return markup where JSON was expected."
+---
+The unexpected token is not valid JSON error means fetch received an HTML page where your code expected JSON data. The json method tried to parse markup and failed on the first angle bracket. Check the response status and content type before parsing, and fix the address or session that produced the HTML page.
+
+Every example in this article was run in Node 24 on `2026-12-15` against a local test server, and the outputs shown are exact. One honest limit first. That local server is a stand in for a real API. It returns the same shapes, a JSON success and an HTML error page, without touching any live service.
+
+The course {{link:CRS-0011}} teaches fetch and APIs. Calling an API in {{link:BLG-10047}} explains the fetch steps, {{link:BLG-10089}} fixes failed fetch errors, and {{link:BLG-10246}} explains JSON itself. Start there if promises feel new.
+
+<KeyFacts facts={[
+  { label: "Error", value: "SyntaxError unexpected token, not valid JSON" },
+  { label: "Cause", value: "HTML page parsed as JSON" },
+  { label: "Usual source", value: "Wrong path returns a styled 404 page" },
+  { label: "Main fix", value: "Check status and content type first" },
+  { label: "Debug move", value: "Read body as text and log it" },
+  { label: "Tested in", value: "Node 24, local server, 2026-12-15" },
+]} />
+
+## Why fetch hands you an HTML page
+
+Fetch asks a server for a resource and delivers whatever comes back. When the address is wrong, many servers reply with a friendly error page, complete with styling and navigation. That page is HTML markup. Your code, expecting JSON, passes the markup to the json method, and the parser chokes on the opening angle bracket of the document type declaration.
+
+The error message names that bracket as the unexpected token. It is a SyntaxError, the same family as broken code, because JSON parsing is grammar checking. Markup grammar and JSON grammar share almost nothing, so parsing fails at the very first character. The failure is instant and total, which is actually helpful. It tells you the body is not JSON at all, rather than JSON with a small flaw.
+
+Other HTML sources hide in real apps. An expired session may redirect API calls to a login page, which returns markup with a success status. A server crash may return a styled error page. A missing route in a single page app may return the app shell itself. All of them produce this same error, so the debugging path is always the same. Inspect what actually arrived.
+
+## Reproduce the error against a local server
+
+A tiny local server makes the problem concrete. One path returns JSON. Every other path returns an HTML error page with status 404. Fetching the wrong path and calling json reproduces the exact error, with no live service involved.
+
+```javascript
+import { createServer } from "node:http";
+
+const server = createServer((req, res) => {
+  if (req.url === "/api/students") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ name: "Ayesha", score: 92 }));
+  } else {
+    res.writeHead(404, { "content-type": "text/html" });
+    res.end("<!DOCTYPE html><html><body><h1>404 Not Found</h1></body></html>");
+  }
+});
+```
+
+The test then fetched a singular student path instead of the plural students path. One missing letter changed the route. The server answered with the HTML page, and parsing failed.
+
+```text
+bad status 404 ok false type text/html
+SyntaxError: Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+```
+
+That second line is the exact error from the title, captured for real. Notice the status line above it. The response already announced the problem through its status and content type. Code that reads those signals never reaches the parser with markup in hand.
+
+Parsing the markup string directly gives the same message, which confirms the parser is the messenger, not the culprit. JSON in {{link:BLG-10246}} explains the grammar the parser enforces, and promises in {{link:BLG-10214}} explain where the rejection surfaces.
+
+## Why fetch does not throw on a 404
+
+Beginners expect fetch to fail loudly on error statuses. It does not. Fetch rejects its promise only when the network itself fails, such as a dead connection or a blocked request. A 404 response was delivered successfully, so the promise resolves and your code receives the error page as if it were data.
+
+That design puts status checking on you. The response object carries the status number and an ok flag that is true for success statuses. Reading them is one line. Skipping them is how HTML pages reach the JSON parser. Failed fetch in {{link:BLG-10089}} covers the network family, which is a different failure with a different message.
+
+Think of fetch as a courier. The courier promises to bring back whatever the address returns, including a note saying nobody lives there. Judging the contents is your job. The ok flag is the courier pointing at the note. Ignoring it and opening the envelope as data is the bug.
+
+## Fix: check status, then content type, then parse
+
+The robust pattern wraps fetch in a helper. It throws a clear error for bad statuses, verifies the content type promises JSON, and only then parses. Callers receive data or a meaningful failure, never a parser mystery.
+
+```javascript
+async function loadJson(url) {
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error("Request failed with status " + res.status);
+  }
+  const type = res.headers.get("content-type") || "";
+  if (!type.includes("application/json")) {
+    throw new Error("Expected JSON but got " + type);
+  }
+  return res.json();
+}
+```
+
+Run against the local server, the wrong path now fails with a clear status message, and the right path returns the student data. Both outputs below are exact.
+
+```text
+loadJson bad: Request failed with status 404
+loadJson good: { name: 'Ayesha', score: 92 }
+```
+
+The status check catches error pages. The content type check catches the sneakier case, a login page or app shell delivered with a success status. Together they guarantee the parser only sees bodies that claim to be JSON. Async code in {{link:BLG-10215}} explains the await shapes, and calling an API in {{link:BLG-10047}} builds the same helper step by step.
+
+<Callout type="tip" title="Never parse before you check">
+  Status first, content type second, json third. That order turns a cryptic parser error into a clear message naming the real problem.
+</Callout>
+
+## Debug by reading the body as text
+
+When the cause is unclear, read the body as text and look at it. A body can be consumed once, so choose text instead of json while debugging. Log the status, the content type and the first part of the text. The truth is usually visible in one glance.
+
+An error page announces the wrong path. A login page announces an expired session. An app shell announces a routing fallback swallowing your API path. Each sighting points at a different fix, and none of them is in the parser. String methods in {{link:BLG-10213}} help trim the log output, and mistakes in {{link:BLG-10018}} collect similar inspection habits.
+
+Remove the debug logging before shipping, or keep it behind a flag. Response bodies can contain private data, and consoles have long memories. Log shapes and statuses in production, not contents.
+
+## Fix the address and the session behind the page
+
+Checks protect your code, but the HTML still signals a real problem to solve. Compare the requested address with the API documentation character by character. Plural against singular, version segments and trailing parts are classic mismatches. Confirm the base address points at the API host, not the website host that serves pages.
+
+If the body is a login page, the session expired or credentials were not sent. Refresh the login, include credentials where the API requires them, and retry once. If the body is a server error page with a 500 status, the bug is on the server, and your clear status error is the right report to send its owners. Event listeners in {{link:BLG-10217}} often trigger these calls, so a retry button can reuse the same helper.
+
+<DataTable
+  caption="HTML instead of JSON situations checked here"
+  columns={["What arrived", "Status clue", "Fix"]}
+  rows={[
+    ["Styled 404 page", "Status 404, ok false", "Correct the path"],
+    ["Login page", "Status 200, type text html", "Refresh session, resend"],
+    ["App shell page", "Status 200, type text html", "Fix routing or base address"],
+    ["Server error page", "Status 500, ok false", "Report to server owners"],
+    ["Real JSON data", "Status 200, type application json", "Parse and use the data"],
+  ]}
+  source="Local server run in Node 24 on 2026-12-15"
+/>
+
+## Worked example: a student list that fails clearly
+
+A course page loads a student list from an API. The first version fetched a singular path by mistake and called json at once. Readers saw a broken page, and the console showed the unexpected token error. Nothing in the message mentioned the address, so debugging wandered.
+
+The repaired version uses the loadJson helper. The wrong path now throws a status error that the page displays as a friendly retry message. Correcting the path to the plural form returns the data, and the list renders. The same helper then serves every other API call on the page.
+
+```javascript
+try {
+  const student = await loadJson("/api/students");
+  console.log(student.name, student.score);
+} catch (error) {
+  console.warn("Could not load students:", error.message);
+}
+```
+
+Against the local stand in server, the success branch printed the name and score. The failure branch was proven with the wrong path earlier. What is JavaScript in {{link:BLG-10010}} sets the scene for this code, and the fetch course {{link:CRS-0011}} practises the pattern end to end.
+
+Notice what changed for readers. A parser mystery became either data or a clear message. That is the whole value of checking before parsing. The bug in the address still needed fixing, but now the code pointed straight at it.
+
+## Common mistakes
+
+### 1. Calling json without checking the status
+
+Fetch resolves on error statuses. Without an ok check, error pages flow into the parser and produce this misleading message.
+
+### 2. Trusting a success status alone
+
+Login pages and app shells arrive with success statuses. The content type check catches those HTML impostors.
+
+### 3. Debugging the parser instead of the response
+
+The parser is the messenger. Log status, content type and body text to see what the server truly sent, as {{link:BLG-10246}} grammar knowledge confirms.
+
+### 4. Reading the body twice while debugging
+
+A response body is consumed once. Choose text or json for that response, not both in sequence.
+
+### 5. Leaving body logging in production
+
+Bodies may hold private data. Log statuses and shapes after launch, not contents.
+
+## Go deeper
+
+The official [MDN fetch guide](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch), checked on `2026-12-15`, explains status checking and response handling. The official [MDN Response json documentation](https://developer.mozilla.org/en-US/docs/Web/API/Response/json), checked on `2026-12-15`, documents the parsing method and its failures.
+
+On this site, continue with {{link:BLG-10047}} for calling an API, {{link:BLG-10089}} for failed fetch, and {{link:BLG-10246}} for JSON basics. The course {{link:CRS-0011}} practises fetch with exercises.
+
+## Frequently asked questions
+
+**What causes unexpected token is not valid JSON in fetch?**
+
+The server returned an HTML page instead of JSON, often a styled error page. The json method tries to parse markup as JSON and fails on the first angle bracket.
+
+**Why does fetch not throw on a 404 response?**
+
+Fetch only rejects on network failure. A 404 response is still a successful delivery, so your code must check the status or the ok flag before parsing the body.
+
+**How do you check a fetch response before parsing JSON?**
+
+Check response ok first and throw with the status if it is false. Then check the content type header includes application json before calling the json method.
+
+**How do you debug what the server actually returned?**
+
+Read the body as text once and log the first part, along with status and content type. The text usually reveals an error page, a login page or a wrong address.
+
+**What are common causes of an HTML response from an API?**
+
+A wrong path, a missing trailing part, an expired session redirecting to a login page, or a server error page. All return markup where JSON was expected.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

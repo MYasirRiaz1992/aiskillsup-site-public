@@ -1,0 +1,217 @@
+---
+id: BLG-12672
+title: "How to Run a Nightly Cleanup Job with a Cloudflare Workers Cron Trigger"
+slug: how-to-run-a-nightly-cleanup-job-with-a-cloudflare-workers-cron-trigger
+description: "Schedule a Cloudflare Worker with a cron trigger to delete expired guest sessions nightly, test it safely and check the run in logs."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+articleType: "Tutorial"
+topics: ["Cloudflare Workers", "cron trigger", "scheduled cleanup"]
+entities: ["Cloudflare Workers", "Wrangler", "cron"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "cloudflare workers cron trigger scheduled cleanup job"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What time zone do Workers cron triggers use?"
+    a: "Cron triggers run in UTC. Convert your local night time to UTC before writing the schedule, and remember that daylight saving shifts the local result."
+  - q: "How do you test a scheduled Worker before waiting a day?"
+    a: "Use the local development test route for scheduled events, or run the handler logic with sample data. Check the logs for the expected deletion count."
+  - q: "What should the cleanup handler delete?"
+    a: "Only records that are clearly expired, such as guest sessions past their expiry time. Keep the rule narrow, logged and easy to audit."
+  - q: "Can one Worker have more than one cron schedule?"
+    a: "Yes. You can list several cron expressions. The handler receives the schedule that fired, so it can choose the right job."
+  - q: "What happens if the cleanup job fails one night?"
+    a: "The next scheduled run tries again. Design the job so a repeated run is safe, and check logs so repeated failures do not hide."
+---
+To run a nightly cleanup job on Cloudflare Workers, add a cron trigger to your Wrangler configuration and export a `scheduled` handler from your Worker. Cloudflare then calls that handler on your schedule, for example at two in the morning UTC every day. Inside the handler, delete expired guest sessions and log how many rows went away.
+
+Honest limits first. Wrangler is not installed in this writing workspace and no Cloudflare account was used here, so nothing was deployed and no dashboard output is claimed. The configuration shape was validated locally as TOML, and the cleanup logic was run in Node with sample data. The platform steps follow the official Cloudflare documentation checked on `2026-12-15`.
+
+The course {{link:CRS-0001}} explains how websites and servers fit together. Read {{link:BLG-10074}} for what Cloudflare is, {{link:BLG-10073}} for deploying a website, and {{link:BLG-10054}} for backend basics such as servers and databases. This tutorial assumes you already have a small Worker project that deploys successfully.
+
+<KeyFacts facts={[
+  { label: "Schedule lives in", value: "Wrangler configuration triggers section" },
+  { label: "Handler name", value: "scheduled, exported from the Worker" },
+  { label: "Time zone", value: "UTC for all cron triggers" },
+  { label: "Example schedule", value: "Daily at 02:00 UTC" },
+  { label: "Safety rule", value: "Delete only clearly expired records" },
+  { label: "Tested here", value: "Config shape and Node logic test" },
+]} />
+
+## Why guest sessions need a cleanup job
+
+Guest sessions pile up quietly. Every visitor who starts a basket, a quiz or a draft may create a session record. Most guests never return. Without cleanup, the table grows forever, queries slow down, and backups carry dead weight. A nightly job keeps the table honest.
+
+Cleanup is also a data care habit. Session records can hold identifiers and activity traces. Keeping them only as long as needed reduces what you store about people who never signed up. The expiry rule should come from your product decision, not from whatever the job happens to delete.
+
+The job itself is small. Find sessions whose expiry time has passed. Delete them. Log the count. The engineering care sits around that core, in scheduling, testing, logging and safe repetition. Those surrounding habits are the real subject of this tutorial.
+
+## The cron expression, field by field
+
+A cron expression has five fields. They are minute, hour, day of month, month and day of week. A star means every value for that field. The expression in this tutorial reads as minute zero, hour two, and stars after that. In plain words, it runs at two in the morning, every day.
+
+```text
+0 2 * * *
+```
+
+Cron triggers on Workers run in UTC. That single fact causes most scheduling surprises. If your team thinks in Pakistan time, two in the morning UTC is seven in the morning local time. Work backwards from the local time you want, convert to UTC, and write that value. Where daylight saving applies, the local clock time of the run will shift twice a year, because UTC does not shift.
+
+Pick a quiet hour for your readers and your database. Nightly cleanup should avoid peak traffic and avoid clashing with backups or other jobs. Write the chosen time and its reason in a comment or team note. Future you will thank present you.
+
+## Declare the trigger in Wrangler configuration
+
+The schedule lives in your Wrangler configuration file, next to the Worker name and entry point. A triggers section holds a list of cron expressions. Deploying the Worker registers the schedule with Cloudflare.
+
+```toml
+name = "nightly-cleanup"
+main = "src/index.js"
+compatibility_date = "2026-12-15"
+
+[triggers]
+crons = ["0 2 * * *"]
+```
+
+This exact configuration shape was parsed and validated locally with a TOML parser on `2026-12-15`. The parser confirmed the name, entry point and cron list, and the cron expression split into the expected five fields. That check proves the file shape is sound. It does not prove a deployment, which needs your account and Wrangler.
+
+Keep configuration in version control with the Worker code. Schedule changes then travel through the same review path as code changes. A schedule edited only in a dashboard is a schedule nobody can audit later. The deployment guide {{link:BLG-10073}} covers the wider habit of repeatable deploys.
+
+## Write the scheduled handler
+
+A Worker that answers web requests exports a fetch handler. A Worker that runs on a schedule also exports a scheduled handler. Cloudflare calls it with an event object, your environment bindings, and a context object. The event carries the cron expression that fired and the scheduled time.
+
+```js
+export default {
+  async scheduled(event, env, ctx) {
+    const now = Date.now();
+    const result = await env.DB
+      .prepare("DELETE FROM guest_sessions WHERE expires_at < ?")
+      .bind(now)
+      .run();
+    console.log("cron", event.cron, "deleted", result.meta.changes);
+  },
+};
+```
+
+The delete statement only touches rows whose expiry has passed. The count of changed rows goes to the log, so each run leaves evidence. Bindings such as the database arrive through the env object, the same way secrets do. Storing those secrets safely is the subject of {{link:BLG-12673}}.
+
+Wrap the work so failures are visible. If the delete throws, log the error with the schedule name before letting it surface. A silent failure repeated nightly is worse than a loud failure once. Your future debugging self needs the log line.
+
+<Callout type="tip" title="Log the count every run">
+  A cleanup job that logs deleted counts turns invisible maintenance into evidence. A sudden jump or a long run of zeros both tell you something changed.
+</Callout>
+
+## Worked example: the cleanup logic in Node
+
+The decision logic was run in Node with two sample sessions. One session had expired and one was still valid. A stand in scheduled function received a fake event with the same cron string and applied the same expiry rule.
+
+```js
+const sessions = [
+  { id: 1, expires: 100 },
+  { id: 2, expires: 9999 },
+];
+async function scheduled(event, env, ctx) {
+  const now = 500;
+  const kept = sessions.filter((s) => s.expires > now);
+  console.log("cron:", event.cron, "deleted:", sessions.length - kept.length, "kept:", kept.length);
+}
+await scheduled({ cron: "0 2 * * *" }, {}, {});
+```
+
+Node printed this exact output:
+
+```text
+cron: 0 2 * * * deleted: 1 kept: 1
+```
+
+One expired session was deleted and one valid session was kept. That is the whole rule, proven on sample data. In the real Worker, the same rule runs as a database delete instead of an array filter. Testing the rule in isolation catches boundary mistakes, such as deleting sessions that expire exactly now, before they reach real data.
+
+Decide your boundary on purpose. A session expiring at the current moment is arguably finished. Whichever side you choose, write it down and test it. Boundary choices made by accident become support tickets later.
+
+<DataTable
+  caption="Parts of a nightly cleanup job and where each lives"
+  columns={["Part", "Where it lives", "Why it matters"]}
+  rows={[
+    ["Cron expression", "Wrangler configuration", "Defines when the job runs"],
+    ["Scheduled handler", "Worker entry file", "Holds the cleanup logic"],
+    ["Expiry rule", "Delete statement condition", "Protects valid sessions"],
+    ["Deleted count log", "Worker logs", "Proves each run worked"],
+    ["Secrets and bindings", "Environment object", "Keeps keys out of code"],
+  ]}
+  source="Cloudflare Workers documentation checked 2026-12-15"
+/>
+
+## Test before you trust the schedule
+
+Waiting a full day to discover a typo is a poor plan. Cloudflare documents local testing for scheduled events during development, so you can trigger the handler on demand while running the Worker locally. Use that route, watch the log line, and confirm the count matches your test data.
+
+Test with data that covers the edges. Include an expired session, a valid session, and a session expiring right at the boundary. Confirm only the expired rows disappear. Then run the handler a second time at once. The second run should delete nothing new and finish cleanly. Safe repetition is called idempotence, and scheduled jobs need it, because retries and manual triggers happen in real life.
+
+After deploying, check the dashboard logs after the first real run. Confirm the schedule fired at the expected UTC time and the count looks sane. The platform overview in {{link:BLG-10074}} helps you find your way around the dashboard. Keep checking for the first few nights, then fold the log check into your weekly routine.
+
+## Growing beyond one job
+
+One Worker can carry several cron expressions. A nightly cleanup and an hourly reminder sweep can share a Worker, with the handler reading the fired expression to choose the job. Keep each job in its own small function. A handler that grows into a tangle of branches becomes hard to test.
+
+Split Workers when jobs have different owners, secrets or failure impact. A cleanup job with database delete rights deserves a narrow blast radius. Giving it unrelated duties widens what a bug can break. Small, single purpose Workers are easier to reason about at two in the morning, which is when these jobs run.
+
+Watch run duration as data grows. Deleting a huge backlog in one statement can strain the database. If the table is already large, delete in batches across several runs until the backlog clears. Then the nightly job returns to deleting one day of expiry at a time, which is the steady state you want.
+
+Document the job where the team will find it. One short page naming the schedule, the expiry rule, the log line to check and the owner turns invisible maintenance into shared knowledge. When the job misbehaves at two in the morning, that page is the difference between a calm fix and archaeology.
+
+## Common mistakes
+
+### 1. Forgetting UTC
+
+The job runs hours away from the intended local time. Convert carefully and write the conversion in a team note.
+
+### 2. Deleting without an expiry condition
+
+A missing condition can empty the whole table. Keep the rule narrow and test it on sample data first.
+
+### 3. No log line
+
+Silent jobs fail silently. Log the schedule, the count and any error, every single run.
+
+### 4. Testing only by waiting
+
+Trigger the handler locally during development. A day long feedback loop hides typos and boundary bugs.
+
+### 5. Secrets in code
+
+Database credentials and keys belong in bindings and secrets, as {{link:BLG-12673}} shows, never in the Worker source.
+
+## Go deeper
+
+The official [Cloudflare cron triggers documentation](https://developers.cloudflare.com/workers/configuration/cron-triggers/), checked on `2026-12-15`, covers schedules, the scheduled handler and local testing. The official [Wrangler configuration documentation](https://developers.cloudflare.com/workers/wrangler/configuration/), checked on `2026-12-15`, documents the triggers section.
+
+On this site, continue with {{link:BLG-12673}} for Worker secrets, {{link:BLG-10074}} for the Cloudflare overview, and {{link:BLG-10054}} for backend foundations. The course {{link:CRS-0001}} explains the server side picture.
+
+## Frequently asked questions
+
+**What time zone do Workers cron triggers use?**
+
+Cron triggers run in UTC. Convert your local night time to UTC before writing the schedule, and remember that daylight saving shifts the local result.
+
+**How do you test a scheduled Worker before waiting a day?**
+
+Use the local development test route for scheduled events, or run the handler logic with sample data. Check the logs for the expected deletion count.
+
+**What should the cleanup handler delete?**
+
+Only records that are clearly expired, such as guest sessions past their expiry time. Keep the rule narrow, logged and easy to audit.
+
+**Can one Worker have more than one cron schedule?**
+
+Yes. You can list several cron expressions. The handler receives the schedule that fired, so it can choose the right job.
+
+**What happens if the cleanup job fails one night?**
+
+The next scheduled run tries again. Design the job so a repeated run is safe, and check logs so repeated failures do not hide.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

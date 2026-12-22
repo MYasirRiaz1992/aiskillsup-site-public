@@ -1,0 +1,209 @@
+---
+id: BLG-13282
+title: "How to Fix \"requests.exceptions.ConnectionError: Max retries exceeded with url\" in Python"
+slug: how-to-fix-requests-exceptions-connectionerror-max-retries-exceeded-with-url-in-python
+description: "Fix requests ConnectionError max retries exceeded by testing the address, separating refused connections from timeouts and adding a clear timeout."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+articleType: "Fix an error"
+topics: ["python requests", "connectionerror", "max retries exceeded", "request timeout"]
+entities: ["Python", "requests library", "ConnectionError", "urllib3"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "python requests connectionerror max retries exceeded url"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does max retries exceeded mean in requests?"
+    a: "The library tried to connect, failed, retried a limited number of times and then gave up. The real cause sits after that phrase, such as connection refused."
+  - q: "Is this error about the page returning 404?"
+    a: "No. A 404 response means the server answered, so no ConnectionError is raised. This error means no connection was made at all."
+  - q: "Why should every request have a timeout?"
+    a: "Without a timeout, a stuck connection can hang your program for a very long time. A timeout turns that hang into a clear error you can handle."
+  - q: "Should I retry after a ConnectionError?"
+    a: "Only when the cause might pass, such as a server that is restarting. Retrying a wrong address or a stopped server just repeats the same failure."
+  - q: "How do I test whether the server is the problem?"
+    a: "Request the same address with another tool, or check whether the server process is running. If nothing answers anywhere, fix the server or the address first."
+---
+
+You fix this error by finding why the connection itself failed, because the retry message is only the outer wrapper. Read the part after the url phrase, where the real cause sits, such as connection refused. Then check the address, check that the server is running, and give every request a timeout.
+
+The requests library sits on top of urllib3, and urllib3 does the connecting. When connecting fails, urllib3 retries a small number of times and then reports that max retries were exceeded. The requests library wraps that report in its own `ConnectionError`.
+
+Every program in this article was run in Python 3.12.3 with requests 2.31.0 on 2026-12-15. The test address pointed at a closed port on the local machine, so no outside server was contacted. The error text below is exact, apart from a memory address inside it that changes on every run.
+
+The course {{link:CRS-0029}} covers Python from the basics upward. Nearby fixes in {{link:BLG-10082}}, {{link:BLG-10084}} and {{link:BLG-10081}} help with other messages. Error handling in {{link:BLG-10204}} shows how to catch failures without hiding them.
+
+<KeyFacts facts={[
+  { label: "Error", value: "requests ConnectionError" },
+  { label: "Wrapper text", value: "Max retries exceeded with url" },
+  { label: "Real cause", value: "Named after the url phrase" },
+  { label: "Common cause", value: "Connection refused, server down" },
+  { label: "Always add", value: "A timeout on every request" },
+  { label: "Checked", value: "Run locally on 2026-12-15" },
+]} />
+
+## Read the whole message, not the first phrase
+
+Beginners often search for the first phrase and stop there. That phrase only says retries ran out. The useful part follows it, inside the caused by section at the end of the message.
+
+Connection refused means the machine answered and rejected the connection. Usually nothing is listening on that port. The server may be stopped, or the port in your address may be wrong.
+
+A name resolution failure means the host name could not be turned into an address. That points at a spelling mistake, a missing network, or a name that only exists inside a private network. The fix differs completely from a refused connection, which is why reading the tail matters.
+
+A timeout cause means the connection or the reply took too long. The server might be overloaded, or a firewall might be dropping traffic silently. Again, the remedy is different, and the message tail tells you which road to take.
+
+String skills in {{link:BLG-10200}} help you print and inspect long messages. Print the full exception during debugging instead of a short summary. The detail you skip is usually the detail that names the fix.
+
+## Reproduce the error for real
+
+A closed local port reproduces the error safely. Port 9 on the local machine had no server in testing, so the connection was refused at once.
+
+```python
+import requests
+
+response = requests.get("http://127.0.0.1:9/report", timeout=3)
+print(response.status_code)
+```
+
+The exact message from the tested run began like this:
+
+```text
+requests.exceptions.ConnectionError: HTTPConnectionPool(host='127.0.0.1', port=9): Max retries exceeded with url: /report (Caused by NewConnectionError(...: Failed to establish a new connection: [Errno 111] Connection refused'))
+```
+
+The three dots stand for a memory address that changes each run. Everything else is copied exactly. Notice how the host, the port and the path are all named. Compare each one with the address you meant to call.
+
+The errno value 111 is the operating system code for connection refused on this machine. Other systems may show a different number with the same words. Trust the words more than the number when you search for help.
+
+<Callout type="warning" title="Test with a local address">
+  Reproduce connection failures against a local closed port when you can. Repeated calls to a struggling outside server help nobody, and local tests give the same message instantly.
+</Callout>
+
+## Separate the three failure kinds
+
+Connection failures, timeouts and bad status codes are three different problems. Handling them separately produces messages a user can act on. Handling them together produces one vague failure for everything.
+
+A `ConnectionError` means no connection was made. A `Timeout` means the wait ran out. A bad status code means the server answered and said no, which `raise_for_status` turns into an `HTTPError`.
+
+Order matters when you catch these. The timeout class and the connection class are distinct, so catch each by name. A final catch for the general request exception can cover the rest, with the original message included.
+
+JSON work in {{link:BLG-10211}} assumes a response arrived. Guard the request first, then parse the body. Parsing an error page as data creates a second confusing error on top of the first.
+
+<DataTable caption="Request failures and what they mean" columns={["Failure", "Server answered", "First check"]} rows={[["ConnectionError", "No", "Address, port, server running"], ["Timeout", "Not in time", "Server load, network, timeout size"], ["HTTPError 404", "Yes", "Path spelling, resource exists"], ["HTTPError 500", "Yes", "Server logs, request data"]]} />
+
+## Worked example: a fetch helper with clear messages
+
+A small helper turns the three failures into plain sentences. Callers receive either the response text or a message that says what to check. The program keeps running instead of dying with a traceback.
+
+```python
+import requests
+
+def fetch(url):
+    try:
+        response = requests.get(url, timeout=3)
+        response.raise_for_status()
+        return response.text
+    except requests.exceptions.ConnectionError:
+        return "Could not connect. Check the address and that the server is running."
+    except requests.exceptions.Timeout:
+        return "The server took too long to answer."
+
+print(fetch("http://127.0.0.1:9/report"))
+```
+
+The exact tested output was the could not connect sentence. The helper caught the refused connection and returned guidance instead of raising. In a real program you might log the original exception as well, so the detail is not lost.
+
+Function habits in {{link:BLG-10005}} support this shape. One helper owns the timeout, the status check and the messages. Every caller then behaves the same way when a server is down.
+
+Choose the timeout for your situation. Three seconds suited this local test. A slow report endpoint may need longer, while a health check should fail fast. The important part is that a number exists, so no request waits forever.
+
+Retries belong after diagnosis, not before it. If the server restarts during deploys, a short wait and one retry can smooth the gap. If the address is wrong, retries only delay the same error. Decide based on the cause named in the message.
+
+## Check the address like a detective
+
+Print the full address your program built. String joining mistakes hide easily, such as a missing slash or a doubled scheme. Compare the printed address character by character with one that works in a browser or another tool.
+
+Check the port separately. Local development servers often move ports when the first choice is busy. Your program may still point at the old port where nothing listens now. The startup message of the server prints the real port, so read it.
+
+Check the scheme too. Calling a plain http address on a port that expects https fails in confusing ways. The reverse also fails. Match the scheme to what the server actually speaks.
+
+When the server is yours, confirm the process is running before debugging the client. A stopped server refuses every connection, and no client change can fix that. Mistake patterns in {{link:BLG-10008}} and tips in {{link:BLG-10007}} reinforce checking the simple causes first.
+
+Loops in {{link:BLG-10006}} and lists in {{link:BLG-10003}} help when you poll several addresses. Record each result with its address, so one failure does not hide the successes. A small table of outcomes beats a single crash on the first bad address.
+
+## A calm routine for connection errors
+
+Start by copying the full message into your notes. Underline the caused by part, because that is the diagnosis. Then verify the host, port and path against a known good address.
+
+Next, test outside your program. Another tool reaching the same address splits the problem in half. If the other tool also fails, the server or network needs attention. If it succeeds, your program settings differ somewhere.
+
+Then add the timeout and the separate handlers, if they are missing. Even when the root cause is a stopped server, your program should report that clearly. Good messages turn the next outage into a short task instead of a mystery.
+
+Finish by testing the failure path on purpose. Point the helper at a closed local port and watch the message. A failure path you have seen working is one you can trust at midnight.
+
+## Keep a small connection test in the project
+
+A tiny script that requests your main address and prints the outcome pays for itself. Run it when deploys change, when a new machine joins, and when the error appears. It separates environment problems from application problems in one run.
+
+Give the script the same timeout and handlers as the real program. Print the host, port and path it tried, plus the full exception when it fails. That output is exactly what a teammate needs to help, without access to your machine.
+
+Store the script beside the project, not in a scratch folder. Connection settings drift over time, and the test documents what the program expects. When the address changes, update both together.
+
+## Common mistakes
+
+### 1. Searching only the max retries phrase
+
+That phrase is the wrapper, not the cause. Read to the end of the message and search for the caused by part instead. It names refused, timed out, or name failure directly.
+
+### 2. Leaving out the timeout
+
+Without a timeout, a stuck server can hang your program for a very long time. Always pass a timeout, even a generous one. A clear timeout error beats a silent hang.
+
+### 3. Retrying a wrong address forever
+
+Retries help when a server is briefly unavailable. They cannot fix a wrong port or a stopped server. Diagnose first, then retry only when the cause can pass.
+
+### 4. Treating 404 as a connection problem
+
+A 404 means the server answered. The connection worked, and the path or resource is wrong. Use the status code and the response body to debug that case.
+
+### 5. Hiding the original exception
+
+A friendly message is good, but losing the original detail is not. Log the exception or include its text while debugging. Future you will need the host and port it named.
+
+## Go deeper
+
+Read the official quickstart for making requests and passing timeouts: [Requests quickstart](https://requests.readthedocs.io/en/latest/user/quickstart/)
+
+Read the official API reference for the exception classes: [Requests API](https://requests.readthedocs.io/en/latest/api/)
+
+Then point the helper at a closed local port and read its message. Fixes in {{link:BLG-10284}} and {{link:BLG-10285}} cover nearby file and division errors. File reading in {{link:BLG-10203}} helps when addresses come from a config file.
+
+## Frequently asked questions
+
+**What does max retries exceeded mean in requests?**
+
+The library tried to connect, failed, retried a limited number of times and then gave up. The real cause sits after that phrase, such as connection refused.
+
+**Is this error about the page returning 404?**
+
+No. A 404 response means the server answered, so no ConnectionError is raised. This error means no connection was made at all.
+
+**Why should every request have a timeout?**
+
+Without a timeout, a stuck connection can hang your program for a very long time. A timeout turns that hang into a clear error you can handle.
+
+**Should I retry after a ConnectionError?**
+
+Only when the cause might pass, such as a server that is restarting. Retrying a wrong address or a stopped server just repeats the same failure.
+
+**How do I test whether the server is the problem?**
+
+Request the same address with another tool, or check whether the server process is running. If nothing answers anywhere, fix the server or the address first.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

@@ -1,0 +1,209 @@
+---
+id: BLG-12856
+title: "How to Retry a Failed Webhook Delivery with Exponential Backoff in Node.js"
+slug: how-to-retry-a-failed-webhook-delivery-with-exponential-backoff-in-node-js
+description: "Retry a failed webhook delivery in Node.js with exponential backoff, longer waits between attempts, a clear stop limit and a log line for every try made."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["webhook retry", "exponential backoff", "Node.js delivery"]
+entities: ["exponential backoff", "jitter", "attempt limit", "delivery log"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "node retry failed webhook delivery exponential backoff"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is exponential backoff?"
+    a: "It is a retry pattern where the wait between attempts grows by multiplication, often doubling each time. The receiver gets more room to recover between tries."
+  - q: "Why add jitter to the delay?"
+    a: "Jitter adds randomness so many senders do not retry at the same moment. That spreads load and avoids a thundering herd hitting a recovering receiver."
+  - q: "When should retries stop?"
+    a: "Stop at a fixed attempt limit or total time budget. After that, record the delivery as failed so a person or a later process can act on it."
+  - q: "Which failures deserve a retry?"
+    a: "Temporary failures such as network errors and 5xx responses deserve retries. A 400 response usually means the payload itself is wrong and retrying will not help."
+  - q: "Why must receivers handle duplicate deliveries?"
+    a: "A retry can arrive after the first attempt actually succeeded but its response was lost. Receivers should recognise the same event id and process it once."
+---
+To retry a failed webhook delivery, send again after a wait that grows each time, such as one second, then two, then four, up to a cap and an attempt limit. This pattern is exponential backoff. It gives a struggling receiver room to recover, while a log of every attempt tells support exactly what happened.
+
+Webhooks fail for ordinary reasons. The receiver restarts, its network blips, or it answers with a server error under load. Retrying instantly and forever makes all of that worse, hammering a service that is already down. Waiting longer between attempts is both politer and more likely to succeed.
+
+The course {{link:CRS-0035}} covers Node.js in depth. Building a small Node server sits in {{link:BLG-10055}}, API basics are in {{link:BLG-10046}}, and REST ideas are covered in {{link:BLG-10247}}.
+
+<KeyFacts facts={[
+  { label: "Pattern", value: "Wait doubles after each failure" },
+  { label: "Example base", value: "1 second, capped at 30 seconds" },
+  { label: "Jitter", value: "Random part spreads retry load" },
+  { label: "Stop rule", value: "Fixed attempt limit, then record failure" },
+  { label: "Retry on", value: "Network errors and 5xx responses" },
+  { label: "Log", value: "Every attempt, status and wait" },
+]} />
+
+## The delay schedule, computed for real
+
+Exponential backoff starts from a base delay and multiplies. With a base of one second, the waits run one, two, four, eight and sixteen seconds. A cap stops the growth, because waiting an hour between attempts helps nobody. In this article the cap is thirty seconds.
+
+Jitter means the actual wait is a random value inside a range, here between half the scheduled delay and the full delay. If a thousand senders fail together, jitter spreads their retries across time instead of landing them all in the same second.
+
+The schedule below was computed for real in Node. No actual sleeping happened, because a tutorial should not wait minutes to prove arithmetic. The function is pure maths, so the output is exact.
+
+```js
+function delayFor(attempt, base = 1000, cap = 30000) {
+  const raw = Math.min(cap, base * 2 ** (attempt - 1));
+  return { attempt, rawMs: raw, jitterLowMs: Math.round(raw * 0.5), jitterHighMs: raw };
+}
+
+for (let a = 1; a <= 6; a++) console.log("backoff:", JSON.stringify(delayFor(a)));
+```
+
+```text
+backoff: {"attempt":1,"rawMs":1000,"jitterLowMs":500,"jitterHighMs":1000}
+backoff: {"attempt":2,"rawMs":2000,"jitterLowMs":1000,"jitterHighMs":2000}
+backoff: {"attempt":3,"rawMs":4000,"jitterLowMs":2000,"jitterHighMs":4000}
+backoff: {"attempt":4,"rawMs":8000,"jitterLowMs":4000,"jitterHighMs":8000}
+backoff: {"attempt":5,"rawMs":16000,"jitterLowMs":8000,"jitterHighMs":16000}
+backoff: {"attempt":6,"rawMs":30000,"jitterLowMs":15000,"jitterHighMs":30000}
+```
+
+Attempt six would be thirty two seconds by doubling, and the cap trims it to thirty. That cap line is the proof the limit works. What a webhook is in the first place is explained in {{link:BLG-10454}}, and how it differs from an API call is in {{link:BLG-11647}}.
+
+<DataTable caption="Backoff schedule with a one second base and thirty second cap" columns={["Failed attempt", "Scheduled wait", "With jitter range", "Total waited so far"]} rows={[["1", "1 second", "0.5 to 1 second", "About 1 second"], ["2", "2 seconds", "1 to 2 seconds", "About 3 seconds"], ["3", "4 seconds", "2 to 4 seconds", "About 7 seconds"], ["4", "8 seconds", "4 to 8 seconds", "About 15 seconds"], ["5", "16 seconds", "8 to 16 seconds", "About 31 seconds"], ["6", "30 seconds capped", "15 to 30 seconds", "About 61 seconds"]]} />
+
+## Deciding what deserves another attempt
+
+Not every failure should retry. A network error or a 5xx response says the receiver could not handle the delivery right now, so waiting may help. A 400 response usually says the payload itself is invalid. Sending the same broken payload five more times only creates five more rejections.
+
+A 404 deserves thought. The endpoint may be wrong or removed, which waiting will not fix. Many senders treat 4xx responses as final, with the possible exception of 429, which explicitly asks you to slow down. Handling rate limits is covered in {{link:BLG-11447}}, and status meanings are in {{link:BLG-10848}}.
+
+Each attempt also needs a timeout. A receiver that accepts the connection and never answers would otherwise hang your sender forever. AbortController timeouts for outgoing calls are covered in {{link:BLG-12256}}. A timed out attempt counts as a failure and enters the same backoff path.
+
+## Worked example: an order webhook that fails twice
+
+Imagine your shop sends an order created webhook to a partner system. The partner is restarting, so the first two attempts get a 500 response. The third attempt succeeds. A labelled fake sender in Node modelled exactly that sequence, with no real network call and no real waiting.
+
+```js
+let tries = 0;
+function fakeSend() {
+  tries++;
+  return tries < 3 ? 500 : 200;
+}
+
+for (let a = 1; a <= 5; a++) {
+  const status = fakeSend();
+  console.log("send attempt", a, "status", status);
+  if (status >= 200 && status < 300) break;
+}
+```
+
+```text
+send attempt 1 status 500
+send attempt 2 status 500
+send attempt 3 status 200
+```
+
+In production code, the loop sends the real request, logs the attempt number, status and chosen wait, then sleeps for the jittered delay before trying again. The sleep uses a timer promise, and Node timers are documented in the official API reference linked below. The structure stays the same as the model: attempt, judge, wait longer, repeat until success or the limit.
+
+Every delivery needs a stable event id that stays the same across retries. If attempt one actually processed the order but its response was lost, attempt two carries the same id, and the receiver can recognise the duplicate and skip reprocessing. Signing deliveries so receivers can verify them is covered in {{link:BLG-11656}}.
+
+<Callout type="warning" title="Retries create duplicates by design">
+  A retry means the receiver may see the same event twice. Send a stable event id with every attempt and expect receivers to process each id once. Design for duplicates instead of hoping they never happen.
+</Callout>
+
+## Limits, queues and giving up well
+
+Set both an attempt limit and a total time budget. Five attempts over about a minute suits a partner that restarts quickly. A billing webhook might retry for hours with a larger cap. The right numbers come from how stale the event can be before it stops mattering.
+
+When the limit is reached, record the delivery as failed with its full attempt history. Support can then see the statuses, the waits and the final error, and decide whether to replay it manually. A silent drop is the worst outcome, because nobody knows an order event went missing.
+
+For anything beyond a small app, deliveries belong in a background queue rather than in the request that created the order. The customer checkout should not wait while a partner system recovers. The queue worker runs the same backoff loop, and a restart of your server does not lose pending deliveries. Building the API that receives such events is covered in {{link:BLG-10056}}, and error handling in {{link:BLG-10655}}.
+
+## Testing the retry loop
+
+Test with a fake receiver you control. Make it fail twice with 500, then succeed, and confirm three attempts with growing waits. Make it fail forever and confirm the loop stops at the limit and records failure. Make it return 400 and confirm no retry happens for a payload problem.
+
+Use tiny delays in tests. Inject the base delay as a setting so tests run in milliseconds while production uses seconds. A retry loop that can only be tested by waiting real minutes will not be tested at all.
+
+Also test the duplicate case. Have the receiver process the event, then drop the response, and confirm the retry with the same event id does not create a second order. That test protects the exact failure mode retries introduce.
+
+## Choosing numbers for your own deliveries
+
+The schedule in this tutorial suits events that matter for minutes. A partner system restarting, a brief network fault and a short deploy all fit inside a minute of retries. If your event still matters after an hour, extend the schedule with a larger cap and more attempts, and store pending deliveries somewhere durable.
+
+Think about the receiver capacity as well. Your retries are their load. A generous schedule from one sender is polite. The same schedule from ten thousand senders, all retrying a recovering receiver, is a flood. Jitter and caps are how senders behave well at scale, even when each sender alone looks harmless.
+
+Payload size and signing interact with retries too. Sign each attempt the same way, over the same body, so the receiver verification does not depend on which attempt arrived. If you include a timestamp in the signature, refresh it per attempt and document the tolerance window, so a delayed retry is not rejected as stale.
+
+Ordering is another honest limit. Retries can deliver events out of order. An order updated event might arrive before the delayed order created event. Receivers that care should compare event timestamps or version numbers instead of assuming arrival order. Senders help by including those fields in every payload.
+
+Read the fetch guide for the sending side: [Using the Fetch API on MDN](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch)
+
+Document your retry policy where receivers can find it. Tell partners how many attempts to expect, over what period, and how duplicates are identified. A receiver team that knows the policy can size their deduplication store and their alerting. Surprises in either direction, too many retries or too few, erode trust in the integration.
+
+Monitor the failure rate, not only individual deliveries. A rising share of deliveries needing retries often announces a partner outage or your own network problem before either side files a report. Alert on the trend, and keep the per attempt logs for the investigation that follows.
+
+When a delivery finally fails for good, give support a replay button. Replaying the stored payload with the same event id is safer than asking the customer to recreate the order. The replay path reuses the same loop, the same logging and the same duplicate protection as the original attempts.
+
+## Keeping the payload identical across attempts
+
+Send the same body on every retry. Rebuilding the payload per attempt can change timestamps, totals or ordering, and then the receiver cannot tell whether two attempts describe the same event. Store the exact payload with the delivery record when the event is created. Each attempt sends that stored body with the same event id. If the underlying order changes later, that is a new event with its own delivery, not an edit to a pending one.
+
+That stored payload also powers the replay button for failed deliveries. Support resends what was originally meant, not a reconstruction from current data that may have moved on. The attempt log, the stored body and the stable id together make every delivery explainable months later, which is when billing and fulfilment questions usually arrive.
+
+Keep that record until the dispute window for the event has passed, then archive it with the rest of your delivery history.
+
+That discipline turns webhook delivery from a hopeful fire and forget step into a system you can explain, test and trust.
+
+## Common mistakes
+
+### 1. Retrying instantly in a tight loop
+
+A down receiver gets hammered and recovery slows. Wait between attempts, and grow the wait each time.
+
+### 2. Retrying forever
+
+Some deliveries will never succeed. Cap attempts and total time, then record the failure for a human.
+
+### 3. Retrying invalid payloads
+
+A 400 response means the content is wrong. Fix the payload instead of resending it unchanged.
+
+### 4. No jitter
+
+Every sender retries in the same second and knocks the receiver over again. Randomise part of each wait.
+
+### 5. Changing the event id per attempt
+
+Receivers cannot spot duplicates. Keep one stable id across every retry of the same event.
+
+## Go deeper
+
+Read the timer reference: [Timers in Node.js](https://nodejs.org/api/timers.html)
+
+Continue with {{link:CRS-0035}}, {{link:BLG-10454}} and {{link:BLG-11656}}. Practise by modelling a receiver that fails twice, printing the backoff schedule, and proving the loop stops at success or at the limit.
+
+## Frequently asked questions
+
+**What is exponential backoff?**
+
+It is a retry pattern where the wait between attempts grows by multiplication, often doubling each time. The receiver gets more room to recover between tries.
+
+**Why add jitter to the delay?**
+
+Jitter adds randomness so many senders do not retry at the same moment. That spreads load and avoids a thundering herd hitting a recovering receiver.
+
+**When should retries stop?**
+
+Stop at a fixed attempt limit or total time budget. After that, record the delivery as failed so a person or a later process can act on it.
+
+**Which failures deserve a retry?**
+
+Temporary failures such as network errors and 5xx responses deserve retries. A 400 response usually means the payload itself is wrong and retrying will not help.
+
+**Why must receivers handle duplicate deliveries?**
+
+A retry can arrive after the first attempt actually succeeded but its response was lost. Receivers should recognise the same event id and process it once.

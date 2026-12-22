@@ -1,0 +1,227 @@
+---
+id: BLG-13256
+title: "How to Reject Replayed Webhook Requests by Checking the Signature Timestamp"
+slug: how-to-reject-replayed-webhook-requests-by-checking-the-signature-timestamp
+description: "Reject replayed webhook requests by checking the signed timestamp first, so a captured payment event cannot trigger the same action twice."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["webhook timestamp check", "reject replayed requests", "signature verification", "hmac"]
+entities: ["webhook", "HMAC", "timingSafeEqual", "timestamp tolerance"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "webhook timestamp check reject replayed requests signature"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why is a valid signature not enough on its own?"
+    a: "A captured request keeps its valid signature forever. Without a freshness check, resending that exact request later passes verification and repeats the action."
+  - q: "How wide should the tolerance window be?"
+    a: "A few minutes covers normal clock differences and delivery delays. Five minutes is a common starting point, and tighter windows suit systems with reliable clocks."
+  - q: "Why must the timestamp be part of the signed content?"
+    a: "If the timestamp sits outside the signature, an attacker can edit it to look fresh. Signing timestamp plus body binds the time to the payload."
+  - q: "Was a webhook server run for this guide?"
+    a: "No. Express servers cannot run in this workspace. The signing and checking logic ran in Node with sample data, and the crypto methods follow official Node documentation."
+  - q: "What else stops duplicate processing?"
+    a: "Store processed event ids and ignore repeats. Timestamp checks limit replay age, while event id records make handling safely repeatable."
+---
+Verify the signature and check that its signed timestamp is only a few minutes old before acting on a webhook. A captured request resent later then fails the freshness check, even though its signature is genuine. This guide was checked on 2026-12-15.
+
+One honest limit belongs up front. Express servers cannot run in this workspace, so no live webhook was received here and no server output is claimed. The signing and checking logic ran for real in Node with labelled sample data. The crypto methods follow official Node documentation verified today.
+
+The course {{link:CRS-0036}} covers Express in depth. A simple Node server appears in {{link:BLG-10055}}, backend context in {{link:BLG-10054}} and database connection in {{link:BLG-10057}}. REST API work in {{link:BLG-10056}} shows the routes webhooks arrive on.
+
+<KeyFacts facts={[
+  { label: "Two checks", value: "Signature validity plus timestamp age" },
+  { label: "Signed content", value: "Timestamp joined with raw body" },
+  { label: "Tolerance", value: "A few minutes, five is common" },
+  { label: "Compare safely", value: "Constant time comparison" },
+  { label: "Logic tested", value: "Node sample events, no server claim" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## What a replay attack looks like
+
+A webhook is a server to server message announcing an event, such as a completed payment. The sender signs the message with a shared secret. Your server verifies the signature before trusting the contents. That stops forged events from strangers.
+
+Replay is a different problem. Someone who captures one genuine signed request can resend it unchanged. The signature still verifies, because nothing was altered. Your handler might grant the purchase again, send another email, or repeat any side effect.
+
+Capture can happen through leaked logs, a compromised intermediary, or careless debugging tools. You cannot assume genuine requests stay private forever. Freshness checks assume capture is possible and limit the damage window. Defensive design plans for imperfect secrecy.
+
+API basics in {{link:BLG-10046}} and fetch work in {{link:BLG-10047}} cover ordinary requests. Webhooks reverse the direction: another server calls you. That reversal means your endpoint must authenticate callers who never log in.
+
+## Bind the timestamp into the signature
+
+The sender creates a signature over the timestamp and the raw body together. A common shape joins them with a dot. Your server rebuilds the same string and computes the same keyed hash. Any edit to body or timestamp breaks the match.
+
+```js
+const crypto = require("crypto");
+
+function sign(secret, timestamp, body) {
+  return crypto
+    .createHmac("sha256", secret)
+    .update(timestamp + "." + body)
+    .digest("hex");
+}
+```
+
+Use the raw body exactly as received. Parsing JSON and reprinting it can change spacing and key order. The signature then fails for genuine events. Frameworks offer raw body capture for webhook routes, and that detail matters more than any other in this topic.
+
+Keep the secret out of code and logs. Load it from environment configuration. Rotate it if it ever appears in a screenshot, ticket or repository. A leaked secret lets anyone forge fresh events, and no timestamp check can save you then.
+
+Node foundations in {{link:CRS-0035}} and server basics in {{link:BLG-10055}} support this code. The crypto module is built into Node. No extra package is needed for keyed hashing or safe comparison.
+
+<DataTable caption="Webhook checks and outcomes" columns={["Request received", "Signature check", "Timestamp check", "Outcome"]} rows={[["Fresh genuine event", "Passes", "Within tolerance", "Accept and process"], ["Replayed an hour later", "Passes", "Too old", "Reject"], ["Body edited after signing", "Fails", "Fresh", "Reject"], ["Timestamp edited to look fresh", "Fails", "Looks fresh", "Reject"], ["Clock slightly ahead", "Passes", "Within tolerance", "Accept and process"]]} />
+
+## Check age before you act
+
+Verification order matters for clarity. First confirm the timestamp is within tolerance of your server clock. Then verify the signature with a constant time comparison. Reject immediately when either check fails, with a plain error response and a log entry.
+
+```js
+function verify(secret, timestamp, body, signature, now, tolerance) {
+  if (Math.abs(now - timestamp) > tolerance) {
+    return "reject: stale timestamp";
+  }
+  const expected = sign(secret, timestamp, body);
+  const a = Buffer.from(expected);
+  const b = Buffer.from(signature);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return "reject: bad signature";
+  }
+  return "accept";
+}
+```
+
+Absolute difference handles clocks that run slightly ahead as well as behind. A timestamp far in the future is as suspicious as an old one. Both suggest replay tooling or a broken sender clock. Either way, rejection with logging is the safe response.
+
+Constant time comparison avoids leaking how much of a guessed signature matched. Ordinary string equality stops at the first difference. Timing differences can guide forgery attempts. The built in safe comparison exists for exactly this job, so use it.
+
+Tolerance is a balance. Too narrow rejects genuine events when clocks drift or delivery retries slowly. Too wide leaves a generous replay window. Five minutes suits many systems, and your sender documentation may recommend a value. Follow the sender guidance when it exists.
+
+<Callout type="warning" title="Sign the timestamp, not just the body">
+  A timestamp outside the signature can be edited to look fresh. Joining timestamp and body before signing binds the claimed time to the payload.
+</Callout>
+
+## Test the logic with sample events
+
+The script below signs a sample payment event and verifies four versions of it. The secret is a labelled test value, never a real credential. Sample data keeps the demonstration safe to copy and modify. Change the ages and watch outcomes flip.
+
+```js
+const crypto = require("crypto");
+function sign(secret, ts, body) {
+  return crypto.createHmac("sha256", secret).update(ts + "." + body).digest("hex");
+}
+function verify(secret, ts, body, sig, now, tolerance = 300) {
+  if (Math.abs(now - ts) > tolerance) return "reject: stale timestamp";
+  const expected = sign(secret, ts, body);
+  const a = Buffer.from(expected);
+  const b = Buffer.from(sig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return "reject: bad signature";
+  }
+  return "accept";
+}
+const now = 1765800000;
+const body = JSON.stringify({ id: "evt_1", type: "payment.succeeded" });
+const secret = "whsec_test_only";
+console.log(verify(secret, now, body, sign(secret, now, body), now));
+console.log(verify(secret, now - 3600, body, sign(secret, now - 3600, body), now));
+console.log(verify(secret, now, body + "x", sign(secret, now, body), now));
+console.log(verify(secret, now + 3600, body, sign(secret, now + 3600, body), now));
+```
+
+That logic ran in Node for this guide. The exact output was `accept`, then `reject: stale timestamp`, then `reject: bad signature`, then `reject: stale timestamp`. The replayed hour old event failed despite its genuine signature. That single line is the point of this whole guide.
+
+Note what the test does not prove. No network request arrived, no framework parsed headers, and no clock drift occurred. Those belong to your deployment testing. The decision logic itself is proven, and it is the part most often written wrong.
+
+Debugging habits from {{link:BLG-10049}} help when genuine events start failing. Check raw body capture first, then secret value, then clock difference. Most verification failures are one of those three. Log rejection reasons without logging secrets or full signatures.
+
+## Add event id records for repeat safety
+
+Timestamp checks limit how old a replay can be. Within the tolerance window, a resent request could still arrive. Senders also retry deliveries when your server responds slowly. Duplicate genuine deliveries are normal, not attacks.
+
+Store each processed event id, and ignore events already recorded. Handling then becomes safely repeatable: the same event processed twice has the effect of once. Database work in {{link:BLG-10057}} supports that record keeping. A unique constraint on event id makes the guarantee strong.
+
+Respond quickly once the event is safely stored. Slow handlers invite sender retries, which create more duplicates. Queue heavy work for after the response where possible. Fast acknowledgement plus repeat safe handling is the mature webhook shape.
+
+Backend context in {{link:BLG-10054}} and REST design in {{link:BLG-10056}} frame these choices. Webhooks are production infrastructure, not a demo route. Treat their reliability with the same care as your checkout itself.
+
+## Worked example: a payment event resent later
+
+Imagine your shop grants a download when a payment event arrives. A genuine event is captured from a leaked log file. An hour later, someone resends it exactly as captured. The signature is genuine, because the request is genuine.
+
+Your handler checks the signed timestamp first. It is an hour old, far beyond the five minute tolerance. The request is rejected and logged. No second download is granted, and the attempt leaves evidence.
+
+The Node test for this guide reproduced that decision exactly. The hour old signed event returned the stale timestamp rejection. A tampered body returned the signature rejection. A fresh genuine event was accepted. Each branch behaved as designed.
+
+What remains is wiring this logic into your real route with raw body capture, because Express servers cannot run in this workspace. Test with your sender test events. Confirm fresh events pass and old test events fail before relying on the protection.
+
+## Practice exercises to try next
+
+First, run the sample script and change the tolerance value. Watch borderline ages flip between accept and reject. That sensitivity shows why tolerance is a policy choice. Record the value you choose and the reasoning beside it.
+
+Second, sign an event, then edit only the timestamp before verifying. Confirm the signature check fails. That experiment proves the binding between time and body. Repeat it whenever a teammate suggests checking time outside the signature.
+
+Third, add processed event id storage to the sample logic. Deliver the same fresh event twice and confirm the second delivery is ignored. Freshness and repeat safety solve different problems. Seeing both guards work together clarifies the design.
+
+Finally, practise reading rejection logs without secrets present. Log event id, age and reason, never the signature or secret. Support investigations need facts, not credentials. Habits formed in test code carry into production code.
+
+## Common mistakes
+
+### 1. Verifying the signature but never the age
+
+A captured genuine request then replays forever. Freshness is a separate check with its own rejection. Both checks must pass before any action.
+
+### 2. Leaving the timestamp outside the signature
+
+An editable timestamp can be refreshed by an attacker. Sign timestamp and body together. Binding them makes the claimed time trustworthy.
+
+### 3. Comparing signatures with ordinary equality
+
+Early exit comparison leaks timing clues. Use the constant time comparison built into Node. Check lengths first, as the example shows.
+
+### 4. Verifying against reprinted JSON
+
+Parsing and reprinting changes the bytes that were signed. Capture the raw body for webhook routes. Genuine events fail mysteriously otherwise.
+
+### 5. Ignoring duplicate deliveries
+
+Sender retries deliver genuine events twice. Record processed event ids and skip repeats. Repeat safe handling prevents double grants.
+
+## Go deeper
+
+Official Node documentation covers keyed hashing and safe comparison in detail. Read it after running the sample, when the function names feel familiar. Your sender documentation then supplies its exact header format.
+
+Read the official reference: [Node.js crypto reference](https://nodejs.org/api/crypto.html)
+
+Read the official reference: [Node.js Buffer reference](https://nodejs.org/api/buffer.html)
+
+Then revisit {{link:BLG-10056}} for API routes and {{link:BLG-10057}} for event records. Send yourself a test event, then resend it an hour later in a test environment. Watching the replay fail builds real confidence.
+
+## Frequently asked questions
+
+**Why is a valid signature not enough on its own?**
+
+A captured request keeps its valid signature forever. Without a freshness check, resending that exact request later passes verification and repeats the action.
+
+**How wide should the tolerance window be?**
+
+A few minutes covers normal clock differences and delivery delays. Five minutes is a common starting point, and tighter windows suit systems with reliable clocks.
+
+**Why must the timestamp be part of the signed content?**
+
+If the timestamp sits outside the signature, an attacker can edit it to look fresh. Signing timestamp plus body binds the time to the payload.
+
+**Was a webhook server run for this guide?**
+
+No. Express servers cannot run in this workspace. The signing and checking logic ran in Node with sample data, and the crypto methods follow official Node documentation.
+
+**What else stops duplicate processing?**
+
+Store processed event ids and ignore repeats. Timestamp checks limit replay age, while event id records make handling safely repeatable.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

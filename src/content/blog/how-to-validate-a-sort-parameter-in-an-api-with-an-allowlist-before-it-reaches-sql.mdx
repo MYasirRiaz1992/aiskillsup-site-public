@@ -1,0 +1,224 @@
+---
+id: BLG-12657
+title: "How to Validate a Sort Parameter in an API with an Allowlist Before It Reaches SQL"
+slug: how-to-validate-a-sort-parameter-in-an-api-with-an-allowlist-before-it-reaches-sql
+description: "Map friendly sort names to fixed SQL columns with an allowlist so a crafted query string can never inject its own SQL into your API."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["API sort parameter", "SQL allowlist", "SQL injection prevention", "ORDER BY validation"]
+entities: ["SQL", "allowlist", "ORDER BY", "Express", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "api sort parameter allowlist sql injection prevention"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why can sort columns not use query parameters?"
+    a: "Parameters bind values, not column names or keywords. The sort column is part of the query structure, so it must come from fixed code instead."
+  - q: "What should happen for an unknown sort value?"
+    a: "Fall back to a safe default such as newest, or return a 400 error. Never pass the unknown text into the query."
+  - q: "Is escaping the sort string enough?"
+    a: "No. Escaping rules are easy to get wrong for identifiers. An allowlist of fixed options removes the whole class of attack."
+  - q: "How do you allow ascending and descending order?"
+    a: "Map direction through its own tiny allowlist with two fixed values. Treat direction as structure, exactly like the column name."
+  - q: "Does the allowlist replace parameterised values?"
+    a: "No. Use both. Parameters protect values such as search text, and the allowlist protects structure such as sort columns."
+---
+Keep a fixed map from friendly sort names to real column clauses, look the request value up in that map, and use only the mapped text in your query. Unknown values fall back to a default. The reader text itself never reaches SQL, so a crafted query string has nothing to inject.
+
+This article sorts a product list by newest, oldest, price or name. The allowlist logic was run in Node and the resulting queries were run in SQLite for this article, with exact results below. Express is not installed in this writing workspace, so the route code follows the official Express documentation checked on `2026-12-15` and no captured Express output is claimed.
+
+The course {{link:CRS-0036}} covers the API side. Building a REST API in {{link:BLG-10056}} shows the route shape, connecting Node to a database in {{link:BLG-10057}} covers the query layer, and filtering rows in {{link:BLG-10032}} covers the WHERE clause that sits beside sorting.
+
+<KeyFacts facts={[
+  { label: "Pattern", value: "Fixed map from sort name to column clause" },
+  { label: "Reader text in SQL", value: "Never, only mapped text is used" },
+  { label: "Unknown value", value: "Safe default or a 400 error" },
+  { label: "Direction", value: "Its own two value allowlist" },
+  { label: "Values still", value: "Bound as query parameters" },
+  { label: "Tested", value: "Allowlist in Node, queries in SQLite" },
+]} />
+
+## Why sorting is the awkward case
+
+Most injection defence teaching focuses on values. A search term goes into a parameter placeholder, the database treats it as data, and quotes inside it cannot break out. That advice is correct and complete for values.
+
+Sort columns are different. A column name is query structure, not data, and databases do not accept placeholders for structure. Writing the order clause with a placeholder simply does not work. Developers who discover this sometimes reach for string building with the raw request value, and that is where the hole opens.
+
+Consider a products endpoint that reads a sort query parameter and pastes it after ORDER BY. A normal reader sends price. An attacker sends a crafted fragment instead, aiming to reshape the query. Depending on the database and driver, that can leak data through ordering tricks or worse. The endpoint looked harmless because sorting feels like presentation. It is still SQL.
+
+The allowlist removes the decision from the reader. Your code offers a menu of sorts. The reader picks from the menu by name. Anything not on the menu is ignored or rejected. There is no string cleaning to get wrong, because reader text is never cleaned and used. It is only ever compared against known keys. SQL basics in {{link:BLG-10032}} and joins in {{link:BLG-10033}} assume this structural safety underneath.
+
+## Build the allowlist map
+
+Define the map once, near the route. Keys are the public names your API documents. Values are complete fixed clauses written by you, including direction where the sort implies it.
+
+```js
+const SORTS = {
+  newest: "created_at DESC",
+  oldest: "created_at ASC",
+  price: "price_cents ASC",
+  name: "name ASC",
+};
+
+function sortClause(raw) {
+  return SORTS[raw] || SORTS.newest;
+}
+```
+
+Friendly keys are a design choice worth making. Newest and price describe reader intent. Raw column names expose your schema and invite probing. When the schema changes later, the public names stay stable and only the map values change. API contract thinking from {{link:BLG-10247}} supports that separation.
+
+The fallback deserves a decision. Falling back to newest keeps the endpoint forgiving, which suits public listing pages. Returning a `400` error suits strict APIs where a wrong sort name signals a client bug worth surfacing. Either is safe. The unsafe option is using the unknown text. Pick based on who consumes the API, and document the choice.
+
+The Node run for this article exercised the map directly. Newest mapped to the created date clause and price mapped to the price clause. A value containing a drop table attempt fell back to newest. A raw column fragment fell back too, as did a nonsense word and an empty string. Every hostile or broken input produced the same safe clause.
+
+<Callout type="tip" title="Compare, never clean and use">
+  Reader input should only ever be compared with known keys. The text that reaches SQL must be text you wrote.
+</Callout>
+
+## Use the clause in the query
+
+With the clause chosen from the map, building the query string is safe, because the interpolated part can only be one of your fixed strings. Values such as a search term still travel as bound parameters in the same query.
+
+```js
+app.get("/products", async (req, res) => {
+  const order = sortClause(req.query.sort);
+  const rows = await db.all(
+    `SELECT id, name, price_cents, created_at
+     FROM products
+     WHERE name LIKE ?
+     ORDER BY ${order}
+     LIMIT 50`,
+    [`%${req.query.q || ""}%`]
+  );
+  res.json(rows);
+});
+```
+
+Read that query carefully. The template interpolation looks dangerous at a glance, which is why the map and its comment should sit close to the route. A reviewer must be able to see in seconds that order can only hold fixed text. Some teams name the variable `safeOrder` to make the guarantee visible at the call site.
+
+The SQLite run for this article used three products, a pen, a notebook and a bag, with different prices and dates. Sorting by newest returned notebook, bag, then pen. Sorting by price returned pen, notebook, then bag. After all the hostile inputs were fed through the allowlist, the table still held three rows. The attack text never became SQL, so nothing was dropped.
+
+Connecting this to a real database follows the pattern in {{link:BLG-10057}}. The driver differs between SQLite, PostgreSQL and MySQL, but the allowlist logic is identical. Structure from your map, values from parameters, in every dialect.
+
+## Direction, pagination and other structural inputs
+
+Sort direction is structure too. If your API accepts a direction parameter, map it through a two entry allowlist that yields only the ascending or descending keyword. Never paste the raw direction text, even though it looks too short to be dangerous. Short inputs have carried plenty of attacks.
+
+Pagination numbers need the same care in a different form. Parse limit and offset as integers, clamp them to sane bounds, and bind or interpolate only the resulting numbers. A limit of ten thousand rows is a performance problem even when it is not an injection. Cap page size at something your product truly needs.
+
+Filter field names follow the sort pattern. If readers can choose which field to filter by, map field names through an allowlist as well. The general rule covers all structure. Columns, directions, operators and table names come from your fixed maps. Values come from parameters. Nothing reader supplied becomes structure directly. Grouping queries in {{link:BLG-10232}} and aggregates in {{link:BLG-10233}} have the same structural inputs to guard.
+
+Testing should include hostile inputs as a matter of routine. Send sort values with spaces, semicolons, quotes and comment markers, and confirm the response is a normal sorted list or a clean `400`. Also confirm the table still exists afterwards. That pair of checks is the regression test for this whole article. Debugging method in {{link:BLG-10049}} supports building such checks before you need them.
+
+<DataTable
+  caption="Allowlist behaviour checked in Node and SQLite"
+  columns={["Sort input", "Clause used", "Outcome"]}
+  rows={[
+    ["newest", "created_at DESC", "Notebook, bag, pen"],
+    ["price", "price_cents ASC", "Pen, notebook, bag"],
+    ["name with drop table attempt", "created_at DESC fallback", "Normal list, table intact"],
+    ["Raw column fragment", "created_at DESC fallback", "Normal list"],
+    ["Nonsense word", "created_at DESC fallback", "Normal list"],
+    ["Empty string", "created_at DESC fallback", "Normal list"],
+  ]}
+  source="Logic run in Node, queries run in SQLite on 2026-12-15"
+/>
+
+## Worked example: the products endpoint
+
+Here is the endpoint with direction support added, showing both allowlists and the parameterised search value together. This is the shape to copy into a real API.
+
+```js
+const SORT_COLUMNS = {
+  newest: "created_at",
+  price: "price_cents",
+  name: "name",
+};
+const DIRECTIONS = { asc: "ASC", desc: "DESC" };
+
+app.get("/products", async (req, res) => {
+  const column = SORT_COLUMNS[req.query.sort] || SORT_COLUMNS.newest;
+  const direction = DIRECTIONS[req.query.dir] || "DESC";
+  const rows = await db.all(
+    `SELECT id, name, price_cents, created_at
+     FROM products
+     WHERE name LIKE ?
+     ORDER BY ${column} ${direction}
+     LIMIT 50`,
+    [`%${req.query.q || ""}%`]
+  );
+  res.json(rows);
+});
+```
+
+Two maps, two fallbacks, one bound value. A reader can ask for price ascending, name descending, or newest first. They cannot name a column you did not offer, flip the query into a different shape, or smuggle a second statement. The menu is the whole surface.
+
+Document the menu in your API reference with the exact public names. Client developers should never guess sort values or send column names. When you add a sort later, add a map entry and a documentation line in the same change. Sorting algorithms in {{link:BLG-10249}} explain ordering concepts, but database sorting with an index beats sorting in application code for large tables.
+
+One performance note. Sorting by an unindexed column on a large table forces a full sort per request. Index the columns in your map that readers actually use, starting with the default. The allowlist conveniently lists exactly which columns deserve index consideration. SQL tips in {{link:BLG-10034}} cover indexing habits for beginners.
+
+## Reviewing existing code for this hole
+
+Search your codebase for order clauses built with template strings or concatenation. For each one, trace where the interpolated text originates. If any path leads to request input without an allowlist between, you found the bug shape this article fixes. The fix is small and mechanical, which makes it a good first security task.
+
+Also check report builders and admin tools. Internal tools often skip validation because the users are trusted staff. A compromised staff account or a pasted malicious value then reaches SQL with high privileges. The allowlist costs minutes. Apply it everywhere structure is chosen at runtime.
+
+Finally, keep the database account least privileged. An API user that cannot drop tables limits damage from any future mistake. Layers matter. The allowlist prevents the injection, parameters protect values, and limited privileges bound the blast radius if something else slips through. Backend foundations in {{link:BLG-10054}} present that layered view.
+
+## Common mistakes
+
+### 1. Pasting the sort parameter into ORDER BY
+
+That is the injection hole itself. Map the value through fixed options first.
+
+### 2. Trying to escape the column name
+
+Identifier escaping is fiddly and dialect specific. An allowlist removes the need entirely.
+
+### 3. Forgetting direction is structure
+
+Map direction through two fixed values. Raw direction text is still reader text in SQL.
+
+### 4. Exposing raw column names as the API
+
+Friendly names hide your schema and survive renames. Keep public names stable, as {{link:BLG-10247}} API design suggests.
+
+### 5. Dropping parameters once the allowlist exists
+
+The allowlist guards structure only. Values still need bound parameters in the same query.
+
+## Go deeper
+
+The OWASP [SQL injection prevention cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html), checked on `2026-12-15`, recommends allowlists for structural choices like sort columns. The SQLite [SELECT documentation](https://www.sqlite.org/lang_select.html), checked on `2026-12-15`, documents the order clause used in the tests.
+
+On this site, continue with {{link:BLG-10056}} for building the API, {{link:BLG-10057}} for the database connection, and {{link:BLG-10032}} for filtering rows. The course {{link:CRS-0036}} practises Express with exercises.
+
+## Frequently asked questions
+
+**Why can sort columns not use query parameters?**
+
+Parameters bind values, not column names or keywords. The sort column is part of the query structure, so it must come from fixed code instead.
+
+**What should happen for an unknown sort value?**
+
+Fall back to a safe default such as newest, or return a 400 error. Never pass the unknown text into the query.
+
+**Is escaping the sort string enough?**
+
+No. Escaping rules are easy to get wrong for identifiers. An allowlist of fixed options removes the whole class of attack.
+
+**How do you allow ascending and descending order?**
+
+Map direction through its own tiny allowlist with two fixed values. Treat direction as structure, exactly like the column name.
+
+**Does the allowlist replace parameterised values?**
+
+No. Use both. Parameters protect values such as search text, and the allowlist protects structure such as sort columns.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

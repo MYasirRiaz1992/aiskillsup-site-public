@@ -1,0 +1,208 @@
+---
+id: BLG-13104
+title: "How to count orders by weekday and hour in SQL for a busy times table"
+slug: how-to-count-orders-by-weekday-and-hour-in-sql-for-a-busy-times-table
+description: "Count orders by weekday and hour in SQL with strftime and GROUP BY, building a busy times table that shows lunch peaks and weekend mornings."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["sql count by weekday", "sql group by hour", "busy times table", "strftime"]
+entities: ["SQL", "SQLite", "GROUP BY", "strftime"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql count orders weekday hour busy times"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "How do I extract the weekday in SQLite?"
+    a: "Use strftime with the weekday format code, which returns a number from zero for Sunday to six for Saturday. Wrap it in a CASE expression to show weekday names."
+  - q: "How do I count orders per hour in SQL?"
+    a: "Extract the hour from the timestamp, group by that hour, and count the rows in each group. Add the weekday to the grouping for a busy times table."
+  - q: "Why do some weekday and hour buckets not appear?"
+    a: "Grouping only returns combinations that exist in the data. Quiet hours with no orders produce no row unless you join against a list of all buckets."
+  - q: "Does this query work in other databases?"
+    a: "The grouping idea is the same everywhere, but date extraction functions differ. PostgreSQL and MySQL have their own extract syntax, so adapt that part."
+  - q: "How much data do I need for a busy times table?"
+    a: "Several weeks of orders give a steadier picture than a few days. One busy Saturday can mislead staffing if it was a special event."
+---
+You count orders by weekday and hour in SQL by extracting both parts from each timestamp, grouping by them, and counting rows per group. The result is a busy times table that shows exactly when demand peaks. This guide was checked on 2026-12-15.
+
+A shop manager does not need a list of five hundred orders. The manager needs to know that Saturday late morning and weekday lunch need more staff. Grouping turns raw timestamps into that answer. Each row of the result is one weekday and hour bucket with its order count.
+
+If SQL grouping is new, start with {{link:CRS-0032}} and {{link:BLG-10118}}. The cheat sheet in {{link:BLG-10035}} keeps the common clauses in one place.
+
+<KeyFacts facts={[
+  { label: "Tools", value: "strftime plus GROUP BY" },
+  { label: "Example data", value: "500 simulated orders, four weeks" },
+  { label: "Weekday code", value: "Sunday is zero in SQLite" },
+  { label: "Tested with", value: "SQLite 3.45.1" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## The shape of the question
+
+Every order carries a timestamp. That single value contains the date, the weekday and the hour. Your task is to pull out two pieces and count combinations. Tuesday at noon is one bucket. Saturday at ten is another. Orders fall into buckets, and the tallest buckets are your busy times.
+
+Two decisions shape the result. First, the time window. Four weeks of orders smooth out one odd day. Second, the bucket size. Hours suit staffing decisions. Fifteen minute buckets suit kitchen timing but produce sparse counts. Start with hours and refine only if the decision needs it.
+
+Practice data helps you learn the query safely. The datasets guide {{link:BLG-10131}} lists places to practise. Our example below uses simulated orders, clearly labelled, so the pattern is visible.
+
+The counting guide {{link:BLG-10305}} explains COUNT with GROUP BY in depth. The aggregates guide {{link:BLG-10233}} covers the counting functions themselves.
+
+## Extracting weekday and hour in SQLite
+
+SQLite stores timestamps as text in our example, in year month day hour minute second order. The strftime function reads that text and returns the piece you ask for. The weekday format returns a number where Sunday is zero and Saturday is six. The hour format returns the hour in twenty four hour time.
+
+Numbers are fine for grouping but poor for reading. A CASE expression translates the weekday number into a name. Managers read Saturday faster than six. The translation costs a few lines and pays off every time someone opens the report.
+
+<DataTable caption="SQLite weekday numbers and their names" columns={["Number", "Weekday", "Note"]} rows={[["0", "Sunday", "Week starts here in SQLite"], ["1", "Monday", "First weekday for most shops"], ["2", "Tuesday", "Midweek pattern begins"], ["3", "Wednesday", "Often a steady lunch day"], ["4", "Thursday", "Demand often rises"], ["5", "Friday", "Evening trade may grow"], ["6", "Saturday", "Weekend morning peak"]]} />
+
+Memorise the Sunday zero rule. Many beginners assume Monday is zero or one. A shifted weekday column quietly ruins staffing plans. When in doubt, test the extraction on a date whose weekday you know. We verified that 2 November 2026 was a Monday before building the example.
+
+The basics guide {{link:BLG-10031}} explains how SQL reads tables. The filtering guide {{link:BLG-10032}} shows how to limit the time window with WHERE.
+
+## Worked example: 500 orders over four weeks
+
+We generated 500 simulated orders across four weeks starting Monday 2 November 2026. Weekday orders leaned towards lunch. Weekend orders leaned towards late morning. The simulation is a teaching model, not real shop data. The query itself is exactly what you would run on real orders.
+
+```sql
+SELECT
+  CASE CAST(strftime('%w', ordered_at) AS INTEGER)
+    WHEN 0 THEN 'Sunday'
+    WHEN 1 THEN 'Monday'
+    WHEN 2 THEN 'Tuesday'
+    WHEN 3 THEN 'Wednesday'
+    WHEN 4 THEN 'Thursday'
+    WHEN 5 THEN 'Friday'
+    ELSE 'Saturday'
+  END AS weekday,
+  CAST(strftime('%H', ordered_at) AS INTEGER) AS hour,
+  COUNT(*) AS orders
+FROM orders
+GROUP BY weekday, hour
+ORDER BY orders DESC
+LIMIT 8;
+```
+
+We ran this in SQLite 3.45.1 against the simulated orders. The busiest buckets were:
+
+```text
+('Thursday', 12, 24)
+('Tuesday', 13, 19)
+('Saturday', 10, 17)
+('Wednesday', 12, 17)
+('Monday', 13, 14)
+('Sunday', 13, 14)
+('Wednesday', 13, 14)
+('Friday', 12, 13)
+```
+
+Thursday lunch leads with 24 orders across the four weeks. That is about six orders in that hour each Thursday. Saturday at ten in the morning appears third, which matches the weekend morning pattern we simulated. Weekday lunch hours fill most of the list, as expected.
+
+Read counts as totals over the window, not per day rates. Dividing by the number of weeks gives a typical week view. Thursday noon becomes roughly six orders per week in that hour. Staffing decisions usually want that per week figure.
+
+Hour totals across all weekdays told the same story. Noon collected 98 orders and one in the afternoon collected 85. Eleven in the morning followed with 59. The lunch peak is real in this simulated data, and the query surfaces it without any charting tool.
+
+The grouping guide {{link:BLG-10232}} explains GROUP BY with HAVING for filtering buckets. The ordering guide {{link:BLG-10433}} covers sorting results for readers.
+
+## Turning buckets into a staffing table
+
+Managers often want a grid. Weekdays run down the side and hours run across the top. Each cell holds a count. SQL can produce the long form, and a spreadsheet pivot can reshape it. Some databases pivot natively. Either way, the grouped query is the foundation.
+
+Watch for missing buckets in the grid. Our query returned 76 weekday and hour combinations. A full grid of seven days and twenty four hours has 168 cells. Quiet night hours simply had no orders, so no row appeared. In a grid, those cells should show zero, not blank confusion.
+
+Filling the gaps takes a list of all weekday and hour pairs joined against your counts. It is a worthwhile second step once the basic query works. Empty cells then mean truly zero orders, which is useful staffing information.
+
+Also consider averaging instead of totalling. If your window covers an uneven number of each weekday, totals mislead. Dividing by how many times each weekday occurred fixes that. Four complete weeks avoid the problem entirely, which is one reason to choose tidy windows.
+
+<Callout type="info" title="Label simulated and real data clearly">
+  Practice numbers teach the query shape. Staffing decisions need real orders over several weeks, with holidays and special events noted.
+</Callout>
+
+The comparison in {{link:BLG-10190}} helps you choose between SQL and spreadsheets for this work. The Pandas comparison {{link:BLG-10944}} covers the same question from the Python side.
+
+## Adapting the query to other databases
+
+The grouping logic travels well. Only the extraction functions change. PostgreSQL uses extract with named fields. MySQL offers weekday and hour functions directly. The CASE translation may become unnecessary where the database returns names.
+
+Time zones deserve respect in every database. Timestamps stored in universal time shift the hour when read locally. A lunch peak can appear at ten in the morning if the zone conversion is missing. Decide which clock the business runs on, and convert before grouping.
+
+Window functions extend this analysis later. Running totals and ranks per weekday build on the same buckets. The window guide {{link:BLG-10306}} introduces those tools when you are ready.
+
+## Reading the table like a manager
+
+Start with the tallest buckets. Those hours need coverage first. In our simulated data, weekday lunch and Saturday late morning dominate. A manager would schedule experienced staff there and lighter cover in the quiet shoulders of the day.
+
+Then look at the shape around each peak. A peak with busy neighbours suggests a long rush. A narrow spike suggests a short surge that flexible shifts can absorb. Staffing to the peak hour alone, without its neighbours, leaves the shoulders understaffed.
+
+Compare weekdays against each other next. If Thursday lunch beats Tuesday lunch consistently, rosters should differ by day. Copying one template across the week wastes hours on quiet days and starves busy ones. The grouped table exists to prevent exactly that waste.
+
+Finally, sanity check against what staff remember. If the table says Saturday morning is quiet but the team feels rushed, investigate. Perhaps orders are timestamped at completion rather than placement. Perhaps one channel records times in another zone. Data and memory disagreeing is a clue, not a contest.
+
+## Adding a date filter safely
+
+Real order tables grow for years. Counting all history mixes old patterns with current ones. A WHERE clause limiting the window keeps the table current. Four to eight recent weeks usually balance stability against freshness.
+
+Choose whole weeks for the window. A window starting midweek counts some weekdays more often than others. Totals then favour the over represented days. Whole weeks keep every weekday count equal, so buckets compare fairly.
+
+Exclude special days deliberately, not accidentally. Public holidays, promotions and closures distort the pattern. Either filter them out with a stated rule or analyse them separately. Quietly leaving them in produces a table that matches no real week.
+
+Keep the filter visible in saved queries. A busy times table without its date window cannot be reproduced or challenged. The window is part of the result, so store it with the query and print it on the report.
+
+## Common mistakes
+
+### 1. Assuming Monday is weekday zero
+
+In SQLite, Sunday is zero and Saturday is six. A wrong assumption shifts every label by a day. Test on a known date first.
+
+### 2. Grouping by the full timestamp
+
+Grouping by the exact timestamp gives one bucket per order. Extract weekday and hour first, then group by those pieces.
+
+### 3. Reading totals as per day rates
+
+A four week total is not a daily figure. Divide by the number of weeks before making staffing decisions.
+
+### 4. Ignoring missing buckets
+
+Quiet hours produce no row. A grid built from the raw result may hide true zeros. Join against all buckets when zeros matter.
+
+### 5. Forgetting time zone conversion
+
+Universal timestamps grouped without conversion put lunch orders in the morning. Convert to business local time before extracting the hour.
+
+## Go deeper
+
+Read the official date function reference: [SQLite date and time functions](https://www.sqlite.org/lang_datefunc.html)
+
+Study the select statement structure: [SQLite SELECT documentation](https://www.sqlite.org/lang_select.html)
+
+Practise grouping with {{link:BLG-10305}} next. Then explore {{link:BLG-10306}} to rank busy buckets within each weekday.
+
+## Frequently asked questions
+
+**How do I extract the weekday in SQLite?**
+
+Use strftime with the weekday format code, which returns a number from zero for Sunday to six for Saturday. Wrap it in a CASE expression to show weekday names.
+
+**How do I count orders per hour in SQL?**
+
+Extract the hour from the timestamp, group by that hour, and count the rows in each group. Add the weekday to the grouping for a busy times table.
+
+**Why do some weekday and hour buckets not appear?**
+
+Grouping only returns combinations that exist in the data. Quiet hours with no orders produce no row unless you join against a list of all buckets.
+
+**Does this query work in other databases?**
+
+The grouping idea is the same everywhere, but date extraction functions differ. PostgreSQL and MySQL have their own extract syntax, so adapt that part.
+
+**How much data do I need for a busy times table?**
+
+Several weeks of orders give a steadier picture than a few days. One busy Saturday can mislead staffing if it was a special event.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

@@ -1,0 +1,222 @@
+---
+id: BLG-13267
+title: "How to Archive Old Orders into Another PostgreSQL Table with INSERT INTO SELECT"
+slug: how-to-archive-old-orders-into-another-postgresql-table-with-insert-into-select
+description: "Archive old orders into another PostgreSQL table with INSERT INTO SELECT, verify the copied count inside a transaction, then remove the originals safely."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "Tutorial"
+topics: ["PostgreSQL archive orders", "INSERT INTO SELECT", "transaction safety", "old rows cleanup"]
+entities: ["PostgreSQL", "SQL", "archive table", "transaction"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql insert into select archive old orders table"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why archive old orders instead of deleting them?"
+    a: "Archived rows stay available for audits, reports and customer questions. The live table gets smaller and faster without destroying business history."
+  - q: "Should the copy and delete share one transaction?"
+    a: "Yes. One transaction means both steps succeed together or neither happens. A failure midway cannot leave rows copied twice or lost entirely."
+  - q: "How do you avoid archiving the same row twice?"
+    a: "Use a clear cutoff rule and delete originals after copying. A primary key on the archive table also rejects accidental duplicate copies loudly."
+  - q: "Which orders count as old enough to archive?"
+    a: "Your business rules decide, often completed orders past a chosen date. Pending or disputed orders should stay in the live table regardless of age."
+  - q: "What should you check before committing?"
+    a: "Compare copied and deleted counts, then sample a few archived rows. Only commit when the numbers agree and the rows look complete."
+---
+You can archive old orders into another PostgreSQL table with INSERT INTO SELECT. One statement copies matching rows into the archive. You verify the copied count, then delete the originals inside the same transaction.
+
+Archiving keeps the live orders table lean without destroying history. Reports and audits can still reach old rows in the archive. Daily queries scan a smaller table and stay responsive as the business grows.
+
+One honest limit comes first. A PostgreSQL server cannot run in this writing environment, so no server output is quoted here. The same copy and delete pattern ran in SQLite on 2026-12-15 as a labelled stand in, and PostgreSQL syntax follows official documentation checked on 2026-12-15.
+
+The course {{link:CRS-0032}} teaches SQL fundamentals behind this pattern. Database choice reading in {{link:BLG-10065}} and relational background in {{link:BLG-10066}} explain table design. Document database contrast in {{link:BLG-10067}} shows why structured orders suit tables.
+
+<KeyFacts facts={[
+  { label: "Copy tool", value: "INSERT INTO SELECT statement" },
+  { label: "Archive rule here", value: "Completed and before cutoff date" },
+  { label: "Safety wrapper", value: "One transaction for copy and delete" },
+  { label: "Verify by", value: "Matching copied and deleted counts" },
+  { label: "Duplicate guard", value: "Primary key on archive table" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Decide the archive rule before writing SQL
+
+Archiving starts as a business decision, not a query. Which orders are finished enough to leave the live table? Completed orders past a chosen date form a common rule, while pending orders stay put at any age.
+
+Write the rule in plain words first. Completed status and a creation date before the cutoff must both hold. Every later step, including verification counts, derives from that sentence.
+
+Check the rule with a counting query before copying anything. Count matching rows and eyeball a sample. Surprises at this stage are cheap, while surprises after deletion are not.
+
+SQL filtering background in {{link:BLG-10032}} covers the WHERE clause thinking. The same condition will appear in the copy, the count and the delete. Keeping it identical everywhere prevents partial moves.
+
+## Worked example: copy, verify, delete
+
+Assume an archive table already exists with the same columns as orders. Creating it deliberately, with a primary key on the order id, beats copying structure blindly. The key later rejects duplicate archive attempts.
+
+Open a transaction, then copy matching rows in one statement. The SELECT half chooses rows, and the INSERT half writes them. Column order must match between the two halves.
+
+```sql
+BEGIN;
+
+INSERT INTO orders_archive (id, customer, status, created_at, total)
+SELECT id, customer, status, created_at, total
+FROM orders
+WHERE status = 'completed'
+  AND created_at < DATE '2025-01-01';
+```
+
+Check how many rows the copy moved before deleting anything. Compare that count with your earlier counting query. Then delete originals that now exist in the archive, using the same rule or the archived ids.
+
+```sql
+DELETE FROM orders
+WHERE id IN (SELECT id FROM orders_archive);
+
+COMMIT;
+```
+
+Deleting by archived ids is precise. It removes exactly the rows you copied, even if new old orders arrived during the operation. A rule based delete might catch rows that were never copied.
+
+The pattern ran in SQLite with sample orders as a labelled stand in. Two completed orders before the cutoff copied across, a pending old order stayed, and newer orders stayed. The exact output appears below.
+
+```text
+copied 2
+[(1, 'Amina', '2024-01-10'), (3, 'Bilal', '2024-03-01')]
+deleted 2 [(2,), (4,), (5,), (6,)]
+```
+
+Read that output carefully. Copied and deleted counts agree at two. The remaining live ids include the pending order and every newer order. That agreement is what you verify before committing in PostgreSQL.
+
+SQLite syntax for this shape matches PostgreSQL closely, which makes it a fair stand in. Date handling and transaction commands differ in detail. PostgreSQL specifics follow the official documentation, checked on 2026-12-15.
+
+## Why one transaction matters
+
+Copy and delete are two halves of one move. If the copy succeeds and the delete fails, rows exist in both tables. If the delete somehow runs without the copy, history vanishes.
+
+A transaction makes the move atomic. Either both halves commit together, or the database rolls back to the starting state. A crash or error midway leaves no half moved orders behind.
+
+Keep the transaction short and focused. Do the counting and sampling before opening it where possible. Long transactions hold locks and can block the live application.
+
+If verification fails inside the transaction, roll back deliberately. Fix the rule, recount, and try again. Rolling back is a success of the safety design, not an embarrassment.
+
+Safe row changing habits in {{link:BLG-10235}} reinforce this discipline. Primary and foreign key background in {{link:BLG-10236}} explains the duplicate guard. Both support careful archive work.
+
+<DataTable caption="Archive steps and their checks" columns={["Step", "Action", "Check before moving on"]} rows={[["Count", "Count rows matching the rule", "Sample rows look truly old"], ["Copy", "INSERT INTO SELECT into archive", "Copied count equals counted rows"], ["Delete", "Remove archived ids from live table", "Deleted count equals copied count"], ["Commit", "Finish the transaction", "Live and archive totals reconcile"]]} />
+
+<Callout type="warning" title="Never delete before verifying the copy">
+  The delete step trusts that the archive holds complete rows. Verify counts and sample content first, while rollback can still undo everything cleanly.
+</Callout>
+
+## Designing the archive table
+
+Mirror the columns you need for history, not necessarily every live column. Customer, status, dates and totals usually matter for audits. Transient flags used by the live application may not belong in the archive.
+
+Keep the original order id as the primary key. Stable ids let support staff trace an order across both tables. They also make duplicate copies fail loudly instead of silently doubling history.
+
+Consider an archived at timestamp column. It records when each batch moved, which helps later investigations. Populate it during the copy with the current time.
+
+Indexes on the archive should serve archive questions. Date and customer lookups are typical. Copying every live index wastes space and slows the copy step.
+
+Relational background in {{link:BLG-10066}} explains keys and table shape. Choosing a database reading in {{link:BLG-10065}} frames long term storage trade offs. Archive design is where those ideas become concrete.
+
+## Running archives on a schedule
+
+Regular small archives beat rare huge ones. Moving a month of orders at a time keeps transactions short. Locks release quickly, and verification counts stay easy to reason about.
+
+Automate only after manual runs feel boring. A scheduled job should log copied and deleted counts every run. A count mismatch should stop the job and alert a human, not retry blindly.
+
+Watch for orders that change after archiving. Refunds and disputes sometimes reopen old orders. Decide whether such rows return to the live table or update in place in the archive.
+
+Reports spanning both tables need a combined view. A union of live and archive orders gives analysts one place to query. Document that view so nobody reports from the live table alone by mistake.
+
+Backend background in {{link:BLG-10054}} and database connection reading in {{link:BLG-10057}} support the scheduled job side. The SQL pattern stays the same whether a human or a job runs it.
+
+## Testing the move on sample data
+
+Build a tiny sample table before touching real orders. Include a completed old order, a pending old order and a completed new order. Those three rows exercise every branch of the rule.
+
+Run the full transaction against the sample. Confirm only the completed old order moves. Confirm counts agree and the archive row matches the original values exactly.
+
+Then run the archive a second time. It should copy nothing, because originals are gone. Idempotent reruns make scheduled jobs and manual retries safe.
+
+Finally, test a deliberate failure. Break the delete step in your sample and confirm rollback restores everything. Trust in transactions should come from observation, not hope.
+
+SQL cheat sheet reading in {{link:BLG-10035}} and tips in {{link:BLG-10034}} help you write these test queries quickly. Small samples plus clear checks catch rule mistakes early.
+
+## Handling related rows that point at orders
+
+Orders rarely stand alone. Order items, payments and shipments may reference the order id. Archiving the parent row while children stay live can break foreign keys or strand related history.
+
+Map the relationships before the first archive run. Decide whether child rows archive alongside the order, stay live, or keep a reference into the archive. Each choice has reporting and integrity consequences.
+
+Archive children in the same transaction as their orders. Counts should reconcile per table, not only for orders. A partial family move creates puzzles that surface months later during audits.
+
+Test restore thinking as well. If an archived order must return, its children should return with it. Practising that path on sample data proves the archive is a storage tier, not a trap.
+
+## Common mistakes
+
+### 1. Deleting with a different rule than copying
+
+Mismatched conditions lose or strand rows. Reuse the identical rule, or delete by archived ids. Precision here protects history.
+
+### 2. Skipping the transaction wrapper
+
+Separate steps can half complete during failures. Wrap copy and delete in one transaction. Atomic moves are the whole point.
+
+### 3. Archiving pending or disputed orders
+
+Age alone does not mean finished. Require a completed status in the rule. Active work belongs in the live table.
+
+### 4. Allowing duplicate archive rows
+
+Without a primary key, reruns double history silently. Key the archive on order id. Duplicates should fail loudly.
+
+### 5. Never reconciling the counts
+
+Unverified moves hide rule bugs for months. Compare counted, copied and deleted numbers. Commit only when they agree.
+
+## Practice tasks
+
+Write an archive rule for a library loans table in plain words. Name the status and date conditions. Predict which sample rows would move.
+
+Next, design the archive table columns for that rule. Justify each kept column in a phrase. Add the duplicate guard and an archived at timestamp.
+
+Finally, list the verification checks in order. Include counts, sampling and a rerun test. A written checklist turns archiving into routine work.
+
+## Go deeper
+
+Read the official PostgreSQL INSERT reference: [PostgreSQL INSERT](https://www.postgresql.org/docs/current/sql-insert.html)
+
+Read the official PostgreSQL DELETE reference: [PostgreSQL DELETE](https://www.postgresql.org/docs/current/sql-delete.html)
+
+Then revisit {{link:BLG-10066}} for relational design and the course {{link:CRS-0032}} for SQL practice. Archive a sample table first, verify counts, and only then schedule the real move.
+
+## Frequently asked questions
+
+**Why archive old orders instead of deleting them?**
+
+Archived rows stay available for audits, reports and customer questions. The live table gets smaller and faster without destroying business history.
+
+**Should the copy and delete share one transaction?**
+
+Yes. One transaction means both steps succeed together or neither happens. A failure midway cannot leave rows copied twice or lost entirely.
+
+**How do you avoid archiving the same row twice?**
+
+Use a clear cutoff rule and delete originals after copying. A primary key on the archive table also rejects accidental duplicate copies loudly.
+
+**Which orders count as old enough to archive?**
+
+Your business rules decide, often completed orders past a chosen date. Pending or disputed orders should stay in the live table regardless of age.
+
+**What should you check before committing?**
+
+Compare copied and deleted counts, then sample a few archived rows. Only commit when the numbers agree and the rows look complete.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

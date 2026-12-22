@@ -1,0 +1,219 @@
+---
+id: BLG-13106
+title: "How to group clicks into sessions with a 30 minute gap in SQL"
+slug: how-to-group-clicks-into-sessions-with-a-30-minute-gap-in-sql
+description: "Group clicks into sessions in SQL with LAG and a running sum, starting a new session whenever a visitor is inactive for over 30 minutes."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["sql session grouping", "lag window function", "30 minute gap", "click sessions"]
+entities: ["SQL", "SQLite", "window functions", "LAG"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql group clicks sessions 30 minute gap"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "How does the 30 minute gap rule define a session?"
+    a: "Clicks belong to one session while gaps between consecutive clicks stay within 30 minutes. A longer gap of inactivity starts a new session."
+  - q: "What does the LAG function do here?"
+    a: "It looks at the previous click time for the same visitor. Comparing each click with the one before it reveals the inactivity gap."
+  - q: "Why use a running sum to number sessions?"
+    a: "Each new session flag adds one to a running total per visitor. The total stays constant inside a session and rises at every new session."
+  - q: "Does a gap of exactly 30 minutes start a new session?"
+    a: "That depends on your rule. With a strictly greater than test, exactly 30 minutes stays in the same session. State the boundary rule in your report."
+  - q: "Can I use a different gap, such as 15 minutes?"
+    a: "Yes. Change the threshold number in the flag condition. Shorter gaps create more sessions, so pick the value that matches your product behaviour."
+---
+You group clicks into sessions in SQL with three steps. Use LAG to find the gap since each visitor previous click. Flag clicks where the gap passes 30 minutes. Then a running sum of those flags numbers the sessions. This guide was checked on 2026-12-15.
+
+Raw click logs answer few questions directly. Sessions answer better ones. How many visits happened today? How long did each visit last? How many pages did a typical visit include? Grouping clicks into sessions turns a stream of events into visits you can count and compare.
+
+If window functions are new, start with {{link:CRS-0032}} and {{link:BLG-10118}}. The practice datasets in {{link:BLG-10131}} give you safe data for experiments like this.
+
+<KeyFacts facts={[
+  { label: "Pattern", value: "LAG, flag, running sum" },
+  { label: "Session rule", value: "New session after 30 idle minutes" },
+  { label: "Grouping key", value: "Visitor plus session number" },
+  { label: "Tested with", value: "SQLite 3.45.1" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## What a session means here
+
+A session is a burst of activity from one visitor. Clicks arrive close together while the person browses. Then the person leaves, makes tea, or switches tasks. When clicking resumes much later, that is a new visit, even on the same device.
+
+The 30 minute rule is a common convention in web analytics. It is a definition, not a law of nature. Some products use 15 minutes. Others use a fixed window from the first click. What matters is stating your rule and applying it consistently, so numbers stay comparable over time.
+
+Notice the rule uses gaps between consecutive clicks. A session can last two hours if clicks keep arriving every few minutes. Length alone never ends a session. Only inactivity does. That matches how a visit feels from the visitor side.
+
+The empty result guide {{link:BLG-10098}} helps when session queries return nothing. The cheat sheet {{link:BLG-10035}} keeps the clause order handy while you build the query.
+
+## The three step pattern
+
+Step one looks backwards. The LAG window function returns the previous click time for the same visitor, in time order. Subtracting gives the gap in minutes. The first click of each visitor has no previous click, so its gap is empty. That first click always starts a session.
+
+Step two flags session starts. A click starts a session when it has no predecessor or when its gap exceeds 30 minutes. The flag is one for a start and zero otherwise. This small column carries the whole definition.
+
+Step three numbers the sessions. A running sum of flags per visitor counts how many sessions have started so far. Inside a session the sum stays constant, because no new flags appear. At the next session start, the sum rises by one. Grouping by visitor and that sum then summarises each session.
+
+<DataTable caption="The three steps of session grouping" columns={["Step", "Tool", "Result"]} rows={[["Find the gap", "LAG over visitor and time", "Minutes since previous click"], ["Flag starts", "CASE on gap size", "One for a new session, else zero"], ["Number sessions", "Running SUM of flags", "Session number per visitor"]]} />
+
+This pattern is sometimes called gaps and islands. The islands are the sessions. The gaps separate them. Once you recognise the shape, you will see it in sensor bursts, login streaks and machine uptime problems too.
+
+The window functions guide {{link:BLG-10306}} explains LAG in depth. The running totals guide {{link:BLG-10505}} covers the cumulative sum step.
+
+## Worked example: two visitors, five sessions
+
+Here is the full test. Visitor one clicks three times in the morning, leaves, then clicks twice later. Visitor two clicks once, returns after 38 minutes, clicks again, then clicks exactly 30 minutes later. That last gap tests the boundary rule.
+
+```sql
+WITH flagged AS (
+  SELECT visitor, clicked_at,
+    CASE
+      WHEN LAG(clicked_at) OVER w IS NULL
+        OR (julianday(clicked_at)
+            - julianday(LAG(clicked_at) OVER w))
+           * 24 * 60 > 30
+      THEN 1 ELSE 0
+    END AS new_session
+  FROM clicks
+  WINDOW w AS (
+    PARTITION BY visitor ORDER BY clicked_at)
+),
+numbered AS (
+  SELECT visitor, clicked_at,
+    SUM(new_session) OVER (
+      PARTITION BY visitor ORDER BY clicked_at
+    ) AS session_no
+  FROM flagged
+)
+SELECT visitor, session_no, COUNT(*) AS clicks,
+       MIN(clicked_at) AS started,
+       MAX(clicked_at) AS ended,
+       CAST(ROUND((julianday(MAX(clicked_at))
+                   - julianday(MIN(clicked_at)))
+                  * 24 * 60) AS INTEGER) AS minutes
+FROM numbered
+GROUP BY visitor, session_no
+ORDER BY visitor, session_no;
+```
+
+The julianday function converts timestamps to a day count, so differences become arithmetic. Multiplying by 24 and then 60 converts days to minutes. We ran this in SQLite 3.45.1. The output was:
+
+```text
+('v1', 1, 3, '2026-12-15 09:00', '2026-12-15 09:20', 20)
+('v1', 2, 2, '2026-12-15 10:10', '2026-12-15 10:15', 5)
+('v2', 1, 1, '2026-12-15 09:02', '2026-12-15 09:02', 0)
+('v2', 2, 3, '2026-12-15 09:40', '2026-12-15 10:11', 31)
+```
+
+Visitor one produced two sessions. The 50 minute gap between twenty past nine and ten past ten split the morning. Visitor two also produced two sessions. The 38 minute gap split the clicks, and the final gap of exactly 30 minutes did not. Our rule says a gap must exceed 30 minutes, so exactly 30 stays in the same session.
+
+That boundary choice is yours to make. Some teams treat 30 minutes of inactivity as a new session, using greater than or equal. Either rule is defensible. An unstated rule is not, because two analysts will produce different session counts from the same clicks.
+
+Single click sessions deserve attention too. Visitor two first session has one click and zero minutes. Many reports count these as bounces. Keeping them visible, rather than filtering them away, lets each report decide how to treat them.
+
+The CTE guide {{link:BLG-10226}} explains the WITH structure used here. The grouping guide {{link:BLG-10305}} covers the final summary step.
+
+## Checking gaps before you trust sessions
+
+Print the gaps first when debugging. A small query listing each click with its gap shows exactly where sessions will split. In our data the gaps were 5, 15 and 50 minutes for visitor one. Visitor two gaps were 38, 1 and 30 minutes. Every split in the result matches a gap above the threshold.
+
+Also check ordering. Window functions sort by click time inside each visitor. Duplicate timestamps can order unpredictably. Adding a unique event id as a tiebreak keeps the order stable. Stable order means stable sessions.
+
+Time zones matter again. Clicks stored in universal time still produce correct gaps, because gaps are differences. Session start times shown to readers may need local conversion. Convert for display, but compute gaps on the stored values.
+
+<Callout type="info" title="State the session rule wherever numbers appear">
+  Session counts depend on the gap threshold and the boundary rule. Print both beside the results so readers can compare reports fairly.
+</Callout>
+
+The CASE guide {{link:BLG-10430}} explains flag columns like the one used here. The GROUP BY guide {{link:BLG-10232}} helps filter sessions by size afterwards.
+
+## Variations on the pattern
+
+Change the threshold to match your product. A banking app might use five minutes for security sessions. A reading app might use an hour. The query shape stays identical. Only the number changes.
+
+Partition by more than visitor when needed. Sessions per visitor and device, or per visitor and campaign, follow the same pattern. Add the extra column to every PARTITION BY and to the final grouping.
+
+Other databases offer date difference functions with friendlier names. The LAG, flag and running sum logic ports directly. Ranking sessions by length afterwards uses the tools in {{link:BLG-10503}}. The learning path in {{link:BLG-10105}} places window functions in a wider SQL journey.
+
+## From sessions to useful summaries
+
+The numbered sessions unlock visit level questions. Count sessions per day to track traffic. Average clicks per session to judge engagement depth. Median session minutes to describe a typical visit without long sessions distorting the picture.
+
+Entry and exit pages come from the first and last click of each session. Those two pages frame the visit story. A common entry page with a fast exit suggests a landing page problem. A common exit page after many clicks may simply be a checkout or a download.
+
+Conversion analysis also builds on sessions. Mark sessions containing a purchase or signup click. The share of sessions converting is usually more meaningful than the share of clicks. One determined buyer clicking many times should count once.
+
+Segment sessions before averaging. New visitors and returning visitors behave differently. Mobile and desktop visits differ in length. Blended averages hide those contrasts. The session table makes segmentation a simple grouping choice.
+
+## Sessions across midnight and devices
+
+A visitor browsing across midnight raises a reporting question. The session is one visit, but it touches two calendar days. Daily reports must assign it somewhere. Assigning by session start time is a clean, defensible rule. State it, because other tools may split at midnight instead.
+
+Devices raise a harder identity question. The same person on a phone and a laptop looks like two visitors without a login. Sessions then fragment across devices. No SQL pattern can repair missing identity. Report the limitation honestly and avoid overclaiming person level conclusions.
+
+Clock quality matters too. Clicks timestamped by visitor devices can drift or lie. Server timestamps are steadier. When gaps look impossible, such as negative gaps after sorting, suspect the clock source before suspecting the query.
+
+Bots add one more wrinkle. Automated clicks can form endless sessions with regular gaps. Filtering known bot traffic before session grouping keeps visit metrics human. Decide the filter rule once and apply it everywhere.
+
+Keep the session query in version control with its rule stated in a comment. Threshold, boundary choice and bot filter belong in that comment. When numbers change after a query edit, the comment history explains why. Session definitions drift quietly otherwise, and trend lines break without anyone noticing.
+
+## Common mistakes
+
+### 1. Forgetting to partition by visitor
+
+Without partitioning, one visitor clicks become the previous clicks of another. Gaps turn meaningless. Partition every window by visitor.
+
+### 2. Ordering windows by the wrong column
+
+LAG must follow click time order. Any other order compares unrelated clicks. Sort windows by timestamp, with an id tiebreak.
+
+### 3. Leaving the boundary rule unstated
+
+Exactly 30 minutes either splits or does not. Pick a rule, test it with a boundary case, and print it in the report.
+
+### 4. Filtering single click sessions too early
+
+Deleting one click sessions hides bounce behaviour. Keep them in the grouped result and let each report decide.
+
+### 5. Computing gaps after time zone display conversion
+
+Convert times for display only. Gap arithmetic on stored values avoids daylight saving surprises in session splits.
+
+## Go deeper
+
+Read the official window function reference: [SQLite window functions documentation](https://www.sqlite.org/windowfunctions.html)
+
+Study date arithmetic in the function list: [SQLite date and time functions](https://www.sqlite.org/lang_datefunc.html)
+
+Practise LAG with {{link:BLG-10306}} next. Then read {{link:BLG-10505}} to strengthen the running sum step.
+
+## Frequently asked questions
+
+**How does the 30 minute gap rule define a session?**
+
+Clicks belong to one session while gaps between consecutive clicks stay within 30 minutes. A longer gap of inactivity starts a new session.
+
+**What does the LAG function do here?**
+
+It looks at the previous click time for the same visitor. Comparing each click with the one before it reveals the inactivity gap.
+
+**Why use a running sum to number sessions?**
+
+Each new session flag adds one to a running total per visitor. The total stays constant inside a session and rises at every new session.
+
+**Does a gap of exactly 30 minutes start a new session?**
+
+That depends on your rule. With a strictly greater than test, exactly 30 minutes stays in the same session. State the boundary rule in your report.
+
+**Can I use a different gap, such as 15 minutes?**
+
+Yes. Change the threshold number in the flag condition. Shorter gaps create more sessions, so pick the value that matches your product behaviour.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

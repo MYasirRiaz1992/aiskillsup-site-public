@@ -1,0 +1,213 @@
+---
+id: BLG-13129
+title: "What is a cross encoder in RAG and how is it different from an embedding model?"
+slug: what-is-a-cross-encoder-in-rag-and-how-is-it-different-from-an-embedding-model
+description: "A cross encoder scores a question and passage together for RAG reranking. Learn how it differs from an embedding model that searches first."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+articleType: "What is"
+topics: ["cross encoder", "reranking", "rag retrieval", "embedding model"]
+entities: ["Sentence Transformers", "embedding model", "vector database", "reranker"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "cross encoder rag vs embedding model"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does a cross encoder do in RAG?"
+    a: "It reads a question and one candidate passage together and outputs a relevance score. That score reorders a shortlist that a faster search step already found."
+  - q: "How is a cross encoder different from an embedding model?"
+    a: "An embedding model encodes question and passage separately, so passage vectors can be precomputed. A cross encoder encodes the pair together, which is slower but more precise."
+  - q: "Why not use a cross encoder for the whole search?"
+    a: "It must run once per question and passage pair, with nothing precomputed. Scoring millions of passages per question would be far too slow and costly."
+  - q: "How many candidates should a cross encoder rerank?"
+    a: "A common pattern reranks a shortlist of a few dozen candidates. The right number depends on latency budget and how often the first search misses good passages."
+  - q: "Does a cross encoder replace the vector database?"
+    a: "No. The vector database still finds candidates quickly by embedding similarity. The cross encoder only reorders that shortlist before answers are generated."
+---
+A cross encoder scores a question and a passage together in one model pass. An embedding model encodes them separately, so passage vectors can be computed in advance and searched quickly. RAG systems often use both: embeddings find candidates, then a cross encoder reranks the shortlist. This guide was checked on 2026-12-15.
+
+The retrieval pipeline sits inside RAG, explained in {{link:BLG-10170}}, with embeddings from {{link:BLG-10169}}. The course {{link:CRS-0022}} covers the generation side. This article compares the two scoring models that decide what evidence the generator sees.
+
+<KeyFacts facts={[
+  { label: "Embedding model", value: "Encodes texts separately" },
+  { label: "Cross encoder", value: "Scores the pair together" },
+  { label: "Typical order", value: "Search first, rerank second" },
+  { label: "Example data", value: "Invented vectors and scores" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## How an embedding model searches
+
+An embedding model turns each passage into a vector once, during indexing. Those vectors wait in the vector database from {{link:BLG-10175}}. At question time, only the question needs embedding, and search compares its vector against the stored ones.
+
+That separation is the source of its speed. Millions of passages can be searched in a blink, because the heavy encoding work happened earlier. Storing those vectors is covered in {{link:BLG-11129}}, and choosing the model in {{link:BLG-11128}}.
+
+The separation is also the source of its weakness. Question and passage never meet inside the model. Their match is reduced to one similarity number between two vectors, usually cosine similarity from {{link:BLG-10527}}. Fine distinctions, such as an exception clause or a negation, can wash out in that compression.
+
+Models of this kind are sometimes called bi encoders, because two texts are encoded in two passes. The name matters less than the consequence: precomputation buys speed and costs precision.
+
+## How a cross encoder scores
+
+A cross encoder takes the question and one passage as a single combined input. The transformer layers, introduced in {{link:BLG-10324}}, let every question token attend to every passage token. The model outputs one relevance score for the pair.
+
+That joint reading catches detail that separate vectors miss. It can notice that a passage mentions refunds only to exclude gift cards. It can weigh whether the passage answers the exact question or merely shares its vocabulary.
+
+The cost is that nothing can be precomputed. The score depends on the pair, so each question and passage combination needs its own model run. Scoring a whole corpus per question is out of the question. Scoring a shortlist of a few dozen is practical.
+
+This two stage pattern, fast search then careful rerank, is explained from the pipeline side in {{link:BLG-11528}}. The cross encoder is the usual engine for that second pass.
+
+<DataTable caption="Embedding model beside cross encoder" columns={["Question", "Embedding model", "Cross encoder"]} rows={[["Input", "One text at a time", "Question and passage together"], ["Precomputation", "Passage vectors stored ahead", "Nothing reusable per pair"], ["Speed", "Searches millions quickly", "Scores a shortlist carefully"], ["Precision", "Good broad matching", "Strong fine distinction"]]} />
+
+Read the table as a division of labour, not a contest. Each model covers the other weakness. Removing either stage usually makes the system worse: slower without embeddings, blunter without reranking.
+
+<Callout type="tip" title="Reranking cannot rescue a missing passage">
+  A cross encoder only reorders what the first search found. If the right passage never enters the shortlist, no reranker can promote it. Fix recall first.
+</Callout>
+
+## Worked example: a shortlist gets reordered
+
+No embedding model or cross encoder was run for this article. The vectors below are invented, the cosine scores are computed from them with plain Python, and the cross encoder scores are invented sample numbers that illustrate reordering. They are not model output.
+
+A user asks about refund exceptions. The embedding search returns four candidate passages. Two discuss refunds, one discusses shipping, and one discusses gift cards.
+
+```python
+import math
+
+def cosine(a, b):
+    dot = sum(x * y for x, y in zip(a, b))
+    size_a = math.sqrt(sum(x * x for x in a))
+    size_b = math.sqrt(sum(y * y for y in b))
+    return dot / (size_a * size_b)
+
+question = [1, 0.2]  # invented question vector
+passages = {
+    "P1 refund window": [0.95, 0.1],
+    "P2 shipping times": [0.2, 0.95],
+    "P3 refund exceptions": [0.85, 0.3],
+    "P4 gift cards": [0.5, 0.5],
+}
+for name, vector in passages.items():
+    print(name, round(cosine(question, vector), 3))
+```
+
+Running that code gives this result:
+
+```text
+P1 refund window 0.996
+P2 shipping times 0.394
+P3 refund exceptions 0.99
+P4 gift cards 0.832
+```
+
+Embedding search ranks the general refund window passage first, at 0.996, barely ahead of the exceptions passage at 0.99. Both look similar as vectors. The question, however, asks about exceptions specifically.
+
+Now imagine a cross encoder reading the question beside each passage. Invented scores for illustration might be 0.91 for the exceptions passage, 0.84 for the refund window, 0.22 for gift cards, and 0.05 for shipping. The exceptions passage moves to the top, because joint reading noticed the exact match.
+
+That flip is the whole value of reranking. The first stage did its job by including both refund passages in the shortlist. The second stage spent more compute per pair to choose between near ties. Answer generation then receives the best evidence first.
+
+Notice the scale of the second stage. Four pairs here, a few dozen in real systems. Each pair is one model run, so shortlist size directly sets added latency and cost. That dial deserves the same care as any other serving budget.
+
+## Where each model earns its place
+
+Embedding search earns its place at corpus scale. It handles the millions, narrows to a shortlist, and does so fast enough for interactive use. Its quality ceiling is set by vector compression, which is why shortlist recall matters more than shortlist order.
+
+The cross encoder earns its place at shortlist scale. It resolves near ties, demotes vocabulary matches that do not answer the question, and promotes passages with the exact detail requested. Its quality ceiling is higher, and so is its per pair cost.
+
+Other retrieval tricks combine with both. Query expansion from {{link:BLG-12326}} can widen the first stage net. Rank fusion from {{link:BLG-11727}} can merge several first stage rankings before reranking. Each addition should prove itself on measured retrieval, following {{link:BLG-12526}}.
+
+Domain fit matters for both models. A cross encoder trained on general web text may misjudge legal or medical passages. Fine tuning a reranker on your own judged question and passage pairs is possible where data allows. Until then, evaluate the off the shelf model on your questions before trusting it.
+
+## How to add a cross encoder to a RAG pipeline
+
+### Step 1: Measure first stage recall
+
+Check how often the right passage appears anywhere in your shortlist, using the method in {{link:BLG-12526}}. If recall is weak, improve chunking, embeddings, or query handling first. Reranking a shortlist that lacks the answer changes nothing.
+
+### Step 2: Choose a shortlist size
+
+Start with a few dozen candidates. Larger shortlists give the reranker more chances and cost more latency. Measure answer quality and response time at two or three sizes.
+
+### Step 3: Rerank and keep the top few
+
+Score every shortlist pair, sort by score, and pass the top passages to the generator. Keep the original embedding scores in logs. Comparing both rankings during debugging, as in {{link:BLG-10928}}, shows whether reranking helps or harms.
+
+### Step 4: Evaluate end to end
+
+Judge final answers on real questions, not only ranking metrics. A reranker that improves ranking but adds unacceptable delay may still fail the product test. Report quality, latency, and cost together.
+
+## Honest limits of this example
+
+The vectors are invented, the cosine scores are arithmetic on those inventions, and the cross encoder scores are made up to show reordering. No model was run and no quality gain is claimed. Real gains depend on your corpus, questions, and model choices.
+
+Cross encoders also inherit training biases. A reranker may favour longer passages, certain writing styles, or topics common in its training data. Spot checks on your own material are not optional.
+
+Finally, library APIs and model availability change. The documentation linked below was checked on 2026-12-15. Confirm current model names, licences, and input limits before building on any specific reranker.
+
+## A cost picture for the second stage
+
+The second stage cost is easy to estimate once you see its shape. Multiply the shortlist size by the cost of one pair scoring run. A shortlist of fifty means fifty model runs per question, before generation even starts. That arithmetic should sit in your latency budget from day one.
+
+Smaller reranker models soften the bill. A compact cross encoder can score pairs quickly while still catching distinctions that vectors miss. The trade is judgement quality, which only your question set can measure. Bigger is not automatically better for your domain.
+
+Caching helps where questions repeat. Popular questions with stable document sets can reuse reranked results for a while. Cache invalidation then becomes the hard part, because documents change and stale rankings quietly serve old evidence.
+
+Batching the pairs also helps on your own hardware. Scoring the shortlist as one batch uses the accelerator far better than fifty separate calls. Serving details like this often decide whether reranking fits an interactive product or only an offline one.
+
+## Common mistakes
+
+### 1. Reranking a shortlist with poor recall
+
+If the right passage is absent, reranking only shuffles wrong answers. Measure and fix first stage recall before adding a second stage.
+
+### 2. Making the shortlist huge to be safe
+
+Every extra candidate costs a model run. Oversized shortlists add latency and can surface distracting passages. Tune the size with measurements.
+
+### 3. Trusting reranker scores as probabilities
+
+Scores rank pairs against each other. They are not calibrated chances that a passage is correct. Avoid hard thresholds copied from tutorials.
+
+### 4. Skipping evaluation on your own questions
+
+General benchmarks do not know your documents. Judge the reranker on your question set, with your passages, before launch.
+
+### 5. Removing embedding search entirely
+
+A cross encoder cannot scan a corpus per question. Keep the fast first stage and let each model do the job it is built for.
+
+## Go deeper
+
+Read the official cross encoder reference: [Sentence Transformers CrossEncoder](https://sbert.net/docs/package_reference/cross_encoder/model.html)
+
+Read the official embedding model reference: [Sentence Transformers SentenceTransformer](https://sbert.net/docs/package_reference/sentence_transformer/model.html)
+
+Keep {{link:BLG-11528}} nearby while you practise. Pair it with {{link:BLG-12526}} to measure recall before reranking.
+
+## Frequently asked questions
+
+**What does a cross encoder do in RAG?**
+
+It reads a question and one candidate passage together and outputs a relevance score. That score reorders a shortlist that a faster search step already found.
+
+**How is a cross encoder different from an embedding model?**
+
+An embedding model encodes question and passage separately, so passage vectors can be precomputed. A cross encoder encodes the pair together, which is slower but more precise.
+
+**Why not use a cross encoder for the whole search?**
+
+It must run once per question and passage pair, with nothing precomputed. Scoring millions of passages per question would be far too slow and costly.
+
+**How many candidates should a cross encoder rerank?**
+
+A common pattern reranks a shortlist of a few dozen candidates. The right number depends on latency budget and how often the first search misses good passages.
+
+**Does a cross encoder replace the vector database?**
+
+No. The vector database still finds candidates quickly by embedding similarity. The cross encoder only reorders that shortlist before answers are generated.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

@@ -1,0 +1,228 @@
+---
+id: BLG-13062
+title: "How to Build a useLocalStorage Hook That Syncs a Theme Choice in React"
+slug: how-to-build-a-uselocalstorage-hook-that-syncs-a-theme-choice-in-react
+description: "Wrap state and browser storage in one React hook so a theme choice survives reloads and updates across open tabs in the same browser."
+category: "Web Development"
+subcategory: "React and Next.js"
+articleType: "Tutorial"
+topics: ["React custom hook", "localStorage theme", "storage event", "useState"]
+entities: ["React", "localStorage", "useEffect", "storage event"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "react uselocalstorage custom hook theme sync"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "Why store the theme as JSON text?"
+    a: "Storage only holds strings, so JSON text lets one hook save strings, numbers, booleans and small objects in a consistent way."
+  - q: "Does the storage event fire in the tab that made the change?"
+    a: "No. The event fires in other open tabs of the same site. The tab that made the change already knows the new value from state."
+  - q: "What if stored data is broken or edited by hand?"
+    a: "Wrap parsing in a try and catch block and fall back to the default value. Broken stored text should never crash the page."
+  - q: "Can this hook run during server rendering?"
+    a: "Storage exists only in the browser, so read it after mount or guard every access. Server markup should use the default value first."
+  - q: "Should sensitive data go in localStorage?"
+    a: "No. Keep passwords, tokens and private details out of browser storage. A theme choice is safe because it reveals nothing private."
+---
+Build a small custom hook that pairs React state with browser storage, and your theme choice will survive reloads. The hook reads the saved value once, writes every change back, and listens for changes from other tabs. Readers pick dark or light once and the site remembers. This guide was checked on 2026-12-15 against the official React and MDN docs.
+
+Theme toggles are the classic case for this pattern. Without storage, every reload resets the choice and readers must toggle again. With storage, the choice persists on that device and browser. No account or server work is needed for such a small preference.
+
+The React course {{link:CRS-0034}} covers hooks from the ground up. Hooks for beginners are explained in {{link:BLG-10060}}. Browser storage basics are covered in {{link:BLG-10222}}, and list components in {{link:BLG-10059}}.
+
+<KeyFacts facts={[
+  { label: "Hook name", value: "useLocalStorage" },
+  { label: "Stored value", value: "Theme choice as JSON text" },
+  { label: "Survives", value: "Reloads on the same browser" },
+  { label: "Cross tab sync", value: "Storage event listener" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## What the hook must do
+
+The hook takes a storage key and a default value. It returns the current value and a setter, just like useState. Components using it should not need to know that storage exists. That clean surface is the point of wrapping the logic.
+
+Inside, three jobs need care. First, read the saved value when the component mounts in the browser. Second, write the new value whenever the setter runs. Third, listen for storage events so other tabs stay in step.
+
+Each job has a failure mode worth planning for. Storage may be empty on a first visit. Saved text may be broken or from an older version of your code. Private browsing modes may restrict storage in some browsers. The hook should fall back to the default instead of crashing.
+
+State basics are covered in {{link:BLG-10261}}. Effects and cleanup are explained in {{link:BLG-10263}}. Reading those first makes the hook code below feel familiar rather than magical.
+
+## Store values as JSON text
+
+Browser storage holds strings only. Saving a plain theme word works, but the next preference may be a boolean or a small object. Converting values to JSON text gives one consistent format for every type. Reading then parses that text back into a value.
+
+Parsing needs a guard. If someone edits storage by hand, the text may not be valid JSON. A try and catch block returns the default value in that case. The page keeps working and the next setter call overwrites the broken text.
+
+A small logic model of this behaviour was run in Python during writing. Saving dark and reading it back returned dark. Replacing the stored text with broken text returned the light default. That model proves the fallback logic, not browser behaviour.
+
+Storage versus session storage is compared in {{link:BLG-11015}}. Props and data flow are covered in {{link:BLG-10262}}. Keeping the hook generic lets many components share one tested pattern.
+
+## Read after mount to stay safe with server rendering
+
+Many React apps render pages on a server first. Storage does not exist there, because there is no browser window. Touching storage during that first render causes errors or mismatched markup. The safe pattern starts with the default value, then reads storage in an effect after mount.
+
+That order can cause a brief flash of the default theme. A reader who chose dark may see light for a moment on load. Small inline scripts can prevent the flash, but they add complexity. For a first version, correctness beats polish, and you can refine later.
+
+Guard every storage access with a check that window exists. That single habit keeps the hook usable in server rendered and client only apps alike. It also makes unit testing easier, since tests can run without a browser.
+
+Server rendering background appears in {{link:BLG-10264}}. Framework choice is compared in {{link:BLG-10061}}. Both explain why browser only code needs this care.
+
+<DataTable caption="Hook jobs and their failure handling" columns={["Job", "When it runs", "Failure handling"]} rows={[["Read saved value", "After mount in browser", "Default when empty or broken"], ["Write new value", "On every setter call", "Ignore storage errors quietly"], ["Listen for other tabs", "While component is mounted", "Remove listener on unmount"], ["Return value and setter", "Every render", "Same shape as useState"]]} />
+
+## Worked example: the hook and a theme toggle
+
+No React app or browser was run while writing this guide. The code follows the official React and MDN docs checked on 2026-12-15. The JSON save, read and fallback logic was modelled and run in Python, as described above.
+
+```tsx
+import { useEffect, useState } from "react";
+
+function readValue(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw === null ? fallback : JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+export function useLocalStorage(key, fallback) {
+  const [value, setValue] = useState(fallback);
+
+  useEffect(() => {
+    setValue(readValue(key, fallback));
+  }, [key]);
+
+  useEffect(() => {
+    function onStorage(event) {
+      if (event.key === key) setValue(readValue(key, fallback));
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [key]);
+
+  function update(next) {
+    setValue(next);
+    try {
+      window.localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      // Storage may be unavailable. State still updates.
+    }
+  }
+
+  return [value, update];
+}
+```
+
+```tsx
+export function ThemeToggle() {
+  const [theme, setTheme] = useLocalStorage("theme", "light");
+  const next = theme === "light" ? "dark" : "light";
+  return (
+    <button onClick={() => setTheme(next)}>
+      Switch to {next} theme
+    </button>
+  );
+}
+```
+
+Apply the theme value as a class or data attribute on a wrapper element. Your CSS then styles dark and light variants from that marker. Keep the toggle label honest by naming the theme it will switch to. Readers should never guess what a button will do.
+
+Test in your own browser with three checks. Pick dark and reload, and the page should stay dark. Open a second tab, toggle there, and the first tab should follow. Clear site storage and reload, and the light default should return without errors.
+
+Form input handling is covered in {{link:BLG-10859}}. Sharing state between components appears in {{link:BLG-10860}}. A theme often needs that sharing, so lift the hook to a common parent.
+
+<Callout type="tip" title="One hook instance per key">
+  Call the hook once near the top of your app and pass the value down. Many components reading the same key separately can drift out of step within one tab.
+</Callout>
+
+## How cross tab sync actually works
+
+When one tab writes to storage, the browser fires a storage event in other tabs of the same site. The tab that made the change does not receive its own event. That is fine, because that tab already updated its state through the setter.
+
+The event carries the key that changed. Your listener checks that the key matches before reading the new value. Without that check, every storage change on the site would trigger theme reads. Matching keys keep the hook focused and cheap.
+
+Cleanup matters as much as listening. The effect returns a function that removes the listener on unmount. Forgotten listeners pile up in long lived apps and cause confusing duplicate updates. React effect cleanup exists for exactly this job.
+
+Effects in depth are covered in {{link:BLG-10263}}. Ref usage is compared with state in {{link:BLG-10457}}. Knowing which tool fits prevents storage logic from spreading everywhere.
+
+## Know the limits of browser storage
+
+Storage is per browser and per device. A theme chosen on a phone does not follow the reader to a laptop. Account based preferences need a server. Be honest in your interface copy about what remembering means here.
+
+Storage is also readable by any script running on your site. Never store passwords, session tokens or private details there. A theme word, a font size or a dismissed banner flag are safe choices. Sensitive data belongs in safer places with proper protection.
+
+Size limits exist too, though a theme never approaches them. Store small preferences, not documents or image data. If a value grows large, it probably belongs on a server or in a database. Small and simple keeps this hook reliable.
+
+Deployment checks appear in {{link:BLG-10273}}. A React study plan is covered in {{link:BLG-10344}}. Both help you ship the toggle with confidence.
+
+## Name keys clearly and version them when shapes change
+
+Storage keys live beside keys from other features and tools. A vague key such as theme can collide with another part of the site. A clearer key such as app-theme states who owns the value. Clear names make debugging in browser tools far easier.
+
+Shapes change as apps grow. A theme stored as a plain word today may become an object with theme and contrast later. Old stored values will not match the new shape. Your read function should detect that mismatch and fall back to defaults.
+
+A version marker inside the key solves this cleanly. Moving from app-theme to app-theme-v2 starts fresh storage for the new shape. Readers pick their theme once more, which is a small price. Crashes from stale shapes cost far more.
+
+Document each key where the hook is defined. Note the value shape, the default and who writes it. Future developers then change storage with full knowledge. Undocumented browser storage becomes mystery state that nobody dares to touch.
+
+## Common mistakes
+
+### 1. Reading storage during the first render
+
+Server rendering has no window, so early reads crash or mismatch. Start with the default and read in an effect after mount. Guard access so the hook works in both worlds.
+
+### 2. Saving raw values without JSON conversion
+
+Booleans and objects saved directly become confusing strings. Convert with JSON on write and parse on read. One format for every type prevents subtle bugs later.
+
+### 3. Crashing on broken stored text
+
+Hand edited or outdated storage can hold invalid JSON. Wrap parsing in try and catch and return the default. The next save repairs the stored value automatically.
+
+### 4. Forgetting to remove the storage listener
+
+Listeners left behind after unmount cause duplicate work. Return a cleanup function from the effect. Every add should have a matching remove.
+
+### 5. Storing private data in the browser
+
+Any script on the page can read storage values. Keep tokens and personal details out. Preferences like theme and font size are the right scope.
+
+## Go deeper
+
+Read the official React useState reference: [React useState](https://react.dev/reference/react/useState)
+
+Read the official MDN storage guide: [MDN localStorage](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage)
+
+Read the official MDN storage event page: [MDN storage event](https://developer.mozilla.org/en-US/docs/Web/API/Window/storage_event)
+
+Then build the hook in a small app and run the three browser checks. Reload, second tab, and cleared storage cover the whole behaviour.
+
+## Frequently asked questions
+
+**Why store the theme as JSON text?**
+
+Storage only holds strings, so JSON text lets one hook save strings, numbers, booleans and small objects in a consistent way.
+
+**Does the storage event fire in the tab that made the change?**
+
+No. The event fires in other open tabs of the same site. The tab that made the change already knows the new value from state.
+
+**What if stored data is broken or edited by hand?**
+
+Wrap parsing in a try and catch block and fall back to the default value. Broken stored text should never crash the page.
+
+**Can this hook run during server rendering?**
+
+Storage exists only in the browser, so read it after mount or guard every access. Server markup should use the default value first.
+
+**Should sensitive data go in localStorage?**
+
+No. Keep passwords, tokens and private details out of browser storage. A theme choice is safe because it reveals nothing private.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

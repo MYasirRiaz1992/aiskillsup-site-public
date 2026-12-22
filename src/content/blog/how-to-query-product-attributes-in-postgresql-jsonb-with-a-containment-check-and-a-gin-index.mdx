@@ -1,0 +1,213 @@
+---
+id: BLG-12667
+title: "How to Query Product Attributes in PostgreSQL JSONB with a Containment Check and a GIN Index"
+slug: how-to-query-product-attributes-in-postgresql-jsonb-with-a-containment-check-and-a-gin-index
+description: "Store product attributes as PostgreSQL JSONB, filter with a containment check for colour and size, and add a GIN index after reading the first plan."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "Tutorial"
+topics: ["PostgreSQL JSONB", "containment query", "GIN index"]
+entities: ["PostgreSQL", "JSONB", "GIN index", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql jsonb containment query gin index attributes"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does the containment operator check?"
+    a: "It checks that the JSONB value contains the given fragment. A product matches when its attributes hold at least the colour and size pairs you asked for."
+  - q: "Why use JSONB instead of plain JSON?"
+    a: "JSONB stores a parsed binary form that supports indexing and containment checks. Plain JSON keeps the original text and suits storage more than querying."
+  - q: "When does the GIN index actually help?"
+    a: "It helps when the table is large and the filter is selective. On a tiny table the planner may scan anyway, because scanning a few pages is cheaper."
+  - q: "Which attributes should stay as real columns?"
+    a: "Keep values you filter, sort or join on constantly as columns, such as price and category. JSONB suits the long tail of attributes that vary by product."
+  - q: "Can containment match nested attributes?"
+    a: "Yes. The fragment can include nested objects, and a product matches when its nested structure contains that fragment. Arrays inside the value follow the same idea."
+---
+To query product attributes in PostgreSQL JSONB, store the varying attributes in one JSONB column, filter with the containment operator and a fragment holding the colour and size you want, then add a GIN index on the column so large tables answer without scanning every row. The containment check reads like the question. Does this product contain these attributes?
+
+An honest limit first. No PostgreSQL server is installed in this writing workspace, so no PostgreSQL query or plan was captured here. The containment logic was mirrored for real in SQLite JSON functions and in Python, and those exact results are shown below, labelled as a mirror. The PostgreSQL syntax and index behaviour follow the official PostgreSQL documentation, checked on `2026-12-15`.
+
+The course {{link:CRS-0032}} teaches SQL foundations. Relational basics in {{link:BLG-10066}} explain tables and keys, {{link:BLG-10065}} helps choose a database, and {{link:BLG-10234}} covers subqueries. JSON itself is explained in {{link:BLG-10246}} if the format is new.
+
+<KeyFacts facts={[
+  { label: "Storage", value: "One JSONB column for attributes" },
+  { label: "Filter", value: "Containment operator with a fragment" },
+  { label: "Index", value: "GIN index on the JSONB column" },
+  { label: "Mirror tested", value: "SQLite JSON1 and Python, exact output" },
+  { label: "PostgreSQL run here", value: "No, server not installed" },
+  { label: "Checked against", value: "Official PostgreSQL docs, 2026-12-15" },
+]} />
+
+## Why product attributes fit JSONB
+
+Products refuse to share one shape. Shoes have size and colour. Tents have capacity and weight. Books have page counts and formats. A column per attribute leaves a wide table full of empty values, and every new product type demands a schema change.
+
+A JSONB column holds the varying attributes as one document per product. Core fields such as name, price and category stay as real columns, because you filter and sort on them constantly. The long tail of attributes lives in JSONB, where new keys need no migration.
+
+The trade is discipline. Nothing stops one row using colour while another uses color, and queries then miss half the catalogue. Agree key names as a team, validate attributes when products are written, and promote an attribute to a real column when it becomes central. JSONB is flexibility with a maintenance duty attached.
+
+## Create the table and store three products
+
+The table keeps identity and price as columns, and attributes as JSONB. Three shoe products show the shape. Note that one product carries an extra waterproof flag. JSONB allows that variation without a schema change.
+
+```sql
+CREATE TABLE products (
+  id integer PRIMARY KEY,
+  name text NOT NULL,
+  price numeric NOT NULL,
+  attrs jsonb NOT NULL
+);
+
+INSERT INTO products (id, name, price, attrs) VALUES
+  (1, 'Trail shoe', 89, '{"colour": "red", "size": "42", "waterproof": true}'),
+  (2, 'Road shoe', 79, '{"colour": "blue", "size": "42"}'),
+  (3, 'Boot', 129, '{"colour": "red", "size": "43"}');
+```
+
+Size is stored as text here, because shoe sizes include half sizes and letter variants in real catalogues. Decide types per attribute and stay consistent. A size stored as text in one row and a number in another will not match a single fragment, and the query will look broken when the data is at fault.
+
+Inserting rows safely is covered in {{link:BLG-10235}}. The same care applies here. Values arriving from an application should be bound as parameters, never glued into SQL text.
+
+## Filter with a containment check
+
+The containment operator asks whether the left JSONB value contains the right fragment. To find red shoes in size 42, the fragment holds exactly those two pairs. Extra attributes on a product do not matter. The trail shoe matches despite its waterproof flag, because containment means at least these pairs, not exactly these pairs.
+
+```sql
+SELECT id, name
+FROM products
+WHERE attrs @> '{"colour": "red", "size": "42"}'::jsonb;
+```
+
+The cast marks the fragment as JSONB. In application code you would bind the fragment as a parameter instead. Either way, the question reads clearly. Colour red and size 42, both required, anything else allowed.
+
+Filtering rows with a where clause is the foundation here, covered in {{link:BLG-10032}}. Containment is simply a where condition whose test is document shaped. It combines freely with column conditions, so a price ceiling and a colour filter can sit in the same query.
+
+## The same logic, mirrored and run for real
+
+PostgreSQL is not available here, so the containment logic was mirrored in SQLite, whose JSON functions extract fields from a JSON text column. The mirror asks the same question with field extraction instead of containment. It ran in SQLite 3.45.1 on `2026-12-15` and returned exactly one row.
+
+```sql
+SELECT name FROM products
+WHERE json_extract(attrs, '$.colour') = 'red'
+  AND json_extract(attrs, '$.size') = '42';
+```
+
+```text
+Trail shoe
+```
+
+A Python mirror checked the containment idea directly. A product matches when every pair in the wanted fragment equals the product value for that key. The exact output was this.
+
+```text
+Trail shoe True
+Road shoe False
+Boot False
+```
+
+The road shoe fails on colour. The boot fails on size. Only the trail shoe contains both pairs. That is precisely what the PostgreSQL containment operator expresses in one symbol, and what the GIN index will speed up. Working with JSON data in Python is covered in {{link:BLG-10211}}.
+
+<Callout type="tip" title="Read the fragment as a minimum, not a full description">
+  Containment matches products holding at least the fragment pairs. Extra attributes never disqualify a product. Design fragments around the pairs that must be present.
+</Callout>
+
+## Add a GIN index after reading the first plan
+
+On three rows, any query is instant. On three hundred thousand rows, checking every document is slow. A GIN index stores the keys and values inside each document so PostgreSQL can find candidate rows quickly. It is the standard index type for JSONB containment.
+
+```sql
+CREATE INDEX products_attrs_gin
+  ON products USING gin (attrs);
+```
+
+Add the index after measuring, not before. Run the query with explain analyze on realistic data and read the plan. If the plan shows a sequential scan over a large table and the query runs often, the index earns its storage and write cost. On a small table the planner may ignore the index, correctly, because scanning a few pages is cheaper than index lookups.
+
+Indexes in general are explained in {{link:BLG-10665}}, and speeding a slow query with an index is walked through in {{link:BLG-11029}}. The GIN variant follows the same bargain. Reads get faster, writes do a little more work, and storage grows. Measure both sides on your data volume.
+
+One refinement exists for heavy containment workloads. The jsonb path operator class builds a smaller index that supports containment queries specifically. Start with the default GIN index, and consider the path variant when index size becomes a measured problem. The official docs describe both, and the choice is a tuning decision, not a correctness one.
+
+## Worked example: a shop filter for colour and size
+
+Picture a shop filter sidebar. The reader ticks colour red and size 42. The application builds a fragment from the ticked options and runs the containment query, joined with a price range from real columns. Products matching every ticked attribute appear, whatever extra attributes they carry.
+
+The reader then ticks waterproof as well. The fragment gains a third pair, and only the trail shoe remains. Each tick simply grows the fragment. No new query shape is needed per filter combination, which is why containment suits faceted filtering so well.
+
+Behind the scenes, the GIN index finds rows containing the fragment pairs without reading every document. As the catalogue grows from hundreds to hundreds of thousands of products, the query stays responsive. The design scales because the index, not hope, carries the load.
+
+Keep an eye on attribute hygiene as filters grow. If writers enter sizes as text in one place and numbers in another, filters silently miss products. Validate attributes at write time against an agreed shape per category. The database will store whatever it is given, so the application must be the careful one.
+
+<DataTable
+  caption="Containment results for the three example products"
+  columns={["Product", "Colour", "Size", "Matches red and 42"]}
+  rows={[
+    ["Trail shoe", "red", "42", "Yes, extra flag allowed"],
+    ["Road shoe", "blue", "42", "No, colour differs"],
+    ["Boot", "red", "43", "No, size differs"],
+  ]}
+  source="Mirror run in SQLite and Python on 2026-12-15, logic per PostgreSQL docs"
+/>
+
+## Building the fragment safely in application code
+
+Filter values come from readers, so treat them as untrusted input. Build the fragment as a data structure in your application language, then bind it as a parameter. Never glue reader input into SQL text. Parameter binding keeps quotes and odd characters harmless, and it keeps the query shape stable for the planner.
+
+Only include pairs the reader actually chose. An untouched filter should add nothing to the fragment, because containment requires every pair present. A fragment holding an empty or null colour would match almost nothing and confuse everyone. Assemble the fragment from chosen options only, and skip the containment condition entirely when nothing is chosen.
+
+Log the fragment when a filter returns surprising results. Most surprises trace back to data shape, such as a size stored as a number, rather than to the operator. Seeing the exact fragment beside the product document settles the question in seconds.
+
+## Common mistakes
+
+### 1. Storing attributes as plain JSON and expecting indexes
+
+Plain JSON keeps original text and does not support the same indexing. Use JSONB for attributes you query. Reserve plain JSON for documents you only store and return.
+
+### 2. Mixing types for the same attribute
+
+Size as text in one row and a number in another breaks matching. Agree a type per attribute and validate on write.
+
+### 3. Adding the GIN index before measuring
+
+Indexes cost storage and write time. Read the query plan on realistic data first, then add the index when a large scan is the measured problem.
+
+### 4. Putting core fields inside JSONB
+
+Price, category and other constant filters belong in real columns. JSONB is for the varying long tail, not for hiding the whole schema.
+
+### 5. Letting key names drift between writers
+
+Colour in one row and color in another splits the catalogue in two. Agree key names, validate them, and fix drift early.
+
+## Go deeper
+
+The official [PostgreSQL JSON types documentation](https://www.postgresql.org/docs/current/datatype-json.html), checked on `2026-12-15`, defines JSONB, containment and the related operators. The official [PostgreSQL GIN index documentation](https://www.postgresql.org/docs/current/gin.html), checked on `2026-12-15`, explains how GIN indexes support document queries.
+
+On this site, continue with {{link:BLG-10665}} for indexes, {{link:BLG-10032}} for filtering rows, and {{link:BLG-10246}} for JSON basics. The course {{link:CRS-0032}} practises SQL, and {{link:BLG-10192}} compares MySQL with PostgreSQL for the wider choice.
+
+## Frequently asked questions
+
+**What does the containment operator check?**
+
+It checks that the JSONB value contains the given fragment. A product matches when its attributes hold at least the colour and size pairs you asked for.
+
+**Why use JSONB instead of plain JSON?**
+
+JSONB stores a parsed binary form that supports indexing and containment checks. Plain JSON keeps the original text and suits storage more than querying.
+
+**When does the GIN index actually help?**
+
+It helps when the table is large and the filter is selective. On a tiny table the planner may scan anyway, because scanning a few pages is cheaper.
+
+**Which attributes should stay as real columns?**
+
+Keep values you filter, sort or join on constantly as columns, such as price and category. JSONB suits the long tail of attributes that vary by product.
+
+**Can containment match nested attributes?**
+
+Yes. The fragment can include nested objects, and a product matches when its nested structure contains that fragment. Arrays inside the value follow the same idea.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

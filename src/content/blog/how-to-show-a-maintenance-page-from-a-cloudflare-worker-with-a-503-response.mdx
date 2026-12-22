@@ -1,0 +1,237 @@
+---
+id: BLG-13273
+title: "How to Show a Maintenance Page from a Cloudflare Worker with a 503 Response"
+slug: how-to-show-a-maintenance-page-from-a-cloudflare-worker-with-a-503-response
+description: "Show a friendly maintenance page from a Cloudflare Worker with a 503 status and Retry-After hint during a planned update, then remove it safely."
+category: "Web Development"
+subcategory: "Deployment and Cloudflare"
+articleType: "Tutorial"
+topics: ["cloudflare worker maintenance page", "503 response", "retry-after header", "planned downtime"]
+entities: ["Cloudflare Workers", "503", "Retry-After"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "cloudflare worker maintenance page 503 response deploy"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why use status 503 for maintenance?"
+    a: "Status 503 means the service is temporarily unavailable. Search engines and browsers understand it as a short pause, unlike a normal page that looks like real content."
+  - q: "What does the Retry-After header do?"
+    a: "It tells clients how long to wait before trying again. You can give a number of seconds or a date, and well behaved crawlers respect the hint."
+  - q: "Should the maintenance page block every path?"
+    a: "Usually yes during a full update, but health checks and status pages may need exceptions. Decide the exceptions before the maintenance window starts."
+  - q: "Was a Worker deployed for this guide?"
+    a: "No. Cloudflare and Wrangler cannot run in this workspace, and nothing was deployed. A Node stand in ran the response logic, and the Worker code follows official documentation."
+  - q: "How do I end maintenance mode?"
+    a: "Remove or disable the Worker route, then test the real site at once. Keep the maintenance Worker ready for the next planned window."
+---
+You show a maintenance page from a Cloudflare Worker by returning a friendly page with status `503`. Add a `Retry-After` header so browsers and crawlers know when to return. When the update ends, you remove the Worker route and the real site answers again. This guide was checked on 2026-12-15.
+
+One honest limit belongs up front. Cloudflare and Wrangler cannot run in this workspace, so no Worker was deployed here and no account action was taken. What ran for real is a Node stand in with the same response logic. The Worker code follows official documentation verified today.
+
+The course {{link:CRS-0015}} covers publishing with GitHub. Cloudflare basics appear in {{link:BLG-10074}} and free deployment in {{link:BLG-10073}}. Technical SEO context appears in {{link:BLG-10071}}. This tutorial connects those pieces during a planned update window.
+
+<KeyFacts facts={[
+  { label: "Status", value: "503 Service Unavailable" },
+  { label: "Header", value: "Retry-After with seconds or a date" },
+  { label: "Page content", value: "Short, friendly, with return time" },
+  { label: "Scope", value: "Worker route for the site paths" },
+  { label: "Ending", value: "Remove the route and test at once" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why status 503 is the honest answer
+
+A maintenance page with status 200 looks like real content to machines. Search engines may index the maintenance text. Caches may store it as the page itself. Readers returning later could keep seeing the pause message after you reopen.
+
+Status 503 says the service is temporarily unavailable. That is exactly the truth during a planned update. Crawlers treat it as a pause and come back later. Your real pages keep their standing while you work.
+
+Redirect rules appear in {{link:BLG-10472}}. A redirect to a maintenance address is a different signal. It can move indexing signals in ways you do not want. Answering at the original address with 503 keeps everything in place.
+
+Be honest with readers as well as machines. Say what is happening in plain words. Give a return time when you know one. A vague page with no time invites repeated refreshing and support messages.
+
+## The maintenance Worker itself
+
+The Worker is small. Its fetch handler ignores the incoming request path and returns the maintenance page. Every route gets the same honest answer during the window.
+
+```js
+export default {
+  async fetch(request) {
+    const html = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Back soon</title></head>
+<body>
+  <h1>We are updating the site</h1>
+  <p>Please come back in about one hour.</p>
+</body>
+</html>`;
+    return new Response(html, {
+      status: 503,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Retry-After": "3600",
+        "Cache-Control": "no-store"
+      }
+    });
+  }
+};
+```
+
+Three headers do quiet, important work. The content type tells browsers to render the page as HTML. The retry header gives the wait in seconds, here one hour. The cache rule stops the maintenance page being stored and served after reopening.
+
+Keep the page self contained. Do not load stylesheets or images from the site under maintenance. Those requests would also hit the Worker and return the maintenance page. Inline a little styling if you want polish.
+
+Pages hosting context appears in {{link:BLG-10874}}. The same maintenance idea works in front of many setups. The Worker route is the switch, whatever sits behind it.
+
+## Deciding the scope before the window
+
+A Worker only answers paths its route matches. Route it across the whole site for a full closure. Route it across one section when only that section is updating. Decide this while calm, not mid incident.
+
+Some paths may need exceptions. A health check endpoint might need to keep answering so monitoring stays sane. A status page hosted elsewhere should stay reachable. List exceptions in the handler before the window starts.
+
+```js
+const url = new URL(request.url);
+if (url.pathname === "/health") {
+  return new Response("ok", { status: 200 });
+}
+```
+
+Think about application programming interfaces too. Mobile apps calling your interface during maintenance receive the HTML page. Their error handling may show confusing messages. A JSON maintenance reply for interface paths is kinder, still with status 503.
+
+Tell your team the window, the scope and the exceptions. Maintenance surprises inside a team waste the window. One shared note with start time, end time and owner prevents most confusion.
+
+Rollback thinking appears in {{link:BLG-10674}}. Maintenance mode is also your shelter when an update goes wrong. Switching the route on buys calm while you roll back behind it.
+
+## Worked example: the response logic as a stand in
+
+Cloudflare cannot run here, so this example runs the response logic in Node as a labelled stand in. It builds the same response the Worker returns. Then it reads back the status and the retry header.
+
+<CodeRunner language="javascript" title="Try it: maintenance response logic" code={`function handle() {
+  return new Response("Back soon", {
+    status: 503,
+    headers: {
+      "Retry-After": "3600",
+      "Content-Type": "text/html; charset=utf-8"
+    }
+  });
+}
+const response = handle();
+console.log("status", response.status, "retry", response.headers.get("retry-after"));`} />
+
+Running that logic in Node printed this exact line.
+
+```text
+status 503 retry 3600
+```
+
+On your own setup, preview the Worker locally first, then check it with curl. The header view confirms status and retry value together. Do this before the real window, while mistakes are free.
+
+```bash
+curl -i http://localhost:8787/
+```
+
+Read the first line for the status. Then scan for the retry and cache headers. Finally read the body as a reader would. All three layers must be right, because machines and humans read different layers.
+
+Practise the full switch on a staging address. Turn maintenance on, verify, turn it off, verify again. A rehearsed switch takes minutes under pressure. An unrehearsed one invites route mistakes at the worst moment.
+
+<Callout type="warning" title="Never cache the maintenance page">
+  If caches store the maintenance reply, readers keep seeing it after you reopen. Send a no-store cache rule with every maintenance response.
+</Callout>
+
+## Running the window and reopening
+
+Start the window by enabling the Worker route. Verify from a fresh browser session and with curl. Check a deep page address as well as the home page. Deep links are where readers actually land.
+
+During the window, watch your monitoring with the maintenance in mind. Expected 503 responses are not an outage. Tell anyone watching dashboards that the pause is planned. Otherwise someone may start fixing the maintenance itself.
+
+Finish the update behind the shelter. Test the real site through a bypass address or preview if you have one. Only reopen when the real pages answer correctly. Reopening onto a broken site wastes the shelter you built.
+
+Reopen by removing or disabling the Worker route. Then test the home page, a deep page and the health path at once. Confirm status 200 and real content. Keep the maintenance Worker code ready for the next window.
+
+<DataTable caption="Maintenance window checklist" columns={["Stage", "Action", "Verify"]} rows={[["Before", "Preview Worker and rehearse switch", "curl shows 503 and retry header"], ["Start", "Enable the Worker route", "Home and deep pages show notice"], ["During", "Update and test behind shelter", "Monitoring knows pause is planned"], ["Reopen", "Remove or disable the route", "Real pages return status 200"], ["After", "Watch traffic and errors", "No lingering maintenance replies"]]} />
+
+SEO care in {{link:BLG-10071}} includes keeping signals clean during changes. A correct 503 with a retry hint is part of that care. Short planned pauses handled honestly should not harm your pages.
+
+## Writing the notice readers actually see
+
+The notice has three jobs. It explains the pause in plain words. It gives a return time or a way to follow progress. It reassures readers that their data and orders are safe, when that is true.
+
+Keep the tone calm and specific. Say the site is being updated, not that something is broken, when the pause is planned. Give the time zone with the return time, because readers live in many places. A bare clock time misleads half your audience.
+
+Offer an alternative contact when the closure is long. A support email address or a status page link helps readers with urgent needs. Make sure that contact route works during the window. A dead contact link doubles frustration.
+
+Consider language needs on a multilingual site. A short notice in each main language is better than a long notice in one. Keep sentences simple so translation stays accurate. Prepare those versions before the window, not during it.
+
+Test the notice on a narrow phone screen. Most readers will meet it on mobile. Large readable text and one clear message beat a designed page that squeezes badly. The notice is a signpost, not a showcase.
+
+## Planning the window around readers
+
+Choose the window from your traffic pattern. The quietest hour for your audience is the kindest slot. Announce the window in advance when the closure is long. Readers who plan around it forgive it easily.
+
+Estimate duration honestly, then add margin. A retry hint that expires before you reopen sends crawlers and readers back too early. A slightly generous estimate is kinder than repeated extensions. Update the notice if the plan truly changes.
+
+Prepare the rollback decision point in advance. Decide how long you will troubleshoot before reverting the update. Writing that line down while calm prevents hopeful delays during the window. The maintenance page buys time, but the time is still finite.
+
+After reopening, write a short note about what happened. Record start, end, and anything surprising. The next window starts from that note instead of from memory. Teams that log maintenance get faster at it every time.
+
+## Common mistakes
+
+### 1. Returning status 200
+
+A success status invites indexing and caching of the maintenance text. Machines believe the status, not your intentions. Always answer 503 during a real closure.
+
+### 2. Forgetting the retry header
+
+Without a retry hint, crawlers guess when to return. Guessing can mean hammering during the window or waiting far too long. Give seconds that match your honest estimate.
+
+### 3. Letting the page be cached
+
+A cached maintenance page outlives the maintenance. Readers then see a closed sign on an open site. The no-store rule prevents that hangover.
+
+### 4. Loading assets from the closed site
+
+Stylesheets and images behind the same route return maintenance HTML. The page renders broken exactly when trust matters. Keep the notice self contained.
+
+### 5. Reopening without testing deep pages
+
+The home page can work while deep pages still fail. Readers land on deep pages from search and shared links. Test several real addresses before announcing the return.
+
+## Go deeper
+
+Official documentation covers the Worker response object and the meaning of status 503. Read both before your first real window. The retry header reference explains the seconds and date forms.
+
+Read the official reference: [Cloudflare Workers Response reference](https://developers.cloudflare.com/workers/runtime-apis/response/)
+
+Read the official reference: [MDN 503 Service Unavailable](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/503)
+
+Read the official reference: [MDN Retry-After reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After)
+
+Then revisit {{link:BLG-10074}} for Cloudflare basics and {{link:BLG-10674}} for rollback calm. Rehearse the switch, answer honestly, and reopen only on evidence.
+
+## Frequently asked questions
+
+**Why use status 503 for maintenance?**
+
+Status 503 means the service is temporarily unavailable. Search engines and browsers understand it as a short pause, unlike a normal page that looks like real content.
+
+**What does the Retry-After header do?**
+
+It tells clients how long to wait before trying again. You can give a number of seconds or a date, and well behaved crawlers respect the hint.
+
+**Should the maintenance page block every path?**
+
+Usually yes during a full update, but health checks and status pages may need exceptions. Decide the exceptions before the maintenance window starts.
+
+**Was a Worker deployed for this guide?**
+
+No. Cloudflare and Wrangler cannot run in this workspace, and nothing was deployed. A Node stand in ran the response logic, and the Worker code follows official documentation.
+
+**How do I end maintenance mode?**
+
+Remove or disable the Worker route, then test the real site at once. Keep the maintenance Worker ready for the next planned window.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

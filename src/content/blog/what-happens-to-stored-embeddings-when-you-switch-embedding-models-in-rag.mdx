@@ -1,0 +1,191 @@
+---
+id: BLG-12929
+title: "What happens to stored embeddings when you switch embedding models in RAG?"
+slug: what-happens-to-stored-embeddings-when-you-switch-embedding-models-in-rag
+description: "Switching embedding models makes old stored vectors incomparable, so plan a full reindex of every chunk with a rollback copy kept safe."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+articleType: "Explainer"
+topics: ["embedding model switch", "reindexing", "vector dimensions", "RAG migration"]
+entities: ["embedding model", "stored embeddings", "vector index", "rollback"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "switch embedding model rag stored embeddings"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Can old and new embeddings share one index?"
+    a: "Not for fair search. Vectors from different models live in different spaces, so distances between them carry no meaning. Keep separate indexes during migration."
+  - q: "What if both models output the same dimension?"
+    a: "Matching dimension does not make vectors comparable. The numbers still come from different training, so similarity scores across models are meaningless."
+  - q: "Do you need to re embed every chunk?"
+    a: "Yes. Every stored chunk needs a fresh vector from the new model, and every query must use the new model too. Partial migration breaks search."
+  - q: "How long should you keep the old index?"
+    a: "Keep it until the new index passes quality tests in production. The old index is your rollback path if the switch disappoints."
+  - q: "How do you know the new model is better?"
+    a: "Run the same test questions against both indexes and compare retrieval quality. Decide from measured results on your documents, not from general claims."
+---
+When you switch embedding models in RAG, your stored embeddings become unusable for search with the new model. Each model maps text into its own vector space, with its own dimensions and its own sense of direction. A query embedded by the new model cannot be compared fairly with chunks embedded by the old model. The practical answer is a full reindex, embedding every chunk again with the new model into a fresh index, while keeping the old index as a rollback copy.
+
+This surprises many teams. The chunk text has not changed, so the index feels reusable. But search never compares text directly. It compares vectors, and vectors only mean something inside the space that produced them.
+
+The course {{link:CRS-0022}} covers large language models in depth. Read {{link:BLG-10169}} for what embeddings are and {{link:BLG-10175}} for vector databases. RAG foundations in {{link:BLG-10170}} show where embedding search sits in the full system.
+
+<KeyFacts facts={[
+  { label: "Old vectors after switch", value: "Incomparable with new query vectors" },
+  { label: "Required work", value: "Re embed every stored chunk" },
+  { label: "Sample collection", value: "500 documents, about 3000 chunks" },
+  { label: "Old vector size sample", value: "384 numbers, 1536 bytes as float32" },
+  { label: "New vector size sample", value: "768 numbers, 3072 bytes as float32" },
+  { label: "Safety net", value: "Old index kept for rollback" },
+]} />
+
+## Why vectors from different models cannot mix
+
+An embedding model learns its own coordinate system. Dimension 12 in one model might respond to legal language. Dimension 12 in another model might respond to questions, dates or nothing you can name. The numbers look similar in a file, but their meanings are unrelated.
+
+Cosine similarity, the usual comparison, measures the angle between two vectors. That angle is meaningful only when both vectors were placed by the same model. Comparing across models is like measuring the distance between a point on a map of London and a point on a map of Paris because both use grid references. The arithmetic runs, and the result means nothing.
+
+Dimension mismatch makes the problem obvious. A query vector with 768 numbers cannot be compared with stored vectors of 384 numbers, and databases will reject the mismatch. Matching dimensions hide the problem instead. Two models can both output 768 numbers while meaning entirely different things by them, and search then fails silently with plausible looking but random results. Cosine similarity itself is explained in {{link:BLG-10527}}.
+
+<Callout type="warning" title="Same dimension does not mean compatible">
+  Dimension is only the length of the vector. Compatibility comes from the same model, ideally the same model version, producing both query and chunk vectors. Check model identity, not just size.
+</Callout>
+
+## Worked example: reindexing five hundred documents
+
+This is a labelled planning illustration with invented collection counts and assumed dimensions. The collection holds 500 documents with an average of 6 chunks each. The old model outputs 384 numbers per vector. The new model outputs 768 numbers. Stored as 32 bit floats, each number takes 4 bytes. The code computes chunk count and raw vector storage before and after.
+
+```python
+documents = 500
+chunks_per_document = 6
+chunks = documents * chunks_per_document
+
+for name, dimension in [("old model", 384), ("new model", 768)]:
+    bytes_per_vector = dimension * 4
+    total_mb = chunks * bytes_per_vector / 1_000_000
+    print(name, "chunks", chunks,
+          "bytes per vector", bytes_per_vector,
+          "total MB", round(total_mb, 3))
+```
+
+The exact output from running that code was this.
+
+```text
+old model chunks 3000 bytes per vector 1536 total MB 4.608
+new model chunks 3000 bytes per vector 3072 total MB 9.216
+```
+
+The reindex must embed 3000 chunks, which is small. Raw vector storage doubles from about 4.6 MB to about 9.2 MB, before database overhead and indexes. On a larger collection the same arithmetic scales linearly, so estimate embedding cost and storage from your real chunk count before starting.
+
+The important planning point is not the megabytes. It is that all 3000 chunks need new vectors, plus every future query must use the new model. There is no shortcut where popular chunks migrate first and the rest follow, because one search would then compare across spaces. Choosing dimensions deliberately is covered in {{link:BLG-11726}}.
+
+<DataTable
+  caption="Sample reindex size for 500 documents"
+  columns={["Item", "Old model", "New model"]}
+  rows={[
+    ["Chunks to embed", "3000 stored", "3000 to re embed"],
+    ["Numbers per vector", "384", "768"],
+    ["Bytes per vector as float32", "1536", "3072"],
+    ["Raw vector storage", "About 4.6 MB", "About 9.2 MB"],
+  ]}
+  source="Invented counts and assumed dimensions, computed in Python, 2026-12-15"
+/>
+
+## A safe migration plan
+
+First, freeze the ingredients. Export or confirm access to the chunk texts and metadata, because reindexing needs the original text, not the old vectors. If chunk text was never stored, you must rebuild chunks from source documents, which is a bigger job and a good reason to store text beside vectors from day one.
+
+Second, build the new index beside the old one. Embed every chunk with the new model, copy metadata across and keep document identifiers identical. Identical identifiers make result comparison and rollback far easier.
+
+Third, test before switching. Run your standard test questions against both indexes. Compare which chunks each index returns and whether answers improve. Retrieval evaluation with recall at k appears in {{link:BLG-12526}}.
+
+Fourth, switch traffic and watch. Point queries at the new model and new index together, since changing only one breaks search. Monitor answer quality, empty results and latency. Keep the old index untouched during this period.
+
+Finally, retire the old index only after the new one proves itself. Deleting it early saves a little storage and removes your safety net. Picking an embedding model in the first place is covered in {{link:BLG-11128}}.
+
+## Costs and side effects to expect
+
+Embedding cost is the obvious bill. Every chunk passes through the new model once, whether through an API or your own hardware. For large collections, batch the work, respect rate limits and checkpoint progress so a failure does not restart the job.
+
+Search behaviour will shift even when quality improves. Different chunks may rank first, citations may point to different pages and tuned thresholds may need recalibration. Similarity score ranges differ between models, so a cut off that worked before may reject everything or accept junk now. Retune thresholds on test questions rather than copying numbers across.
+
+Chunking may deserve a second look at the same time, since you are paying to re embed anyway. But changing chunking and model together makes results hard to attribute. If quality moves, you will not know which change caused it. Prefer one change at a time unless time pressure forces otherwise. Testing whether answers come from documents appears in {{link:BLG-10928}}.
+
+## When switching is worth it
+
+Switch for measured reasons. A new model may handle your language better, understand your domain terms or offer dimensions that cut storage while holding quality. Test on your documents with your questions. General leaderboard claims do not guarantee gains on your collection.
+
+Stay when the current model works and the gain is speculative. Reindexing is operational risk, and every migration invites small mistakes in metadata, thresholds and query configuration. A switch should buy a clear improvement, not novelty.
+
+Record the model name and version inside the index metadata either way. Future you needs to know exactly which model produced the stored vectors. That one habit prevents the silent mixing failure described earlier. Storing embeddings step by step appears in {{link:BLG-11129}}.
+
+## What about fine tuning and model versions
+
+A fine tuned embedding model is a new model for migration purposes, even when it starts from the same base. Fine tuning moves the vector space to fit your domain. Old vectors were placed by the untuned space, so they cannot mix with new query vectors. The same full reindex rule applies, however small the tuning run felt.
+
+Version updates from a provider deserve the same caution. A provider may improve a model behind a familiar name, or release a successor with the same dimension. Unless the provider guarantees vector compatibility in writing, assume spaces differ and plan a reindex. Pin exact model versions in configuration so an upgrade happens by decision, not by surprise.
+
+This is also why storing chunk text matters so much. Text survives every model change. Vectors do not. A system that keeps text, metadata and document identifiers can migrate whenever a better model justifies the work. A system that kept only vectors is trapped with its first model choice.
+
+## A decision checklist before you switch
+
+Write down the measured problem with the current model, the test questions you will judge by, the chunk count and embedding cost, the storage change, and the rollback plan. If any line is blank, the switch is not ready. That short document also helps teammates review the plan before work begins.
+
+After the switch, keep the checklist with the results. Future migrations then start from evidence about what improved, what broke and how long the work really took. Over time, that record turns a scary operation into a routine one.
+
+## Common mistakes
+
+### 1. Mixing old and new vectors in one index
+
+Distances across models are meaningless. Build a separate index and switch queries and index together.
+
+### 2. Trusting matching dimensions
+
+Equal length does not mean equal meaning. Only vectors from the same model can be compared.
+
+### 3. Deleting the old index immediately
+
+The old index is your rollback path. Keep it until the new index passes production quality checks.
+
+### 4. Copying similarity thresholds across models
+
+Score ranges differ by model. Recalibrate cut offs with test questions on the new index.
+
+### 5. Forgetting query embedding changes
+
+Chunks and queries must use the same new model. Updating stored vectors while queries still use the old model breaks every search.
+
+## Go deeper
+
+Read the official [OpenAI embeddings guide](https://developers.openai.com/api/docs/guides/embeddings), checked on `2026-12-15`, for how embedding models and dimensions are described by a provider. Read the official [Pinecone create an index documentation](https://docs.pinecone.io/guides/indexes/create-an-index), checked on `2026-12-15`, for dimension settings when building a replacement index.
+
+On this site, continue with {{link:BLG-11128}} for choosing an embedding model and {{link:BLG-11726}} for dimension trade offs. The course {{link:CRS-0022}} and {{link:BLG-10169}} keep the foundations close. As practice, compute the reindex size for your own collection using your chunk count and both model dimensions.
+
+## Frequently asked questions
+
+**Can old and new embeddings share one index?**
+
+Not for fair search. Vectors from different models live in different spaces, so distances between them carry no meaning. Keep separate indexes during migration.
+
+**What if both models output the same dimension?**
+
+Matching dimension does not make vectors comparable. The numbers still come from different training, so similarity scores across models are meaningless.
+
+**Do you need to re embed every chunk?**
+
+Yes. Every stored chunk needs a fresh vector from the new model, and every query must use the new model too. Partial migration breaks search.
+
+**How long should you keep the old index?**
+
+Keep it until the new index passes quality tests in production. The old index is your rollback path if the switch disappoints.
+
+**How do you know the new model is better?**
+
+Run the same test questions against both indexes and compare retrieval quality. Decide from measured results on your documents, not from general claims.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

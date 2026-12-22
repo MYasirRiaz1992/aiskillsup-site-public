@@ -1,0 +1,208 @@
+---
+id: BLG-13283
+title: "How to Fix \"BrokenPipeError: [Errno 32] Broken pipe\" in Python"
+slug: how-to-fix-brokenpipeerror-errno-32-broken-pipe-in-python
+description: "Fix Python BrokenPipeError errno 32 when a pipe reader stops early by catching the error, closing output cleanly and exiting without a traceback."
+category: "Troubleshooting and Fixes"
+subcategory: "Python Errors"
+articleType: "Fix an error"
+topics: ["python brokenpipeerror", "errno 32", "pipe output", "head command"]
+entities: ["Python", "BrokenPipeError", "standard output", "SIGPIPE"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "python brokenpipeerror errno 32 broken pipe output"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What causes BrokenPipeError in Python?"
+    a: "Your program wrote to a pipe whose reader had already closed. A common case is piping a long report into head, which stops reading after a few lines."
+  - q: "Is BrokenPipeError a sign my data is wrong?"
+    a: "Usually not. It means the consumer stopped listening, often on purpose. The report itself may be perfectly fine, and the fix is about exiting cleanly."
+  - q: "Why does the traceback mention print?"
+    a: "Printing is where the write happens, so the error surfaces there. The real event happened earlier, when the reading program closed the pipe."
+  - q: "How do I exit cleanly after a broken pipe?"
+    a: "Catch BrokenPipeError, close standard output while ignoring a second broken pipe, and exit with status zero. Also send any final note to standard error."
+  - q: "Does this error happen on Windows?"
+    a: "Pipes behave differently across systems, and this exact errno is a Unix style message. The same idea applies though, since a closed reader cannot receive more output."
+---
+
+You fix this error by catching `BrokenPipeError` around your output and exiting quietly. The reader on the other end of the pipe closed early, so further writes have nowhere to go. That is normal when you pipe a long report into a command that only wants the first lines.
+
+A pipe connects the output of one program to the input of another. When the reading program finishes, the pipe closes. The writing program learns about it on its next write, and Python turns that moment into an exception.
+
+Every program in this article was run in Python 3.12.3 on 2026-12-15. The report was piped into the head command, which stopped after three lines. The error text and exit codes below are exact copies from those runs.
+
+The course {{link:CRS-0029}} covers Python output and errors from the basics. Nearby fixes in {{link:BLG-10083}}, {{link:BLG-10080}} and {{link:BLG-10084}} help with other messages. Error handling in {{link:BLG-10204}} shows the try and except pattern used here.
+
+<KeyFacts facts={[
+  { label: "Error", value: "BrokenPipeError, errno 32" },
+  { label: "Cause", value: "Pipe reader closed early" },
+  { label: "Typical trigger", value: "Piping output into head" },
+  { label: "Fix", value: "Catch, close output, exit zero" },
+  { label: "Data at fault", value: "Usually no" },
+  { label: "Checked", value: "Run with a pipe on 2026-12-15" },
+]} />
+
+## Why the reader closing is normal
+
+Commands like head exist to show the start of long output. Reading the whole report would defeat their purpose. So head reads a few lines, prints them, and exits, closing the pipe behind it.
+
+Your program does not know this happened until it writes again. Small outputs may fit in the pipe buffer before head exits. That is why the error appears only with long reports, and why it can seem to come and go.
+
+The buffer also explains timing oddities. A fast writer may fill the buffer and block, then fail when the reader leaves. A slow writer may fail much later. The cause is the same in both cases.
+
+Nothing here means your report logic is broken. The same program writing to a file or a terminal runs cleanly. Only the early closing reader triggers the error, so treat it as a polite request to stop.
+
+Loops in {{link:BLG-10006}} generate most long reports line by line. Each print is a fresh write to the pipe. The failure therefore lands inside the loop, at whichever line crosses the closed pipe first.
+
+## Reproduce the error for real
+
+A report of many lines, piped into head, reproduces the error on demand. The lines carry enough text to fill the pipe buffer quickly.
+
+```python
+for i in range(100000):
+    print(f"line {i} report row with some text to fill the pipe buffer quickly")
+```
+
+Run it with the output piped into head showing three lines. In testing, head printed line 0, line 1 and line 2, and then the Python program failed with this exact ending:
+
+```text
+BrokenPipeError: [Errno 32] Broken pipe
+```
+
+The full traceback pointed at the print line inside the loop. The exit code of the Python side was 1, while head exited with code 0. A script that checks exit codes would report failure, even though the reader got exactly what it asked for.
+
+That false failure is the real annoyance. Automated pipelines may mark a step as broken. Logs fill with tracebacks that look like crashes. A clean exit removes both problems.
+
+<Callout type="note" title="The reader asked to stop">
+  Treat a broken pipe as the reader saying it has enough. Your program should stop writing and finish quietly, not report a crash.
+</Callout>
+
+## Catch the error and exit cleanly
+
+Wrap the output loop in a try block and catch `BrokenPipeError`. In the handler, close standard output and exit with status zero. Closing can raise the same error again, so guard that close as well.
+
+```python
+import sys
+
+try:
+    for i in range(100000):
+        print(f"line {i} report row with some text to fill the pipe buffer quickly")
+except BrokenPipeError:
+    sys.stderr.write("caught broken pipe, exiting cleanly\n")
+    try:
+        sys.stdout.close()
+    except BrokenPipeError:
+        pass
+    sys.exit(0)
+```
+
+In testing, head printed the same three lines. The note about the caught pipe appeared on standard error, separate from the report. Both sides of the pipe then exited with code 0.
+
+Sending the note to standard error matters. Standard output is the broken pipe, so writing the note there would fail again. Standard error still reaches the terminal, where a human can read it. In a finished tool you may skip the note entirely and exit in silence.
+
+Function habits in {{link:BLG-10005}} help you wrap a whole report writer this way. Put the loop in one function and the handler around its call. Every report the tool prints then gets the same clean behaviour.
+
+String work in {{link:BLG-10200}} builds each report line before printing. That part needs no change. Only the writing step needs protection, because only writing touches the pipe.
+
+<DataTable caption="Pipe outcomes with and without handling" columns={["Version", "Reader output", "Writer exit code"]} rows={[["No handler", "First three lines", "1 with traceback"], ["With handler", "First three lines", "0, quiet finish"], ["Output to a file", "Whole report", "0, normal finish"]]} />
+
+## Worked example: a report tool people pipe
+
+Imagine a small tool that prints a sales report, one row per line. People run it directly to see everything. They also pipe it into head to preview the first rows, and into other tools to filter it.
+
+Without handling, the preview habit produces a traceback. New users think the tool crashed. Support questions follow, even though the preview worked. The handler turns that moment into a quiet, correct finish.
+
+Place the handler at the top level of the tool, around the main call. That covers every print inside, however deep. Catching at each print site would scatter the logic and invite missed spots.
+
+Keep the exit code at zero for this case. The reader chose to stop, so the tool succeeded at serving what was wanted. Reserve nonzero codes for real failures, such as a missing input file. File errors in {{link:BLG-10284}} show that different case.
+
+Lists in {{link:BLG-10003}} often hold report rows before printing. Building the whole report as one large string and printing once also works. The single write can still hit a closed pipe, so the handler remains necessary either way.
+
+## Related signals and buffering
+
+On Unix style systems, writing to a closed pipe also raises a signal called SIGPIPE. Python chooses to ignore that signal by default and report the problem as an exception instead. That design lets your code decide how to finish.
+
+Buffering decides when the error surfaces. Output to a pipe is buffered in blocks, so several prints may wait before a real write happens. The traceback line is where the flush occurred, which may be later than the line that filled the buffer.
+
+Flushing after each line makes errors appear sooner but slows the program. For reports, normal buffering with a top level handler is the better trade. The handler does not care which print raised, only that the pipe is gone.
+
+When output goes to a file, none of this applies. Files do not close early, so the whole report lands safely. Reading and writing files in {{link:BLG-10203}} covers that calmer path.
+
+Mistake patterns in {{link:BLG-10008}} and tips in {{link:BLG-10007}} encourage testing tools the way people use them. Piping into head is a normal use, so include it in your manual tests. A tool that survives its own preview habit feels finished.
+
+## A calm routine for pipe errors
+
+First, confirm the trigger. Run the program without a pipe and watch it finish cleanly. Then pipe it into head and watch the error return. That pair of runs proves the reader closing is the cause.
+
+Second, add the handler around the main output. Keep it small and at the top level. Test the pipe again and check both exit codes, not just the visible output.
+
+Third, decide whether a note is wanted. Interactive tools may stay silent. Pipeline tools may log one short line to standard error. Either choice is fine when it is deliberate.
+
+Finally, test the full output path once more. The handler must not change normal runs. A complete report to a file should still contain every row, in order, with exit code zero.
+
+## Test the three output paths every time
+
+A report tool has three common destinations. A terminal shows everything. A file stores everything. A pipe may stop early. Test all three after changing output code, because each exercises a different path.
+
+The terminal test checks readability. The file test checks completeness, ideally by counting rows. The pipe test checks manners, by previewing the first lines and confirming a quiet exit with code zero.
+
+Automate the pipe test if the tool matters. A small shell check can pipe into head and inspect the exit codes. That check catches regressions when someone refactors the printing code months later.
+
+## Common mistakes
+
+### 1. Blaming the report data
+
+The data is usually fine. The reader closed the pipe, often on purpose. Debug the output path, not the rows, when this error appears.
+
+### 2. Writing the farewell note to standard output
+
+That pipe is broken, so the note fails too and can raise again during shutdown. Send notes to standard error, or stay silent and exit.
+
+### 3. Forgetting the second guard on close
+
+Closing standard output can raise the same error while Python flushes. Guard the close with its own try block, as shown in the handler above.
+
+### 4. Exiting with a failure code
+
+The reader got what it asked for, so the tool succeeded. Exit with zero, or pipelines will report false failures for normal previews.
+
+### 5. Catching the error at every print
+
+Scattered handlers are easy to miss and hard to maintain. One handler around the main call covers every write the tool makes.
+
+## Go deeper
+
+Read the official signal reference, including how Python treats SIGPIPE: [Python signal module](https://docs.python.org/3/library/signal.html)
+
+Read the official errors tutorial for the try and except pattern: [Python errors tutorial](https://docs.python.org/3/tutorial/errors.html)
+
+Then pipe one of your own reports into head and add the handler. Fixes in {{link:BLG-10282}} and {{link:BLG-10407}} cover nearby attribute and naming errors. Comprehensions in {{link:BLG-10205}} can build report rows before printing.
+
+## Frequently asked questions
+
+**What causes BrokenPipeError in Python?**
+
+Your program wrote to a pipe whose reader had already closed. A common case is piping a long report into head, which stops reading after a few lines.
+
+**Is BrokenPipeError a sign my data is wrong?**
+
+Usually not. It means the consumer stopped listening, often on purpose. The report itself may be perfectly fine, and the fix is about exiting cleanly.
+
+**Why does the traceback mention print?**
+
+Printing is where the write happens, so the error surfaces there. The real event happened earlier, when the reading program closed the pipe.
+
+**How do I exit cleanly after a broken pipe?**
+
+Catch BrokenPipeError, close standard output while ignoring a second broken pipe, and exit with status zero. Also send any final note to standard error.
+
+**Does this error happen on Windows?**
+
+Pipes behave differently across systems, and this exact errno is a Unix style message. The same idea applies though, since a closed reader cannot receive more output.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

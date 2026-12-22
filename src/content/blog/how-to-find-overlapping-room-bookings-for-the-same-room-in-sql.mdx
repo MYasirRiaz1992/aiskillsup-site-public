@@ -1,0 +1,212 @@
+---
+id: BLG-13105
+title: "How to find overlapping room bookings for the same room in SQL"
+slug: how-to-find-overlapping-room-bookings-for-the-same-room-in-sql
+description: "Find overlapping room bookings in SQL with a self join and the two condition overlap test, while back to back bookings correctly pass the check."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["sql overlapping bookings", "self join", "room booking conflicts", "date range overlap"]
+entities: ["SQL", "SQLite", "self join", "bookings table"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql find overlapping room bookings same room"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is the overlap test for two bookings?"
+    a: "Two bookings overlap when each one starts before the other one ends. Both conditions must hold, and the bookings must also be for the same room."
+  - q: "Why join the bookings table to itself?"
+    a: "Overlap is a relationship between pairs of rows in the same table. A self join pairs every booking with the others so each pair can be tested."
+  - q: "Do back to back bookings count as overlapping?"
+    a: "No. When one booking ends exactly as the next begins, strict less than comparisons let the pair pass. Using less than or equal would flag it wrongly."
+  - q: "Why compare ids in the join condition?"
+    a: "Requiring the first id to be smaller than the second keeps each pair once. Without it, every conflict appears twice and each booking pairs with itself."
+  - q: "Can this query prevent double bookings?"
+    a: "It finds conflicts after they exist, which suits audits and cleanup. Prevention needs checks at insert time, such as constraints or careful transactions."
+---
+You find overlapping room bookings in SQL by joining the bookings table to itself and testing each pair. Two bookings overlap when each starts before the other ends. Add a same room condition, and the query returns only true conflicts. This guide was checked on 2026-12-15.
+
+Double bookings cause real pain. Two teams arrive at one room, and one team loses. A conflict query turns that surprise into a list you can fix in advance. Run it nightly over upcoming bookings, and problems surface while rescheduling is still easy.
+
+If joins are new, begin with {{link:CRS-0032}} and {{link:BLG-10118}}. The join guide {{link:BLG-10033}} explains how tables combine, which this query builds on.
+
+<KeyFacts facts={[
+  { label: "Pattern", value: "Self join plus overlap test" },
+  { label: "Overlap rule", value: "Each starts before the other ends" },
+  { label: "Edge case", value: "Back to back bookings pass" },
+  { label: "Tested with", value: "SQLite 3.45.1" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## The overlap rule in plain words
+
+Picture two meetings on a timeline. They clash when their time spans share any moment. There are many ways to clash. One may start inside the other. One may fully contain the other. They may start at the same time. Testing every shape separately is error prone.
+
+The two condition test covers every shape at once. Booking A starts before booking B ends, and booking B starts before booking A ends. If both hold, the spans share time. If either fails, one booking sits entirely before the other. This small test is worth memorising. It appears in calendars, rentals, shifts and reservations everywhere.
+
+Strictness matters at the boundary. A meeting ending at half past ten and another starting at half past ten share no moment. Strict less than comparisons respect that. The first booking does not start before the second ends in a conflicting way, because the touching point is not shared time. Rooms turn over at boundaries all day, so this detail decides whether your report cries wolf.
+
+The spreadsheet comparison {{link:BLG-10125}} shows why this check belongs in a database. The duplicate rows guide {{link:BLG-10298}} warns how joins can multiply rows when conditions are loose.
+
+## Pairing bookings with a self join
+
+Overlap is a property of pairs, so the query must build pairs. Joining the table to itself with two aliases does this. Alias a is the first booking of the pair. Alias b is the second. Every booking can pair with every other booking, subject to your conditions.
+
+Three conditions keep the pairs sensible. The rooms must match, because different rooms never conflict. The first id must be smaller than the second id. That rule keeps each pair once and stops a booking pairing with itself. Then the overlap test decides which pairs truly clash.
+
+Without the id rule, results double. Pair one with two and pair two with one both appear. Worse, each booking pairs with itself, and every booking overlaps itself perfectly. The report fills with noise. One small condition removes both problems.
+
+<DataTable caption="Conditions in the overlap query and their jobs" columns={["Condition", "Job", "If forgotten"]} rows={[["Same room", "Only compare bookings that can clash", "Different rooms flagged as conflicts"], ["First id smaller", "Keep each pair once", "Duplicates and self pairs appear"], ["Each starts before other ends", "Test true time overlap", "Every same room pair is reported"]]} />
+
+In our example, five bookings for one room create ten possible pairs. The overlap test then filters those ten down to the true conflicts. That funnel shape is normal. Pair generation is generous, and the time test is strict.
+
+The three table join guide {{link:BLG-10307}} extends pairing ideas. The left join guide {{link:BLG-10431}} covers keeping unmatched rows when you need them.
+
+## Worked example: one room, two conflicts
+
+Here is the full test. Room A has five bookings on one morning. Two pairs overlap. One pair sits back to back and must pass. A sixth booking uses Room B at a clashing time and must also pass.
+
+```sql
+CREATE TABLE bookings (
+  id INTEGER PRIMARY KEY,
+  room TEXT,
+  starts_at TEXT,
+  ends_at TEXT
+);
+
+INSERT INTO bookings VALUES
+  (1, 'Room A', '2026-12-16 09:00', '2026-12-16 10:00'),
+  (2, 'Room A', '2026-12-16 09:30', '2026-12-16 10:30'),
+  (3, 'Room A', '2026-12-16 10:30', '2026-12-16 11:30'),
+  (4, 'Room A', '2026-12-16 11:00', '2026-12-16 12:00'),
+  (5, 'Room A', '2026-12-16 13:00', '2026-12-16 14:00'),
+  (6, 'Room B', '2026-12-16 09:15', '2026-12-16 09:45');
+
+SELECT a.id, b.id, a.room,
+       a.starts_at, a.ends_at,
+       b.starts_at, b.ends_at
+FROM bookings a
+JOIN bookings b
+  ON a.room = b.room AND a.id < b.id
+WHERE a.starts_at < b.ends_at
+  AND b.starts_at < a.ends_at
+ORDER BY a.id, b.id;
+```
+
+We ran this in SQLite 3.45.1. The output was:
+
+```text
+(1, 2, 'Room A', '2026-12-16 09:00', '2026-12-16 10:00',
+ '2026-12-16 09:30', '2026-12-16 10:30')
+(3, 4, 'Room A', '2026-12-16 10:30', '2026-12-16 11:30',
+ '2026-12-16 11:00', '2026-12-16 12:00')
+```
+
+Exactly two conflicts appear. Booking 2 starts at half past nine, inside booking 1. Booking 4 starts at eleven, inside booking 3. Both pairs share real time in the same room. Someone must move.
+
+Notice what is absent. Bookings 2 and 3 touch at half past ten but do not overlap. The strict comparisons let them pass. Booking 6 overlaps in time but uses Room B, so the room condition excludes it. Booking 5 sits alone in the afternoon and conflicts with nobody.
+
+We also tested the sloppy version with less than or equal comparisons. It reported a third pair, bookings 2 and 3, as a false conflict. That one character change would send staff chasing a problem that does not exist. Boundary rules deserve a test case in your data, exactly like bookings 2 and 3 here.
+
+The keys guide {{link:BLG-10236}} explains the id column role. The duplicates guide {{link:BLG-10308}} helps when the same booking was inserted twice.
+
+## From finding conflicts to preventing them
+
+A finder query is an audit tool. It cleans up after the fact and proves whether a cleanup worked. Prevention is a stronger guarantee. It stops the conflicting insert before it lands.
+
+Databases offer several prevention routes. An application can run the overlap test inside a transaction before inserting. PostgreSQL offers exclusion constraints built for exactly this problem. SQLite needs the application level check, done carefully so two simultaneous requests cannot both pass.
+
+Whatever route you choose, keep the finder query. Run it after imports and migrations. Run it when users report strange calendars. A trusted audit query is the safety net under every prevention scheme.
+
+<Callout type="warning" title="Check cancelled bookings before reporting conflicts">
+  Cancelled or tentative bookings often stay in the table with a status flag. Filter them out, or the report will flag meetings nobody plans to hold.
+</Callout>
+
+Status filtering connects to the empty result guide {{link:BLG-10098}}. A query returning nothing may mean no conflicts, or it may mean a filter removed everything. Know which one before you celebrate.
+
+## Variations you will meet soon
+
+Real booking tables carry more columns. A status column separates confirmed bookings from cancelled ones. A building column may matter when room names repeat across sites. Add those conditions to the join so only comparable bookings pair up.
+
+Time storage also varies. Some systems store start and duration instead of start and end. Compute the end time in the query, then apply the same test. The rule does not change. Only the arithmetic does.
+
+Subqueries offer another shape for the same logic. The subquery guide {{link:BLG-10234}} shows that style. The inner and left join comparison {{link:BLG-10704}} helps you choose join types with intent. The SQL basics in {{link:BLG-10031}} round out the foundation.
+
+## Finding conflicts for one room or one day
+
+Audits often start narrow. A complaint names one room on one morning. Add filters for that room and date range to the same query. The overlap logic stays identical. Only the pair pool shrinks, which also makes the query faster.
+
+Date filtering needs care at the edges. A booking starting the previous evening can overlap into the morning in question. Filtering by start date alone would miss it. Filter for bookings that intersect the window instead, using the same overlap idea against the window boundaries.
+
+The same narrowing helps performance on large tables. Pairing every booking with every other grows quickly as rows accumulate. Restricting to upcoming bookings, or to one building, keeps pair counts manageable. An index on room and start time helps the database find candidate pairs.
+
+For a nightly audit, upcoming bookings are the right scope. Past conflicts are history. Future conflicts can still be fixed. Limit the audit to bookings starting from today onwards, and the report stays short and actionable.
+
+## Cleaning up conflicts once found
+
+Each reported pair needs a human decision. One booking moves, shrinks or cancels. The query cannot choose, because it does not know which meeting matters more. Give the report enough detail for that conversation: owners, titles and contact details where available.
+
+Work through pairs in time order. The soonest conflict is the most urgent. Resolving it may also dissolve later pairs, because one booking often participates in several conflicts. Rerun the query after each batch of fixes to see the list shrink.
+
+Keep a record of changes. Who moved, who approved, and what the new time is. Booking disputes have long memories. A short audit trail settles questions that would otherwise become arguments.
+
+Then ask how the conflict entered the system. A manual override, an import, or a race between two requests each suggest different prevention. Fixing pairs without fixing the entry route guarantees a repeat performance.
+
+## Common mistakes
+
+### 1. Testing only one direction of overlap
+
+Checking that one booking starts inside the other misses containment cases. Use both conditions so every clash shape is caught.
+
+### 2. Using less than or equal at the boundary
+
+Back to back bookings then report as conflicts. Strict comparisons let a room turn over cleanly at the boundary minute.
+
+### 3. Forgetting the same room condition
+
+Bookings in different rooms overlap in time harmlessly. Without the room match, the report fills with false alarms.
+
+### 4. Letting pairs duplicate and self match
+
+Without the id ordering rule, every conflict appears twice and bookings pair with themselves. Keep the smaller id first.
+
+### 5. Including cancelled bookings
+
+Cancelled rows still carry times and will clash on paper. Filter by status so only real bookings are compared.
+
+## Go deeper
+
+Read the official select reference: [SQLite SELECT documentation](https://www.sqlite.org/lang_select.html)
+
+Check the Python database module guide: [Python sqlite3 module documentation](https://docs.python.org/3/library/sqlite3.html)
+
+Practise joins with {{link:BLG-10033}} next. Then read {{link:BLG-10298}} to understand how loose join conditions multiply rows.
+
+## Frequently asked questions
+
+**What is the overlap test for two bookings?**
+
+Two bookings overlap when each one starts before the other one ends. Both conditions must hold, and the bookings must also be for the same room.
+
+**Why join the bookings table to itself?**
+
+Overlap is a relationship between pairs of rows in the same table. A self join pairs every booking with the others so each pair can be tested.
+
+**Do back to back bookings count as overlapping?**
+
+No. When one booking ends exactly as the next begins, strict less than comparisons let the pair pass. Using less than or equal would flag it wrongly.
+
+**Why compare ids in the join condition?**
+
+Requiring the first id to be smaller than the second keeps each pair once. Without it, every conflict appears twice and each booking pairs with itself.
+
+**Can this query prevent double bookings?**
+
+It finds conflicts after they exist, which suits audits and cleanup. Prevention needs checks at insert time, such as constraints or careful transactions.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

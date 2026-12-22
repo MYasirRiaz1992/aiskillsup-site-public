@@ -1,0 +1,228 @@
+---
+id: BLG-13130
+title: "What is a chat template in fine tuning and why must training match inference format?"
+slug: what-is-a-chat-template-in-fine-tuning-and-why-must-training-match-inference-format
+description: "Learn what a chat template does in fine tuning and why training and inference must use the same role markers and format."
+category: "AI Concepts"
+subcategory: "Fine-tuning"
+articleType: "What is"
+topics: ["chat template", "fine tuning", "inference format", "role markers"]
+entities: ["chat template", "large language model", "Hugging Face Transformers", "TRL"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "chat template fine tuning training inference format match"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does a chat template actually produce?"
+    a: "It turns a list of role and message pairs into one text string. That string is what the model reads as its input."
+  - q: "Why does format mismatch hurt a fine tuned model?"
+    a: "The model learned patterns tied to the training markers. Different markers at inference look like a new and unfamiliar pattern."
+  - q: "Can I invent my own role markers?"
+    a: "You can, if training and inference both use them in exactly the same way. Using the template shipped with the model is usually safer."
+  - q: "Where should the template live in my project?"
+    a: "Keep one shared definition that training and serving both import. Two hand copied versions will drift apart over time."
+  - q: "How do I test that formats match?"
+    a: "Format one sample conversation through both paths and compare the two strings character by character. They should be identical."
+---
+A chat template is the recipe that turns a list of chat messages into the single text string a model actually reads. It adds role markers, line breaks and end markers around each message. Training and inference must use the same recipe, because the model learns behaviour tied to those exact markers. This article was checked on 2026-12-15.
+
+Think of the template as the envelope, not the letter. Your words matter, but the model also sees where each turn starts and stops. Change the envelope after training and the model may stop recognising whose turn it is.
+
+Start with the wider picture in {{link:CRS-0022}}, then read {{link:BLG-10172}} for when fine tuning is worth doing at all.
+
+<KeyFacts facts={[
+  { label: "What it does", value: "Formats messages into one string" },
+  { label: "Key parts", value: "Role markers and end markers" },
+  { label: "Golden rule", value: "Same format in training and inference" },
+  { label: "Toy test", value: "Python string formatting, no live model" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## What a chat template contains
+
+A chat conversation starts as structured data. Each message has a role, such as system, user or assistant, and some text. A model cannot read that structure directly. It reads a sequence of tokens, so something must flatten the structure into text first.
+
+That flattening step is the chat template. It decides how each role is labelled. It decides where line breaks go. It also decides which special marker ends a turn, so the model can learn when to stop writing.
+
+Different model families ship different templates. One family may wrap roles in special tokens. Another may use plain labels and blank lines. Neither style is magic on its own. What matters is that the model was trained with that style and keeps seeing it later.
+
+The background in {{link:BLG-10166}} explains what the model itself is. The guide {{link:BLG-10167}} explains why the flattened text is then split into tokens.
+
+## Why training binds behaviour to markers
+
+During fine tuning, the model sees thousands of formatted examples. It learns more than facts and tone. It learns that text after the assistant marker is the part it should produce. It also learns that the end marker means the answer is complete.
+
+Those lessons are tied to the exact marker tokens. The model does not understand the idea of a role in a human sense. It has simply seen one pattern many times and learned what usually follows it.
+
+Now imagine inference uses plain labels instead. The words of the question are the same. The pattern around them is not. The model may answer in the wrong voice, continue the conversation as if it were the user, or fail to stop at the right point.
+
+This is why a format mismatch can look like the training failed. The training may have worked well. The serving code is simply speaking a slightly different dialect to the model.
+
+Before blaming the data, compare the formats. The data preparation guide {{link:BLG-10529}} and the example guide {{link:BLG-11130}} help you check the training side. The comparison {{link:BLG-10171}} helps if you are still choosing between retrieval and fine tuning.
+
+## Worked example: one conversation, two formats
+
+No live model is runnable in this writing environment, so this is a small Python toy. It formats the same invented support conversation two ways. The first way uses marker tokens like many training templates. The second way uses plain labels, as careless serving code might.
+
+```python
+messages = [
+    ("system", "You are a support assistant. Answer in one short paragraph."),
+    ("user", "Where is my order?"),
+    ("assistant", "Your order left the warehouse today. It should arrive in two days."),
+]
+
+def format_chat(messages, style):
+    parts = []
+    for role, text in messages:
+        if style == "train":
+            parts.append(f"<|{role}|>\n{text}<|end|>")
+        else:
+            parts.append(f"{role.capitalize()}: {text}")
+    return "\n".join(parts)
+
+train_text = format_chat(messages, "train")
+plain_text = format_chat(messages, "plain")
+print(train_text)
+print("---")
+print(plain_text)
+print("train chars", len(train_text), "plain chars", len(plain_text))
+print("markers train", train_text.count("<|"), "plain", plain_text.count("<|"))
+```
+
+Running that code gives this output:
+
+```text
+<|system|>
+You are a support assistant. Answer in one short paragraph.<|end|>
+<|user|>
+Where is my order?<|end|>
+<|assistant|>
+Your order left the warehouse today. It should arrive in two days.<|end|>
+---
+System: You are a support assistant. Answer in one short paragraph.
+User: Where is my order?
+Assistant: Your order left the warehouse today. It should arrive in two days.
+train chars 200 plain chars 170
+markers train 6 plain 0
+```
+
+The meaning is identical to a human reader. To a model trained on the first format, the second format is missing every marker it learned to rely on. Six marker openings became zero. That is the whole lesson in one small count.
+
+Notice also the end markers. In training, the assistant answer ends with a clear stop signal. In the plain version, nothing marks where the answer should end. A model served that way may keep writing extra turns.
+
+The settings guide {{link:BLG-10528}} covers the training knobs around this step. The explainer {{link:BLG-11530}} separates instruction tuning from fine tuning more broadly.
+
+<DataTable caption="Training format compared with a mismatched serving format" columns={["Part", "Training format", "Mismatched format", "Risk"]} rows={[["Role label", "Special marker token", "Plain word and colon", "Model misses turn structure"], ["Turn ending", "End marker token", "Nothing", "Answer may not stop"], ["System message", "Marked as system", "Looks like normal text", "Rules may be ignored"], ["Line breaks", "Fixed pattern", "Different pattern", "Unfamiliar token sequence"]]} />
+
+## How to keep the two formats identical
+
+The safest habit is to use the template that ships with the model. Tokenizers in common libraries can store a chat template and apply it for you. Then training code and serving code both call the same function instead of hand writing strings.
+
+If you must customise the template, define it once. Put it in one shared module or config file. Training imports it. Serving imports it. Nobody copies it by hand into a second place.
+
+Add one small test to your project. Format a fixed sample conversation through the training path and through the serving path. Compare the strings exactly. A single changed space should fail the test, because the model sees tokens, not intentions.
+
+Also test the generation prompt. At inference, the string usually ends with the assistant marker and nothing after it. That open ending invites the model to write the answer. If your serving string forgets that final marker, quality can drop even when the rest matches.
+
+The base model guide {{link:BLG-10929}} explains what you start from before tuning. The budget comparison {{link:BLG-10728}} helps you choose how much of the model to train.
+
+<Callout type="warning" title="Debug the format before you retrain">
+  When a fine tuned model answers badly, print the exact inference string first. Compare it with one training example. Many mystery failures are visible in that one printout.
+</Callout>
+
+## Where templates meet the context window
+
+Every marker and label costs tokens. A verbose template spends part of the context window on structure instead of content. That cost is usually small, but it grows with long conversations and many turns.
+
+This is one more reason not to invent a wordy format. Short, consistent markers leave more room for the actual task. They also match what the model may already know from earlier training.
+
+The window explainer {{link:BLG-10326}} shows how that space is shared. The chaining guide {{link:BLG-10725}} shows how multi step prompts add up. The file guide {{link:BLG-11929}} shows a common training file shape.
+
+## A short checklist before you ship
+
+First, print one full training example exactly as the model saw it. Second, print one full inference prompt exactly as your serving code builds it. Third, place them side by side and check every marker, break and ending.
+
+Fourth, confirm the stop behaviour. The serving code should stop generation at the same end marker used in training. Fifth, run a few known questions and read the raw outputs, not only a score.
+
+Keep those printouts with your run notes. When quality changes later, they tell you whether the format changed or the model did. That one habit saves hours of guessing.
+
+## What to check when answers suddenly get worse
+
+A sudden quality drop after a serving change is a format suspect until proven otherwise. Someone may have updated a library, swapped a tokenizer, or rebuilt prompts by hand in a new service. Each of those changes can alter markers without changing a single word of the user question.
+
+Start by capturing one failing prompt exactly as the model received it. Do not retype it from memory, because the bug may be one missing break or marker. Print the raw string from the serving code, with markers visible.
+
+Next, capture one training example in the same raw form. Compare the two side by side, role by role. Check the system block, the user block, the open assistant ending and every break between them.
+
+Also compare the stop settings. Training may have taught the model to end with a specific marker, while serving listens for a different one. The answer text can be good and still run on into invented turns because nobody told generation to stop.
+
+Check special token handling as well. Some pipelines accidentally treat marker tokens as plain text, or strip them before the model sees the prompt. The printed string can look right while the token list underneath is wrong, so inspect tokens when the string check passes.
+
+Finally, rerun a small set of known questions after each single fix. Change one thing at a time and keep the outputs. That discipline tells you which repair actually restored quality, instead of leaving three changes tangled together.
+
+## Templates and multi turn conversations
+
+Long conversations raise the stakes. Every earlier turn must be formatted the same way it was during training, not only the newest question. A history rebuilt in a different style teaches the model a pattern it never trained on, turn after turn.
+
+Watch how history is trimmed too. Cutting the middle of a conversation can leave an answer without its question, or a user turn without the system rules that framed it. Trim whole turns, keep the system block, and keep the format identical for what remains.
+
+Tool results and retrieved documents need the same care. Decide which role or marker wraps them, train with that wrapping, and serve with it unchanged. Inventing a new wrapper at serving time is a format change, even when the content is helpful.
+
+## Common mistakes
+
+### 1. Training with one template and serving with another
+
+This is the classic failure. The model looks untrained, but the real fault is the mismatched envelope around every message.
+
+### 2. Forgetting the final assistant marker at inference
+
+Without the open assistant turn, the model may continue the user message instead of answering it. Always inspect the tail of the prompt string.
+
+### 3. Dropping the end marker from training answers
+
+If answers never end with a stop signal, the model learns to ramble into invented extra turns. Every training answer needs its ending.
+
+### 4. Hand copying the template into two codebases
+
+Copies drift. One team adds a space, another removes a break, and the formats quietly separate. Share one definition instead.
+
+### 5. Testing only the happy path conversation
+
+Test system messages, empty answers and long histories too. Template bugs often hide in the shapes you did not print.
+
+## Go deeper
+
+Read how templates are applied in practice: [Hugging Face Transformers chat templating](https://huggingface.co/docs/transformers/chat_templating)
+
+See how a training library uses them: [Hugging Face TRL SFT trainer](https://huggingface.co/docs/trl/sft_trainer)
+
+Then revisit {{link:BLG-10172}} and {{link:CRS-0022}} with fresh eyes.
+
+## Frequently asked questions
+
+**What does a chat template actually produce?**
+
+It turns a list of role and message pairs into one text string. That string is what the model reads as its input.
+
+**Why does format mismatch hurt a fine tuned model?**
+
+The model learned patterns tied to the training markers. Different markers at inference look like a new and unfamiliar pattern.
+
+**Can I invent my own role markers?**
+
+You can, if training and inference both use them in exactly the same way. Using the template shipped with the model is usually safer.
+
+**Where should the template live in my project?**
+
+Keep one shared definition that training and serving both import. Two hand copied versions will drift apart over time.
+
+**How do I test that formats match?**
+
+Format one sample conversation through both paths and compare the two strings character by character. They should be identical.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

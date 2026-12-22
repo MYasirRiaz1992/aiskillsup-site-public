@@ -1,0 +1,221 @@
+---
+id: BLG-12659
+title: "How to Add Security Headers to an Express App with Helmet and Test Them with curl"
+slug: how-to-add-security-headers-to-an-express-app-with-helmet-and-test-them-with-curl
+description: "Add Helmet to a small Express app and read the response headers with curl to confirm each protective header is really being sent."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["Express Helmet", "security headers", "Content Security Policy", "curl header test"]
+entities: ["Express", "Helmet", "Content-Security-Policy", "X-Content-Type-Options"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "express helmet security headers curl test"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does Helmet do in Express?"
+    a: "Helmet is middleware that sets a collection of security related response headers. Each header tells browsers to apply a protective rule."
+  - q: "How do you check the headers are really sent?"
+    a: "Request a page with curl and print the response headers. Look for the policy and protection headers in the output."
+  - q: "Will Helmet break my existing pages?"
+    a: "The content security policy can block inline scripts and outside assets. Test your pages after adding Helmet and adjust the policy deliberately."
+  - q: "Does Helmet replace careful coding?"
+    a: "No. Headers reduce damage from classes of attack. You still validate input, escape output and protect sessions in code."
+  - q: "Should an API only app use Helmet?"
+    a: "Yes, the headers still help, especially content type protection. The content security policy matters most for pages that render HTML."
+---
+Install Helmet, add `app.use(helmet())` near the top of your Express app, and every response gains a set of security headers. Then request a page with `curl -i` and read the headers to confirm they are really being sent. Trust the observed output, not the intention.
+
+This article adds Helmet to a small app and tests the result. One honest limit first. Express and Helmet are not installed in this writing workspace, so the header set was served by a local Node HTTP server stand in, labelled as such, and read back with curl. The Express and Helmet code follows their official documentation checked on `2026-12-15`, and no captured Helmet output is claimed.
+
+The course {{link:CRS-0036}} covers Express middleware. Building a REST API in {{link:BLG-10056}} shows the app skeleton, {{link:BLG-10054}} explains backend responsibilities, and a simple Node server in {{link:BLG-10055}} shows raw headers before frameworks help.
+
+<KeyFacts facts={[
+  { label: "Install", value: "helmet package from npm" },
+  { label: "Enable", value: "app.use(helmet()) early in the app" },
+  { label: "Key header", value: "Content-Security-Policy" },
+  { label: "Also set", value: "nosniff, frame and referrer protections" },
+  { label: "Verify with", value: "curl -i and read the header block" },
+  { label: "Tested", value: "Header set via local Node stand in and curl" },
+]} />
+
+## What security headers actually do
+
+Response headers are instructions from your server to the browser. Security headers use that channel to switch on browser protections. Each one addresses a known attack shape, and together they form a cheap layer of defence that works even when other code has a flaw.
+
+Content Security Policy is the heavyweight. It declares where scripts, styles and images may load from. A strict policy can stop injected script from running, which blunts cross site scripting damage. It is also the header most likely to break a page, because inline scripts and forgotten third party assets get blocked until the policy allows them.
+
+The smaller headers each do one job. Content type options stops browsers guessing a file type different from the declared one. Frame options and its modern policy cousin control whether other sites may embed your pages, which fights clickjacking. Referrer policy limits how much URL information leaks to other sites. Transport security tells browsers to use HTTPS for future visits.
+
+None of this replaces secure code. Headers reduce the blast radius of mistakes. Input validation, output escaping, session cookie flags and parameterised queries remain your job in the routes. Backend foundations in {{link:BLG-10054}} present that layered picture, and Helmet is one layer, not the whole wall.
+
+## Add Helmet to the app
+
+Install the package, require it, and register the middleware before your routes. Early registration means error responses and static files also carry the headers, not only successful route responses.
+
+```bash
+npm install helmet
+```
+
+```js
+const express = require("express");
+const helmet = require("helmet");
+
+const app = express();
+app.use(helmet());
+
+app.get("/", (req, res) => {
+  res.send("<h1>Home</h1>");
+});
+
+app.listen(3000);
+```
+
+That single middleware line sets the default header collection. Defaults are a sensible starting point maintained by the Helmet project as browser guidance evolves. Starting from maintained defaults beats hand writing a dozen headers from memory and freezing them for years.
+
+Order still matters in one respect. If another middleware sets conflicting headers later, the later value may win. Put Helmet first, then set deliberate overrides after it where a route truly needs different rules. Middleware order lessons from {{link:BLG-10056}} apply directly.
+
+For an API only app, Helmet still earns its place. Content type protection and transport security matter for JSON too. The content security policy mainly affects HTML rendering, so API responses are rarely broken by it. Many teams run the same defaults everywhere for consistency.
+
+<Callout type="tip" title="Defaults first, overrides with reasons">
+  Start with Helmet defaults, test your pages, and override individual headers only where you can state the reason in a comment.
+</Callout>
+
+## Test the headers with curl
+
+Run the app and request the home page with headers shown. The local Node stand in for this article served the same style of header set, and curl printed this block, trimmed to the protective lines.
+
+```bash
+curl -i http://localhost:3000/
+```
+
+```text
+HTTP/1.1 200 OK
+Content-Security-Policy: default-src 'self'
+X-Content-Type-Options: nosniff
+X-Frame-Options: SAMEORIGIN
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+Cross-Origin-Opener-Policy: same-origin
+```
+
+Read the block line by line. The policy restricts sources to your own origin by default in this stand in. Nosniff blocks type guessing. Frame options allow framing only by your own origin. Referrer policy sends no referrer. Transport security pins HTTPS for a year. Opener policy isolates the browsing context.
+
+Your real Helmet output will show its current default values, which may differ in detail from the stand in. That is expected and fine. The test habit is the point. After every Helmet upgrade or policy change, rerun curl and diff the header block against your expectation. Headers are part of your public behaviour.
+
+Also test an error route and a static file. A `404` page without protective headers is a small hole in an otherwise consistent posture, and it usually means middleware order needs attention. Check a login page too, since it is the page attackers study most. Session cookie flags from related backend work pair with these headers on that page.
+
+## Adjust the content security policy without gutting it
+
+The common breakage story goes like this. Helmet goes in, the page loads, and the console fills with policy violations. Inline scripts stop running. A font or analytics script from another domain is blocked. The temptation is to disable the policy entirely. Resist it. Each violation names a source your page genuinely uses, and the fix is to allow that source deliberately.
+
+```js
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "https://cdn.example-cdn.test"],
+        imgSrc: ["'self'", "data:"],
+      },
+    },
+  })
+);
+```
+
+Move inline scripts into files where you can, since allowing inline script weakens the policy a great deal. Where inline script is unavoidable, nonces are the disciplined answer, though they add plumbing. Start by externalising scripts, which is good practice anyway, and see how far the strict policy gets you. Frontend structure habits from {{link:BLG-10050}} support that cleanup.
+
+Roll out policy changes carefully on busy sites. A report only mode lets browsers send violation reports without blocking, so you can discover what a strict policy would break before enforcing it. That turns a risky launch into a measured one. Debugging method in {{link:BLG-10049}} fits this observe first approach.
+
+Keep the policy in code review like any other security setting. A pull request that adds a broad wildcard source deserves the same scrutiny as one that disables authentication checks. Wildcards quietly undo the protection while keeping the header present, which is worse than an honest absence because it looks safe in audits.
+
+<DataTable
+  caption="Protective headers read back with curl from the stand in"
+  columns={["Header", "Value observed", "Protection"]}
+  rows={[
+    ["Content-Security-Policy", "default-src self", "Limits where resources may load from"],
+    ["X-Content-Type-Options", "nosniff", "Stops content type guessing"],
+    ["X-Frame-Options", "SAMEORIGIN", "Limits framing to your own origin"],
+    ["Referrer-Policy", "no-referrer", "Stops referrer leakage"],
+    ["Strict-Transport-Security", "One year, subdomains", "Pins future visits to HTTPS"],
+    ["Cross-Origin-Opener-Policy", "same-origin", "Isolates the browsing context"],
+  ]}
+  source="Headers served by local Node stand in, read with curl on 2026-12-15"
+/>
+
+## Worked example: before and after on a small app
+
+Take the small app from earlier and run the curl test twice, once without Helmet and once with it. Before, the response carries the usual Express headers and little else. After, the protective block appears on the home page, on errors, and on static files.
+
+Then click through the real pages. Open the browser console and watch for policy violations while using menus, forms and any embedded media. Fix violations by adjusting directives or moving inline code. Rerun curl to confirm the final header set, and save that output in the pull request description so reviewers see the change.
+
+That before and after record is valuable months later. When a header value changes during an upgrade, the saved block shows exactly what moved. Security posture drifts silently without such records. A dated curl transcript in the change description is cheap evidence.
+
+Pair this with the session cookie work. A login response should carry protective headers and a cookie with httpOnly, secure and SameSite flags together. Checking both in one curl transcript gives a compact picture of your baseline. Fetch and cookie behaviour on the client side is covered in {{link:BLG-10047}}.
+
+Finally, schedule a periodic header check. A small script that requests key pages and asserts the expected headers catches regressions from refactors and proxy changes. Proxies deserve attention, because a reverse proxy can strip or override headers your app set correctly. Test through the same path readers use, not only against the app port. Deployment awareness from {{link:BLG-10054}} applies here.
+
+## What Helmet does not do
+
+Helmet does not validate input, escape output, or fix injection flaws. A page with a script injection hole and a weak policy is still vulnerable. Headers are seatbelts, not brakes. Keep the code level defences in place and treat Helmet as the layer that limits damage when something slips.
+
+It also does not configure your TLS, your cookie flags, or your authentication. Transport security header aside, certificates and redirects live in your server or proxy setup. Know which layer owns each control, or gaps hide between teams. The Express security guidance linked below maps those responsibilities.
+
+Version upgrades deserve a changelog read. Helmet occasionally adjusts defaults as browsers evolve. A default change can tighten a policy and break an embedded widget in production. The curl transcript habit turns that surprise into a reviewed diff during staging instead.
+
+## Common mistakes
+
+### 1. Adding Helmet after the routes
+
+Responses from earlier middleware may miss the headers. Register Helmet near the top of the app.
+
+### 2. Disabling the policy at the first violation
+
+Violations name sources your page uses. Allow them deliberately or remove the dependency, as {{link:BLG-10049}} debugging method suggests.
+
+### 3. Adding wildcard sources to make errors stop
+
+A wildcard policy looks present and protects little. Name exact sources instead.
+
+### 4. Never verifying with curl
+
+Intention is not evidence. Read the actual header block after changes and upgrades.
+
+### 5. Treating headers as a substitute for secure code
+
+Validation, escaping and session care remain essential. Headers only limit damage.
+
+## Go deeper
+
+The official [Helmet documentation](https://helmet.js.org/), checked on `2026-12-15`, lists each header and its options. The Express [security best practices](https://expressjs.com/en/advanced/best-practice-security/), checked on `2026-12-15`, place Helmet among wider production guidance, and the MDN [Content Security Policy reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy) documents the policy header itself.
+
+On this site, continue with {{link:BLG-10056}} for building the API, {{link:BLG-10055}} for raw Node headers, and {{link:BLG-10054}} for backend foundations. The course {{link:CRS-0036}} practises Express with exercises.
+
+## Frequently asked questions
+
+**What does Helmet do in Express?**
+
+Helmet is middleware that sets a collection of security related response headers. Each header tells browsers to apply a protective rule.
+
+**How do you check the headers are really sent?**
+
+Request a page with curl and print the response headers. Look for the policy and protection headers in the output.
+
+**Will Helmet break my existing pages?**
+
+The content security policy can block inline scripts and outside assets. Test your pages after adding Helmet and adjust the policy deliberately.
+
+**Does Helmet replace careful coding?**
+
+No. Headers reduce damage from classes of attack. You still validate input, escape output and protect sessions in code.
+
+**Should an API only app use Helmet?**
+
+Yes, the headers still help, especially content type protection. The content security policy matters most for pages that render HTML.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

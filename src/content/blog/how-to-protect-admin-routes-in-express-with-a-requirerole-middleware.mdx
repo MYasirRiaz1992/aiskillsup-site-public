@@ -1,0 +1,212 @@
+---
+id: BLG-12855
+title: "How to Protect Admin Routes in Express with a requireRole Middleware"
+slug: how-to-protect-admin-routes-in-express-with-a-requirerole-middleware
+description: "Protect admin routes in Express with a requireRole middleware that returns 401 or 403 for the wrong user and only lets the matching role reach the handler."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["Express requireRole", "admin route protection", "role middleware"]
+entities: ["requireRole middleware", "403 response", "401 response", "route handler"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "express requirerole middleware protect admin routes"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is the difference between 401 and 403?"
+    a: "A 401 means the request has no signed in user. A 403 means a user is signed in, but that user role is not allowed to use the route."
+  - q: "Where does requireRole run in Express?"
+    a: "It runs as middleware before the route handler. If the role check fails, it sends the response itself and never calls next, so the handler does not run."
+  - q: "Can requireRole accept more than one role?"
+    a: "Yes. Pass every allowed role when you create the middleware, such as admin and editor, and the check passes when the user role matches any of them."
+  - q: "Does hiding admin links in the page protect the route?"
+    a: "No. Anyone can still request the address directly. The server must check the role on every admin request, whatever the page shows."
+  - q: "Where does the user role come from?"
+    a: "It comes from your sign in system, usually attached to the request by earlier authentication middleware after a session or token check."
+---
+To protect admin routes in Express, put a `requireRole` middleware in front of them that checks the signed in user role before the handler runs. A visitor with no sign in gets a 401 response, a normal account gets a clear 403, and only a matching role reaches the admin handler. The check happens on the server, on every request.
+
+Hiding admin links in the interface is not protection. Anyone can request an admin address directly, with a browser or a script. The server is the only place that can truly refuse, so the role decision belongs there, in code that runs before any admin work starts.
+
+The course {{link:CRS-0036}} covers Express in depth. Building a REST API sits in {{link:BLG-10056}}, backend basics are in {{link:BLG-10054}}, and calling the API from the browser is covered in {{link:BLG-10047}}.
+
+<KeyFacts facts={[
+  { label: "Middleware", value: "requireRole runs before the handler" },
+  { label: "No sign in", value: "401 response" },
+  { label: "Wrong role", value: "403 response, handler never runs" },
+  { label: "Right role", value: "next is called, handler runs" },
+  { label: "Role source", value: "Earlier authentication middleware" },
+  { label: "Golden rule", value: "Check on the server, every request" },
+]} />
+
+## Authentication first, authorisation second
+
+Two different questions guard an admin route. Authentication asks who the user is. Authorisation asks what that user may do. requireRole answers the second question, so it depends on the first one already being answered by earlier middleware.
+
+In a typical Express app, a session or token check runs first and attaches the user to the request object. Only then can requireRole read the role. If requireRole runs before authentication, every request looks signed out and even real admins get refused. Middleware order is the whole design here, and what middleware is in Express is explained in {{link:BLG-10256}}.
+
+Express is not installed in the writing workspace, so this tutorial does not claim captured Express output. The Express code follows the official Express middleware guide. The core role logic was proven with a labelled plain Node stand in, a pure function with the same decisions, and its exact output is quoted below.
+
+```js
+function requireRole(...allowed) {
+  return (user) => {
+    if (!user) return { status: 401, body: "Sign in required" };
+    if (!allowed.includes(user.role)) return { status: 403, body: "Admins only" };
+    return { status: 200, body: "handler ran" };
+  };
+}
+
+const guard = requireRole("admin");
+for (const u of [null, { role: "member" }, { role: "admin" }]) {
+  console.log("role check:", u ? u.role : "none", JSON.stringify(guard(u)));
+}
+```
+
+```text
+role check: none {"status":401,"body":"Sign in required"}
+role check: member {"status":403,"body":"Admins only"}
+role check: admin {"status":200,"body":"handler ran"}
+```
+
+Three inputs, three outcomes. No user means sign in first. A member is known but not allowed. An admin passes. That decision table is the heart of the middleware, and the Express version below wraps the same logic in request and response objects.
+
+## Writing requireRole for Express
+
+The Express version is a factory. You call it with the allowed roles, and it returns the middleware function Express runs per request. Inside, it reads the user your authentication step attached, refuses with the right status, or calls next to continue toward the handler.
+
+```js
+function requireRole(...allowedRoles) {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ error: "Sign in required." });
+    }
+    if (!allowedRoles.includes(req.user.role)) {
+      return res.status(403).json({ error: "Admins only." });
+    }
+    next();
+  };
+}
+```
+
+Notice the returns. Sending a response must stop the chain, so each refusal returns immediately and never calls next. The success path calls next exactly once and sends nothing, because the handler owns the response. Writing a first middleware function step by step is covered in {{link:BLG-10654}}.
+
+Apply it per route or per router. Per route is clearest while learning, because each admin address shows its guard beside it. A whole admin router can take the middleware once, which reduces the chance of forgetting it on a new route.
+
+```js
+app.get("/admin/users", requireRole("admin"), listUsers);
+app.delete("/admin/users/:id", requireRole("admin"), deleteUser);
+app.get("/admin/reports", requireRole("admin", "editor"), viewReports);
+```
+
+The reports route shows multiple allowed roles. Editors may read reports but may not delete users. That granularity is why the factory takes a list instead of hard coding one role name inside the check.
+
+<DataTable caption="Role check outcomes for an admin route" columns={["Request user", "Status", "Handler runs", "Meaning"]} rows={[["No signed in user", "401", "No", "Sign in first"], ["Member role", "403", "No", "Known user, not allowed"], ["Editor on reports route", "200 from handler", "Yes", "Role is in the allowed list"], ["Admin role", "200 from handler", "Yes", "Full admin access"]]} />
+
+## Worked example: guarding a user management area
+
+Imagine an admin area that lists accounts and can delete them. Authentication middleware already verifies the session and attaches the user. Login with sessions in Express is covered in {{link:BLG-10855}}, and token login background is in {{link:BLG-11256}}.
+
+Mount the guard on the admin router so every current and future admin route inherits it. Then test with three accounts: signed out, a member, and an admin. The signed out request should return 401. The member should return 403 and, importantly, the delete should not happen. The admin should succeed.
+
+Proving the handler never runs matters more than the status code alone. Add a temporary log line inside the delete handler during testing, then request it as a member. The 403 arrives and the log stays silent. That silence is the protection working. Remove or keep the log as an audit trail, an idea explored in {{link:BLG-12058}}.
+
+Also test a role value with different capitalisation, such as Admin with a capital letter. String comparison is exact, so that user would be refused. Decide one canonical spelling when roles are created, and validate role values before they reach the database, as request validation in {{link:BLG-11456}} describes.
+
+<Callout type="warning" title="A 403 must mean nothing happened">
+  Refusing after doing the work is not protection. The role check runs before the handler, returns without calling next, and leaves data untouched. Test that the forbidden action truly did not occur.
+</Callout>
+
+## Messages, logging and error shape
+
+Keep refusal messages clear but plain. Sign in required and admins only tell honest users what to do next. They reveal nothing about your data, your user list or how roles are stored. Detailed internal reasons belong in server logs, not in the response body.
+
+Log refusals with the route and the user id when one exists. Repeated 403 responses from one account can mean a confused user or someone probing. Either way, the log turns a silent refusal into evidence you can review. Status code meanings are summarised in {{link:BLG-10848}}.
+
+Use one error shape across the API. If other errors return a JSON object with an error field, refusals should match. Clients then need one parsing path for failures. Error handling so the server does not crash is covered in {{link:BLG-10655}}.
+
+## Roles are not the only guard
+
+Role checks answer broad questions. Some routes also need ownership checks, such as letting a member edit only their own posts. That is a second check inside or after the role middleware, comparing the record owner with the signed in user. Roles open the door to an area; ownership decides which records inside it can change.
+
+Keep the role list small and meaningful. A role per button becomes impossible to reason about. Admin, editor and member cover many small apps. Add a role only when a real group of people needs a distinct set of permissions.
+
+Finally, review guards when routes move. Refactoring an admin route out of the guarded router silently drops its protection. A test that requests each admin address as a member and expects 403 catches that class of mistake before readers do.
+
+## Testing the guard like an attacker and a colleague
+
+A guard you have not tested from the wrong side is a hope, not a control. Write the three requests down and run them after every change to routing or authentication: signed out, member and admin. Expect 401, 403 and success in that order. If any answer changes, find out why before shipping.
+
+Add a fourth request with a forged role. If your system stores the role in a cookie or token the client can edit, confirm the server verifies it rather than trusting the claim. A role value that arrives unverified is decoration. The check in this tutorial assumes authentication already established who the user is and what role they hold.
+
+Colleagues need a path too. When an editor is refused from a route they legitimately need, the 403 message should tell them who to ask, or at least that the refusal is about permission. Silent refusals generate confused bug reports. A clear message turns them into access requests you can approve or decline deliberately.
+
+Review the route list periodically. Print or list every admin route and confirm each one sits behind the guard. New routes added in a hurry are the usual gap. A router level guard reduces that risk, and a test that walks the admin addresses as a member catches the rest.
+
+Also think about what admins can do to each other. Deleting the last admin account locks everyone out of the admin area. Role checks alone do not prevent that. Guard rails such as refusing to delete your own account, or the final admin, belong in the handler logic beside the role check.
+
+Audit logging completes the picture. Record who performed each admin action and when. When something goes wrong, the log separates a guard failure from an authorised action with bad judgement. Both need fixes, but they are different fixes, and the log tells you which one you are making.
+
+Finally, keep the role names in one shared place. A constants file or a small module prevents typos where one route checks for admin and another checks for a misspelled variant. A misspelled role in a guard refuses everyone, including real admins, and the failure looks like an outage instead of a typo.
+
+## Separating read access from destructive access
+
+Not every admin screen carries the same risk. Viewing a report and deleting an account should not automatically share one permission. Splitting read routes from destructive routes lets you grant wider read access while keeping deletion narrow. The factory pattern supports that split naturally, because each route lists its own allowed roles. Review destructive routes individually, and consider requiring a fresh sign in confirmation before the most damaging actions.
+
+That split also makes access reviews easier, because the route list itself shows who can merely look and who can change or destroy records.
+
+## Common mistakes
+
+### 1. Running requireRole before authentication
+
+The user is never attached yet, so everyone looks signed out. Authenticate first, then check the role.
+
+### 2. Sending 403 but still calling next
+
+The handler runs anyway and may do the forbidden work. Return immediately after sending a refusal.
+
+### 3. Trusting hidden links as protection
+
+Direct requests bypass the interface completely. Check the role on the server for every admin request.
+
+### 4. Mixing 401 and 403 meanings
+
+Clients cannot tell whether to sign in or give up. Use 401 for no user and 403 for the wrong role.
+
+### 5. Inconsistent role spelling
+
+Admin and admin are different strings. Store one canonical spelling and validate it at creation time.
+
+## Go deeper
+
+Read the official guide: [Using middleware in Express](https://expressjs.com/en/guide/using-middleware/)
+
+Read the official error guide: [Error handling in Express](https://expressjs.com/en/guide/error-handling/)
+
+Continue with {{link:CRS-0036}}, {{link:BLG-10256}} and {{link:BLG-10654}}. Practise by guarding one admin route, then prove signed out, member and admin requests get 401, 403 and success.
+
+## Frequently asked questions
+
+**What is the difference between 401 and 403?**
+
+A 401 means the request has no signed in user. A 403 means a user is signed in, but that user role is not allowed to use the route.
+
+**Where does requireRole run in Express?**
+
+It runs as middleware before the route handler. If the role check fails, it sends the response itself and never calls next, so the handler does not run.
+
+**Can requireRole accept more than one role?**
+
+Yes. Pass every allowed role when you create the middleware, such as admin and editor, and the check passes when the user role matches any of them.
+
+**Does hiding admin links in the page protect the route?**
+
+No. Anyone can still request the address directly. The server must check the role on every admin request, whatever the page shows.
+
+**Where does the user role come from?**
+
+It comes from your sign in system, usually attached to the request by earlier authentication middleware after a session or token check.

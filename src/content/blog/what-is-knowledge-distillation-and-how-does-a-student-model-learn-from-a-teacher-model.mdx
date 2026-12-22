@@ -1,0 +1,217 @@
+---
+id: BLG-13122
+title: "What is knowledge distillation and how does a student model learn from a teacher model?"
+slug: what-is-knowledge-distillation-and-how-does-a-student-model-learn-from-a-teacher-model
+description: "Knowledge distillation trains a small student model on the soft outputs of a large teacher model. See temperature, soft labels and the tradeoffs."
+category: "AI Concepts"
+subcategory: "Deep Learning"
+articleType: "What is"
+topics: ["knowledge distillation", "teacher model", "student model", "soft labels"]
+entities: ["Hugging Face", "neural network", "temperature", "model compression"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "knowledge distillation student teacher model explained"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does the student model learn from in distillation?"
+    a: "It learns from the teacher model outputs, especially the full probability pattern across classes. That pattern carries more information than a single correct label."
+  - q: "Why is the student usually smaller than the teacher?"
+    a: "A smaller student is cheaper and faster to run. Distillation tries to keep much of the teacher quality while gaining that speed and size advantage."
+  - q: "What does temperature do in distillation?"
+    a: "Temperature softens the teacher probabilities before the student matches them. Higher temperature reveals more about how the teacher ranks the wrong answers."
+  - q: "Does the student always match the teacher quality?"
+    a: "No. The student has less capacity, so some quality is usually lost. The goal is a good tradeoff, and held out tests decide whether the trade is worth it."
+  - q: "Is distillation the same as quantisation?"
+    a: "No. Distillation trains a new smaller model to imitate a teacher. Quantisation keeps the same model and stores its numbers with less precision."
+---
+Knowledge distillation trains a small student model to imitate a larger teacher model. The student learns from the teacher soft probability outputs, not only from the correct labels. Done well, the student keeps much of the teacher quality at a fraction of the size. This guide was checked on 2026-12-15.
+
+The idea belongs to deep learning, introduced in {{link:BLG-10165}}, inside the wider map from {{link:CRS-0177}}. A related overview is {{link:BLG-12335}}, and this article adds the temperature maths and the honest tradeoffs.
+
+<KeyFacts facts={[
+  { label: "Teacher", value: "Large trained model" },
+  { label: "Student", value: "Smaller model being trained" },
+  { label: "Signal", value: "Soft class probabilities" },
+  { label: "Example data", value: "Invented model scores" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Why a teacher has more to teach than a label
+
+A normal training label says one thing: this photo is a cat. That is true, but it throws away useful detail. It does not say that the animal looks a little like a dog and nothing like a truck.
+
+A trained teacher model outputs a probability for every class. For the same photo it might say cat with high probability, dog with a small probability, and truck with almost none. That pattern is sometimes called dark knowledge, because it hides in the wrong answers.
+
+The student trains to match that pattern. Each training example now teaches a ranking of similarities, not just a single answer. The student can learn the shape of the task faster and with less capacity than the teacher needed.
+
+This is why distillation is more than copying final answers. Copying answers alone is like studying from an answer key with no workings. Matching soft outputs is closer to watching how the teacher weighs each option. The learning loop itself is the one from {{link:BLG-10320}}.
+
+## Temperature makes the soft pattern visible
+
+Teacher probabilities are often very sharp. The top class may take almost all the probability, leaving the rest too small to teach much. Temperature is a dial that softens the distribution before the student matches it.
+
+Technically, the model raw scores, called logits, are divided by the temperature before the softmax step turns them into probabilities. A temperature of one changes nothing. Higher values spread probability more evenly across classes.
+
+Both teacher and student use the same temperature during distillation training. The student loss then measures how far its softened output sits from the teacher softened output. A common measure is KL divergence, which scores the mismatch between two probability patterns.
+
+Many setups mix two losses. One term matches the teacher soft output. Another term matches the true hard label. The mix keeps the student anchored to ground truth while still learning the teacher ranking. Loss functions in general are covered in {{link:BLG-10920}}.
+
+<DataTable caption="Teacher and student roles in distillation" columns={["Role", "What it is", "What it provides"]} rows={[["Teacher", "Large trained model", "Soft probabilities per example"], ["Student", "Smaller model in training", "The model you will deploy"], ["Temperature", "Softening dial", "Visible ranking of wrong answers"], ["Hard labels", "True answers", "An anchor to ground truth"]]} />
+
+The table keeps the cast clear. Only the student is being trained. The teacher is frozen and acts as a labelling machine with opinions about every class, including the wrong ones.
+
+<Callout type="tip" title="Distillation is a tradeoff, not a free shrink">
+  Expect the student to lose some quality. Decide in advance how much loss your product can accept, then measure the student on held out data.
+</Callout>
+
+## Worked example: softening one teacher output
+
+No real teacher or student model was run for this article. The scores below are invented, and the arithmetic was computed with plain Python. That is enough to see exactly what temperature does to one output.
+
+```python
+import math
+
+def softmax(scores, temperature=1):
+    values = [math.exp(s / temperature) for s in scores]
+    total = sum(values)
+    return [round(v / total, 4) for v in values]
+
+teacher_scores = [3, 1, 0]
+for temperature in [1, 2, 4]:
+    print("T", temperature, softmax(teacher_scores, temperature))
+
+teacher = softmax(teacher_scores, 2)
+student = softmax([2.2, 0.8, 0.1], 2)
+kl = sum(t * math.log(t / s) for t, s in zip(teacher, student))
+print("teacher T2", teacher)
+print("student T2", student)
+print("KL mismatch", round(kl, 4))
+```
+
+Running that code gives this result:
+
+```text
+T 1 [0.8438, 0.1142, 0.042]
+T 2 [0.6285, 0.2312, 0.1402]
+T 4 [0.481, 0.2918, 0.2272]
+teacher T2 [0.6285, 0.2312, 0.1402]
+student T2 [0.5416, 0.2689, 0.1895]
+KL mismatch 0.0164
+```
+
+At temperature four, the top class falls to 0.481, and the third class rises to 0.2272. The ranking stays the same at every temperature. Only the sharpness changes.
+
+At temperature one, the third class holds just 0.042. The student gets little signal about it. At temperature two, the pattern 0.6285, 0.2312, 0.1402 shows the full ranking clearly. That is the teaching signal distillation wants.
+
+The student in the code produced 0.5416, 0.2689, 0.1895 at temperature two. Its KL mismatch against the teacher is 0.0164, a small number, so this invented student is already close. Training would nudge its weights to shrink that mismatch across many examples.
+
+Size is the other half of the story. As pure arithmetic, a teacher with 100 million parameters stored at four bytes each needs about 400 megabytes. A student with 10 million parameters needs about 40 megabytes. Those are invented sizes, but the tenfold gap shows why teams bother. A different shrinking method, covered in {{link:BLG-12935}}, reduces the bytes per number instead of the number count.
+
+## Where distillation is used
+
+Distillation appears wherever a big model is too slow or too costly to serve. A large model can label a training set once, offline. The small student then answers live requests quickly. The serving side of that split is the subject of {{link:BLG-10534}}.
+
+Language models use the same idea. A large model generates outputs or probabilities, and a smaller model trains on them. The prediction mechanics behind those outputs are explained in {{link:BLG-10168}}, and the model family itself in {{link:BLG-10166}}.
+
+Image classification is the classic classroom case. The task from {{link:BLG-11124}} gives clear classes, so soft patterns like cat versus dog are easy to picture. The same method applies to speech, ranking, and recommendation models.
+
+Distillation can also transfer behaviour, not just accuracy. If the teacher answers in a certain style, the student can learn that style from teacher outputs. That is powerful, and it also means teacher mistakes and biases can be inherited. Audit the teacher before you clone it.
+
+## How a distillation project runs
+
+### Step 1: Choose and freeze the teacher
+
+Pick a teacher whose quality you trust on held out data. Freeze its weights. The teacher will only produce outputs during the project, never update.
+
+### Step 2: Build the transfer set
+
+Gather inputs that cover the cases the student will face. They may be the original training inputs, extra unlabelled inputs, or inputs generated for coverage. Coverage matters more than label perfection here, because the teacher supplies the soft labels.
+
+### Step 3: Train the student on soft targets
+
+Run the teacher over the transfer set and store its probabilities or logits. Train the student to match them at your chosen temperature, usually mixed with the true labels where you have them. Watch validation quality, not just the matching loss.
+
+### Step 4: Compare student and teacher honestly
+
+Measure both models on the same held out set. Report the quality gap beside the size and speed gain. A student that is ten times smaller and slightly weaker may be a great trade, or an unacceptable one, depending on the product. The general discipline comes from {{link:BLG-10164}}.
+
+### Step 5: Watch for inherited weaknesses
+
+Test the student on the cases where the teacher is known to struggle. Distillation tends to copy blind spots. The overfitting warning in {{link:BLG-10321}} also applies, since a student can memorise the transfer set instead of learning the task.
+
+## Honest limits of this example
+
+The scores, sizes, and mismatch value here are invented teaching numbers. No model was trained, and no accuracy claim is made. Real distillation results depend on the teacher, the transfer data, the student architecture, and the temperature.
+
+A student also cannot exceed its capacity. If the task needs the teacher full size, distillation will show a clear quality gap. In that case, serving the teacher, or shrinking it another way, may be the right answer.
+
+Finally, check the licence and terms for any teacher model whose outputs you train on. Some providers restrict training competing models on their outputs. That is a legal and policy question, not a technical one, and it deserves a check before you start.
+
+## Choosing the student size and transfer data
+
+Student size is a product decision before it is a modelling decision. Work backwards from the serving budget: the memory available, the latency users will tolerate, and the cost per thousand answers you can accept. Those limits set the largest student you can deploy, and distillation then squeezes the most quality into that envelope.
+
+Transfer data deserves equal care. The student can only imitate the teacher on inputs it actually sees during training. If real traffic includes dialects, formats, or edge cases missing from the transfer set, the student will improvise there. Sampling recent real inputs, with privacy checks, usually beats reusing only the original training set.
+
+Unlabelled inputs are useful here in a way they are not in ordinary training. The teacher supplies soft labels for any input, so you can cover territory where human labels are scarce or expensive. That coverage is often where distillation gains its edge over training the small model on hard labels alone.
+
+Finally, keep the teacher available during evaluation even after the student ships. When the student fails on a new case, comparing its output with the teacher output tells you whether the failure was inherited or introduced. That distinction decides whether to fix the teacher, the transfer data, or the student capacity.
+
+## Common mistakes
+
+### 1. Training the student on final answers only
+
+Hard answers throw away the ranking of wrong classes. That ranking is the extra signal that makes distillation work. Store soft probabilities or logits, not just the winning label.
+
+### 2. Picking a temperature without testing
+
+Too low, and the pattern stays sharp and uninformative. Too high, and every class looks alike. Try a small range and judge by held out student quality.
+
+### 3. Using a transfer set that misses real cases
+
+The student only learns the territory the transfer set covers. Rare but important inputs need deliberate inclusion. Coverage gaps become student blind spots.
+
+### 4. Reporting size savings without the quality gap
+
+A smaller model that fails more often may cost more in support and retries. Always present size, speed, and quality together. Decision makers need the whole trade.
+
+### 5. Forgetting that the student inherits teacher bias
+
+Matching the teacher means matching its errors too. Evaluate the student on fairness and safety cases, not only on average accuracy.
+
+## Go deeper
+
+Read the official guide: [Hugging Face knowledge distillation](https://huggingface.co/docs/transformers/en/knowledge_distillation)
+
+Read the original paper: [Distilling the Knowledge in a Neural Network on arXiv](https://arxiv.org/abs/1503.02531)
+
+Keep {{link:BLG-12335}} nearby while you practise. Pair it with {{link:BLG-12935}} to compare shrinking methods.
+
+## Frequently asked questions
+
+**What does the student model learn from in distillation?**
+
+It learns from the teacher model outputs, especially the full probability pattern across classes. That pattern carries more information than a single correct label.
+
+**Why is the student usually smaller than the teacher?**
+
+A smaller student is cheaper and faster to run. Distillation tries to keep much of the teacher quality while gaining that speed and size advantage.
+
+**What does temperature do in distillation?**
+
+Temperature softens the teacher probabilities before the student matches them. Higher temperature reveals more about how the teacher ranks the wrong answers.
+
+**Does the student always match the teacher quality?**
+
+No. The student has less capacity, so some quality is usually lost. The goal is a good tradeoff, and held out tests decide whether the trade is worth it.
+
+**Is distillation the same as quantisation?**
+
+No. Distillation trains a new smaller model to imitate a teacher. Quantisation keeps the same model and stores its numbers with less precision.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

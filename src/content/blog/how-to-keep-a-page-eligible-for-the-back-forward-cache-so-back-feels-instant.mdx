@@ -1,0 +1,181 @@
+---
+id: BLG-12871
+title: "How to Keep a Page Eligible for the Back Forward Cache So Back Feels Instant"
+slug: how-to-keep-a-page-eligible-for-the-back-forward-cache-so-back-feels-instant
+description: "Keep a page eligible for the back forward cache by removing the unload handler and the no store header that block instant back navigation."
+category: "Web Development"
+subcategory: "Performance"
+articleType: "How to"
+topics: ["back forward cache", "bfcache eligibility", "instant navigation"]
+entities: ["unload event", "pagehide event", "cache control header", "persisted flag"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "back forward cache bfcache eligibility instant back navigation"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What is the back forward cache?"
+    a: "It is a browser store that keeps a whole page in memory when you navigate away. Pressing Back restores that stored page at once, with no network request."
+  - q: "What blocks a page from entering the cache?"
+    a: "Common blockers are an unload event listener and a no store cache header on the page itself. Open connections and some embedded frames can also block it."
+  - q: "What should replace the unload event?"
+    a: "Use the pagehide event instead. It fires when the page unloads and also when the page enters the back forward cache, so cleanup code still runs."
+  - q: "How can I test eligibility in DevTools?"
+    a: "Chrome DevTools has a back forward cache panel under Application. It runs a test navigation and lists the exact reasons a page was not stored."
+  - q: "Does a restored page show stale content?"
+    a: "It shows the page as it was when you left, which is usually what readers expect. Refresh time sensitive parts when the pageshow event reports a restore."
+---
+To keep a page eligible for the back forward cache, remove any unload event listener and stop sending a no store cache header on the page itself. Those two blockers stop most pages from being stored. With them gone, pressing Back restores the page from memory and feels instant.
+
+The back forward cache, shortened to bfcache, keeps a complete snapshot of a page when you navigate away. The snapshot holds the document, the scroll position and the JavaScript state. Returning shows that snapshot at once, with no network request and no rerun of your scripts.
+
+The course {{link:CRS-0017}} covers the browser tools used to test this. Why a site feels slow is covered in {{link:BLG-10069}}, general speed checks sit in {{link:BLG-10068}}, and inspecting a page in DevTools is covered in {{link:BLG-10053}}.
+
+<KeyFacts facts={[
+  { label: "Cache stores", value: "Whole page snapshot in memory" },
+  { label: "Top blocker", value: "Unload event listener" },
+  { label: "Header blocker", value: "No store on the page response" },
+  { label: "Replacement event", value: "pagehide for cleanup code" },
+  { label: "Restore signal", value: "pageshow with persisted true" },
+  { label: "Test tool", value: "DevTools back forward cache panel" },
+]} />
+
+## How the cache differs from the HTTP cache
+
+The HTTP cache stores responses, such as images and scripts, so later loads can reuse them. The back forward cache stores the living page itself. That is a stronger trick, because nothing needs to be rebuilt, reparsed or rerun.
+
+A normal back navigation without the cache still does real work. The browser requests the document again, or rebuilds it from cached pieces, then runs scripts and restores scroll. Even a well cached page takes visible time. A bfcache restore skips all of that.
+
+This matters because back and forward are common moves. Readers open an article from a list, decide it is the wrong one, and press Back. If the list returns instantly, browsing feels like flipping pages. If it reloads, every wrong turn costs seconds.
+
+Browser testing was not run for this article, because no browser is available in the writing workspace. The guidance below follows the bfcache articles on web.dev and the DevTools documentation on developer.chrome.com. Test the result in your own browser with the panel described later.
+
+## Blocker one: the unload event listener
+
+The unload event is an old signal that fires as a page is being destroyed. Code written long ago used it for cleanup and for last moment analytics. The problem is that a page stored in the cache is not destroyed, so the old assumption breaks.
+
+Browsers protect that old assumption by refusing to store pages that listen for unload. One listener anywhere on the page, including one added by a third party script, can make the whole page ineligible. Chrome has deprecated the event, and other browsers treat pages using it as ineligible or ignore the event.
+
+The fix is to move cleanup code to the pagehide event. Pagehide fires when the page unloads and when it enters the cache. Your cleanup still runs, and the page stays eligible. Search your codebase and your tag manager for the word unload.
+
+A Lighthouse audit also flags unload listeners. Running an audit and fixing the top problems is covered in {{link:BLG-10870}}. If a third party script adds the listener, ask the vendor for an update or load that script only where it is truly needed.
+
+## Blocker two: the no store cache header
+
+Servers can send a Cache-Control header with the no-store value. That tells the browser not to store the response anywhere. It exists for sensitive pages, such as account pages behind a login.
+
+Historically, browsers also refused to put such pages in the back forward cache. A public article page sending no-store is usually a copied default, not a real need. It quietly removes instant back navigation for every reader.
+
+For public pages that must stay fresh, web.dev suggests no-cache or a max age of zero instead. Those values force revalidation on normal loads without blocking the cache. Header behaviour in general is compared in {{link:BLG-11659}}.
+
+Keep no-store where it belongs. Pages showing private account data should not be stored, and instant back is not worth the risk there. The rule is simple: sensitive pages keep the header, public pages drop it.
+
+## Other blockers worth checking
+
+Open connections can block storage. A page holding a live socket or a long running request may not be frozen safely. Close or pause such connections when the page hides, and reopen them if the page returns.
+
+Embedded frames count too. If a frame inside your page uses blocking features, the whole page can be refused. Adverts and chat widgets are frequent suspects. Test with those embeds removed to see whether eligibility returns.
+
+Some pages are excluded by design. Pages that the browser cannot freeze safely, or that run certain database transactions, stay out. The DevTools panel names the exact reason, so you rarely need to guess.
+
+Service worker caching is a different layer again, explained in {{link:BLG-11871}}. It helps repeat visits load faster, but it does not replace the instant restore of a stored page.
+
+<DataTable caption="Common bfcache blockers and the fix for each" columns={["Blocker", "Where it hides", "Fix"]} rows={[["Unload listener", "Your scripts or third party tags", "Move cleanup to pagehide"], ["No store header", "Server or framework defaults", "Use no cache on public pages"], ["Open live connection", "Chat, sockets, long requests", "Close on pagehide, reopen on restore"], ["Blocking embedded frame", "Adverts and widgets", "Remove, replace or sandbox the frame"], ["Unsaved form warning", "Beforeunload added too early", "Add only when edits exist"]]} />
+
+## Worked example: an article list that reloads on Back
+
+Imagine a blog index page. Readers open an article, press Back, and watch the index reload from scratch. Scroll position is lost, images flash, and the list feels slow even though the site is otherwise fast.
+
+First, open Chrome DevTools, go to the Application panel, and open the back forward cache section. Run its test. In this example it reports two problems: an unload listener from an analytics snippet, and a no store header on the index response.
+
+Fix the listener by moving the analytics flush to pagehide. Fix the header by changing the index response to no cache, since the list is public. Then run the panel test again. It should now report the page as eligible.
+
+Confirm by hand as well. Open the index, scroll down, click an article, then press Back. The list should appear at once, at the same scroll position, with no loading spinner. Debugging a slow page with the performance tab is covered in {{link:BLG-12245}}.
+
+<Callout type="warning" title="Do not drop protection on private pages">
+  Removing no store from public pages is safe and worthwhile. Keep it on account, checkout and other private pages, where storing the page could expose sensitive content to the next user of the device.
+</Callout>
+
+## Handling a restore in your code
+
+A restored page resumes where it left off. Timers pause while the page is stored and continue on return. For most pages that is exactly right, because the reader sees the page they left.
+
+Some content should refresh on return. A price, a stock count or a signed in name may have changed. Listen for the pageshow event and check its persisted flag. When the flag is true, the page came from the cache, so refresh the time sensitive parts.
+
+```js
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    refreshPrices();
+  }
+});
+```
+
+Analytics need the same care. A restore is a real page view from the reader point of view, but the load event does not fire again. If your counting only listens for load, restored views go uncounted. Count them in the pageshow handler when persisted is true.
+
+Forms deserve a check too. A half typed form surviving a back navigation is usually a gift to the reader. Just make sure a submitted form does not look unsubmitted when the reader returns to it.
+
+## A short eligibility checklist
+
+Work through this list for any page that should restore instantly. Search scripts for unload listeners, including third party tags. Check the page response headers for no store. Close live connections on pagehide. Test embedded frames by removing them one at a time.
+
+Then add the beforeunload check. That event warns readers about unsaved changes. Modern browsers allow it, but adding it permanently is still poor practice. Add the listener only when edits exist, and remove it after saving.
+
+Finally, run the DevTools panel test on the real page, not a copy. Headers and third party scripts differ between staging and production. Eligibility is a property of the exact page readers receive.
+
+Core Web Vitals and why they matter are explained in {{link:BLG-10467}}. Instant back navigation supports those scores, because a restored page paints at once. Lazy loading images, covered in {{link:BLG-10468}}, helps the first load that the cache later preserves.
+
+## Common mistakes
+
+### 1. Leaving an unload listener from an old snippet
+
+One forgotten listener blocks the whole page. Search every script, including tag manager containers, and move the work to pagehide.
+
+### 2. Sending no store on public pages
+
+Copied server defaults often add this header everywhere. Limit it to private pages, and use no cache for fresh public content.
+
+### 3. Testing only on a staging copy
+
+Staging may lack the adverts, widgets and headers that block production. Run the DevTools test on the live page readers actually open.
+
+### 4. Forgetting restored page views in analytics
+
+The load event does not fire on a restore. Count the view in pageshow when the persisted flag is true.
+
+### 5. Assuming eligibility guarantees a restore
+
+The browser may still discard a stored page under memory pressure. Eligibility makes instant back likely, not promised, so the normal load must stay fast too.
+
+## Go deeper
+
+Read the full guidance: [Back forward cache on web.dev](https://web.dev/articles/bfcache)
+
+Read the testing guide: [Back forward cache panel in Chrome DevTools](https://developer.chrome.com/docs/devtools/application/back-forward-cache)
+
+Continue with {{link:CRS-0017}}, {{link:BLG-10053}} and {{link:BLG-11659}}. Practise by running the DevTools test on one public page of your site, fixing the first blocker it names, and pressing Back to feel the difference.
+
+## Frequently asked questions
+
+**What is the back forward cache?**
+
+It is a browser store that keeps a whole page in memory when you navigate away. Pressing Back restores that stored page at once, with no network request.
+
+**What blocks a page from entering the cache?**
+
+Common blockers are an unload event listener and a no store cache header on the page itself. Open connections and some embedded frames can also block it.
+
+**What should replace the unload event?**
+
+Use the pagehide event instead. It fires when the page unloads and also when the page enters the back forward cache, so cleanup code still runs.
+
+**How can I test eligibility in DevTools?**
+
+Chrome DevTools has a back forward cache panel under Application. It runs a test navigation and lists the exact reasons a page was not stored.
+
+**Does a restored page show stale content?**
+
+It shows the page as it was when you left, which is usually what readers expect. Refresh time sensitive parts when the pageshow event reports a restore.

@@ -1,0 +1,219 @@
+---
+id: BLG-13257
+title: "How to Cache a Slow Report Response in Memory for Five Minutes in Node.js"
+slug: how-to-cache-a-slow-report-response-in-memory-for-five-minutes-in-node-js
+description: "Cache a slow report response in memory for five minutes in Node.js, serving repeat requests fast and rebuilding only after the entry expires."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["node memory cache", "slow report response", "cache expiry", "five minutes"]
+entities: ["Node.js", "Map", "Date.now", "cache"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "node memory cache slow report response expiry"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "How stale can the report become with a five minute cache?"
+    a: "At most five minutes old, plus the time one rebuild takes. Choose the lifetime by asking how old the numbers may be before readers make wrong decisions."
+  - q: "Does an in memory cache survive a server restart?"
+    a: "No. The entry lives in process memory and vanishes on restart. The next request rebuilds the report, which is correct behaviour for this simple pattern."
+  - q: "What happens with several server processes?"
+    a: "Each process keeps its own entry and rebuilds on its own schedule. That is usually fine for reports, though answers may differ slightly between processes."
+  - q: "Was a Node server run for this guide?"
+    a: "No server was run. The cache logic ran in Node with a labelled stand in clock and sample report values, proving hit, expiry and rebuild behaviour."
+  - q: "When should you move beyond a memory cache?"
+    a: "Move on when many processes must share one answer, data is large, or staleness rules grow complex. A shared cache service then earns its extra moving parts."
+---
+Store the built report with the time it was built, serve that stored copy while it is under five minutes old, and rebuild it once the entry ages out. Repeat requests become instant, and the expensive query runs at most once per window. This guide was checked on 2026-12-15.
+
+One honest limit belongs up front. No Node server was run for this guide, and no live response timing is claimed. The cache logic ran for real in Node using a labelled stand in clock and sample report values. The language pieces follow official documentation verified today.
+
+The course {{link:CRS-0035}} covers Node.js foundations. Backend context appears in {{link:BLG-10054}}, a simple Node server in {{link:BLG-10055}} and a REST API in {{link:BLG-10056}}. Database connection work in {{link:BLG-10057}} supplies the slow query this cache protects.
+
+<KeyFacts facts={[
+  { label: "Storage", value: "One entry in process memory" },
+  { label: "Lifetime", value: "Five minutes from build time" },
+  { label: "Fresh entry", value: "Served without rebuilding" },
+  { label: "Expired entry", value: "Rebuilt, then stored again" },
+  { label: "Logic tested", value: "Node stand in clock, no server claim" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why reports are perfect cache candidates
+
+Sales reports, dashboard totals and export summaries share a shape. Building them scans many rows and aggregates results. The answer changes slowly, because underlying orders arrive over hours. Readers refresh far more often than the numbers meaningfully change.
+
+That mismatch wastes database effort. Ten readers opening the same dashboard trigger ten identical expensive queries. Each query competes with checkout traffic for the same database. Caching breaks the repetition with one stored answer.
+
+Freshness expectations differ by report. A finance summary may tolerate five minutes easily. A stock count during a sale may not. The cache lifetime is a product decision, not a technical default. Ask what decision readers make from the numbers.
+
+Backend context in {{link:BLG-10054}} and database work in {{link:BLG-10057}} frame the trade off. Faster responses and lighter database load buy slightly older numbers. Naming that trade openly keeps stakeholders aligned.
+
+## The shape of a tiny cache
+
+You need three pieces: the stored value, the time it was built, and the lifetime. A plain object or a map entry holds them. Checking age means subtracting build time from the current time. That subtraction is the entire expiry mechanism.
+
+```js
+const FIVE_MINUTES = 5 * 60 * 1000;
+let entry = null;
+
+function isFresh(now) {
+  return entry !== null && now - entry.at < FIVE_MINUTES;
+}
+```
+
+Milliseconds are the native unit of JavaScript time values. Writing the lifetime as a multiplication keeps the intent readable. A bare number invites unit mistakes, such as treating seconds as milliseconds. Named constants prevent that classic bug.
+
+Notice the strict comparison. An entry exactly five minutes old counts as expired in this guide. Boundary choices rarely matter for reports. What matters is choosing one rule and testing it, so behaviour never surprises you.
+
+JavaScript basics in {{link:BLG-10010}} and objects in {{link:BLG-10016}} cover these pieces. Node server work in {{link:BLG-10055}} shows where the cache sits in a request handler. Small pieces, composed carefully, solve real problems.
+
+<DataTable caption="Cache moments and behaviour" columns={["Moment", "Entry state", "What happens"]} rows={[["First request", "No entry", "Build report, store with time"], ["Request one minute later", "Fresh entry", "Serve stored copy"], ["Request at five minutes", "Expired entry", "Rebuild and store again"], ["Request after rebuild", "Fresh entry", "Serve new stored copy"], ["Server restarted", "Memory cleared", "Next request rebuilds"]]} />
+
+## Build, store and serve
+
+Wrap the expensive work in a function that returns the report. The cache layer decides whether to call it. Keeping building and caching separate makes both easier to test. It also lets you reuse the builder elsewhere, such as a scheduled export.
+
+```js
+let builds = 0;
+
+function buildReport() {
+  builds += 1;
+  return "report-v" + builds;
+}
+
+function getReport(now) {
+  if (entry !== null && now - entry.at < FIVE_MINUTES) {
+    return { source: "cache", value: entry.value };
+  }
+  entry = { at: now, value: buildReport() };
+  return { source: "built", value: entry.value };
+}
+```
+
+Returning the source alongside the value helps logging and testing. In production you might log cache hits to confirm the pattern works. Readers never see that detail. Operators need it to prove the expensive query runs rarely.
+
+In a real handler, the report builder runs a database query and formats rows. That work may be asynchronous. The same structure holds: check freshness, await the build when stale, store, then respond. Async handling adds one race discussed below.
+
+REST design in {{link:BLG-10056}} shows handler structure for such endpoints. Keep the cache beside the route it serves. A cache hidden far from its use becomes mystery state that nobody dares to change.
+
+<Callout type="tip" title="Log the source while you tune the lifetime">
+  Recording whether each response came from cache or a rebuild proves the saving. It also shows how often rebuilds happen under real traffic.
+</Callout>
+
+## Test expiry with a stand in clock
+
+Waiting five real minutes to test expiry is miserable. Inject the current time as a value instead of reading the clock inside the logic. Tests then move time forward instantly. Production code passes the real clock reading at the edge.
+
+<CodeRunner language="javascript" title="Try the five minute cache" code={`const FIVE_MINUTES = 5 * 60 * 1000;
+let entry = null;
+let builds = 0;
+function getReport(now) {
+  if (entry !== null && now - entry.at < FIVE_MINUTES) {
+    return "cache " + entry.value;
+  }
+  builds += 1;
+  entry = { at: now, value: "report-v" + builds };
+  return "built " + entry.value;
+}
+console.log(getReport(0));
+console.log(getReport(60000));
+console.log(getReport(FIVE_MINUTES));
+console.log(getReport(FIVE_MINUTES + 1000));`} />
+
+That logic ran in Node for this guide with the same stand in times. The exact output was `built report-v1`, then `cache report-v1`, then `built report-v2`, then `cache report-v2`. The boundary at exactly five minutes rebuilt, as designed. Sample values stand in for a real report throughout.
+
+Time injection is a habit worth keeping beyond caching. Expiry, scheduling and token lifetimes all become testable. Code that reads clocks deep inside logic forces slow, flaky tests. Passing time in keeps tests instant and exact.
+
+Debugging habits from {{link:BLG-10049}} help when a cache seems stuck. Log build time, current time and their difference. Unit mistakes reveal themselves immediately in those numbers. Evidence beats staring at the comparison.
+
+## Handle rebuild races and failures
+
+When an entry expires under heavy traffic, many requests may rebuild at once. That stampede hits the database with the very load caching meant to prevent. A common guard stores the in progress build promise and shares it. Waiting requests then receive the same fresh result.
+
+Failure handling needs a decision too. If rebuilding throws, serving the slightly old entry may beat an error page for a report. Other reports must fail loudly rather than show stale numbers. Choose per report, and log every fallback.
+
+Memory growth is bounded here because one report occupies one entry. Caching many keys needs a size limit or eviction rule. Unbounded maps in long running processes become slow memory leaks. Keep this pattern small, or adopt a proper cache library with limits.
+
+API design in {{link:BLG-10046}} and backend context in {{link:BLG-10054}} support these operational choices. Reliability details separate a demo cache from a production one. Plan them before traffic arrives, not during an incident.
+
+## Worked example: a morning sales dashboard
+
+Imagine a dashboard whose sales report takes several seconds to build. Managers open it repeatedly during the morning meeting. Each open runs the same aggregation over the orders table. The database slows, and checkout pages sharing it slow too.
+
+You wrap the report builder with the five minute cache. The first open builds and stores the report. Every later open in the window serves the stored copy instantly. After five minutes, one rebuild refreshes the numbers for the next window.
+
+The Node test for this guide proved the rhythm. Build, serve from cache, rebuild at expiry, serve the new copy. Those four lines map directly onto the dashboard morning. Sample values stood in for real sales figures.
+
+What remains unproven is live timing, because no server ran in this workspace. Measure response times before and after on your deployment. Confirm the database query count drops as expected. Numbers from your own traffic complete the story.
+
+## Practice exercises to try next
+
+First, run the sample and add a request at four minutes and fifty nine seconds. Confirm it still serves from cache. Then request at exactly five minutes and confirm the rebuild. Boundary behaviour should never be a surprise in production.
+
+Second, change the lifetime to thirty seconds and rerun the sequence. Notice how the same logic serves a fresher report with more rebuilds. That dial is the whole freshness trade off. Choosing its position belongs to product judgement.
+
+Third, make the builder throw an error on rebuild and decide the response. Serving the old entry with a warning log is one defensible choice. Failing loudly is another. Write the choice down where operators will find it during an incident.
+
+Finally, count builder calls across a simulated busy minute. Compare with the uncached count for the same requests. That ratio is your saving, stated plainly. Measured savings make the next optimisation conversation easy.
+
+## Common mistakes
+
+### 1. Mixing seconds and milliseconds
+
+A lifetime written in seconds but compared in milliseconds expires almost instantly. Write the multiplication out in full. Named constants make the unit obvious.
+
+### 2. Caching without a freshness decision
+
+Every cache trades freshness for speed. Choose the lifetime from reader decisions, not habit. Five minutes suits reports, not live stock counts.
+
+### 3. Letting rebuild stampedes hit the database
+
+Expiry under load can trigger many simultaneous builds. Share one in progress build among waiting requests. The database should see one query per window.
+
+### 4. Growing a key cache without limits
+
+Many keys with no eviction leak memory slowly. Bound the size or use a library with eviction. One report entry needs neither, which is its charm.
+
+### 5. Hiding failures behind stale data silently
+
+Serving old numbers during an outage may be right, but log it. Silent staleness erodes trust in every figure. Operators must know which answers are old.
+
+## Go deeper
+
+Official documentation covers maps and time values used in this pattern. Read them after running the sample, when expiry arithmetic feels concrete. Notice how little machinery a useful cache needs.
+
+Read the official reference: [MDN Map reference](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map)
+
+Read the official reference: [MDN Date now reference](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/now)
+
+Then revisit {{link:BLG-10057}} for the database side and {{link:BLG-10068}} for wider speed work. Add the cache to one slow report and watch query counts. Measured savings justify the next optimisation.
+
+## Frequently asked questions
+
+**How stale can the report become with a five minute cache?**
+
+At most five minutes old, plus the time one rebuild takes. Choose the lifetime by asking how old the numbers may be before readers make wrong decisions.
+
+**Does an in memory cache survive a server restart?**
+
+No. The entry lives in process memory and vanishes on restart. The next request rebuilds the report, which is correct behaviour for this simple pattern.
+
+**What happens with several server processes?**
+
+Each process keeps its own entry and rebuilds on its own schedule. That is usually fine for reports, though answers may differ slightly between processes.
+
+**Was a Node server run for this guide?**
+
+No server was run. The cache logic ran in Node with a labelled stand in clock and sample report values, proving hit, expiry and rebuild behaviour.
+
+**When should you move beyond a memory cache?**
+
+Move on when many processes must share one answer, data is large, or staleness rules grow complex. A shared cache service then earns its extra moving parts.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

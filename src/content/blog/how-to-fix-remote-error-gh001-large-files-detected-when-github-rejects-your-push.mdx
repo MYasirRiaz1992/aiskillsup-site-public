@@ -1,0 +1,203 @@
+---
+id: BLG-12875
+title: "How to Fix \"remote: error: GH001: Large files detected\" When GitHub Rejects Your Push"
+slug: how-to-fix-remote-error-gh001-large-files-detected-when-github-rejects-your-push
+description: "Fix the GH001 large files error by finding the oversized file in your history, removing it safely, and moving it to proper file storage."
+category: "Troubleshooting and Fixes"
+subcategory: "Git Errors"
+articleType: "Fix an error"
+topics: ["gh001 error", "large files github", "git history"]
+entities: ["file size limit", "git lfs", "history rewrite", "oversized video"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "github gh001 large files detected push rejected"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does GH001 mean?"
+    a: "GitHub rejected your push because a file in the history is larger than the limit for regular Git storage. The file must leave the history before the push can succeed."
+  - q: "What is the file size limit on GitHub?"
+    a: "GitHub blocks files larger than 100 MiB in regular repositories and warns above 50 MiB. Larger files belong in Git LFS or in release downloads."
+  - q: "Why does deleting the file not fix the push?"
+    a: "Git history still holds the file in the earlier commit, and the push sends that history. The file must be removed from the commits themselves."
+  - q: "Is rewriting history dangerous for teammates?"
+    a: "Yes, it changes commit identities, so teammates must resync their copies. Warn the team first and agree a quiet moment before rewriting shared history."
+  - q: "Where should large videos live instead?"
+    a: "Use Git LFS, a release download, or a video host, and keep a link in the repository. Git itself should hold code and small assets."
+---
+When GitHub answers a push with "remote: error: GH001: Large files detected", a file in your commit history is too large for regular Git storage. Find the oversized file, remove it from the history, and store it somewhere built for large files. The push then succeeds, because the history it sends no longer carries the giant.
+
+GitHub documents the limits plainly. Files larger than 50 MiB draw a warning, and files larger than 100 MiB are blocked. The GH001 message is that block arriving at push time, often long after the file was committed.
+
+The course {{link:CRS-0015}} covers GitHub workflows. A related push failure sits in {{link:BLG-10076}}, publishing a project is covered in {{link:BLG-10037}}, and pull requests are explained in {{link:BLG-10239}}.
+
+<KeyFacts facts={[
+  { label: "Error code", value: "GH001 large files detected" },
+  { label: "Warning above", value: "50 MiB per file" },
+  { label: "Blocked above", value: "100 MiB per file" },
+  { label: "Usual culprit", value: "Video, dataset or build output" },
+  { label: "Fix shape", value: "Remove file from history" },
+  { label: "Proper home", value: "Git LFS, releases or file host" },
+]} />
+
+## Why deleting the file is not enough
+
+Git does not store snapshots of your folder. It stores history, and every commit keeps its files reachable. Deleting the video and committing the deletion adds a new commit, but the old commit still holds the full video.
+
+A push sends the missing history to GitHub. GitHub inspects every file in that history, finds the oversized one in the old commit, and rejects the whole push. That is why the error can name a file you already deleted.
+
+The same trap appears with the RPC failed message on large pushes, covered in {{link:BLG-11077}}. Different wording, same root cause: Git is being asked to carry a file it was never designed to carry.
+
+GH001 itself is a GitHub side rejection, so it cannot be reproduced in a local repository. The message above is quoted from GitHub documentation. The local steps below, finding large files and removing them from a practice history, were run for real.
+
+## Finding the oversized file
+
+Start by listing the largest files in your history. In a practice repository for this article, a three megabyte video file stood in for the real culprit, so the commands could run safely at small scale.
+
+```bash
+git rev-list --objects --all | git cat-file --batch-check='%(objecttype) %(objectsize) %(rest)' | sort -k2 -nr | head -3
+```
+
+The command printed exactly this.
+
+```text
+blob 3000000 lesson-video.mp4
+commit 185 
+tree 82 
+```
+
+The first line names the largest stored object: the video, at three million bytes. In a real GH001 case the top line shows a file past one hundred million bytes, and its name is your culprit. Check whether it is a video, a dataset, a database dump or build output that slipped in.
+
+Common Git mistakes like committing build output are collected in {{link:BLG-10095}}. A good ignore file prevents most of them, which matters once the current fire is out.
+
+## Fix one: the file is in your latest commit
+
+The easy case is a file added in the most recent commit, not yet pushed successfully. GitHub documents this path: remove the file from tracking, amend the commit, and push again.
+
+```bash
+git rm --cached lesson-video.mp4
+git commit --amend -CHEAD
+git push
+```
+
+Removing from tracking keeps the file on your disk. Amending rewrites the latest commit without the giant, so the history you push is clean. Copy the file somewhere safe first if it matters, because the next steps treat history as disposable.
+
+Add the file pattern to your ignore file before pushing. Otherwise the next broad add command stages the video again, and you repeat the whole dance. Publishing a project step by step, ignore file included, is covered in {{link:BLG-10037}}.
+
+## Fix two: the file is buried in older history
+
+Older commits need a history rewrite. GitHub recommends the git filter-repo tool for removing a file from every commit. The tool rewrites each commit without the named path, producing a new, smaller history.
+
+Treat this as surgery. Back up the repository folder first. Tell teammates before you start, because rewritten commits have new identities. After the rewrite, everyone must resync, and work based on the old history needs care.
+
+Git LFS was checked in the writing workspace and is not installed there, so no LFS commands were run for this article. The steps here follow GitHub documentation. Install the tools on your own machine before following them.
+
+Adding a second remote is covered in {{link:BLG-11423}}. Some teams push the rewritten history to a fresh repository instead, which keeps the old one as an untouched archive. Either way, agree the plan with the team before anyone pushes.
+
+<DataTable caption="Where the large file sits and which fix applies" columns={["Situation", "Fix", "Team impact"]} rows={[["Latest commit, not pushed", "Remove from tracking and amend", "None"], ["Older local commits", "Rewrite history with filter-repo", "Small, if nothing was shared"], ["Shared branch history", "Rewrite, then force push with agreement", "Everyone must resync"], ["File needed by the project", "Move to Git LFS or a release", "Teammates install LFS"]]} />
+
+## Worked example: the lesson video that blocked a course repo
+
+Imagine a course repository where a recorded lesson video was committed beside the notes. The push fails with GH001, and the message names the video file. The team needs the video reachable, but not inside Git history.
+
+First, copy the video to proper storage, such as a release download or a video host, and note its address. Second, remove it from history with the fix that matches its position. Third, add a link to the stored video in the lesson notes, and ignore video patterns in future.
+
+The repository then clones quickly again, which matters for every new teammate. Cloning and pushing a first change is covered in {{link:BLG-10434}}. A lean repository makes that first experience painless.
+
+A README that links to stored media is covered in {{link:BLG-10629}}. Readers get the video in one click, and Git carries only text and small assets, which is the job it does well.
+
+<Callout type="warning" title="Rewriting shared history can delete teammate work">
+  A history rewrite changes every affected commit. Teammates with work based on the old commits can lose or duplicate changes while resyncing. Warn the team, agree a quiet moment, and keep a backup copy until everyone confirms the new history.
+</Callout>
+
+## Choosing the proper home for large files
+
+Git LFS, short for Large File Storage, keeps a small pointer in Git and the real file in separate storage. It suits files the project truly versions, such as design assets. Everyone cloning needs LFS installed, so it is a team decision.
+
+Release downloads suit finished artefacts, such as installers and recorded bundles. The repository links to the release, and Git history stays small. Video hosts suit lessons and demos, where streaming beats downloading.
+
+Datasets deserve the same thought. A small sample file for tests belongs in Git. The full dataset belongs in storage built for it, with a note explaining how to fetch it.
+
+## Preventing the next GH001
+
+Prevention is cheaper than surgery. Keep an ignore file that covers videos, archives, datasets and build folders. Review staged files before committing, especially after a broad add command.
+
+Watch for the 50 MiB warning when it appears. GitHub lets that push through, but it is telling you the file is already too big for comfort. Acting at the warning stage keeps you far from the hard block.
+
+Check repository size during housekeeping. A repository that grows by hundreds of megabytes in a week has usually swallowed something it should not hold. Finding it early keeps the fix in the easy category.
+
+## Checking the repair before pushing again
+
+Verify the history is clean before the next push attempt. Run the largest objects listing again and confirm the giant file no longer appears. Check the repository folder size as well, because a successful rewrite usually shrinks it visibly.
+
+Then push once, and watch the result rather than retrying blindly. A clean push with no warning means the history is accepted. A warning about another large file means a second culprit was hiding behind the first, and the listing step needs another pass.
+
+Tell teammates the moment the new history is up. They should fetch and resync before doing new work on old commits. Every hour of delay lets more work pile onto history that no longer exists upstream.
+
+Keep the backup copy until every teammate confirms they are on the new history. Deleting it early removes your only way back if someone discovers missing work. Storage is cheap compared with reconstructing a lost week.
+
+## Talking to the team about the rewrite
+
+Announce the plan before touching shared history. Say which file is leaving, when the rewrite will happen, and what each person must do afterwards. Short, concrete instructions beat a long explanation nobody reads under time pressure.
+
+Pick a quiet moment, ideally when no release is near. Freeze pushes to the affected branch during the rewrite window. A single push to the old history mid repair can undo the cleanup or strand the pusher.
+
+Afterwards, confirm each teammate has resynced, by name, rather than assuming silence means success. The person who was away that day is exactly the person whose clone still holds the old history.
+
+Write the episode into the project notes. Future members who wonder why history starts where it does, or where the videos live, will find the answer without archaeology. The note also teaches the ignore rules that prevent a repeat.
+
+## Common mistakes
+
+### 1. Deleting the file and committing the deletion
+
+The old commit still holds the giant, so the push still fails. The file must leave the history, not just the folder.
+
+### 2. Rewriting shared history without warning
+
+Teammates resyncing blind can lose work. Announce the rewrite, agree timing, and keep a backup until all copies match.
+
+### 3. Forgetting the ignore rule afterwards
+
+Without it, the next broad add stages the file again. Ignore the pattern in the same sitting as the fix.
+
+### 4. Moving the file but leaving no link
+
+Teammates then cannot find the video or dataset. Leave a note or link where the file used to be.
+
+### 5. Ignoring the 50 MiB warning
+
+The warning is the cheap moment to act. Waiting turns a small cleanup into a blocked push and a history rewrite.
+
+## Go deeper
+
+Read the official limits and fixes: [About large files on GitHub](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github)
+
+Read the LFS setup guide: [Installing Git Large File Storage](https://docs.github.com/en/repositories/working-with-files/managing-large-files/installing-git-large-file-storage)
+
+Continue with {{link:CRS-0015}}, {{link:BLG-11077}} and {{link:BLG-10095}}. Practise by committing a few megabyte test file in a throwaway repository, listing the largest objects, and amending it out of the latest commit.
+
+## Frequently asked questions
+
+**What does GH001 mean?**
+
+GitHub rejected your push because a file in the history is larger than the limit for regular Git storage. The file must leave the history before the push can succeed.
+
+**What is the file size limit on GitHub?**
+
+GitHub blocks files larger than 100 MiB in regular repositories and warns above 50 MiB. Larger files belong in Git LFS or in release downloads.
+
+**Why does deleting the file not fix the push?**
+
+Git history still holds the file in the earlier commit, and the push sends that history. The file must be removed from the commits themselves.
+
+**Is rewriting history dangerous for teammates?**
+
+Yes, it changes commit identities, so teammates must resync their copies. Warn the team first and agree a quiet moment before rewriting shared history.
+
+**Where should large videos live instead?**
+
+Use Git LFS, a release download, or a video host, and keep a link in the repository. Git itself should hold code and small assets.

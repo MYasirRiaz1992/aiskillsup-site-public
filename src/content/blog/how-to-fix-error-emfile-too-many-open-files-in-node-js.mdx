@@ -1,0 +1,230 @@
+---
+id: BLG-13093
+title: "How to Fix \"Error: EMFILE: too many open files\" in Node.js"
+slug: how-to-fix-error-emfile-too-many-open-files-in-node-js
+description: "Fix Node.js EMFILE too many open files by closing handles properly, narrowing file watching, and raising limits only where safe."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+articleType: "Fix an error"
+topics: ["Node EMFILE", "too many open files", "file watcher limits", "open file handles"]
+entities: ["Node.js", "EMFILE", "fs.watch", "ulimit"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "node emfile too many open files watch limit"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does EMFILE mean in Node?"
+    a: "It means the process tried to open another file or connection after reaching the open files limit for that process. The system refused until some handles close."
+  - q: "Why do file watchers trigger EMFILE so often?"
+    a: "Watchers can hold a handle for every watched file and folder. Watching a huge tree with dependencies included can consume the whole limit quickly."
+  - q: "How do I check my current limit?"
+    a: "Run ulimit with the n flag in your shell on Linux or macOS. The printed number is the per process open files limit for new processes."
+  - q: "Is raising the limit the right fix?"
+    a: "Sometimes, on a development machine with a low default. It is not a fix for code that leaks handles, because a leak eventually fills any limit you set."
+  - q: "Can sockets count as open files?"
+    a: "Yes. On Unix like systems, network connections use file descriptors too. A server holding many connections shares the same limit as its open files."
+---
+
+
+
+Node reports EMFILE when a process reaches its limit for open files and tries to open one more. File watchers and leaked handles are the usual causes. This guide was checked on 2026-12-15.
+
+The fix order matters. First check whether handles close and whether your watcher covers too much. Raise the system limit only after those checks, and only where you understand the effect.
+
+Terminal basics in {{link:CRS-0013}} support the checks ahead. Related Node trouble appears in {{link:BLG-10091}} and {{link:BLG-10092}}, while {{link:BLG-10055}} builds the kind of server that can hit this limit.
+
+<KeyFacts facts={[
+  { label: "Error code", value: "EMFILE" },
+  { label: "Plain meaning", value: "Too many open files" },
+  { label: "Common trigger", value: "Watching huge folders" },
+  { label: "First check", value: "Current ulimit value" },
+  { label: "Real fix", value: "Close handles, watch less" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## What counts as an open file
+
+On Unix like systems, almost everything a process opens uses a file descriptor. Regular files count, and so do folders, sockets, and pipes. Your limit is shared across all of them at once.
+
+Each process receives a limit from the system. When open descriptors reach that number, the next open fails with EMFILE. The error names the file that could not be opened, which is a victim rather than the cause.
+
+That last point confuses many people. The named file is usually innocent. The real story is everything opened before it and never closed, or a watcher holding thousands of handles at once.
+
+Here is the error reproduced on 2026-12-15. A small script opened the same file repeatedly inside a shell with a deliberately low limit of 64, so the failure arrived quickly and safely.
+
+```javascript
+const fs = require("fs");
+const handles = [];
+try {
+  for (let i = 0; i < 500; i++) {
+    handles.push(fs.openSync(__filename, "r"));
+  }
+  console.log("opened", handles.length);
+} catch (e) {
+  console.log(e.code, e.message);
+  console.log("opened before failure", handles.length);
+} finally {
+  handles.forEach((h) => { try { fs.closeSync(h); } catch {} });
+}
+```
+
+```bash
+EMFILE EMFILE: too many open files, open '/tmp/b63e/emfile.js'
+opened before failure 46
+```
+
+The script opened 46 handles before failing under a limit of 64. The gap covers descriptors the runtime itself holds for input, output, and its own files. Your headroom is always smaller than the headline limit.
+
+File handling basics in {{link:CRS-0035}} and {{link:BLG-10203}} explain opening and closing in plain words. Those habits are the foundation under every fix in this guide.
+
+## Why watchers hit the limit first
+
+Development servers watch your files so they can reload on change. Watching can hold a descriptor per file or folder on some systems. A project with dependencies installed can contain tens of thousands of files.
+
+If the watcher includes the dependencies folder, it spends the whole limit on code you never edit. Your own source files then compete for the few descriptors left. The error appears soon after the dev server starts.
+
+The fix is scope. Configure the watcher to ignore dependency folders, build output, and generated files. Most tools ignore dependencies by default, so check whether a custom config removed that protection.
+
+Narrowing scope also makes reloads faster. The watcher tracks fewer files and reacts only to changes you care about. This is one of those fixes that improves two things at once.
+
+Build tool behaviour connects to {{link:BLG-10068}} and {{link:BLG-10069}} on site speed. Watching less is a local development win with the same spirit. Do less work, get faster feedback.
+
+<Callout type="warning" title="A bigger limit can hide a leak">
+  Raising the limit makes a leaking program run longer before failing. That feels like a fix and is not one. Confirm handles close properly before you treat the limit as the problem.
+</Callout>
+
+## Close what you open
+
+Code that opens files in a loop must close them, including when errors occur. A finally block runs on both success and failure paths, which makes it the right home for closing logic.
+
+Streams need the same care. A read stream that is never consumed or destroyed can hold its descriptor. Piping streams to completion, or destroying them on error, returns the handle to the pool.
+
+Concurrency multiplies openings. Reading a thousand files at once with parallel promises opens a thousand descriptors together. Processing in small batches keeps the count modest while total work stays the same.
+
+Watch for growth over time as your leak clue. If the error arrives after hours of running, something accumulates. If it arrives at startup, scope or limits are more likely. Timing points at the cause.
+
+Error handling patterns in {{link:BLG-10204}} and async habits in {{link:BLG-10215}} support this discipline. Clean exits on failure paths are where handle leaks usually hide.
+
+## Worked example: from failure to headroom
+
+Return to the reproduction script. It failed after 46 opens under a limit of 64 because it held every handle. The fixed version closes each handle as soon as its work is done.
+
+```javascript
+const fs = require("fs");
+for (let i = 0; i < 500; i++) {
+  const handle = fs.openSync(__filename, "r");
+  fs.closeSync(handle);
+}
+console.log("opened and closed 500 times");
+```
+
+Run under the same low limit, this version completes. At any moment it holds only one extra descriptor, so the limit never comes into play. The total work is identical and the footprint is tiny.
+
+Real programs sit between these extremes. A server holds connections on purpose, and a watcher holds folders on purpose. The skill is knowing which holdings are intentional and which are accidents.
+
+Measure before and after your change. Note the limit, the point where failure occurred, and whether the fixed version passes the same workload. Evidence turns a hopeful tweak into a proven fix.
+
+Measurement habits from {{link:BLG-10092}} apply here too. Identify the holder, change one thing, and rerun the exact scenario that failed before.
+
+## Raising the limit where it is safe
+
+Check your current limit first. On Linux and macOS, the shell prints the per process open files limit. Development machines sometimes ship with a low default that modern tooling outgrows quickly.
+
+```bash
+ulimit -n
+```
+
+In the writing environment for this guide, that command printed 4096. Your machine may differ. Knowing the number tells you whether you face a low ceiling or a genuine leak filling a generous one.
+
+Raising the limit for a shell session is a reasonable development step when the default is low and your code closes handles properly. Permanent system changes deserve more care, especially on shared or production machines.
+
+On production servers, treat EMFILE as a signal to investigate, not a setting to bump silently. Connection growth, slow clients, and leaks all present this way. A bigger limit without diagnosis delays the real failure.
+
+Server operations context in {{link:BLG-10054}} and {{link:BLG-10056}} frames these decisions. Limits protect the machine, so changing them is an operations choice with a reason attached.
+
+## A calm order of checks
+
+Start with timing. Failure at startup points at watcher scope or a low limit. Failure after long running points at accumulation. Failure under load points at concurrency or connection counts.
+
+Next, read your watcher configuration. Confirm dependency and output folders are ignored. This single check resolves a large share of development machine cases without any system change.
+
+Then audit opening code. Search for open, createReadStream, and watch calls, and confirm each has a closing path. Pay special attention to error branches, where cleanup is most often forgotten.
+
+Only then consider the limit. Compare it with your workload, raise it modestly if it is clearly low, and rerun the failing scenario. Keep the change documented so teammates understand the machine setup.
+
+This order mirrors the method in {{link:BLG-10091}} and {{link:CRS-001301}}. Evidence first, settings last, and one change at a time so the result teaches you something.
+
+<DataTable caption="Matching EMFILE causes to fixes" columns={["Cause", "Clue in your project", "Fix direction"]} rows={[["Watcher covers dependencies", "Error starts with dev server", "Ignore large folders"], ["Handles never closed", "Error grows over time", "Close in finally blocks"], ["Many parallel reads", "Error under load only", "Limit concurrency"], ["Very low system limit", "Error almost immediately", "Raise limit carefully"]]} />
+
+Find your row before changing settings. The same error code covers leaks, watcher scope, and low limits, and each cause wants a different response.
+
+## Reading the error in context
+
+Note exactly when EMFILE appears and what the program was doing. Startup, steady running, and load spikes point at different causes, as the checks section described. Write the timing down before restarting anything, because restarts erase the evidence.
+
+Check whether other processes on the machine fail at the same time. A system wide descriptor shortage affects neighbours, while a single leaking process fails alone. That distinction tells you whether to inspect your code or the machine.
+
+Keep a small log of limit, workload, and failure point across incidents. Patterns across weeks reveal slow leaks that single incidents hide. The log also proves whether a fix changed behaviour or merely delayed the next failure.
+
+Finally, resist restarting as the whole response. A restart clears descriptors and restores service, which matters, but it also resets the clock on a leak. Capture the clues first, restart second, and fix the cause with the evidence you saved.
+
+## Common mistakes
+
+### 1. Raising the limit before checking for leaks
+
+A leak fills any limit eventually. The error returns later, under worse conditions, with more confidence invested in the wrong fix. Prove handles close before touching system settings.
+
+### 2. Watching the dependencies folder
+
+Thousands of unchanged files consume the descriptor budget. Ignore dependencies and build output in watcher config. Your source files are the ones that need watching.
+
+### 3. Opening everything in parallel
+
+Unbounded parallel reads open unbounded descriptors. Batch the work or limit concurrency. Total throughput stays healthy while peak handle use drops sharply.
+
+### 4. Blaming the file named in the error
+
+That file is where the limit ran out, not why it ran out. Investigate everything opened before it. The cause is accumulation, scope, or a low ceiling.
+
+### 5. Forgetting sockets share the limit
+
+Busy servers can hit EMFILE through connections alone. Count connections alongside files when you estimate headroom. Both draw from the same per process pool.
+
+## Go deeper
+
+Read the Node error reference, including EMFILE: [Node errors](https://nodejs.org/api/errors.html)
+
+Read the file system API and its closing rules: [Node fs](https://nodejs.org/api/fs.html)
+
+Read command line options that affect process behaviour: [Node CLI](https://nodejs.org/api/cli.html)
+
+Then reproduce the low limit experiment in a scratch folder. Lower the limit in one shell, run a handle holding script, and watch the failure arrive early. Fix the closing logic and rerun. Background in {{link:CRS-0035}} and {{link:BLG-10214}} supports the async side of the lesson.
+
+## Frequently asked questions
+
+**What does EMFILE mean in Node?**
+
+It means the process tried to open another file or connection after reaching the open files limit for that process. The system refused until some handles close.
+
+**Why do file watchers trigger EMFILE so often?**
+
+Watchers can hold a handle for every watched file and folder. Watching a huge tree with dependencies included can consume the whole limit quickly.
+
+**How do I check my current limit?**
+
+Run ulimit with the n flag in your shell on Linux or macOS. The printed number is the per process open files limit for new processes.
+
+**Is raising the limit the right fix?**
+
+Sometimes, on a development machine with a low default. It is not a fix for code that leaks handles, because a leak eventually fills any limit you set.
+
+**Can sockets count as open files?**
+
+Yes. On Unix like systems, network connections use file descriptors too. A server holding many connections shares the same limit as its open files.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

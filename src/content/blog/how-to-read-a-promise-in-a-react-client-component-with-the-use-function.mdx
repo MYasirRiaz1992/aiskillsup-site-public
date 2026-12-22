@@ -1,0 +1,234 @@
+---
+id: BLG-12863
+title: "How to Read a Promise in a React Client Component with the use() Function"
+slug: how-to-read-a-promise-in-a-react-client-component-with-the-use-function
+description: "Read a promise in a React client component with the use function, passing it from the server and showing Suspense and error states cleanly."
+category: "Web Development"
+subcategory: "React and Next.js"
+articleType: "Tutorial"
+topics: ["react use", "promise reading", "suspense fallback", "error boundary"]
+entities: ["use function", "comments promise", "Suspense", "error boundary"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "react use function read promise client component suspense"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Is use a hook like useState?"
+    a: "No. The use function is a React API, not a hook, so it may be called inside conditions and loops. It must still run inside a component or a hook."
+  - q: "Where should the promise be created?"
+    a: "Create it on the server or in a cache, then pass the same promise instance down. Creating a fresh promise during render makes the fallback show again and again."
+  - q: "What shows while the promise is pending?"
+    a: "The nearest Suspense boundary above the reading component shows its fallback. When the promise resolves, the fallback is replaced by the real content."
+  - q: "What shows when the promise rejects?"
+    a: "The nearest error boundary shows its fallback. The use call cannot sit inside a try and catch block, so the boundary is the error handling tool."
+  - q: "Can the resolved value be anything?"
+    a: "When a promise crosses from a server component to a client component, the resolved value must be serializable. Plain data such as lists and objects works well."
+---
+To read a promise in a React client component, create the promise in a server component, pass it down as a prop, and read it with the `use` function inside the client component. Wrap that component in a Suspense boundary for the loading state and an error boundary for the failure state. The rest of the page renders at once, and only the comments area waits.
+
+This pattern solves an awkward split. The server is the right place to start loading comments, because it sits near the database. The client component is the right place to render them, because it may also handle likes, replies and other interaction. The promise is the bridge: the server starts the work, the client reads the result when it lands.
+
+The course {{link:CRS-0034}} covers React in depth. Hooks are explained in {{link:BLG-10060}}, listing items sits in {{link:BLG-10059}}, and React itself is introduced in {{link:BLG-10058}}.
+
+<KeyFacts facts={[
+  { label: "Promise created", value: "In a server component" },
+  { label: "Promise read", value: "With use in a client component" },
+  { label: "While pending", value: "Suspense fallback shows" },
+  { label: "On rejection", value: "Error boundary fallback shows" },
+  { label: "Golden rule", value: "Same promise instance every render" },
+  { label: "Value must be", value: "Serializable plain data" },
+]} />
+
+## What the use function actually does
+
+The `use` function reads a resource during rendering. Given a promise, it returns the resolved value when the promise has finished. While the promise is still pending, the component suspends, which means React pauses that part of the tree and shows the nearest Suspense fallback instead.
+
+Despite the name, `use` is not a hook. Hooks must run at the top level in the same order every render. The `use` function may sit inside a condition or a loop. That freedom is handy when a component reads a promise only in one branch, though most code keeps the call simple and early.
+
+React is not installed in the writing workspace, so no rendering output was captured here. The component code follows the official React documentation and is labelled as documented shape. The promise behaviour underneath was proved with a small Node model in the worked example, which ran for real.
+
+Error boundaries, which catch the rejection side, are covered in {{link:BLG-11662}}. Fetching data with a loading message the older way sits in {{link:BLG-10458}}, and it is worth comparing the two shapes.
+
+## Starting the promise on the server
+
+The server component starts the comments request but does not await it. Starting without awaiting is the key move. The page shell renders immediately, and the promise travels down to the client component that needs the data.
+
+```tsx
+import { Suspense } from "react";
+import Comments from "./Comments";
+import CommentsError from "./CommentsError";
+
+export default function ArticlePage() {
+  const commentsPromise = getComments();
+  return (
+    <main>
+      <h1>Reading promises with use</h1>
+      <p>The article text renders right away.</p>
+      <CommentsError>
+        <Suspense fallback={<p>Loading comments...</p>}>
+          <Comments commentsPromise={commentsPromise} />
+        </Suspense>
+      </CommentsError>
+    </main>
+  );
+}
+```
+
+Notice the nesting. The error boundary sits outside, the Suspense boundary inside it, and the reading component at the centre. Pending shows the loading fallback. Rejection shows the error fallback. Success shows the comments. Three states, three clear owners.
+
+The boundary placement also decides how much of the page waits. A boundary wrapped tightly around the comments keeps the article readable during loading. A boundary around the whole page would hide everything behind one spinner. Tight boundaries are almost always the better reading experience.
+
+Streaming a slow dashboard section with a skeleton is covered in {{link:BLG-12062}}. The same tight boundary idea applies there.
+
+<DataTable caption="Promise states and what the reader sees" columns={["Promise state", "What React does", "What the reader sees"]} rows={[["Pending", "Component suspends", "Suspense fallback, such as a loading line"], ["Resolved", "use returns the value", "The comments list"], ["Rejected", "Error propagates upward", "Error boundary fallback message"]]} />
+
+## Reading the promise in the client component
+
+The client component receives the promise as a prop and reads it with `use`. After that line, the comments are ordinary data. Map over them, count them, hand them to smaller components, exactly as if they had arrived through any other prop.
+
+```tsx
+"use client";
+
+import { use } from "react";
+
+export default function Comments({ commentsPromise }) {
+  const comments = use(commentsPromise);
+  if (comments.length === 0) {
+    return <p>No comments yet. Be the first to reply.</p>;
+  }
+  return (
+    <ul>
+      {comments.map((comment) => (
+        <li key={comment.id}>{comment.text}</li>
+      ))}
+    </ul>
+  );
+}
+```
+
+The empty case deserves its own branch, as shown. Zero comments is a successful result, not an error and not a loading state. Readers should see an invitation to reply, not a blank space they must interpret.
+
+Keys on the list items matter as usual. A stable comment id keeps React from mixing up rows when a new comment arrives. The list warning and its fix are covered in the React list material at {{link:BLG-10059}}.
+
+<Callout type="warning" title="Never create the promise during render">
+  A promise created inside the reading component is recreated on every render. React then suspends again each time and the fallback never gives way to content. Create the promise on the server or in a cache, and pass the same instance down.
+</Callout>
+
+## Worked example: comments that arrive and comments that fail
+
+Imagine an article page with two possible comment outcomes. The service answers with two comments, or it fails and rejects. The promise behaviour is plain JavaScript, so it was modelled in Node for this article. The model is a labelled stand in for the React reading step, and its output is real.
+
+```js
+async function readPromise(label, promise) {
+  try {
+    console.log(label, "resolved:", await promise);
+  } catch (error) {
+    console.log(label, "rejected:", error.message);
+  }
+}
+await readPromise("comments ok", Promise.resolve(["Nice guide", "Thanks"]));
+await readPromise(
+  "comments fail",
+  Promise.reject(new Error("comments service unavailable"))
+);
+```
+
+The output was exactly this.
+
+```text
+comments ok resolved: [ 'Nice guide', 'Thanks' ]
+comments fail rejected: comments service unavailable
+```
+
+Read the two lines against the three interface states. The resolved line is the success state, where `use` returns the list and the component renders it. The rejected line is the failure state, where React hands the error to the nearest error boundary. The pending state sits between them in time, and the Suspense fallback covers it.
+
+Notice what the model cannot show. It cannot show the fallback swapping for content, because that swap is React rendering work. It proves the contract the component relies on: one promise, one resolved value or one rejection, never both. Build the boundaries for those outcomes and the interface stays honest in every state.
+
+## The error state deserves real design
+
+A rejected promise with no error boundary crashes the nearest tree that can catch it, which may be the whole page. The boundary turns a service failure into a contained message. The article stays readable, and only the comments area admits defeat.
+
+Write the fallback message for a reader, not a developer. Say that comments could not load and offer a retry where your setup allows one. Keep the technical error in your logs, where it helps you, instead of on the page, where it only worries the reader.
+
+Test the failure state on purpose. Point the comments request at a broken address in development and watch the boundary answer. Failure states that never run in testing tend to fail in front of readers, usually at the busiest moment.
+
+## Caching the promise on the client
+
+When the promise starts on the client instead of the server, it must come from a cache. The cache stores one promise per address and returns the same instance on every render. That sameness is what lets `use` read a settled value without suspending again.
+
+Frameworks with Suspense support handle this caching for you, which is one reason the server started pattern feels effortless in Next.js. Hand rolled caching is a small map keyed by address, plus care about when entries expire. Reach for it only when no framework cache is available.
+
+Refetching follows the same rule. A refresh creates a new promise deliberately, stores it in the cache, and the component suspends briefly or keeps showing old data depending on your setup. Deliberate is the important word. Accidental new promises are the bug; planned ones are the feature.
+
+## Why not simply await on the server
+
+Awaiting the comments in the server component also works, and for a static list it is simpler. The cost is timing. The page cannot finish rendering until the comments arrive, so a slow comments service delays the article itself. Readers wait for the part they came for because of a part they may never scroll to.
+
+Passing the promise down splits the timing. The article renders at once, and the comments join when ready. That split is the whole reason the pattern exists. Choose it when the slow part is secondary, and await directly when the data is the main content of the page.
+
+The split also decides where interactivity can live. A client component reading the promise can hold reply boxes, like buttons and sorting controls beside the data. A server rendered list would need a client wrapper for those controls anyway, so reading the promise in the client keeps data and interaction in one place.
+
+## Reading context with the same function
+
+The `use` function also reads context, and there it may sit inside a condition. A component can read a theme only when a prop asks for it, something the older context hook cannot do because hooks must run unconditionally. This flexibility is the other half of the design.
+
+Context and promises combine neatly. A provider can hold a promise as its value, and a deep component can read the context and then read the promise with a second `use` call. That avoids passing the promise through every layer between the page and the comments.
+
+Keep the provider close to where the data is used, and name it after the feature it feeds so the next reader understands the flow at a glance. A promise stored high in the tree forces large parts of the page to refetch when it changes. A provider wrapped around the comments area keeps both the loading fallback and the refetch cost small, which matches the tight boundary habit from earlier in this tutorial.
+
+## Common mistakes
+
+### 1. Creating the promise inside the reading component
+
+Every render makes a fresh promise, so the fallback shows forever. Create the promise on the server or read it from a cache, and pass the same instance down.
+
+### 2. Wrapping the use call in try and catch
+
+The documentation is clear that `use` cannot sit inside a try and catch block. Let the rejection travel to an error boundary instead.
+
+### 3. Forgetting the Suspense boundary
+
+Without a boundary, suspension climbs to whatever ancestor can catch it, hiding far more of the page than intended. Wrap the reading component tightly.
+
+### 4. Forgetting the error boundary
+
+A rejection then breaks the surrounding tree. The boundary keeps the failure inside the comments area with a readable message.
+
+### 5. Passing values that cannot be serialized
+
+Data crossing from server to client must be plain serializable values. Functions and class instances do not survive the trip, so shape the comments as plain objects.
+
+## Go deeper
+
+Read the function reference: [use in the React docs](https://react.dev/reference/react/use)
+
+Read the boundary reference: [Suspense in the React docs](https://react.dev/reference/react/Suspense)
+
+Continue with {{link:CRS-0034}}, {{link:BLG-11662}} and {{link:BLG-10060}}. Practise by passing a comments promise from a server component into a client component, then break the comments address on purpose and watch the error boundary answer while the article stays readable.
+
+## Frequently asked questions
+
+**Is use a hook like useState?**
+
+No. The use function is a React API, not a hook, so it may be called inside conditions and loops. It must still run inside a component or a hook.
+
+**Where should the promise be created?**
+
+Create it on the server or in a cache, then pass the same promise instance down. Creating a fresh promise during render makes the fallback show again and again.
+
+**What shows while the promise is pending?**
+
+The nearest Suspense boundary above the reading component shows its fallback. When the promise resolves, the fallback is replaced by the real content.
+
+**What shows when the promise rejects?**
+
+The nearest error boundary shows its fallback. The use call cannot sit inside a try and catch block, so the boundary is the error handling tool.
+
+**Can the resolved value be anything?**
+
+When a promise crosses from a server component to a client component, the resolved value must be serializable. Plain data such as lists and objects works well.

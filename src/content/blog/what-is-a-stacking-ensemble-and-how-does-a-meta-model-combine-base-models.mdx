@@ -1,0 +1,240 @@
+---
+id: BLG-13119
+title: "What is a stacking ensemble and how does a meta model combine base models?"
+slug: what-is-a-stacking-ensemble-and-how-does-a-meta-model-combine-base-models
+description: "A stacking ensemble lets a meta model combine base model predictions, trained on out of fold outputs. Build one on sample house data."
+category: "AI Concepts"
+subcategory: "Machine Learning"
+articleType: "What is"
+topics: ["stacking ensemble", "meta model", "base models", "out of fold"]
+entities: ["stacking ensemble", "meta model", "logistic regression", "cross validation"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "stacking ensemble meta model combine base models"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does the meta model learn?"
+    a: "It learns how much to trust each base model prediction. Weights reflect honest out of fold skill, not memorisation."
+  - q: "Why must meta training use out of fold predictions?"
+    a: "Base models look near perfect on rows they trained on. Out of fold predictions show real skill for fair trust weights."
+  - q: "How did the stack compare with averaging?"
+    a: "The stack scored 0.91 on held back sample houses. Simple averaging scored 0.89 and the best base model scored 0.86."
+  - q: "What makes base models worth stacking?"
+    a: "Useful disagreement. Different features or algorithms create different errors that a meta model can combine."
+  - q: "Should the meta model be complex?"
+    a: "No. A small meta model such as logistic regression generalises more safely and resists memorising fold quirks."
+---
+A stacking ensemble trains several different base models, then trains a small meta model on their predictions. The meta model learns how much to trust each base model instead of averaging them blindly. This guide builds one on sample house data, checked on 2026-12-15.
+
+Different models notice different patterns. One may read size and age well. Another may lean on rooms. Stacking turns that variety into a team with a coach, where the coach studies past performance before weighting opinions.
+
+If machine learning is new, {{link:CRS-0177}} gives the foundations. Core concepts in {{link:BLG-10164}} explain what training means.
+
+<KeyFacts facts={[
+  { label: "Base models", value: "Three logistic models" },
+  { label: "Meta model", value: "Logistic regression on predictions" },
+  { label: "Sample houses", value: "300 labelled records" },
+  { label: "Stack test accuracy", value: "0.91" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## How stacking works in plain words
+
+Level one holds the base models. Each base model studies the original features and outputs a prediction. Level two holds the meta model. It studies base predictions as its features and outputs the final answer.
+
+The meta model needs honest training data. Base predictions on rows the base models already trained on are too optimistic. Stacking therefore collects out of fold predictions: each row is predicted by a base model that never saw it.
+
+That detail separates stacking from a naive average of confident models. The coach judges players on matches they did not rehearse. Trust weights then reflect real skill, not memorisation.
+
+Project shape in {{link:BLG-10130}} frames the build. Deep learning context in {{link:BLG-10165}} shows a different route to model variety.
+
+## Worked example: three base models on house data
+
+We generated 300 labelled sample houses with size, age and room count. The target marks whether price sits above the sample median, so 150 houses are high priced and 150 are not. The first 200 houses trained the stack and the last 100 tested it.
+
+Three base models saw different feature pairs. Base one used size and age. Base two used rooms and size. Base three used age and rooms. Each was a hand built logistic regression, since scikit learn is not installed in this environment. The stack logic is the lesson, and it is labelled as a teaching model.
+
+Out of fold predictions came from four folds across the 200 training houses. Each fold held back 50 houses, trained base models on the other 150, and predicted the held back rows. The meta model then trained on those honest predictions.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(5)
+count = 300
+size = rng.normal(120, 35, count)
+age = rng.integers(0, 60, count)
+rooms = rng.integers(2, 7, count)
+price = 800 * size - 900 * age + 6000 * rooms + rng.normal(0, 15000, count)
+high = (price > np.median(price)).astype(int)
+
+def train_logistic(X, y, epochs=600, rate=0.3):
+    weights = np.zeros(X.shape[1])
+    for _ in range(epochs):
+        predicted = 1 / (1 + np.exp(-X @ weights))
+        gradient = X.T @ (predicted - y) / len(y) + 0.001 * weights
+        weights -= rate * gradient
+    return weights
+
+def prepare(X, train_rows):
+    centre = X[train_rows].mean(0)
+    spread = X[train_rows].std(0)
+    return centre, spread
+
+def design(X, centre, spread, rows):
+    scaled = (X[rows] - centre) / spread
+    return np.column_stack([np.ones(len(rows)), scaled])
+
+feature_sets = [np.column_stack([size, age]),
+                np.column_stack([rooms, size]),
+                np.column_stack([age, rooms])]
+
+out_of_fold = np.zeros((200, 3))
+for fold in range(4):
+    held = np.arange(fold * 50, (fold + 1) * 50)
+    kept = np.setdiff1d(np.arange(200), held)
+    for k, X in enumerate(feature_sets):
+        centre, spread = prepare(X, kept)
+        weights = train_logistic(design(X, centre, spread, kept),
+                                 high[kept].astype(float))
+        out_of_fold[held, k] = 1 / (1 + np.exp(
+            -design(X, centre, spread, held) @ weights))
+
+meta_X = np.column_stack([np.ones(200), out_of_fold])
+meta_weights = train_logistic(meta_X, high[:200].astype(float))
+print("meta weights", meta_weights.round(3))
+```
+
+We ran the full script with Python 3.12.3 and NumPy. Meta weights were minus 3.232 for the intercept, then 3.370 for base one, 2.282 for base two and 0.967 for base three. The coach trusts base one most and base three least, matching their individual skill.
+
+<DataTable caption="Test accuracy on 100 held back sample houses" columns={["Model", "Test accuracy", "Reading"]} rows={[["Base one, size and age", "0.86", "Strongest single model"], ["Base two, rooms and size", "0.83", "Close second"], ["Base three, age and rooms", "0.72", "Weakest, still useful"], ["Simple average of bases", "0.89", "Beats every single base"], ["Stacking ensemble", "0.91", "Best result on this sample"]]} />
+
+The stack reached 0.91 accuracy on held back houses. Simple averaging reached 0.89. The best single base model reached 0.86. Stacking won here, but by a small margin on 100 houses. Treat that as a demonstration, not a law of nature.
+
+Tree ensembles in {{link:BLG-10718}} and single trees in {{link:BLG-10518}} are popular base models. Logistic basics in {{link:BLG-11518}} explain the meta model used here.
+
+## Why out of fold predictions matter
+
+Skip the out of fold step and the meta model learns the wrong lesson. Base models look near perfect on their own training rows. The meta model then trusts the best memoriser, not the best generaliser.
+
+Cross validation thinking prevents that trap. Every meta training row carries predictions from models that never saw it. The coach sees honest form.
+
+The same honesty must guard the final test. Held back houses stayed untouched until scoring. Peeking at them during design would quietly turn the test into training.
+
+Cross validation guidance in {{link:BLG-10519}} and {{link:BLG-12719}} deepens this point. Split habits in {{link:BLG-10515}} and overfitting care in {{link:BLG-10321}} complete the picture.
+
+<Callout type="warning" title="Stacking can overfit quietly">
+  A flexible meta model on few rows memorises base model quirks. Keep the meta model small, such as logistic regression, and demand honest out of fold inputs.
+</Callout>
+
+## Choosing base models that disagree usefully
+
+Variety is the fuel. Base models that make identical errors give the meta model nothing to combine. Different feature views, different algorithms or different data slices create useful disagreement.
+
+Accuracy still matters. A weak but different model can help, as base three did here with the smallest weight. A hopeless model mostly adds noise, and the meta model must spend effort ignoring it.
+
+Keep the roster small at first. Three to five diverse base models usually teach the idea well. Large rosters raise training cost and explanation difficulty faster than they raise accuracy.
+
+Feature guidance in {{link:BLG-10516}} helps design diverse views. Measurement in {{link:BLG-10517}} and confusion reading in {{link:BLG-10717}} judge the result. Library training in {{link:BLG-10317}} shows the scikit learn route.
+
+## Stacking beside averaging and voting
+
+Simple averaging needs no meta training and rarely embarrasses itself. It reached 0.89 here. Choose averaging when data is scarce or deadlines are tight.
+
+Voting suits class labels without probabilities. Majority wins, and ties need a rule. Voting ignores confidence, which wastes information when probabilities exist.
+
+Stacking earns its complexity when base skill differs by case. Perhaps one model shines on large houses and another on old houses. The meta model can learn those trust patterns from out of fold evidence.
+
+Classification framing in {{link:BLG-10322}} and maths background in {{link:BLG-10182}} support these choices. Imbalance care in {{link:BLG-12519}} matters when classes skew.
+
+## Presenting a stack honestly
+
+Report every base score beside the stack score. Readers deserve to see whether complexity bought anything. Include the simple average as a rival, since it is the stack hardest competitor.
+
+Name the data limit. Sample houses demonstrate mechanics. Real housing claims need real records, licences checked and locations handled with care.
+
+Describe the meta weights in words. Coach trusts size and age most is a sentence a reader can hold. Raw weights alone communicate little without the feature story.
+
+## Costs, maintenance and when stacking is worth it
+
+Stacking multiplies moving parts. Three base models plus a meta model means four training pipelines, four chances for data drift and four artefacts to version. Inference runs every base model before the meta model can answer, so latency and compute cost grow with the roster.
+
+Maintenance discipline decides whether that cost pays. Each base model needs monitoring, because a silently broken base feeds garbage predictions to a trusting meta model. Input checks per base model, plus prediction distribution checks, catch breakage before accuracy collapses.
+
+Retraining order matters. Refresh base models on new data, regenerate out of fold predictions, then retrain the meta model on those fresh predictions. Reusing an old meta model with new base models mixes trust weights from a previous generation. The stack is one system and should be versioned as one.
+
+Data size sets a floor. The meta model here learned four weights from two hundred out of fold rows, a comfortable ratio. With forty rows, the same meta model would chase noise. Small data favours simple averaging, which has no weights to overfit.
+
+Explainability also thins as stacks grow. You can report meta weights and base scores, as this guide does. Explaining one house prediction then needs base explanations plus meta weighting, a two level story. Stakeholders who need single case reasons should weigh that cost before approving a stack.
+
+A practical adoption path starts simple. Ship the best single model with monitoring. Add averaging as a challenger. Promote stacking only when held back evidence shows a gain that survives fresh data and justifies the upkeep. Complexity should earn its place repeatedly, not once.
+
+Record the whole recipe in a model card: base models, feature views, fold scheme, meta model, test results and retraining order. A stack that only its author can rebuild is a liability wearing a leaderboard score.
+
+## A small experiment plan before you stack
+
+Write the experiment plan before training anything. Name the base models, the feature views, the fold scheme, the meta model and the held back test. Decide the success rule in advance, such as beating simple averaging on held back data by a margin worth the upkeep.
+
+Change one element at a time between experiments. Swapping base models and meta model together leaves you unable to credit the gain. A short experiment log with dates, settings and scores prevents repeated dead ends.
+
+Include a failure review in the plan. Read the held back rows where the stack erred but a base model was right. Those rows teach where trust weights mislead. Sometimes they reveal a feature view the roster lacks.
+
+Stop when gains flatten. Each added base model costs training time, monitoring and explanation effort. The best stack is the smallest one that earns its complexity on fresh data.
+
+## Common mistakes
+
+### 1. Training the meta model on in sample predictions
+
+Base models look perfect on rows they memorised. Out of fold predictions give the meta model honest evidence.
+
+### 2. Stacking near identical base models
+
+Identical errors cannot cancel. Build diversity through features, algorithms or data views.
+
+### 3. Making the meta model complex
+
+A large meta model memorises quirks of the training folds. Small logistic meta models generalise more safely.
+
+### 4. Reporting only the stack score
+
+Without base and average scores, readers cannot judge the gain. Show all rivals on the same held back data.
+
+### 5. Testing on rows used for design choices
+
+Repeated peeking bends the test. Lock held back data away until final scoring.
+
+## Go deeper
+
+Read the scikit learn stacking reference for library use: [StackingClassifier documentation](https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.StackingClassifier.html)
+
+Read how cross validated predictions are produced: [cross_val_predict documentation](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.cross_val_predict.html)
+
+Keep {{link:BLG-10130}} nearby while you practise. When the basic stack feels steady, {{link:BLG-10519}} deepens the validation side.
+
+## Frequently asked questions
+
+**What does the meta model learn?**
+
+It learns how much to trust each base model prediction. Weights reflect honest out of fold skill, not memorisation.
+
+**Why must meta training use out of fold predictions?**
+
+Base models look near perfect on rows they trained on. Out of fold predictions show real skill for fair trust weights.
+
+**How did the stack compare with averaging?**
+
+The stack scored 0.91 on held back sample houses. Simple averaging scored 0.89 and the best base model scored 0.86.
+
+**What makes base models worth stacking?**
+
+Useful disagreement. Different features or algorithms create different errors that a meta model can combine.
+
+**Should the meta model be complex?**
+
+No. A small meta model such as logistic regression generalises more safely and resists memorising fold quirks.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

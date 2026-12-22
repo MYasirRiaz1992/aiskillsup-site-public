@@ -1,0 +1,213 @@
+---
+id: BLG-12906
+title: "How to calculate the median order value in SQL with percentile functions"
+slug: how-to-calculate-the-median-order-value-in-sql-with-percentile-functions
+description: "Calculate median order value in SQL with percentile functions, compare it with the mean, and mirror the logic in SQLite on nine orders."
+category: "Data and Analytics"
+subcategory: "SQL Analytics"
+articleType: "How to"
+topics: ["SQL median", "percentile_cont", "median order value", "mean vs median"]
+entities: ["SQL", "percentile_cont", "PostgreSQL", "SQLite"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql median order value percentile function"
+level: Intermediate
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What is the median order value?"
+    a: "It is the middle value when orders are sorted by value. Half the orders sit at or below it and half sit at or above it."
+  - q: "Why is the median lower than the mean here?"
+    a: "Two very large orders pull the mean upward, while the median only cares about position. The median stays near a typical order."
+  - q: "What does percentile_cont 0.5 mean?"
+    a: "It asks for the value at the halfway point of the sorted values, interpolating between neighbours when needed. That value is the median."
+  - q: "Does SQLite have percentile_cont?"
+    a: "No. SQLite has no built in percentile function, so this article mirrors the median with row numbers and labels the mirror plainly."
+  - q: "What happens with an even number of orders?"
+    a: "There is no single middle order. The median becomes the average of the two middle values, which percentile_cont handles by interpolation."
+---
+To calculate the median order value in SQL, ask a percentile function for the halfway point of the sorted order values. In PostgreSQL that is `percentile_cont(0.5)` within a group ordered by value. In the sample below, nine orders give a median of 35 while the mean reaches about 86.44, because two very large orders pull the mean up.
+
+The median describes a typical order. The mean describes total revenue shared evenly across orders. Both are honest numbers, and they answer different questions. Reporting only the mean in a skewed shop makes the typical customer look far richer than they are.
+
+SQLite has no percentile function, so this article labels its SQLite query as a mirror of the median logic, run in SQLite 3.45.1 as a stand in. The PostgreSQL syntax follows the official documentation checked on 2026-12-15. The orders are sample data with invented values. Start with the course {{link:CRS-0032}} for SQL foundations. Then read {{link:BLG-10118}} for SQL in analysis, {{link:BLG-10129}} for statistics in plain words, and {{link:BLG-10131}} for practice data sets.
+
+<KeyFacts facts={[
+  { label: "Sample", value: "Nine invented order values" },
+  { label: "Median", value: "35, the fifth sorted value" },
+  { label: "Mean", value: "About 86.44 from a total of 778" },
+  { label: "Large orders", value: "220 and 340 pull the mean up" },
+  { label: "PostgreSQL form", value: "percentile_cont at 0.5 within group" },
+  { label: "Tested in", value: "SQLite mirror plus Python check, 2026-12-15" },
+]} />
+
+## Why the median beats the mean for typical orders
+
+Order values are usually skewed. Most orders cluster around a modest basket size. A few bulk or business orders sit far above the rest. The mean chases those large orders, while the median stays with the crowd in the middle.
+
+In this sample, seven orders sit between 18 and 48. Two orders, 220 and 340, sit far away. The mean of about 86.44 is higher than seven of the nine orders. Calling 86.44 the typical order would mislead every planning conversation. Mean against median is covered in {{link:BLG-10311}}.
+
+The median resists extremes because it only uses position. Double the largest order and the median stays 35. The mean jumps again. That stability is why income, house prices, and order values are so often reported as medians. When to report each average is covered in {{link:BLG-10948}}.
+
+Keep both numbers in serious reports. The mean times the order count rebuilds total revenue, which finance needs. The median describes the customer experience, which product and marketing need. Together they show level and shape at once.
+
+## The sample order values
+
+Nine orders keep the middle easy to see. Sorted values run 18, 22, 25, 30, 35, 40, 48, 220 and 340. The fifth value, 35, has four orders below it and four above it. That is the median by definition.
+
+```sql
+CREATE TABLE order_values (
+  order_id INTEGER,
+  order_value INTEGER
+);
+
+INSERT INTO order_values VALUES
+  (1, 18), (2, 22), (3, 25), (4, 30), (5, 35),
+  (6, 40), (7, 48), (8, 220), (9, 340);
+```
+
+The total is 778, and 778 divided by 9 is about 86.44. Python confirmed the same pair of results: median 35.0 and mean about 86.44444444444444. Checking SQL results with a second tool is a healthy habit for new metrics. Statistics basics are covered in {{link:BLG-10183}}.
+
+Real order tables carry dates, customers, and statuses beside the value. Filter to completed orders in the period you report before computing either average. A median over cancelled and test orders describes nobody.
+
+## The percentile function form in PostgreSQL
+
+PostgreSQL computes percentiles with an ordered set aggregate. You state the fraction you want, then the sort order inside the group. Halfway, written 0.5, is the median. The function interpolates between neighbouring values when the halfway point falls between two orders.
+
+```sql
+SELECT
+  percentile_cont(0.5) WITHIN GROUP (ORDER BY order_value) AS median_value,
+  AVG(order_value) AS mean_value,
+  COUNT(*) AS orders
+FROM order_values;
+```
+
+Read the syntax in pieces. The percentile_cont call names the fraction. WITHIN GROUP supplies the sorted values the fraction applies to. AVG and COUNT sit beside it as ordinary aggregates, so one query returns the full comparison.
+
+Other fractions give quartiles. A fraction of 0.25 is the first quartile, and 0.75 is the third quartile. Those two plus the median describe the middle half of orders. Aggregate functions in general are covered in {{link:BLG-10233}}.
+
+This PostgreSQL query was not run here, because no PostgreSQL server is available in this workspace. Its syntax follows the official PostgreSQL aggregate documentation checked on 2026-12-15, linked in Go deeper. The numeric answer was verified with the SQLite mirror and Python below.
+
+<Callout type="warning" title="SQLite needs a mirror, not percentile_cont">
+  SQLite has no built in percentile function. The row number query below mirrors the median logic and is labelled as a stand in, not as percentile syntax.
+</Callout>
+
+## Worked example: mirror the median in SQLite
+
+The mirror ranks orders by value, counts them, and averages the middle rank or ranks. For nine orders, the middle rank is five. For an even count, the formula picks both middle ranks and averages them, matching interpolation.
+
+```sql
+WITH ranked AS (
+  SELECT
+    order_value,
+    ROW_NUMBER() OVER (ORDER BY order_value) AS rn,
+    COUNT(*) OVER () AS n
+  FROM order_values
+)
+SELECT AVG(order_value) AS median_value
+FROM ranked
+WHERE rn IN ((n + 1) / 2, (n + 2) / 2);
+```
+
+SQLite integer division makes the rank maths work. With n equal to 9, the two expressions give 5 and 5, so only the fifth value is averaged. The exact SQLite result was 35.0, matching Python and the hand sort.
+
+A companion query gives the mean and totals for comparison.
+
+```sql
+SELECT AVG(order_value) AS mean_value, COUNT(*) AS orders, SUM(order_value) AS total
+FROM order_values;
+```
+
+SQLite returned a mean of about 86.44444444444444, nine orders, and a total of 778. The gap between 35 and 86.44 is the skew story in one pair of numbers. Ranking rows with window functions is covered in {{link:BLG-10503}}, and the median concept itself in {{link:BLG-10907}}.
+
+<DataTable
+  caption="Median and mean order value for the nine order sample"
+  columns={["Measure", "Value", "How it was found", "Reading"]}
+  rows={[
+    ["Median", "35", "Fifth of nine sorted values", "Typical order"],
+    ["Mean", "86.44", "Total 778 divided by 9", "Revenue per order"],
+    ["Total", "778", "Sum of all nine values", "All revenue"],
+    ["Largest orders", "220 and 340", "Top two sorted values", "Pull the mean up"],
+    ["Orders below the mean", "7 of 9", "Count under 86.44", "Mean is not typical"],
+  ]}
+  source="Sample data computed in SQLite and Python, 2026-12-15"
+/>
+
+## Median per group and other percentiles
+
+Monthly medians need the percentile inside each month group. In PostgreSQL, add GROUP BY on the month and the ordered set aggregate works per group. In the SQLite mirror, partition the row number and count by month, then average middle ranks per month.
+
+Watch small groups. A month with three orders has a median, but it swings wildly when one order changes. Show the order count beside every median, and merge tiny groups before drawing conclusions. A median without its count hides its own reliability.
+
+Percentiles beyond the median serve service questions. The 90th percentile order value, fraction 0.9, describes large orders without letting the single biggest dominate. The same syntax returns it. Choose fractions that match a decision, not curiosity alone.
+
+Missing values need a rule. Percentile functions and AVG ignore missing values in PostgreSQL, and the SQLite mirror ranks only rows present. Orders with unknown value should be counted and investigated, not silently dropped from the denominator story.
+
+## Choose the right average for the decision
+
+Pricing and basket design decisions need the typical order, so the median leads. Revenue forecasting needs the mean, because mean times order count rebuilds the total. Staffing and packing decisions may need neither, preferring order count and items per order instead.
+
+Promotion design shows the difference clearly. A free delivery threshold set near the mean of 86.44 would sit above seven of nine sample orders, so most customers would need to double their basket. A threshold near the median of 35 asks the typical customer for a modest top up. The same shop, two thresholds, very different customer behaviour.
+
+Report the pair with labels that prevent misuse. Median order value and mean order value are distinct metric names. A bare average order value invites each reader to assume the version they prefer. Naming costs nothing and prevents a quarter of confused meetings.
+
+Track both over time. A rising mean with a flat median signals growth concentrated in large orders. A rising median signals broad improvement across typical baskets. The gap between the two lines is itself a metric worth watching each month.
+
+Segment medians add the next layer. Median by channel, region, or new against returning customers shows where typical baskets differ. Keep counts beside each segment median, and merge segments too small to trust. The percentile syntax stays the same, with one group per segment.
+
+Currency and refunds need one rule each. Convert all values to one currency before sorting, or the median mixes units. Decide whether refunded orders count at their original value, at zero, or not at all. Any rule can be defended. Switching rules between months cannot, because the trend then measures bookkeeping rather than customers.
+
+## Common mistakes
+
+### 1. Reporting the mean as the typical order
+
+In skewed data the mean can exceed most orders, as it does here. Report the median for typical, and the mean for revenue per order.
+
+### 2. Taking the middle row without sorting
+
+The median is defined on sorted values. The middle inserted row is meaningless when orders arrive in time order.
+
+### 3. Averaging monthly medians into a yearly median
+
+Medians do not combine by averaging. Compute the yearly median from all orders in the year, not from monthly summaries.
+
+### 4. Hiding the order count
+
+A median from nine orders and a median from nine thousand orders deserve different confidence. Always publish the count beside it.
+
+### 5. Expecting percentile_cont in SQLite
+
+SQLite lacks the function, so the syntax errors there. Use the labelled row number mirror in SQLite and percentile_cont in PostgreSQL.
+
+## Go deeper
+
+Read the official [PostgreSQL aggregate functions documentation](https://www.postgresql.org/docs/current/functions-aggregate.html), checked on 2026-12-15, for percentile_cont and ordered set aggregates. Read the official [SQLite aggregate functions documentation](https://www.sqlite.org/lang_aggfunc.html), checked on 2026-12-15, to confirm which aggregates SQLite provides. Read the official [NumPy median documentation](https://numpy.org/doc/stable/reference/generated/numpy.median.html), checked on 2026-12-15, for the Python cross check used here.
+
+On this site, continue with {{link:BLG-10907}} for the median concept, {{link:BLG-10311}} for mean against median, and {{link:BLG-10233}} for aggregate functions. The course {{link:CRS-0032}} practises these skills in order. As a practice task, add a tenth order of 50, predict the new median by hand, and then run the mirror query.
+
+## Frequently asked questions
+
+**What is the median order value?**
+
+It is the middle value when orders are sorted by value. Half the orders sit at or below it and half sit at or above it.
+
+**Why is the median lower than the mean here?**
+
+Two very large orders pull the mean upward, while the median only cares about position. The median stays near a typical order.
+
+**What does percentile_cont 0.5 mean?**
+
+It asks for the value at the halfway point of the sorted values, interpolating between neighbours when needed. That value is the median.
+
+**Does SQLite have percentile_cont?**
+
+No. SQLite has no built in percentile function, so this article mirrors the median with row numbers and labels the mirror plainly.
+
+**What happens with an even number of orders?**
+
+There is no single middle order. The median becomes the average of the two middle values, which percentile_cont handles by interpolation.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

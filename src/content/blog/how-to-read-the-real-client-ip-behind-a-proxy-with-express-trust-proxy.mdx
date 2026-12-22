@@ -1,0 +1,202 @@
+---
+id: BLG-13255
+title: "How to Read the Real Client IP Behind a Proxy with Express trust proxy"
+slug: how-to-read-the-real-client-ip-behind-a-proxy-with-express-trust-proxy
+description: "Read the real client IP behind one known proxy with Express trust proxy, so logs and rate limits stop recording the proxy for everyone."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["express trust proxy", "real client ip", "x-forwarded-for", "proxy hops"]
+entities: ["Express", "trust proxy", "req.ip", "X-Forwarded-For"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "express trust proxy real client ip forwarded"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does every request show the same address in my logs?"
+    a: "Your app sits behind a proxy, so the direct connection comes from that proxy. Without trust settings, Express reports the proxy address for every visitor."
+  - q: "What value should trust proxy have with one proxy?"
+    a: "Use the number one when exactly one known proxy sits in front of your app. Express then reads the client address from the forwarded header chain correctly."
+  - q: "Why is trusting every hop dangerous?"
+    a: "Visitors can send fake forwarded headers themselves. Trusting all hops lets a visitor invent the address your logs and rate limits believe."
+  - q: "Was an Express server run for this guide?"
+    a: "No. Express servers cannot run in this workspace. The address chain logic ran in Node as a labelled model, and the settings follow official Express documentation."
+  - q: "How do I confirm the setting works after deploying?"
+    a: "Log the reported address for your own visit and compare it with your known public address. Then check that rate limits count separate visitors separately."
+---
+Set `trust proxy` to the number of known proxy hops in front of your app, usually one, and Express will report the visitor address in `req.ip` instead of the proxy address. Logs, rate limits and abuse checks then see real visitors rather than one shared proxy. This guide was checked on 2026-12-15.
+
+One honest limit belongs up front. Express servers cannot run in this workspace, so no live request was served here and no server output is claimed. The address chain logic ran for real in Node as a labelled model. The setting names and behaviour follow official Express documentation verified today.
+
+The course {{link:CRS-0035}} covers Node.js foundations. Backend context appears in {{link:BLG-10054}}, a simple Node server in {{link:BLG-10055}} and a REST API in {{link:BLG-10056}}. Database work in {{link:BLG-10057}} often stores the addresses your logs collect.
+
+<KeyFacts facts={[
+  { label: "Setting", value: "trust proxy in Express" },
+  { label: "Common value", value: "One for a single known proxy" },
+  { label: "Read from", value: "req.ip in your handlers" },
+  { label: "Header used", value: "X-Forwarded-For chain" },
+  { label: "Logic tested", value: "Node chain model, no server claim" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why the proxy address appears everywhere
+
+Most deployed apps do not face the internet directly. A platform proxy or load balancer receives the visitor connection first. That proxy then opens its own connection to your app. Your app sees the proxy as the direct caller.
+
+Without configuration, Express reports that direct caller. Every visitor looks identical in logs. Rate limits then punish everyone together when one visitor misbehaves. Abuse investigations lose the one detail they need most.
+
+The proxy usually records the original visitor in a forwarded header. The header can hold a chain of addresses when several proxies handled the request. Each proxy appends the address it received the request from. Reading that chain correctly is the whole task.
+
+API basics in {{link:BLG-10046}} and fetch work in {{link:BLG-10047}} show the client side of requests. This guide covers the server side of the same journey. Knowing both ends makes deployment surprises easier to reason about.
+
+## What trust proxy actually changes
+
+By default Express does not trust forwarded headers. That default is safe, because any client can send a fake header. Trust is a statement about your deployment: the proxies in front of you are known and they set these headers honestly.
+
+Setting the value to a number states how many proxy hops to trust. Express then walks the forwarded chain from the nearest end. It skips the trusted hops and reports the first address beyond them. That address is your visitor, assuming your hop count is right.
+
+```js
+const express = require("express");
+const app = express();
+
+app.set("trust proxy", 1);
+
+app.get("/whoami", (req, res) => {
+  res.json({ ip: req.ip });
+});
+```
+
+That snippet follows the official Express guidance for apps behind proxies. It was not run here, because Express servers cannot run in this workspace. The chain arithmetic behind it was modelled in Node, as shown below. Treat the snippet as configuration to verify on your own deployment.
+
+Boolean true trusts every hop, which official guidance warns against for most setups. A visitor could then prepend a fake address and have it believed. Specific hop counts and known proxy lists exist precisely to avoid that. Defensive configuration is the theme of this whole topic.
+
+<DataTable caption="Trust setting and reported address" columns={["Setting", "Chain received", "Address reported"]} rows={[["Not set", "Visitor in forwarded header", "Proxy address"], ["Trust one hop", "Visitor, then your proxy", "Visitor address"], ["Trust one hop, fake entry added", "Fake, visitor, then proxy", "Visitor address"], ["Trust every hop", "Fake, visitor, then proxy", "Fake address believed"]]} />
+
+## Model the chain logic in Node
+
+A small model makes the walking rule concrete. The chain lists forwarded addresses in order, followed by the direct socket address. Trusting one hop means stepping one place back from the end. Trusting none means reporting the socket address itself.
+
+<CodeRunner language="javascript" title="Try the proxy chain model" code={`function clientIp(socketIp, forwardedFor, trustHops) {
+  if (!trustHops || !forwardedFor) return socketIp;
+  const chain = forwardedFor.split(",").map((s) => s.trim());
+  chain.push(socketIp);
+  const index = Math.max(0, chain.length - 1 - trustHops);
+  return chain[index];
+}
+console.log(clientIp("10.0.0.2", "203.0.113.9", 0));
+console.log(clientIp("10.0.0.2", "203.0.113.9", 1));
+console.log(clientIp("10.0.0.2", "198.51.100.7, 203.0.113.9", 1));
+console.log(clientIp("10.0.0.2", "198.51.100.7, 203.0.113.9", 99));`} />
+
+That model ran in Node for this guide. The exact output was `10.0.0.2`, then `203.0.113.9`, then `203.0.113.9` again, then `198.51.100.7`. The addresses come from documentation ranges reserved for examples. The third line is the important one: a fake prepended entry is ignored when only one hop is trusted.
+
+The fourth line shows the danger of trusting everything. The fake entry becomes the reported address. Rate limits keyed on that value can be evaded by changing the fake entry each request. Logs become fiction. Hop discipline prevents both failures.
+
+This model is a teaching stand in, not Express itself. Real Express also handles related headers and protocol detection. The official guide covers those details. The model proves the arithmetic idea, and the documentation governs the real setting.
+
+<Callout type="warning" title="Count your real hops, then trust exactly those">
+  Trusting more hops than you operate lets visitors invent their reported address. Trusting fewer leaves proxy addresses in your logs. Accuracy here is a security setting.
+</Callout>
+
+## Find your hop count in a real deployment
+
+Start from your hosting setup. Many platforms place exactly one proxy in front of your app. Some setups chain a content delivery network and a platform proxy, making two. Your platform documentation usually states the arrangement plainly.
+
+Verify with evidence after deploying. Log the forwarded header and the reported address for your own visit. Compare with your known public address. If the reported value matches your address, the hop count is right.
+
+Test from a second network if you can, such as phone data. Two different reported addresses confirm visitors are distinguished. One shared value means something still collapses identities. Investigate before relying on rate limits.
+
+Node server basics in {{link:BLG-10055}} and REST work in {{link:BLG-10056}} give you routes worth logging. Add address logging early in a project. Retrofitting identity into logs after an incident is painful and often impossible.
+
+Deployment reading in {{link:BLG-10073}} and Cloudflare context in {{link:BLG-10074}} help map your proxy chain. Each layer you add changes the count. Revisit this setting whenever your hosting arrangement changes.
+
+## Use the address responsibly
+
+A client address is personal data in many contexts. Log it for security and operations, with a retention habit you can explain. Do not collect it casually forever. Purpose and restraint belong in backend design from the start.
+
+Addresses also make weak identity. Households, offices and mobile networks share addresses among many people. Rate limits should allow reasonable shared use. Bans based only on address can lock out innocent neighbours.
+
+Combine address signals with account based limits where accounts exist. The address catches anonymous abuse, the account catches signed in abuse. Layered signals fail more gracefully than any single one. That principle runs through defensive backend work.
+
+Database storage in {{link:BLG-10057}} and backend context in {{link:BLG-10054}} support storing these records well. Keep timestamps with addresses so incidents can be reconstructed. A log line without a time is half a clue.
+
+## Worked example: one platform proxy
+
+Imagine a small Express app deployed behind one platform proxy. Logs show the same internal address for every visit. A rate limit meant for abusive visitors keeps blocking your whole audience. The limit counts the proxy, so everyone shares one allowance.
+
+You set trust proxy to one and redeploy. Your own visit now logs your public address. A visit from phone data logs a different address. The rate limit starts counting visitors separately, as intended.
+
+The Node model for this guide predicted exactly that behaviour. Trust zero reported the proxy. Trust one reported the visitor, even with a fake entry prepended. Trusting everything believed the fake entry. Those three lines summarise the whole decision.
+
+What remains is live verification on your deployment, because Express servers cannot run in this workspace. Log your own visits from two networks. Confirm distinct, correct addresses before trusting limits built on them.
+
+## Practice exercises to try next
+
+First, draw your deployment chain on paper. Mark every proxy between visitor and app, including platform layers you did not build. Count the hops you actually operate or trust. That count is your candidate setting, written before touching code.
+
+Second, add temporary logging of the forwarded header and reported address on a test route. Visit from your home connection and from phone data. Compare both reported values with expectations. Remove or quiet the logging once identity separation is proven.
+
+Third, send a request with a fake forwarded entry from a test tool in a safe environment. Confirm the reported address still reflects your real connection when hop count is correct. That experiment proves the defensive value of exact trust.
+
+Finally, write the hop count and reasoning into your deployment notes. Future hosting changes then trigger a review instead of silent breakage. Settings with recorded reasons survive team changes. Settings without reasons get copied blindly into wrong contexts.
+
+## Common mistakes
+
+### 1. Trusting every hop for convenience
+
+Boolean true believes visitor supplied headers. Rate limits and logs become easy to fake. Count real hops and trust only those.
+
+### 2. Leaving the setting unset behind a proxy
+
+Every visitor then shares the proxy identity. Limits punish crowds and logs hide individuals. Set the hop count your deployment actually has.
+
+### 3. Guessing the hop count without verifying
+
+A wrong count reports a proxy or a fake entry. Log your own visit and compare addresses. Evidence settles what guessing cannot.
+
+### 4. Treating an address as a person
+
+Shared networks put many people behind one address. Design limits with that sharing in mind. Combine signals instead of banning by address alone.
+
+### 5. Forgetting the setting after hosting changes
+
+Adding a content delivery layer changes the chain. Old settings then report wrong addresses quietly. Revisit trust settings at every deployment change.
+
+## Go deeper
+
+Official Express documentation explains proxy trust, hop counts and related headers. Read it with your deployment diagram beside you. Map each layer you operate before choosing a value.
+
+Read the official reference: [Express behind proxies guide](https://expressjs.com/en/guide/behind-proxies/)
+
+Read the official reference: [Express API reference](https://expressjs.com/en/api/)
+
+Then revisit {{link:BLG-10054}} for backend context and {{link:BLG-10056}} for API building. Log addresses on one route and visit from two networks. Watching identity separate in logs makes the setting unforgettable.
+
+## Frequently asked questions
+
+**Why does every request show the same address in my logs?**
+
+Your app sits behind a proxy, so the direct connection comes from that proxy. Without trust settings, Express reports the proxy address for every visitor.
+
+**What value should trust proxy have with one proxy?**
+
+Use the number one when exactly one known proxy sits in front of your app. Express then reads the client address from the forwarded header chain correctly.
+
+**Why is trusting every hop dangerous?**
+
+Visitors can send fake forwarded headers themselves. Trusting all hops lets a visitor invent the address your logs and rate limits believe.
+
+**Was an Express server run for this guide?**
+
+No. Express servers cannot run in this workspace. The address chain logic ran in Node as a labelled model, and the settings follow official Express documentation.
+
+**How do I confirm the setting works after deploying?**
+
+Log the reported address for your own visit and compare it with your known public address. Then check that rate limits count separate visitors separately.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

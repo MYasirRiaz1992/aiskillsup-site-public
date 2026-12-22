@@ -1,0 +1,198 @@
+---
+id: BLG-12669
+title: "How to Read a PostgreSQL Query Plan with EXPLAIN ANALYZE and Spot a Sequential Scan"
+slug: how-to-read-a-postgresql-query-plan-with-explain-analyze-and-spot-a-sequential-scan
+description: "Run a slow order lookup with EXPLAIN ANALYZE, find the sequential scan line, read its rows and timing, then recheck the plan after adding an index."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["PostgreSQL EXPLAIN ANALYZE", "sequential scan", "query plan"]
+entities: ["PostgreSQL", "EXPLAIN ANALYZE", "sequential scan", "index scan"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql explain analyze sequential scan query plan"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is the difference between EXPLAIN and EXPLAIN ANALYZE?"
+    a: "EXPLAIN shows the planned steps with estimates and does not run the query. EXPLAIN ANALYZE runs the query and adds real row counts and timings beside the estimates."
+  - q: "Is a sequential scan always a problem?"
+    a: "No. On a small table, or when most rows match, scanning is the cheapest plan. It becomes a problem when a large table is scanned to find very few rows."
+  - q: "Which numbers on a plan line matter most?"
+    a: "Compare estimated rows with actual rows, and read the actual time. A big gap between estimate and reality often explains a poor plan choice."
+  - q: "Does EXPLAIN ANALYZE change data on write queries?"
+    a: "Yes. It really runs the statement, so an update or delete takes effect. Wrap such tests in a transaction and roll back when you only want the plan."
+  - q: "What should you do after adding an index?"
+    a: "Run the same EXPLAIN ANALYZE again and compare. Look for an index scan replacing the sequential scan, and confirm the total time fell on realistic data."
+---
+To read a PostgreSQL query plan, put EXPLAIN ANALYZE in front of the slow query and run it. PostgreSQL executes the query and prints each step with estimated rows, actual rows and real timing. A line starting with Seq Scan means the whole table was read row by row. On a large table returning few rows, that line is usually the problem, and a missing index is usually the fix.
+
+An honest limit first. No PostgreSQL server is installed in this writing workspace, so no plan was captured here. The plan output below is a labelled sample shaped like the examples in the official PostgreSQL documentation, checked on `2026-12-15`, not captured output from a live database. Run the same commands on your own database, where your row counts and timings will differ.
+
+The course {{link:CRS-0032}} teaches SQL foundations. Relational basics in {{link:BLG-10066}} explain tables and keys, {{link:BLG-10032}} covers filtering rows, and {{link:BLG-10232}} covers grouping. Indexes are introduced in {{link:BLG-10665}} if that idea is new.
+
+<KeyFacts facts={[
+  { label: "Command", value: "EXPLAIN ANALYZE before the query" },
+  { label: "Runs the query", value: "Yes, with real timings" },
+  { label: "Warning line", value: "Seq Scan on a large table" },
+  { label: "Key comparison", value: "Estimated rows versus actual rows" },
+  { label: "Usual fix", value: "Index on the filtered column" },
+  { label: "Checked against", value: "Official PostgreSQL docs, 2026-12-15" },
+]} />
+
+## Why a query plan beats guessing
+
+A slow query invites folklore. Someone adds an index on a hunch. Someone else rewrites the query. The query stays slow, and now the schema carries a useless index as well. Guessing is expensive because the database already knows how it executed the query. The plan is that knowledge, printed.
+
+PostgreSQL chooses an execution plan for every query. It estimates row counts, weighs scanning against index lookups, and picks the cheapest expected path. Most of the time it chooses well. When a query is slow, the plan shows which step ate the time and whether the estimates matched reality.
+
+Reading plans is a learnable skill with a small vocabulary. A handful of node names cover most beginner cases. Seq Scan, Index Scan, Bitmap Heap Scan and Sort appear again and again. Learn to spot those, compare estimated with actual rows, and you can diagnose the common slow query with confidence.
+
+## Run EXPLAIN ANALYZE on a slow order lookup
+
+Take an orders table and a lookup by customer email, the kind of query a support page runs all day. Without an index on the email column, PostgreSQL must check every order to find the few that match. The command is the query with two words in front.
+
+```sql
+EXPLAIN ANALYZE
+SELECT id, total, created_at
+FROM orders
+WHERE customer_email = 'amara@shop.test';
+```
+
+The test domain address is a placeholder for the example. In your database, use a real value that matches a handful of rows, so the plan reflects the real workload. A value matching half the table teaches a different lesson, because scanning may then be the right plan.
+
+Remember that the analyze form truly runs the statement. For a select, that is harmless. For an update or delete, wrap the test in a transaction and roll back, unless you mean to change the data. Many a careful engineer has learned that rule the memorable way.
+
+## Read the sample plan line by line
+
+The following output is a sample in the shape of the official documentation examples. It is not captured from a live server in this workspace. Your numbers will differ. The structure is what you are learning to read.
+
+```text
+Seq Scan on orders  (cost=0.00..3582.00 rows=12 width=40)
+                    (actual time=0.021..41.305 rows=9 loops=1)
+  Filter: (customer_email = 'amara@shop.test'::text)
+  Rows Removed by Filter: 199991
+Planning Time: 0.120 ms
+Execution Time: 41.412 ms
+```
+
+Start with the node name. Seq Scan on orders says the whole orders table was read in order. The cost figures are planner estimates in arbitrary units, useful for comparing plans rather than as clock time. The estimated rows value predicted twelve matching rows. The actual rows value found nine. Those two are close, so the planner understood the data. The plan is slow for a structural reason, not an estimation failure.
+
+The filter line shows the condition applied to each row. Rows Removed by Filter is the confession. Nearly two hundred thousand rows were read and discarded to return nine. That ratio is the smell. A large table, a selective filter, and no index to jump straight to the matches.
+
+Execution time closes the story. Forty one milliseconds for one lookup may sound small, until the page runs it for every visitor and the table grows tenfold. Plans let you fix the shape of the problem while it is still cheap.
+
+<Callout type="tip" title="Rows removed by filter is the line that tells the truth">
+  A scan that discards almost every row it reads is doing work an index could skip. When removed rows dwarf returned rows on a large table, look for the missing index.
+</Callout>
+
+## Worked example: add the index and recheck the plan
+
+The fix for the sample case is an index on the filtered column. Creating an index is covered in {{link:BLG-10665}}, and speeding a slow query with one is walked through in {{link:BLG-11029}}. The statement is one line.
+
+```sql
+CREATE INDEX orders_customer_email_idx
+  ON orders (customer_email);
+```
+
+Then run the identical EXPLAIN ANALYZE again. Comparing the same query before and after is the discipline. A sample of the improved shape looks like this, again labelled as a sample rather than captured output.
+
+```text
+Index Scan using orders_customer_email_idx on orders
+  (cost=0.42..52.10 rows=12 width=40)
+  (actual time=0.018..0.061 rows=9 loops=1)
+  Index Cond: (customer_email = 'amara@shop.test'::text)
+Planning Time: 0.140 ms
+Execution Time: 0.089 ms
+```
+
+The node name changed from Seq Scan to Index Scan. The index condition line shows the lookup went straight to matching entries. Rows removed by filter vanished, because non matching rows were never read. Execution time fell from tens of milliseconds to a fraction of one. Same query, same nine rows, radically less work.
+
+If the plan still shows a sequential scan after adding the index, think before forcing anything. The table may be small enough that scanning is genuinely cheaper. The filter may match so many rows that an index would visit most of the table anyway. The planner is usually right. Your job is to understand its reasoning, not to overrule it by default.
+
+<DataTable
+  caption="Plan lines and what each one tells you"
+  columns={["Plan element", "Meaning", "Watch for"]}
+  rows={[
+    ["Seq Scan", "Whole table read in order", "Large table, few rows returned"],
+    ["Index Scan", "Lookup through an index", "The healthy shape for selective filters"],
+    ["Rows Removed by Filter", "Rows read then discarded", "Huge count beside tiny result"],
+    ["Estimated versus actual rows", "Planner guess against reality", "Big gaps that mislead plan choice"],
+    ["Execution Time", "Real total time", "Compare before and after a fix"],
+  ]}
+  source="Official PostgreSQL using EXPLAIN guide, checked 2026-12-15"
+/>
+
+## Estimation gaps and other plan shapes
+
+Sometimes the estimates are the story. The planner expects twelve rows and reality delivers ninety thousand. Then it may choose a plan suited to twelve rows and suffer. Stale statistics cause many such gaps. Analyzing the table refreshes the statistics the planner uses. The command shares a word with EXPLAIN ANALYZE but does a different job, so read carefully.
+
+Bitmap heap scans appear when a filter matches a moderate slice of a table. PostgreSQL collects matching row locations from an index, then visits the table pages in order. That shape is normal and often optimal. Do not treat every unfamiliar node name as a fault. Judge by rows, time and the ratio of work to result.
+
+Sort nodes deserve a glance when queries order results. Sorting a few rows is nothing. Sorting a huge intermediate result can dominate the plan. An index that provides the required order can remove the sort. Limit and offset behaviour, covered in {{link:BLG-11028}}, interacts with sorting in ways the plan makes visible.
+
+Keep a small ritual. Capture the plan before a change. Make one change. Capture the plan after. Compare node names, rows and execution time on data that resembles production. That ritual turns performance work from folklore into measurement, and it fits on an index card.
+
+## Keeping a small plan diary
+
+Performance work improves when plans are saved, not just glanced at. Paste the before and after plans into the change description or a team note, with the query and the data size. The next person who touches the table inherits evidence instead of folklore. Six months later, when the table has grown again, the diary shows what normal looked like.
+
+Note the row counts beside each plan. A plan that was healthy at ten thousand rows may strain at ten million, and the diary makes that growth visible. Revisit the busiest queries when data volume crosses a new order of magnitude. Plans are cheap to capture and expensive to reconstruct from memory.
+
+Share the skill as you build it. Walk a teammate through one real plan, node by node. Plan reading spreads best by example, and every reader you train is one fewer guess added to the schema.
+
+## Common mistakes
+
+### 1. Treating every sequential scan as a bug
+
+On a small table, or when most rows match, scanning is the cheapest plan. Judge the scan by table size and rows returned, not by its name alone.
+
+### 2. Using plain EXPLAIN and trusting the estimates
+
+Without analyze, you see estimates only. Real row counts and timings expose estimation gaps. Use the analyze form when diagnosing slowness.
+
+### 3. Running EXPLAIN ANALYZE on a write query carelessly
+
+The statement really executes. Wrap update and delete tests in a transaction and roll back when you only want the plan.
+
+### 4. Adding indexes without rechecking the plan
+
+An index the planner ignores is pure cost. Rerun the same command after adding it and confirm the node name and timing improved.
+
+### 5. Testing with values that match half the table
+
+A filter matching most rows rightly earns a scan. Test with realistic values that match few rows, as the real workload does.
+
+## Go deeper
+
+The official [PostgreSQL using EXPLAIN guide](https://www.postgresql.org/docs/current/using-explain.html), checked on `2026-12-15`, teaches plan reading with worked examples. The official [PostgreSQL EXPLAIN reference](https://www.postgresql.org/docs/current/sql-explain.html), checked on `2026-12-15`, defines every option and output field.
+
+On this site, continue with {{link:BLG-11029}} for speeding slow queries, {{link:BLG-10665}} for index basics, and {{link:BLG-10032}} for filtering rows. The course {{link:CRS-0032}} practises SQL, and {{link:BLG-10098}} explains queries returning no rows.
+
+## Frequently asked questions
+
+**What is the difference between EXPLAIN and EXPLAIN ANALYZE?**
+
+EXPLAIN shows the planned steps with estimates and does not run the query. EXPLAIN ANALYZE runs the query and adds real row counts and timings beside the estimates.
+
+**Is a sequential scan always a problem?**
+
+No. On a small table, or when most rows match, scanning is the cheapest plan. It becomes a problem when a large table is scanned to find very few rows.
+
+**Which numbers on a plan line matter most?**
+
+Compare estimated rows with actual rows, and read the actual time. A big gap between estimate and reality often explains a poor plan choice.
+
+**Does EXPLAIN ANALYZE change data on write queries?**
+
+Yes. It really runs the statement, so an update or delete takes effect. Wrap such tests in a transaction and roll back when you only want the plan.
+
+**What should you do after adding an index?**
+
+Run the same EXPLAIN ANALYZE again and compare. Look for an index scan replacing the sequential scan, and confirm the total time fell on realistic data.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

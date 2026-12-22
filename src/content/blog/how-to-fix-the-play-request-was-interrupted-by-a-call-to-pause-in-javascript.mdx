@@ -1,0 +1,238 @@
+---
+id: BLG-12688
+title: "How to Fix \"The play() request was interrupted by a call to pause()\" in JavaScript"
+slug: how-to-fix-the-play-request-was-interrupted-by-a-call-to-pause-in-javascript
+description: "Fix the JavaScript play request interrupted by pause error by catching the AbortError rejection, awaiting play before pausing and toggling from real state."
+category: "Troubleshooting and Fixes"
+subcategory: "JavaScript Errors"
+articleType: "Fix an error"
+topics: ["JavaScript play interrupted pause", "AbortError play promise", "video toggle JavaScript"]
+entities: ["JavaScript", "HTMLMediaElement", "play", "pause", "AbortError"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "javascript play request interrupted call pause video"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What causes the play request interrupted by pause error?"
+    a: "Play returns a promise that settles when playback begins. Calling pause before that moment rejects the promise with an AbortError, because the play request was cancelled."
+  - q: "Is the interrupted play error a real failure?"
+    a: "Usually not. It records that a person or your code changed their mind quickly. Handle that specific rejection quietly and let other playback errors surface."
+  - q: "How do you catch the play interruption correctly?"
+    a: "Await the play call inside try and catch, then check the error name. Ignore AbortError from interruption, and report anything else, such as blocked autoplay."
+  - q: "How do you prevent rapid toggle interruptions?"
+    a: "Base the toggle on the paused state of the element, and let the pending play settle before pausing when possible. A short guard against double clicks also helps."
+  - q: "Why does play return a promise at all?"
+    a: "Starting playback can require loading and permission checks, so it finishes asynchronously. The promise reports success once playing starts, or failure with a named error."
+---
+The play request was interrupted by a call to pause error means pause arrived before a pending play request finished starting. Play returns a promise, and pausing cancels that request, so the promise rejects with an AbortError. Catch that specific rejection quietly, and let genuine playback errors still surface.
+
+The promise logic in this article was modelled and run in Node 24 on `2026-12-15`, and the outputs shown are exact. One honest limit first. This workspace has no browser and no media element, so no real video played here. A modelled promise stands in for the pending play request, and the media behaviour follows MDN documentation.
+
+The course {{link:CRS-0007}} teaches JavaScript foundations. Promises in {{link:BLG-10214}} explain pending and rejected states, {{link:BLG-10215}} covers async and await, and {{link:BLG-10217}} explains click listeners. Start there if promises feel new.
+
+<KeyFacts facts={[
+  { label: "Error", value: "Play request interrupted by pause" },
+  { label: "Error name", value: "AbortError on the play promise" },
+  { label: "Cause", value: "Pause before playback finished starting" },
+  { label: "Main fix", value: "Catch AbortError, report other errors" },
+  { label: "Prevention", value: "Toggle from real paused state" },
+  { label: "Model tested", value: "Node 24 promise model, 2026-12-15" },
+]} />
+
+## Play is a request, not an instant action
+
+Calling play on a video or audio element asks the browser to start playback. Starting can involve loading data, checking autoplay rules and preparing output. That work takes time, so play returns a promise. The promise resolves when playback actually begins, and rejects when starting fails or is cancelled.
+
+Pause is the opposite shape. It acts at once and returns nothing. When pause lands while a play request is still pending, the browser cancels the request. The pending promise then rejects with an AbortError carrying the interrupted message from the title. Nothing is broken. The sequence simply changed its mind faster than playback could start.
+
+Rapid toggling is the classic trigger. A reader double clicks a play button, or taps play then pause in quick succession. Hover previews that play on entry and pause on exit trigger it too, as do carousels that pause the outgoing slide. Any code that can call pause soon after play can meet this rejection. Event listeners in {{link:BLG-10217}} are where those calls usually live.
+
+Unhandled, the rejection prints as a console error and may trip error monitoring. That noise hides real problems. Handled well, it disappears, because an interrupted start is expected behaviour in an interactive page. The craft is telling expected interruptions apart from genuine failures.
+
+## Model the interruption in Node
+
+The model creates a pending promise for the play request, then rejects it with an AbortError named exactly as browsers name it. A catch handler inspects the name and treats interruption as expected. The output below is exact from Node.
+
+```javascript
+let rejectPlay;
+const playPromise = new Promise((resolve, reject) => {
+  rejectPlay = reject;
+});
+const handled = playPromise.catch((err) => {
+  if (err.name === "AbortError") {
+    console.log("ignored expected AbortError:", err.message);
+  } else {
+    console.log("real error:", err.message);
+  }
+});
+const abort = new Error("The play() request was interrupted by a call to pause().");
+abort.name = "AbortError";
+rejectPlay(abort);
+await handled;
+```
+
+Node printed this exact output:
+
+```text
+ignored expected AbortError: The play() request was interrupted by a call to pause().
+```
+
+The model proves the handling logic, not the media behaviour. In a browser, the browser creates that rejection when pause interrupts a pending play. Your catch code is identical either way, because it only inspects the error name. Promises in {{link:BLG-10214}} explain why the catch must be attached before the rejection settles.
+
+## Fix one: await play and catch by name
+
+The production shape wraps play in an async helper. It awaits the request, updates state on success, ignores AbortError, and rethrows or reports everything else. Autoplay blocks and unsupported sources keep their loud voice.
+
+```javascript
+async function safePlay(video) {
+  try {
+    await video.play();
+  } catch (err) {
+    if (err.name !== "AbortError") {
+      throw err;
+    }
+    console.log("safePlay caught AbortError");
+  }
+}
+```
+
+That helper ran in Node against a fake video whose play method rejected with an AbortError. It printed the caught message and left the playing flag false, which is the truthful state. Async and await in {{link:BLG-10215}} explain the try and catch pairing with awaited promises.
+
+Checking the name is the essential detail. A bare catch that swallows every error also swallows blocked autoplay, missing files and permission refusals. Readers then see a dead player with no clue anywhere. Narrow catching keeps the console clean and the signal honest. Mistakes in {{link:BLG-10018}} warn against broad silent catches in other contexts too.
+
+<Callout type="tip" title="Catch the name, not everything">
+  Ignore AbortError from interruption, because changing your mind is normal. Report every other play failure, because those need a human response.
+</Callout>
+
+## Fix two: toggle from the real paused state
+
+Many interruptions come from toggle code that guesses state. A separate boolean flips on every click, drifts from reality, and soon calls pause during a pending play. The element itself knows the truth through its paused property. Ask it.
+
+```javascript
+async function toggleVideo(video) {
+  if (video.paused) {
+    await safePlay(video);
+  } else {
+    video.pause();
+  }
+}
+```
+
+When the video is paused, the toggle plays. When it is playing, the toggle pauses. Rapid clicks still can interrupt a pending start, and safePlay absorbs that case. State and handling work together. Neither alone is as robust as both.
+
+Button labels should follow the same truth. Update the label from play and pause events on the element, rather than from click guesses. Events fire for keyboard controls and programmatic changes too, so the label can never drift. Changing text in {{link:BLG-10218}} shows the label update pattern.
+
+A small guard against double clicks helps hover previews and carousels. Track whether a play request is pending, and let it settle before honouring a pause, or simply rely on the AbortError catch. The catch is usually enough. Guards add state, and state adds bugs, so prefer the simpler defence first.
+
+## Tell interruption apart from blocked autoplay
+
+Autoplay rules produce a different rejection. When a browser blocks playback with sound before any interaction, play rejects with a NotAllowedError. That is a policy refusal, not an interruption, and it deserves a visible response, such as showing a play button and waiting for a tap.
+
+Unsupported or missing media produces yet another failure shape. The fix there is checking the source, not catching quietly. This is why name checking matters so much. Three rejections, three meanings, three responses. One blanket catch treats them as one and serves none of them well.
+
+Logging completes the picture. Count ignored interruptions if you like, but do not alarm on them. Log other names with context, such as which video and which action. Error reports then describe real playback trouble, and the console stays readable during development.
+
+<DataTable
+  caption="Play promise rejections and responses"
+  columns={["Rejection name", "Meaning", "Response"]}
+  rows={[
+    ["AbortError", "Pause interrupted pending play", "Ignore quietly"],
+    ["NotAllowedError", "Autoplay policy blocked start", "Show play button, wait for tap"],
+    ["NotSupportedError", "Source cannot be played", "Check file and format"],
+    ["No rejection", "Playback started", "Update label from events"],
+  ]}
+  source="Promise model run in Node 24 on 2026-12-15, media behaviour per MDN"
+/>
+
+## Worked example: a lesson video toggle
+
+A lesson page has one video and one toggle button. Readers click quickly while deciding, and the console fills with interrupted play errors. The button label also drifts, sometimes offering pause while the video sits still. Both symptoms share one cause, guessed state plus unhandled rejections.
+
+The repair routes clicks through the toggle helper. It reads the paused property, plays through safePlay, and pauses directly otherwise. Labels update from play and pause events. Rapid clicking now produces at most a quietly ignored AbortError, and the label always matches reality.
+
+```javascript
+button.addEventListener("click", () => {
+  toggleVideo(video);
+});
+video.addEventListener("play", () => {
+  button.textContent = "Pause";
+});
+video.addEventListener("pause", () => {
+  button.textContent = "Play";
+});
+```
+
+That wiring follows MDN for media elements and events. The promise handling inside it was proven in the Node model. What is JavaScript in {{link:BLG-10010}} sets the scene, and the JavaScript course {{link:CRS-0007}} practises these patterns.
+
+Hover previews deserve the same treatment. Play on pointer entry through safePlay, pause on exit, and let quick passes interrupt harmlessly. Without the catch, every fast mouse sweep logs an error. With it, previews feel calm and the console stays clean.
+
+## Why the browser reports this at all
+
+It may seem noisy to report a cancelled request. The rejection exists because play promised an outcome, and cancellation is an outcome the caller may need. Code that starts a spinner on play must stop it on interruption. Code that counts successful starts must not count cancelled ones. The promise tells the truth, and handling it is part of using play correctly.
+
+Once handled by name, the message stops being an error in practice. It becomes a normal branch in your playback logic, like a reader closing a dialog. That shift in mindset is the real fix. The code change is five lines. The understanding lasts across every media feature you build.
+
+## Audio players and previews follow the same rule
+
+Nothing in this pattern is specific to video. Audio elements return the same play promise and reject the same way when pause interrupts a pending start. A podcast player with rapid skip buttons, a pronunciation button tapped twice, and a music preview that stops on pointer exit all meet the identical AbortError. The safe helper works unchanged for each, because it only relies on the promise and the error name.
+
+That reuse is worth designing for. Put the helper beside your media code once, and route every play call through it. New features then inherit calm behaviour instead of rediscovering the rejection in their own console. Promises in {{link:BLG-10214}} explain why one shared helper beats scattered catches, and event listeners in {{link:BLG-10217}} show where the calls originate.
+
+Also remember the paused property on audio elements. Toggle logic, label updates from events and the name checked catch form one small kit. Learn it once on a video toggle and you own it for every media element the platform offers.
+
+## Common mistakes
+
+### 1. Calling play with no catch at all
+
+Every interruption becomes an unhandled rejection in the console. Attach handling through an async helper from the start.
+
+### 2. Catching every error silently
+
+Blanket catches hide blocked autoplay and broken sources. Check the name and report the rest, as {{link:BLG-10214}} promise habits suggest.
+
+### 3. Toggling from a guessed boolean
+
+Guessed state drifts and causes the very interruptions you then fight. Read the paused property and label from events.
+
+### 4. Treating NotAllowedError as interruption
+
+Policy blocks need a visible play button and a real tap. Ignoring them leaves a dead player.
+
+### 5. Pausing in cleanup without expecting rejection
+
+Carousels and route changes pause during pending starts. Route those plays through the same safe helper.
+
+## Go deeper
+
+The official [MDN play documentation](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/play), checked on `2026-12-15`, explains the returned promise and its rejections. The official [MDN pause documentation](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/pause), checked on `2026-12-15`, documents pausing behaviour.
+
+On this site, continue with {{link:BLG-10214}} for promises, {{link:BLG-10215}} for async and await, and {{link:BLG-10217}} for click listeners. The course {{link:CRS-0007}} practises JavaScript with exercises.
+
+## Frequently asked questions
+
+**What causes the play request interrupted by pause error?**
+
+Play returns a promise that settles when playback begins. Calling pause before that moment rejects the promise with an AbortError, because the play request was cancelled.
+
+**Is the interrupted play error a real failure?**
+
+Usually not. It records that a person or your code changed their mind quickly. Handle that specific rejection quietly and let other playback errors surface.
+
+**How do you catch the play interruption correctly?**
+
+Await the play call inside try and catch, then check the error name. Ignore AbortError from interruption, and report anything else, such as blocked autoplay.
+
+**How do you prevent rapid toggle interruptions?**
+
+Base the toggle on the paused state of the element, and let the pending play settle before pausing when possible. A short guard against double clicks also helps.
+
+**Why does play return a promise at all?**
+
+Starting playback can require loading and permission checks, so it finishes asynchronously. The promise reports success once playing starts, or failure with a named error.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

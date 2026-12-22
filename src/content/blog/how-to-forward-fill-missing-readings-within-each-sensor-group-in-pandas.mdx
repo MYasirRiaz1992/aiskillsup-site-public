@@ -1,0 +1,214 @@
+---
+id: BLG-13102
+title: "How to forward fill missing readings within each sensor group in Pandas"
+slug: how-to-forward-fill-missing-readings-within-each-sensor-group-in-pandas
+description: "Forward fill missing sensor readings inside each group in Pandas with groupby and ffill, so one sensor never inherits values from another sensor."
+category: "Data and Analytics"
+subcategory: "Python for Data"
+articleType: "How to"
+topics: ["pandas forward fill", "ffill within group", "missing sensor readings", "groupby fill"]
+entities: ["Pandas", "Python", "ffill", "groupby"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "pandas forward fill missing readings within group"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "How do I forward fill inside each group in Pandas?"
+    a: "Group the data frame by the sensor column and apply ffill to the reading column. Each group fills from its own last known value, never from another group."
+  - q: "Why is a plain ffill on the whole column risky?"
+    a: "It carries the last value across group boundaries. If rows from two sensors are interleaved by time, one sensor can inherit the other sensor reading."
+  - q: "What happens to missing values at the start of a group?"
+    a: "They stay missing, because there is no earlier value in that group to carry forward. You must decide separately how to handle those leading gaps."
+  - q: "Can I limit how far a value carries forward?"
+    a: "Yes. The limit setting caps how many missing rows one value may fill. Longer gaps then stay missing, which flags possible sensor failure."
+  - q: "Should I fill missing readings at all?"
+    a: "Only when carrying the last value is a reasonable model for your data. For slow changing measures it often is, but long gaps deserve investigation first."
+---
+You forward fill missing readings within each sensor group by grouping first, then filling. In Pandas that is one line: group by the sensor column and apply `ffill` to the reading column. Each sensor then carries its own last known value forward. This guide was checked on 2026-12-15.
+
+The grouping step is the whole point. A plain fill on the full column ignores sensor boundaries. When rows from two sensors sit interleaved by hour, values leak across sensors. The result looks complete and is quietly wrong. Grouped filling prevents that leak.
+
+New to Pandas tables? Start with {{link:CRS-0029}} and {{link:BLG-10117}}. The cleaning overview in {{link:BLG-10119}} explains where filling fits in a wider workflow.
+
+<KeyFacts facts={[
+  { label: "Pattern", value: "groupby then ffill" },
+  { label: "Example data", value: "Two sensors, hourly readings" },
+  { label: "Safety setting", value: "limit caps gap length" },
+  { label: "Tested with", value: "Pandas 2.1.4" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## What forward fill actually does
+
+Forward fill copies the last known value into the missing cells below it. If a sensor reported 21.0 degrees at hour zero and missed hour one, hour one becomes 21.0. The method assumes the value stayed roughly constant across the gap. For temperature, that is often a fair assumption over short gaps.
+
+The assumption weakens as gaps grow. A value carried across six hours claims knowledge you do not have. That is why the limit setting exists. It lets short gaps fill and leaves long gaps visibly missing. Visible gaps invite investigation. Filled gaps invite false confidence.
+
+Other fill choices exist. Backward fill copies the next known value upward. Interpolation estimates values between known points. Each choice encodes a belief about how the measure behaves. Pick the belief you can defend, and write it down next to the code.
+
+The missing values guide {{link:BLG-10500}} compares these options step by step. The finder guide {{link:BLG-11303}} shows how to locate the gaps before you fill anything.
+
+## Why the group boundary matters
+
+Sensor data often arrives sorted by time, not by sensor. Hour zero for sensor A sits next to hour zero for sensor B. A plain fill walks down that interleaved column. When sensor A misses hour one, the fill copies the value directly above it. That value belongs to sensor B.
+
+Nothing in the output warns you. The column has no missing values left. Averages still compute. Charts still draw. Only the meaning is broken, because each sensor now partly reports the other sensor weather. This is the worst kind of data error: silent, plausible and wrong.
+
+Grouping fixes the walk. Pandas splits the table into one piece per sensor. The fill runs inside each piece separately. Sensor A gaps fill from sensor A values only. Row order in the original table stops mattering for correctness, though time order inside each group still matters.
+
+The groupby guide {{link:BLG-10501}} explains the split and combine idea. The resampling guide {{link:BLG-12101}} shows the hourly sensor pattern from another angle.
+
+## Worked example: two sensors with gaps
+
+Here is the full test. Sensor A and sensor B each report hourly temperatures. Several readings are missing. We fill within groups and inspect the result.
+
+```python
+import numpy as np
+import pandas as pd
+
+df = pd.DataFrame({
+    "sensor": ["A"] * 6 + ["B"] * 6,
+    "hour": list(range(6)) * 2,
+    "temp": [21.0, np.nan, 21.4, np.nan, np.nan, 22.0,
+             18.0, 18.2, np.nan, 18.5, np.nan, 18.9],
+})
+
+df["filled"] = df.groupby("sensor")["temp"].ffill()
+print(df.to_string(index=False))
+```
+
+We ran this with Pandas 2.1.4. The output was:
+
+```text
+sensor  hour  temp  filled
+     A     0  21.0  21.0
+     A     1   NaN  21.0
+     A     2  21.4  21.4
+     A     3   NaN  21.4
+     A     4   NaN  21.4
+     A     5  22.0  22.0
+     B     0  18.0  18.0
+     B     1  18.2  18.2
+     B     2   NaN  18.2
+     B     3  18.5  18.5
+     B     4   NaN  18.5
+     B     5  18.9  18.9
+```
+
+Read sensor A first. Hour one inherited 21.0 from hour zero. Hours three and four inherited 21.4 from hour two. Sensor B filled from its own values only. Hour two became 18.2 and hour four became 18.5. No value crossed between sensors.
+
+Now compare the careless version. We sorted the same rows by hour, interleaving the sensors, and filled the whole column at once. Sensor A at hour one received 18.0, which is sensor B weather. Sensor B at hour two received 21.4 from sensor A. Sensor A at hour four received 18.5 from sensor B. Three of the five gaps filled with the wrong sensor value.
+
+<DataTable caption="Grouped fill versus whole column fill on interleaved rows" columns={["Row", "Grouped fill", "Whole column fill"]} rows={[["Sensor A hour 1", "21.0 from A", "18.0 from B"], ["Sensor B hour 2", "18.2 from B", "21.4 from A"], ["Sensor A hour 4", "21.4 from A", "18.5 from B"]]} />
+
+The table shows why this bug survives code review. Both columns are fully filled. Only the provenance differs. Keeping the original column beside the filled column, as we did, makes provenance easy to audit.
+
+The sorting guide {{link:BLG-11301}} covers time order, which the fill depends on. The beginner overview {{link:BLG-10300}} covers the table basics used here.
+
+## Limit how far a value may travel
+
+A two hour gap and a two day gap should not receive the same treatment. The limit setting caps consecutive fills from one value. In our test, a limit of one filled the first missing hour and left the second missing.
+
+```python
+df["filled_limit1"] = (
+    df.groupby("sensor")["temp"].ffill(limit=1))
+```
+
+Sensor A hour three filled with 21.4, but hour four stayed missing. That remaining gap is information. It says the sensor was silent for a long stretch. Someone should check the device, not paper over the silence.
+
+Choose the limit from knowledge of the measure. Temperature in a building changes slowly, so a few hours may be safe. A heart rate monitor changes fast, so even one filled minute is a claim. There is no universal number. There is only a defended choice.
+
+<Callout type="warning" title="Filled values are estimates, not readings">
+  Mark filled rows or keep the original column. Anyone using the data later should be able to tell measured values from carried ones.
+</Callout>
+
+A simple flag column solves the marking problem. Record which rows were missing before the fill. Reports can then state how much of the data was estimated. That honesty is cheap and builds trust.
+
+The rolling average guide {{link:BLG-11900}} shows another time based calculation. The outlier guide {{link:BLG-12701}} helps you check readings before you fill around them.
+
+## Leading gaps and other edge cases
+
+Forward fill cannot help at the start of a group. If the first reading is missing, there is nothing to carry. In a small test, a group starting with a missing value kept that gap after filling. A group with only missing values stayed fully missing. Both outcomes are correct behaviour.
+
+Decide a policy for leading gaps. Options include leaving them missing, backward filling just those rows, or dropping the group start from analysis. Any policy is defensible if stated. Silently mixing policies across reports is not.
+
+Sort order inside each group also deserves attention. The fill follows row order, so rows must run oldest to newest within each sensor. If your data arrives newest first, sort before filling. Otherwise values travel backwards in time, which is a different and usually wrong claim.
+
+Finally, check duplicates. Two readings for the same sensor and hour break the tidy timeline. Resolve duplicates before filling, perhaps by averaging or by keeping the latest. The wider context in {{link:BLG-10116}} and the mistakes list in {{link:BLG-10903}} both stress this kind of early check.
+
+## Choosing between fill methods honestly
+
+Forward fill assumes the last value persists. That suits settings, states and slow measures. A thermostat setting stays until someone changes it. A soil moisture reading drifts slowly. Carrying the last value forward mirrors how those quantities behave.
+
+Backward fill assumes the next value already applied. That suits corrections and schedules known in advance. It rarely suits physical sensors, because it lets the future rewrite the past. Use it sparingly and say why.
+
+Interpolation assumes steady change between known points. Temperature between two hourly readings often behaves that way. Interpolation can estimate a missing middle reading better than carrying the old one. But it needs a known value on both sides, so it cannot help at the edges, and it invents smoothness that may not have happened.
+
+Leaving values missing is also a choice, and sometimes the right one. Averages computed over present readings only can be honest, provided missingness itself is not hiding a pattern. If a sensor fails exactly when temperature spikes, present readings flatter the average. Filling would hide that failure. Investigating it would reveal a real problem.
+
+## Marking filled rows in practice
+
+Add a flag column before filling. The flag records which readings were missing in the original data. After filling, any chart or average can separate measured values from carried ones. Reports can state the share of estimated data in one honest sentence.
+
+The flag also enables sensitivity checks. Compute your headline average with filled rows included. Compute it again with filled rows excluded. If both answers agree closely, the fill choice hardly matters. If they disagree, the gaps deserve investigation before publication.
+
+Keep the flag through every later step. Resampling, grouping and exporting should carry it along. Provenance lost midway cannot be rebuilt at the end. A tiny boolean column is cheap insurance for every future reader of the dataset.
+
+## Common mistakes
+
+### 1. Filling the whole column without grouping
+
+Values leak across sensor boundaries when rows interleave by time. Always group by the sensor or device column first.
+
+### 2. Filling before sorting by time
+
+The fill follows row order. Unsorted rows carry values in the wrong direction. Sort by group and time before you fill.
+
+### 3. Letting one value fill an endless gap
+
+A sensor that died last week should not report last week weather today. Use the limit setting to cap gap length.
+
+### 4. Overwriting the original column
+
+Once overwritten, nobody can tell readings from estimates. Write the filled values to a new column and keep the original.
+
+### 5. Ignoring leading gaps
+
+Missing first readings stay missing after a forward fill. Decide and document a policy instead of discovering gaps in a chart later.
+
+## Go deeper
+
+Read the official fill reference: [Pandas DataFrame ffill documentation](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.ffill.html)
+
+Study missing data handling in the user guide: [Pandas missing data user guide](https://pandas.pydata.org/docs/user_guide/missing_data.html)
+
+Practise finding gaps with {{link:BLG-11303}} next. Then read {{link:BLG-10500}} for the other fill strategies and when each one fits.
+
+## Frequently asked questions
+
+**How do I forward fill inside each group in Pandas?**
+
+Group the data frame by the sensor column and apply ffill to the reading column. Each group fills from its own last known value, never from another group.
+
+**Why is a plain ffill on the whole column risky?**
+
+It carries the last value across group boundaries. If rows from two sensors are interleaved by time, one sensor can inherit the other sensor reading.
+
+**What happens to missing values at the start of a group?**
+
+They stay missing, because there is no earlier value in that group to carry forward. You must decide separately how to handle those leading gaps.
+
+**Can I limit how far a value carries forward?**
+
+Yes. The limit setting caps how many missing rows one value may fill. Longer gaps then stay missing, which flags possible sensor failure.
+
+**Should I fill missing readings at all?**
+
+Only when carrying the last value is a reasonable model for your data. For slow changing measures it often is, but long gaps deserve investigation first.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

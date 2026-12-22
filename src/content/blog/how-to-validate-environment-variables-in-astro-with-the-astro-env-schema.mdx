@@ -1,0 +1,206 @@
+---
+id: BLG-12666
+title: "How to Validate Environment Variables in Astro with the astro:env Schema"
+slug: how-to-validate-environment-variables-in-astro-with-the-astro-env-schema
+description: "Declare a required server secret and a public site name in the Astro env schema so a missing value fails the build with a clear, early message."
+category: "Web Development"
+subcategory: "Astro"
+articleType: "How to"
+topics: ["Astro env schema", "environment variables", "build validation"]
+entities: ["Astro", "astro:env", "envField", "secrets"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "astro env schema validate environment variables"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does the env schema check, and when?"
+    a: "It checks that declared variables exist and match their declared type and context. A missing required value fails the build or dev start with a clear message."
+  - q: "What is the difference between server and client context?"
+    a: "Server variables stay on the server and never reach the browser. Client variables are sent to the browser, so they must never hold secrets."
+  - q: "What does secret access mean in the schema?"
+    a: "Secret values are read at runtime on the server and kept out of the built output. Public values can be inlined at build time where the code uses them."
+  - q: "Can a variable have a default value?"
+    a: "Yes. A default suits values that are safe to assume, such as a site name. Required secrets should have no default, so a missing value fails loudly."
+  - q: "Does the schema replace careful secret handling?"
+    a: "No. It catches missing and mistyped values early, but you still keep real secrets out of source control and rotate them if they ever leak."
+---
+To validate environment variables in Astro, declare them in the env schema inside your Astro config, marking each one with its type, whether it belongs on the server or the client, and whether it is secret or public. Import values from the astro env modules instead of reading raw process values. A missing required variable then fails the build with a clear message, instead of breaking a page later.
+
+An honest limit first. Astro is not installed in this writing workspace, so no build was run here and no framework output is claimed. The schema shape below follows the official Astro documentation, checked on `2026-12-15`. No real secret appears anywhere in this article. The example values are obvious placeholders, and your real values belong in your hosting settings and a local env file that stays out of source control.
+
+The course {{link:CRS-0001}} covers how websites work. Astro basics in {{link:BLG-10062}} explain the framework, {{link:BLG-10063}} builds a fast blog, and {{link:BLG-10073}} covers deploying a website, where environment variables usually get set. Read the deploy guide alongside this one.
+
+<KeyFacts facts={[
+  { label: "Declared in", value: "Env schema in the Astro config" },
+  { label: "Each field states", value: "Type, context and access" },
+  { label: "Server secret", value: "Server context, secret access" },
+  { label: "Public value", value: "Client context, public access" },
+  { label: "Missing required value", value: "Build fails with a clear message" },
+  { label: "Checked against", value: "Official Astro docs, 2026-12-15" },
+]} />
+
+## The failure this prevents
+
+Environment variables fail quietly by default. A variable name is mistyped in the hosting dashboard. A new deploy forgets to set the API key. The build succeeds, pages render, and the failure surfaces only when a reader hits the one feature that needed the value. By then the error message is far from the cause.
+
+Validation moves the failure to the earliest possible moment. When the schema declares a required server secret, Astro checks it before building. Missing means stop, with a message naming the variable. The person deploying learns about the gap in seconds, while the hosting settings are still open in another tab.
+
+The schema also documents the project. A new teammate reads one config block and learns every variable the site needs, which ones are secret, and which ones are safe in the browser. That list is usually scattered across readme files and memory. Keeping it in code, checked by the build, keeps it true.
+
+## Declare a server secret and a public site name
+
+The schema lives in the Astro config file. Each variable is declared with the envField helper, stating its type, context and access. A database or API secret is a server secret. A site name shown in the header is a public client value.
+
+```js
+import { defineConfig, envField } from "astro/config";
+
+export default defineConfig({
+  env: {
+    schema: {
+      API_SECRET: envField.string({
+        context: "server",
+        access: "secret",
+      }),
+      SITE_NAME: envField.string({
+        context: "client",
+        access: "public",
+        default: "AISkillsUp Academy",
+      }),
+    },
+  },
+});
+```
+
+Read the two declarations as promises. The secret must exist, must be a string, lives only on the server, and is read at runtime. The site name is safe for the browser and falls back to a default when unset. The contrast is the lesson. Every variable gets an explicit home and an explicit secrecy level.
+
+Types go beyond strings. Numbers and booleans can be declared too, and Astro converts and checks them. A port declared as a number that arrives as text fails validation instead of confusing a server later. Declare the real type each variable should have, not string for everything.
+
+<Callout type="tip" title="Give defaults to safe values, never to secrets">
+  A default site name is harmless. A default secret is a fake credential waiting to be used by accident. Required secrets should fail loudly when missing.
+</Callout>
+
+## Import values from the astro env modules
+
+Declared variables are imported from dedicated modules. Server secrets come from the server module. Public values come from the client module. The import path itself states where the value may go, and Astro guards the boundary.
+
+```ts
+import { API_SECRET } from "astro:env/server";
+
+export async function fetchAccount() {
+  const response = await fetch("https://api.example.test/account", {
+    headers: { Authorization: "Bearer " + API_SECRET },
+  });
+  return response.json();
+}
+```
+
+That example uses a placeholder address on a test domain and the declared secret variable, never a real key. In your code the shape is the same. The secret is read on the server, attached to a server side request, and never sent to the browser.
+
+```astro
+---
+import { SITE_NAME } from "astro:env/client";
+---
+<header>{SITE_NAME}</header>
+```
+
+The public value imports cleanly into a component and renders in the header. Trying to import the server secret into client code is blocked, which is the guardrail working as designed. The boundary stops being a convention people must remember and becomes a rule the tooling enforces.
+
+## Worked example: a missing secret fails the build
+
+Picture a deploy on a Friday afternoon. The site gains a feature that calls an external API, guarded by the declared secret. The deploy settings on the host do not yet include the new variable, because the feature branch added the schema entry before anyone updated the host.
+
+Without validation, the build passes and the site deploys. The new feature fails for the first reader who tries it, with a vague error. Someone debugs on a Friday evening, tracing from a broken page back to a missing setting.
+
+With the schema, the build stops and names the missing variable. The deployer adds it to the host settings and redeploys. Total delay is minutes, and no reader saw a broken feature. That is the whole value of the pattern, and it costs one config block.
+
+The public site name shows the gentler side. A preview deploy without the variable still builds, using the default name. Validation is strict where strictness protects you, and relaxed where a safe default exists. Choosing which variables get which treatment is the real design work.
+
+<DataTable
+  caption="Choosing context and access for common variables"
+  columns={["Variable kind", "Context", "Access"]}
+  rows={[
+    ["API key or database password", "server", "secret"],
+    ["Site name or public label", "client", "public"],
+    ["Public analytics id", "client", "public"],
+    ["Server only feature flag", "server", "public or secret by sensitivity"],
+    ["Webhook signing secret", "server", "secret"],
+  ]}
+  source="Official Astro environment variables guide, checked 2026-12-15"
+/>
+
+## Habits that keep the schema honest
+
+Add the schema entry in the same change that starts using a variable. A variable read from raw process values bypasses validation and documentation at once. When you review code, treat a raw env read as a smell worth fixing.
+
+Keep local values in a local env file that source control ignores, and keep production values in the host settings. The schema lists names, never values, so the config file is safe to commit. If a real secret ever lands in a commit, rotate it. Deleting the line later does not unshare it.
+
+Name variables clearly and consistently. A name that states its purpose and owner saves debugging time. When a variable is retired, remove its schema entry and its host setting together. Dead entries teach the team to ignore the list, and an ignored list protects nobody.
+
+Deploying for free, covered in {{link:BLG-10073}}, is where these settings usually live. Adding a contact form without a backend, in {{link:BLG-10461}}, is the kind of feature that introduces a secret key. Astro layouts in {{link:BLG-10661}} show where a public site name would render. The pieces connect into one calm workflow.
+
+## Rolling the schema out on an existing site
+
+An existing site usually reads variables from several places already. Migrate in one calm pass. Search the codebase for every raw environment read and list the variable names you find. That list is your first schema draft. Declare each variable with its honest type, context and access, then replace the raw reads with imports from the astro env modules.
+
+Expect the first build to complain, and welcome it. A variable used in code but never set locally will fail validation and name itself. A value meant as a number but stored as text will surface. Each complaint is a latent deploy bug found early, on your machine, instead of later in production. Fix the setting or the declaration, whichever is wrong, and rebuild.
+
+Check every environment after the change, not only production. Preview deploys, staging and local development each need the required variables, or the schema will stop those builds too. That strictness is the point, but it can surprise a team whose preview settings were incomplete. Set the variables everywhere the site builds, using safe test values where real secrets are not needed.
+
+Tell the team what changed in plain words. The schema is now the list of record. Adding a variable means declaring it, setting it on the host, and importing it from the right module. Three small steps, done together, keep the list true. Skipping the host step is exactly the failure the build will now catch, loudly and early.
+
+## Common mistakes
+
+### 1. Marking a secret as client context
+
+Client values reach the browser, where anyone can read them. Secrets must use server context with secret access. The schema makes the choice explicit, so choose carefully.
+
+### 2. Giving a secret a default value
+
+A default secret lets a misconfigured deploy run with a fake credential. Required secrets should have no default, so the build fails until the real value is set.
+
+### 3. Reading raw process values beside the schema
+
+Raw reads skip validation and hide variables from the documented list. Import every declared variable from the astro env modules instead.
+
+### 4. Declaring everything as a string
+
+Numbers and booleans declared as strings push conversion bugs into your code. Declare the real type so validation catches bad values early.
+
+### 5. Committing real values with the schema
+
+The schema holds names and rules, never values. Real secrets belong in host settings and an ignored local env file. Rotate any secret that reaches source control.
+
+## Go deeper
+
+The official [Astro environment variables guide](https://docs.astro.build/en/guides/environment-variables/), checked on `2026-12-15`, explains the schema, contexts and access levels. The official [Astro env module reference](https://docs.astro.build/en/reference/modules/astro-env/), checked on `2026-12-15`, defines the server and client imports.
+
+On this site, continue with {{link:BLG-10073}} for deploying, {{link:BLG-10461}} for forms that need keys, and {{link:BLG-10062}} for Astro basics. The course {{link:CRS-0001}} covers web foundations, and {{link:BLG-10063}} builds the blog these settings would serve.
+
+## Frequently asked questions
+
+**What does the env schema check, and when?**
+
+It checks that declared variables exist and match their declared type and context. A missing required value fails the build or dev start with a clear message.
+
+**What is the difference between server and client context?**
+
+Server variables stay on the server and never reach the browser. Client variables are sent to the browser, so they must never hold secrets.
+
+**What does secret access mean in the schema?**
+
+Secret values are read at runtime on the server and kept out of the built output. Public values can be inlined at build time where the code uses them.
+
+**Can a variable have a default value?**
+
+Yes. A default suits values that are safe to assume, such as a site name. Required secrets should have no default, so a missing value fails loudly.
+
+**Does the schema replace careful secret handling?**
+
+No. It catches missing and mistyped values early, but you still keep real secrets out of source control and rotate them if they ever leak.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

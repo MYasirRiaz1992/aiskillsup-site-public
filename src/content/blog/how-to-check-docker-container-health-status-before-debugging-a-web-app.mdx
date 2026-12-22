@@ -1,0 +1,177 @@
+---
+id: BLG-12784
+title: "How to Check Docker Container Health Status Before Debugging a Web App"
+slug: how-to-check-docker-container-health-status-before-debugging-a-web-app
+description: "Check Docker container health status before debugging a web app, read the last health check result and narrow the fault down step by step."
+category: "Cloud, DevOps and IT"
+subcategory: "Docker"
+articleType: "How to"
+topics: ["Docker health status", "container debugging", "web app checks"]
+entities: ["Docker container", "health check", "HEALTHCHECK", "docker inspect"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "check docker container health status debugging web app"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does container health status mean?"
+    a: "Health status reports whether a container passes its own health check. The main values are starting, healthy and unhealthy, and they describe the app inside the container."
+  - q: "How do you check health status quickly?"
+    a: "List containers with docker ps and read the status column. A healthy container shows the word healthy in brackets beside its running time."
+  - q: "Where is the last health check result stored?"
+    a: "The inspect command shows health details for a container, including the recent check results. Each result records the exit code and output of the check command."
+  - q: "Can a container run but be unhealthy?"
+    a: "Yes. Running means the main process exists. Unhealthy means the health check keeps failing, so the app may be stuck even though the process is alive."
+  - q: "What should you check after an unhealthy result?"
+    a: "Read the last check output first, then the container logs. The check output often names the failing part, such as a refused connection to a database."
+---
+To check Docker container health status before debugging a web app, list your containers and read the status column first. A container with a health check shows starting, healthy or unhealthy beside its running time. That one word tells you whether the app inside is answering its own checks, which narrows the fault before you read a single log line.
+
+Health status exists because running is not the same as working. A web app process can stay alive while its database connection is dead or its request handler is stuck. The health check tests the app itself, so it catches failures that a simple process list hides.
+
+The course {{link:CRS-0013}} builds the command line skills used here. Docker basics are explained in {{link:BLG-10136}}. Containers and virtual machines are compared in {{link:BLG-10137}}, and {{link:BLG-10198}} compares Docker with Kubernetes.
+
+<KeyFacts facts={[
+  { label: "First command", value: "docker ps" },
+  { label: "Status values", value: "starting, healthy, unhealthy" },
+  { label: "Detail command", value: "docker inspect" },
+  { label: "Defined in", value: "Dockerfile HEALTHCHECK" },
+  { label: "Running means", value: "Main process exists" },
+  { label: "Healthy means", value: "Health check passes" },
+]} />
+
+## What a health check actually tests
+
+A health check is a command defined in the image, usually in the Dockerfile with the HEALTHCHECK instruction. Docker runs that command inside the container at a set interval. An exit code of zero counts as success, and any other code counts as failure.
+
+For a web app, the check often requests a simple health page on the app itself. If the app answers, the check passes. If the app hangs or returns an error, the check fails. After a set number of failures in a row, Docker marks the container unhealthy.
+
+Timing settings shape the result. The interval sets how often the check runs. The timeout sets how long one check may take. The start period gives a slow app time to boot before failures count. Retries set how many failures mark the container unhealthy.
+
+Docker was not available to run in the writing environment for this article, so no captured container output is claimed here. The steps follow the official Docker documentation linked at the end, and any sample status text is labelled as sample output.
+
+## Reading status with docker ps
+
+Start with the container list. The status column combines running time with health in brackets, such as a sample line showing Up 5 minutes (healthy). That sample wording follows the documented format, and your own values will differ.
+
+Three readings matter. Starting means the container is inside its start period or waiting for the first successful check, so give it a little time. Healthy means recent checks pass, so look elsewhere for your bug, such as network settings or the code path you changed. Unhealthy means checks keep failing, and the fault is likely inside the app or its dependencies.
+
+Running your first container is covered in {{link:BLG-10372}}. Images and containers are distinguished in {{link:BLG-10373}}, and starting and stopping containers is explained in {{link:BLG-10786}}.
+
+<DataTable caption="Health status values and your next step" columns={["Status", "Meaning", "Next step"]} rows={[["starting", "Checks have not passed yet", "Wait, then list again"], ["healthy", "Recent checks pass", "Debug outside the container first"], ["unhealthy", "Checks keep failing", "Read the last check result"], ["No health shown", "Image defines no health check", "Add a check or test by hand"]]} />
+
+## Reading the last check result with inspect
+
+The inspect command shows detailed container data, including a health section. That section holds the current status, the count of failing checks in a row, and a short log of recent check results. Each result records when it ran, its exit code and its output text.
+
+Read the most recent result first. The output often names the problem in plain words, such as a connection refused message or a timeout. That message points at the failing part, so your debugging starts with evidence instead of guesses.
+
+A format option can print only the health section, which keeps the output short. The exact field names are documented in the inspect reference linked below. Copy the format string from the documentation rather than typing it from memory, since one wrong field name returns an error.
+
+<Callout type="tip" title="Check health before reading logs">
+  Health status is a one line summary of app level testing. Reading it first tells you whether to open the logs at all, and which part of the logs deserves your attention.
+</Callout>
+
+## Worked example: a sample web app container
+
+Take a sample web app container with invented values. The app serves pages on port 8080 and depends on a database container. After a restart, pages stop loading, so you check health before changing anything.
+
+The sample status reads Up 3 minutes (unhealthy). The container process is alive, but its health check fails. Inspecting the health section shows a failing streak and a last result whose output mentions a refused database connection. That single line moves the search from the web code to the database link.
+
+Next you check whether the database container is running and healthy. In this sample, the database container is stopped, so the web app has nothing to connect to. Starting the database and waiting for the next health check turns the web container healthy again. No code change was needed.
+
+Notice the order of evidence. Status said the app was failing its own test. The last check result named the dependency. The container list confirmed the dependency was down. Each step was cheap, and none involved guessing. Writing a Dockerfile is covered in {{link:BLG-10787}}, and what a server does is explained in {{link:BLG-10145}}.
+
+## When there is no health status at all
+
+Some images define no health check. Their status column shows running time with no health word in brackets. That absence is information too. It means Docker has no app level test for this container, so you must test the app yourself.
+
+You can add a health check to your own image with the HEALTHCHECK instruction. Keep the check light and honest. It should test the thing users need, such as answering a request, without heavy work that slows the app. A check that always passes is worse than none, because it hides real failures.
+
+## Designing a health check that tells the truth
+
+A good health check tests the path users depend on. For a web app that usually means requesting a light page that touches the main parts of the system. A check that only confirms the process exists adds nothing, because Docker already knows the process exists.
+
+Keep the check cheap. It runs again and again for the life of the container, so heavy database queries or large page renders waste resources and can slow the app they protect. A small dedicated health page, returning a short answer, is the common pattern.
+
+Decide what failure should mean before you write the check. If a background cache is down but pages still serve, should the container be unhealthy? Teams answer differently. The important thing is choosing on purpose, because orchestration tools may restart or replace unhealthy containers automatically.
+
+Test the check in both directions. Break a dependency on purpose in a test setup and watch the status turn unhealthy. Restore it and watch the status recover. A check you have only seen pass has not yet proved it can fail, and an unproven check is decoration.
+
+
+## Health status in everyday operations
+
+Check health after every deployment, not only during incidents. A quick status reading confirms the new version passes its own test in the real environment. Catching an unhealthy container minutes after deployment is far cheaper than hearing about it from users.
+
+Watch trends rather than single readings. A container that flips between healthy and unhealthy is telling you something about load, timing or a flaky dependency. Note the pattern with times and recent changes. Patterns point at causes that single snapshots hide.
+
+Share health readings in incident notes. Stating the status, the failing streak and the last check output gives the next person a running start. Precise notes also stop repeated restarts, because everyone can see what was already tried.
+
+
+## Health checks and restarts
+
+Restart policies and health status are related but separate. A restart policy reacts when a process exits. Health status reports whether the app passes its test while running. Knowing which mechanism acted prevents confusion during incidents.
+
+Some orchestration tools replace unhealthy containers automatically. That power demands honest checks and sensible timing. A check that fails during normal slow starts can cause endless replacements, so start periods deserve careful setting.
+
+## Recording what you saw
+
+Write the status, the failing streak and the last check output into your notes before changing anything. Those three facts describe the failure as found, and later changes will erase them. Good notes let you prove whether a fix worked or the problem simply moved.
+
+Share that record with anyone helping you. Precise status language stops parallel guessing, because everyone debugs the same observed failure instead of three imagined ones.
+
+## Common mistakes
+
+### 1. Treating running as working
+
+A live process can serve nothing. Always read the health word beside the running time before you declare a container fine.
+
+### 2. Debugging code before checking dependencies
+
+An unhealthy result often points at a database, a queue or a network link. Read the last check output before you open the application code.
+
+### 3. Ignoring the starting state
+
+A container inside its start period is not broken yet. Wait for the first checks to complete, then judge the status.
+
+### 4. Writing a health check that always passes
+
+A check that cannot fail gives false confidence. Test the real request path, and let failures show as failures.
+
+### 5. Restarting before reading the evidence
+
+A restart clears the failing streak and the check log you needed. Read the status and last result first, then decide whether a restart helps.
+
+## Go deeper
+
+Read the HEALTHCHECK reference in the Dockerfile documentation: [Dockerfile reference](https://docs.docker.com/reference/dockerfile/)
+
+Read the inspect command reference: [docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/)
+
+Continue with {{link:CRS-0013}}, {{link:BLG-10136}} and {{link:BLG-10137}}. Add an honest health check to one of your own images and watch its status change.
+
+## Frequently asked questions
+
+**What does container health status mean?**
+
+Health status reports whether a container passes its own health check. The main values are starting, healthy and unhealthy, and they describe the app inside the container.
+
+**How do you check health status quickly?**
+
+List containers with docker ps and read the status column. A healthy container shows the word healthy in brackets beside its running time.
+
+**Where is the last health check result stored?**
+
+The inspect command shows health details for a container, including the recent check results. Each result records the exit code and output of the check command.
+
+**Can a container run but be unhealthy?**
+
+Yes. Running means the main process exists. Unhealthy means the health check keeps failing, so the app may be stuck even though the process is alive.
+
+**What should you check after an unhealthy result?**
+
+Read the last check output first, then the container logs. The check output often names the failing part, such as a refused connection to a database.

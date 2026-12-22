@@ -1,0 +1,221 @@
+---
+id: BLG-12898
+title: "Why a WHERE Condition on the Right Table Turns a LEFT JOIN into an Inner Join in SQL"
+slug: why-a-where-condition-on-the-right-table-turns-a-left-join-into-an-inner-join-in-sql
+description: "A WHERE filter on the right table removes the empty rows a LEFT JOIN kept, acting like an inner join. Move the condition into the ON clause instead."
+category: "Troubleshooting and Fixes"
+subcategory: "Common Mistakes"
+articleType: "Mistakes to avoid"
+topics: ["sql left join where", "join condition placement", "null rows filtering"]
+entities: ["LEFT JOIN", "WHERE clause", "ON clause", "NULL values"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "sql left join where condition right table inner join"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "Why does my LEFT JOIN drop rows like an inner join?"
+    a: "A WHERE condition on the right table rejects the rows where right table columns are NULL. Those are exactly the rows the LEFT JOIN kept for you."
+  - q: "Where should a filter on the right table go?"
+    a: "Put it in the ON clause with the join condition. The filter then decides which right rows match, while unmatched left rows still appear."
+  - q: "How do I find left rows with no match at all?"
+    a: "Left join, then filter in WHERE for the right table key being NULL. That pattern is often called an anti join."
+  - q: "Can WHERE still filter the left table safely?"
+    a: "Yes. Conditions on left table columns behave normally, because those values are real for every row the join produces."
+  - q: "Does this behaviour differ between databases?"
+    a: "No. It follows from how joins and WHERE evaluation work in standard SQL, so SQLite, PostgreSQL and others behave the same way."
+---
+A WHERE condition on the right table turns a LEFT JOIN into an inner join, because WHERE runs after the join and rejects the rows where right table columns are NULL. Those rejected rows are exactly the unmatched left rows the LEFT JOIN exists to keep. Moving the condition into the ON clause fixes it. Every query here ran for real in SQLite, with exact output quoted.
+
+The scene is familiar. You list all customers with their paid orders, using a LEFT JOIN so customers without orders still appear. Then you add a status filter in WHERE, and half the customers vanish. The query still says LEFT JOIN. It just no longer behaves like one.
+
+The course {{link:CRS-0032}} covers SQL in depth. JOINs for beginners sit in {{link:BLG-10033}}, filtering with WHERE is explained in {{link:BLG-10032}}, and queries returning no rows are covered in {{link:BLG-10098}}.
+
+<KeyFacts facts={[
+  { label: "Symptom", value: "Unmatched left rows disappear" },
+  { label: "Cause", value: "WHERE rejects NULL right table values" },
+  { label: "Fix", value: "Move the condition into the ON clause" },
+  { label: "Anti join pattern", value: "WHERE right key IS NULL" },
+  { label: "Practice engine", value: "SQLite, real output quoted" },
+  { label: "Golden rule", value: "Filter matches in ON, filter results in WHERE" },
+]} />
+
+## What a LEFT JOIN promises
+
+An inner join keeps only rows that match on both sides. A LEFT JOIN keeps every row from the left table, matching right table rows where they exist, and filling right table columns with NULL where they do not. That NULL filling is the whole point of choosing LEFT over inner.
+
+The practice data held three customers and three orders. Amina had a paid order and a pending order. Bilal had only a pending order. Chen had no orders at all.
+
+```sql
+CREATE TABLE customers (id INTEGER, name TEXT);
+CREATE TABLE orders (id INTEGER, customer_id INTEGER, status TEXT, total INTEGER);
+INSERT INTO customers VALUES (1, 'Amina'), (2, 'Bilal'), (3, 'Chen');
+INSERT INTO orders VALUES (10, 1, 'paid', 50), (11, 1, 'pending', 20), (12, 2, 'pending', 30);
+```
+
+Keep Chen in mind. Chen is the customer a LEFT JOIN protects and an inner join drops. Every query below can be judged by one question: does Chen appear?
+
+LEFT JOIN and RIGHT JOIN step by step are covered in {{link:BLG-10431}}. Inner compared with left, and which keeps all your rows, is explained in {{link:BLG-10704}}.
+
+## The broken query, run for real
+
+The natural first attempt filters paid orders in WHERE, the place filters usually go.
+
+```sql
+SELECT c.name, o.id, o.status
+FROM customers c
+LEFT JOIN orders o ON o.customer_id = c.id
+WHERE o.status = 'paid';
+```
+
+The SQLite output was exactly this.
+
+```text
+name|id|status
+Amina|10|paid
+```
+
+One row. Bilal and Chen are gone, and even Amina appears only once. The LEFT JOIN did its job first, producing rows for every customer, with NULL order columns for Chen and a pending row for Bilal. Then WHERE evaluated the status condition on each produced row.
+
+For Chen, the status is NULL, and NULL compared with paid is not true. It is unknown, and WHERE keeps only rows where the condition is true. For Bilal, the status is pending, plainly not paid. Both rows are rejected, leaving only the genuine match. That is inner join behaviour wearing a LEFT JOIN costume.
+
+<DataTable caption="Customers in the practice data and their fate in each query" columns={["Customer", "Orders", "Broken WHERE query", "Fixed ON query"]} rows={[["Amina", "One paid, one pending", "Appears with paid order", "Appears with paid order"], ["Bilal", "One pending", "Missing", "Appears with NULL order"], ["Chen", "None", "Missing", "Appears with NULL order"]]} />
+
+## Worked example: moving the condition into the ON clause
+
+The fix moves the status condition from WHERE into the ON clause, beside the matching condition. The filter now decides which orders count as matches, instead of filtering the joined result.
+
+```sql
+SELECT c.name, o.id, o.status
+FROM customers c
+LEFT JOIN orders o
+  ON o.customer_id = c.id
+ AND o.status = 'paid';
+```
+
+The output was exactly this.
+
+```text
+name|id|status
+Amina|10|paid
+Bilal||
+Chen||
+```
+
+All three customers appear. Amina shows her paid order. Bilal and Chen show empty order columns, because neither has a paid order to match. Bilal pending order no longer matches, since the ON clause now demands paid status, so Bilal is treated like Chen for this report. That is the correct reading of all customers with their paid orders, if any.
+
+The mental model is timing. ON conditions apply while matching, before NULL filling. WHERE conditions apply after matching and NULL filling, to the finished rows. A right table filter in ON shapes the match. The same filter in WHERE deletes the evidence that no match existed.
+
+<Callout type="warning" title="NULL comparisons are never true">
+  A comparison against NULL yields unknown, not true, so WHERE discards the row. Any WHERE condition on a right table column quietly removes the unmatched rows your LEFT JOIN kept.
+</Callout>
+
+## The one WHERE condition that belongs there
+
+There is a famous exception, and it proves the rule. To find customers with no orders at all, you left join and then filter in WHERE for the right table key being NULL. That deliberately keeps only the unmatched rows. The pattern is often called an anti join.
+
+```sql
+SELECT c.name
+FROM customers c
+LEFT JOIN orders o ON o.customer_id = c.id
+WHERE o.id IS NULL;
+```
+
+The output was exactly this.
+
+```text
+name
+Chen
+```
+
+Chen alone, exactly right. Notice the IS NULL form. Writing an equals comparison against NULL would match nothing, because that comparison is unknown for every row. IS NULL is the test that actually detects the filled values.
+
+Conditions on the left table in WHERE are also safe. Filtering customers by name or signup date works normally, because left table values are real in every joined row. The danger is specific to right table columns, the ones that can be NULL filled.
+
+Filtering with AND, OR and NOT is covered in {{link:BLG-10823}}.
+
+## Variations that bite in real reports
+
+Aggregates hide this bug well. A report counting paid orders per customer, built on the broken query, simply omits customers with zero paid orders instead of showing zero. The totals look plausible, and the missing rows are noticed late, if at all. The ON clause version keeps every customer, and counting the order id column gives a true zero for Bilal and Chen.
+
+Date range filters are the usual trigger. Orders within a month, filtered in WHERE, drop every customer who ordered outside the month or never. Moving the date condition into ON keeps the full customer list with matching orders attached, which is what monthly customer reports normally want.
+
+Multiple right tables multiply the risk. Each additional LEFT JOIN adds columns that can be NULL filled, and a WHERE condition on any of them collapses that join. Review each right table filter and ask whether it shapes matching or filters results. Only the second kind belongs in WHERE.
+
+Duplicate rows from joins are a neighbouring trap, covered in {{link:BLG-10298}}. Joining three tables is explained in {{link:BLG-10307}}.
+
+## A review habit that catches it
+
+When reviewing a query with a LEFT JOIN, scan the WHERE clause for right table columns. Each one is a question: did the author mean to delete unmatched rows? If yes, an inner join would say so honestly. If no, the condition belongs in ON.
+
+Test with a left row that has no match, like Chen. Fixtures where every left row matches cannot reveal this bug, because both query shapes return the same result. One unmatched row in the test data is worth more than a hundred matched ones for join testing.
+
+Also test a left row whose matches all fail the filter, like Bilal. That case separates the two shapes too, and it is the case real data produces most often.
+
+## Reading the query plan of your own intent
+
+Before running a join query, state its intent in one sentence. All customers, with paid orders where they exist, is a left join intent. Only customers who have paid orders is an inner join intent. The sentence decides where conditions belong before syntax enters the picture.
+
+That habit prevents the most common version of this bug, which is not a typing error but a thinking error. The author wanted the first sentence and wrote the second query, because WHERE is where filters feel natural. Naming the intent first makes the ON clause placement obvious: paid status describes which orders match, not which customers survive.
+
+Code review can use the same sentence test. Ask the author to say which left rows should appear with empty right columns. If the answer is none, the join should be inner. If the answer names a group, such as customers without paid orders, then every WHERE condition on right table columns needs justification.
+
+Reports deserve extra care, because missing rows rarely raise errors. A dashboard quietly omitting zero activity customers still renders, still sums, and still looks professional. The only defence is test data containing an unmatched left row and an assertion that it appears. That single fixture catches this entire family of mistakes.
+
+Database tools will not warn you, because the broken query is valid SQL with a clear meaning. It simply means something different from what you intended. The gap between valid and intended is where this bug lives, and intent sentences plus unmatched fixtures are how you close it.
+
+## Common mistakes
+
+### 1. Filtering the right table in WHERE
+
+That rejects NULL filled rows and collapses the LEFT JOIN into inner join behaviour. Move the condition into ON.
+
+### 2. Comparing against NULL with equals
+
+That comparison is never true, so the query returns nothing. Use IS NULL to detect unmatched rows.
+
+### 3. Counting rows instead of right table keys
+
+Counting all rows gives one for unmatched customers instead of zero. Count the right table key column so NULL values are skipped.
+
+### 4. Testing only with fully matched data
+
+Both query shapes agree when every left row matches. Include an unmatched left row in test data.
+
+### 5. Keeping LEFT JOIN after deciding to drop unmatched rows
+
+If unmatched rows should go, write an inner join. The honest join type documents the intent for the next reader.
+
+## Go deeper
+
+Read the join reference: [Table expressions in the PostgreSQL documentation](https://www.postgresql.org/docs/current/queries-table-expressions.html)
+
+Read the SELECT reference: [SELECT in the SQLite documentation](https://www.sqlite.org/lang_select.html)
+
+Continue with {{link:CRS-0032}}, {{link:BLG-10033}} and {{link:BLG-10431}}. Practise by building the three customer table, running the WHERE version to watch Chen vanish, then moving the condition into ON to bring every customer back.
+
+## Frequently asked questions
+
+**Why does my LEFT JOIN drop rows like an inner join?**
+
+A WHERE condition on the right table rejects the rows where right table columns are NULL. Those are exactly the rows the LEFT JOIN kept for you.
+
+**Where should a filter on the right table go?**
+
+Put it in the ON clause with the join condition. The filter then decides which right rows match, while unmatched left rows still appear.
+
+**How do I find left rows with no match at all?**
+
+Left join, then filter in WHERE for the right table key being NULL. That pattern is often called an anti join.
+
+**Can WHERE still filter the left table safely?**
+
+Yes. Conditions on left table columns behave normally, because those values are real for every row the join produces.
+
+**Does this behaviour differ between databases?**
+
+No. It follows from how joins and WHERE evaluation work in standard SQL, so SQLite, PostgreSQL and others behave the same way.

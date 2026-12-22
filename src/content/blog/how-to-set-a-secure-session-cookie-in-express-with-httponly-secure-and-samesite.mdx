@@ -1,0 +1,216 @@
+---
+id: BLG-12655
+title: "How to Set a Secure Session Cookie in Express with httpOnly, Secure and SameSite"
+slug: how-to-set-a-secure-session-cookie-in-express-with-httponly-secure-and-samesite
+description: "Set an Express session cookie at login with httpOnly, Secure and SameSite, then verify in DevTools why page scripts cannot read it."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["Express session cookie", "httpOnly cookie", "SameSite cookie", "secure cookie flags"]
+entities: ["Express", "Set-Cookie", "httpOnly", "SameSite", "session cookie"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "express secure session cookie httponly samesite"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does httpOnly protect against?"
+    a: "It stops page scripts from reading the cookie. If hostile script runs on the page, it still cannot copy the session value."
+  - q: "Why does the Secure flag break local testing?"
+    a: "Secure cookies travel only over HTTPS, with a localhost exception in modern browsers. Plain HTTP on a custom local domain will drop the cookie."
+  - q: "Should SameSite be Lax or Strict?"
+    a: "Lax suits most login sessions and keeps normal link arrivals working. Strict is tighter but can log readers out when they arrive from other sites."
+  - q: "What should the cookie value contain?"
+    a: "A random session identifier only. Keep user data on the server, keyed by that identifier, so the cookie reveals nothing by itself."
+  - q: "How do you clear the cookie at logout?"
+    a: "Send the same cookie name with an expired date and the same path. The browser then deletes its copy, and the server should delete the session too."
+---
+At login, call `res.cookie` with a random session id and the options `httpOnly: true`, `secure: true` and `sameSite: "lax"`. Those three flags keep page scripts from reading the cookie, keep it on encrypted connections, and limit cross site sending. Together they are the baseline for a session cookie.
+
+This article sets the cookie in Express and reads the resulting header. One honest limit first. Express is not installed in this writing workspace, so the header was produced by a local Node HTTP server stand in, labelled as such, and checked with curl. The Express code follows the official Express documentation checked on `2026-12-15`, and no captured Express output is claimed.
+
+The course {{link:CRS-0036}} covers Express routing and responses. Building a REST API in {{link:BLG-10056}} shows the app shape, {{link:BLG-10054}} explains backend pieces, and fetch in {{link:BLG-10047}} shows the browser side that receives the cookie.
+
+<KeyFacts facts={[
+  { label: "Set with", value: "res.cookie at login" },
+  { label: "httpOnly", value: "Page scripts cannot read the cookie" },
+  { label: "secure", value: "HTTPS connections only" },
+  { label: "sameSite lax", value: "Limited cross site sending" },
+  { label: "Value", value: "Random session id, data stays server side" },
+  { label: "Tested", value: "Header from local Node stand in via curl" },
+]} />
+
+## What each flag actually does
+
+The `httpOnly` flag hides the cookie from JavaScript. Reading `document.cookie` in the console will not show it. That matters when a page has a script injection flaw. Hostile script might still make requests as the reader, but it cannot steal the session value and replay it elsewhere later.
+
+The `secure` flag restricts the cookie to HTTPS. Without it, a single plain HTTP request to your domain can leak the session id to anyone watching the network. With it, the browser simply refuses to send the cookie over an unencrypted connection. Modern browsers make a localhost exception so local development still works.
+
+The `sameSite` flag limits when the cookie rides along on cross site requests. The `lax` value withholds the cookie from most cross site posts while still sending it on normal top level navigation, such as clicking a link from an email. That balance blocks a large share of cross site request forgery while keeping login arrivals smooth. Backend foundations in {{link:BLG-10054}} explain why browsers treat cross site requests with suspicion.
+
+None of these flags encrypts the value or signs it. They control exposure. The value itself should still be a long random identifier that means nothing without the server side session record. Treat the cookie as a key to a locker, not as the contents of the locker.
+
+## Set the cookie at login in Express
+
+Assume the password check already passed and your session store created an id. The response sets the cookie and returns a small JSON confirmation. The cookie name is short and reveals nothing about your stack.
+
+```js
+app.post("/login", async (req, res) => {
+  const user = await checkCredentials(req.body.email, req.body.password);
+  if (!user) {
+    return res.status(401).json({ error: "Invalid email or password." });
+  }
+  const sessionId = await createSession(user.id);
+  res.cookie("session", sessionId, {
+    httpOnly: true,
+    secure: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+  res.json({ ok: true });
+});
+```
+
+The `maxAge` value is in milliseconds in Express, so the expression above means seven days. Match the cookie lifetime to the server side session lifetime. A cookie that outlives its session record sends a dead key. A session record that outlives its cookie wastes storage and widens the window if an id leaks from logs.
+
+The `path` option scopes where the browser sends the cookie. Root path suits a session used across the whole app. A narrower path, such as an admin area, reduces exposure for specialised cookies. Whatever you choose, use the same path when clearing the cookie at logout, or the browser will keep the original.
+
+In development over plain HTTP on a custom hostname, the secure flag will make the cookie vanish and login will appear broken. Keep secure on in production without exception. For local work, use localhost, where browsers allow secure cookies, rather than turning the flag off and forgetting to restore it. Environment based flags are a classic source of production mistakes. API habits in {{link:BLG-10056}} reinforce keeping production settings explicit.
+
+<Callout type="tip" title="The cookie is a key, not the data">
+  Store only a random session id in the cookie. Keep user details in the server side session record that the id unlocks.
+</Callout>
+
+## Read the header and verify the flags
+
+Express turns those options into a Set-Cookie response header. The local Node stand in for this article sent the same header shape, and curl showed it exactly like this, with a test value.
+
+```text
+Set-Cookie: session=abc123.test; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800
+```
+
+Read it left to right. Name and value first, then the path, then the three protective flags, then the lifetime in seconds. Note that Express converts your millisecond maxAge into the seconds based Max-Age attribute. Seven days becomes `604800` seconds, which matches the stand in output.
+
+Verify in your own app the same way. Log in through curl or the browser network panel and inspect the response headers. Then open the application panel in DevTools and find the cookie row. The HttpOnly and Secure columns should show ticks, and SameSite should read Lax. DevTools skills from {{link:BLG-10053}} apply directly here.
+
+Next, open the console and read `document.cookie`. The session cookie should be absent. That absence is the httpOnly flag working, not a bug. New developers often chase this as a storage problem. It is the protection doing its job, and your server still receives the cookie on each request.
+
+## SameSite choices and their trade offs
+
+Lax is the right default for most session cookies. It blocks the cookie on cross site form posts, which stops the classic forgery shape, while allowing top level GET navigation so links from email and chat apps arrive logged in. Most products want exactly that behaviour.
+
+Strict withholds the cookie on all cross site requests, including top level navigation. A reader clicking your link in an email arrives logged out, then a refresh or internal click restores the session. That friction suits banking style apps. It annoys everyone else. Choose strict only when the threat model truly demands it.
+
+None allows full cross site sending and requires the secure flag. It exists for embedded contexts, such as a widget inside other sites. A normal login session should never use it. If you find none in a session cookie during review, ask what embedding requirement forced it, and whether that requirement still exists.
+
+SameSite is a strong layer, not the only layer. State changing routes should still check that requests come from your own pages, and frameworks offer token based protection for forms. Defence in depth is the theme of backend security in {{link:BLG-10054}} and the Express guidance linked below.
+
+<DataTable
+  caption="Session cookie options and what each one prevents"
+  columns={["Option", "Value here", "What it prevents"]}
+  rows={[
+    ["httpOnly", "true", "Script reading and stealing the session id"],
+    ["secure", "true", "Leaking the id over plain HTTP"],
+    ["sameSite", "lax", "Most cross site request forgery shapes"],
+    ["path", "Root path", "Sending the cookie where it is not needed"],
+    ["maxAge", "Seven days", "Sessions that live forever by accident"],
+  ]}
+  source="Header shape verified with curl against a local Node stand in"
+/>
+
+## Worked example: login, check and logout
+
+A complete mini flow has three routes. Login sets the cookie. A profile route reads it and looks up the session. Logout clears the cookie and deletes the server record. Reading cookies in Express needs a cookie parsing middleware or manual header parsing, shown here in outline.
+
+```js
+app.get("/me", async (req, res) => {
+  const sessionId = req.cookies.session;
+  const session = sessionId ? await findSession(sessionId) : null;
+  if (!session) {
+    return res.status(401).json({ error: "Not logged in." });
+  }
+  res.json({ userId: session.userId });
+});
+
+app.post("/logout", async (req, res) => {
+  await deleteSession(req.cookies.session);
+  res.clearCookie("session", {
+    httpOnly: true,
+    secure: true,
+    sameSite: "lax",
+    path: "/",
+  });
+  res.json({ ok: true });
+});
+```
+
+Logout must do both halves. Clearing the browser cookie while the server record lives on leaves a valid id that could be replayed if it was copied earlier. Deleting the record while the cookie remains leaves the browser sending a dead key, which is harmless but sloppy. Do both, every time.
+
+Session rotation is the related habit. Issue a fresh session id after login and after privilege changes, such as becoming an admin. That stops an attacker from fixing a known id before login and riding it afterwards. The cookie flags stay the same. Only the value changes.
+
+Test the flow end to end. Log in, confirm the header, call the profile route with the cookie, log out, and call the profile route again expecting a `401`. Then try the old cookie value manually and confirm it is rejected. That last check proves server side deletion works. Fetch in {{link:BLG-10047}} and REST design in {{link:BLG-10247}} support the client side of these tests.
+
+## Where sessions live on the server
+
+The session record needs a home. A database table keyed by the session id is the straightforward choice, with columns for user id, creation time and expiry. Connecting Node to a database in {{link:BLG-10057}} covers that wiring, and SQL filtering in {{link:BLG-10032}} covers the lookup query shape.
+
+Expiry cleanup matters. Delete expired records on a schedule so the table stays small and dead ids cannot accumulate. Also index the id column, since every authenticated request performs this lookup. A slow session lookup slows the whole app, which makes it a quiet performance hotspot worth one index.
+
+Hash the session id before storage if you want an extra layer. Then a database leak does not hand out usable keys, mirroring how passwords are treated. This is optional hardening. The flags in this article are the non optional baseline.
+
+## Common mistakes
+
+### 1. Turning secure off and forgetting production
+
+Local convenience becomes a production leak. Use localhost for development and keep the flag on.
+
+### 2. Storing user data inside the cookie value
+
+Anyone can read a cookie value they hold. Store a random id and keep data server side, as {{link:BLG-10054}} backend guidance recommends.
+
+### 3. Clearing with a different path
+
+The browser treats name plus path as the identity. Clear with the same path you set, or the old cookie survives.
+
+### 4. Expecting document.cookie to show the session
+
+HttpOnly hides it on purpose. Check DevTools storage or the network panel instead.
+
+### 5. Skipping server side deletion at logout
+
+A copied id stays valid until expiry. Delete the session record as part of logout.
+
+## Go deeper
+
+The Express [API reference](https://expressjs.com/en/4x/api/), checked on `2026-12-15`, documents the cookie options used here. The MDN [Set-Cookie reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie), checked on `2026-12-15`, explains each attribute and its browser behaviour.
+
+On this site, continue with {{link:BLG-10056}} for building the API, {{link:BLG-10054}} for backend foundations, and {{link:BLG-10047}} for calling it with fetch. The course {{link:CRS-0036}} practises Express with exercises.
+
+## Frequently asked questions
+
+**What does httpOnly protect against?**
+
+It stops page scripts from reading the cookie. If hostile script runs on the page, it still cannot copy the session value.
+
+**Why does the Secure flag break local testing?**
+
+Secure cookies travel only over HTTPS, with a localhost exception in modern browsers. Plain HTTP on a custom local domain will drop the cookie.
+
+**Should SameSite be Lax or Strict?**
+
+Lax suits most login sessions and keeps normal link arrivals working. Strict is tighter but can log readers out when they arrive from other sites.
+
+**What should the cookie value contain?**
+
+A random session identifier only. Keep user data on the server, keyed by that identifier, so the cookie reveals nothing by itself.
+
+**How do you clear the cookie at logout?**
+
+Send the same cookie name with an expired date and the same path. The browser then deletes its copy, and the server should delete the session too.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

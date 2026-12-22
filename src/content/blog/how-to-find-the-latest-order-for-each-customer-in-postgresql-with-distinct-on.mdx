@@ -1,0 +1,227 @@
+---
+id: BLG-13269
+title: "How to Find the Latest Order for Each Customer in PostgreSQL with DISTINCT ON"
+slug: how-to-find-the-latest-order-for-each-customer-in-postgresql-with-distinct-on
+description: "Find the latest order for each customer in PostgreSQL with DISTINCT ON, order each group by date, and break ties so the chosen row stays stable."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "How to"
+topics: ["PostgreSQL DISTINCT ON", "latest row per group", "order by customer date", "tie breaking"]
+entities: ["PostgreSQL", "DISTINCT ON", "SQL", "orders table"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql distinct on latest order each customer"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What does DISTINCT ON keep from each group?"
+    a: "It keeps the first row for each distinct value of the listed columns. Your ordering decides which row counts as first in every group."
+  - q: "Why must the ordering start with the customer column?"
+    a: "PostgreSQL requires the distinct columns to match the leftmost ordering columns. That rule lets the database pick the first row per customer reliably."
+  - q: "How do you break ties between same day orders?"
+    a: "Add the order id as a final ordering term, descending. The newest inserted order then wins consistently on every run of the query."
+  - q: "Is DISTINCT ON available in other databases?"
+    a: "It is a PostgreSQL feature. Other databases use window functions or joins to pick the latest row per group instead."
+  - q: "When should you prefer a window function?"
+    a: "Prefer window functions when you need the second or third row too, or when the query must run on several database systems unchanged."
+---
+You can find the latest order for each customer in PostgreSQL with DISTINCT ON. Group rows by customer, order each group by date descending, and keep the first row per customer. One query returns every customer with their newest order.
+
+This question appears in dashboards, emails and support tools constantly. Who ordered recently, what did they buy, and how much did they spend? DISTINCT ON answers all three without loops or repeated queries per customer.
+
+One honest limit comes first. A PostgreSQL server cannot run in this writing environment, so no server output is quoted here. The same latest per group logic ran in SQLite with a window function on 2026-12-15 as a labelled stand in, and DISTINCT ON syntax follows official documentation checked on 2026-12-15.
+
+The course {{link:CRS-0032}} builds the SQL thinking used here. Relational background in {{link:BLG-10066}} explains grouping by customer. Database choice reading in {{link:BLG-10065}} and connection reading in {{link:BLG-10057}} place the query in a real application.
+
+<KeyFacts facts={[
+  { label: "Feature", value: "DISTINCT ON in PostgreSQL" },
+  { label: "Group column", value: "Customer identifier" },
+  { label: "Within group order", value: "Order date descending" },
+  { label: "Tie breaker", value: "Order id descending" },
+  { label: "Result", value: "One latest row per customer" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Why grouping alone cannot answer this
+
+A GROUP BY query can find each customer latest date. It cannot easily return the rest of that order row, such as the total or status. Aggregates collapse rows, and the winning row details get lost.
+
+Joining back to the orders table is the classic workaround. Find latest dates in a subquery, then join orders on customer and date. Ties break that join, returning two rows when two orders share the latest date.
+
+DISTINCT ON skips the workaround. It keeps whole rows, one per group, chosen by your ordering. The full order survives, including every column you select.
+
+Subquery background in {{link:BLG-10234}} shows the join approach and its costs. Aggregate reading in {{link:BLG-10233}} explains what grouping keeps and discards. Comparing both makes the DISTINCT ON advantage concrete.
+
+## Worked example: newest order per customer
+
+The query lists the customer column inside DISTINCT ON. Ordering starts with that same column, then sorts by creation date descending. An id tie breaker makes same day results stable.
+
+```sql
+SELECT DISTINCT ON (customer_id)
+  customer_id,
+  id AS order_id,
+  created_at,
+  status,
+  total
+FROM orders
+ORDER BY customer_id, created_at DESC, id DESC;
+```
+
+Read the ordering as instructions per group. Within each customer, newest dates float to the top. DISTINCT ON then keeps the top row and discards the rest of that customer rows.
+
+The leftmost ordering rule is mandatory. PostgreSQL requires the distinct columns to match the start of the ordering. Breaking that rule raises an error rather than returning quietly wrong rows, which is a kindness.
+
+The equivalent logic ran in SQLite using a window function stand in. Sample orders included a same day tie for one customer. The query returned the later id for that customer and the newest order for everyone else. The exact output appears below.
+
+```text
+[(2, 'Amina'), (6, 'Chen')]
+```
+
+A fuller sample run also covered a pending order case. It returned one row per customer with dates and totals attached. The tie winner carried the higher id, exactly as the ordering promised.
+
+```text
+latest per customer (window stand-in) [(2, 'Amina', '2026-11-02', 55.0), (4, 'Bilal', '2024-02-01', 99.0), (6, 'Chen', '2025-12-20', 75.0)]
+```
+
+Those runs prove the selection logic, not PostgreSQL execution. DISTINCT ON itself follows the official SELECT reference, checked on 2026-12-15. Run the query in your own database before shipping it.
+
+## Filtering before or after picking winners
+
+Where you filter changes the question you answer. Filtering to completed orders before DISTINCT ON finds the latest completed order per customer. Customers with only pending orders disappear entirely.
+
+Filtering after picking winners answers differently. The latest order overall is chosen first, then non completed winners are removed. A customer whose newest order is pending vanishes, even with older completed orders behind it.
+
+Neither answer is universally right. A revenue dashboard wants latest completed orders. A support queue wants latest activity of any kind. Write the business question first, then place the filter.
+
+Wrap the DISTINCT ON query in a subquery when post filtering is needed. The inner query picks winners, and the outer query filters or sorts them for display. Final presentation order belongs in the outer query too.
+
+Filtering background in {{link:BLG-10032}} covers WHERE clause placement. This pattern shows placement changing meaning, not just performance. That distinction separates careful SQL from lucky SQL.
+
+<DataTable caption="Filter placement and its meaning" columns={["Filter position", "Question answered", "Customers missing"]} rows={[["Before DISTINCT ON", "Latest completed order each", "Those with no completed order"], ["After DISTINCT ON", "Latest order, if completed", "Those whose newest is pending"], ["No status filter", "Latest order of any kind", "None with at least one order"], ["Date filter before", "Latest order inside the window", "Those inactive in the window"]]} />
+
+<Callout type="tip" title="Always add a tie breaker">
+  Dates alone rarely guarantee a unique winner. Ending the ordering with id descending makes every run choose the same row, which tests and readers appreciate.
+</Callout>
+
+## Sorting the final result for readers
+
+DISTINCT ON ordering serves selection, not presentation. Results arrive grouped by customer because the ordering demands it. Readers usually want newest activity first instead.
+
+Wrap the query and sort outside. The inner query picks one row per customer. The outer query orders those winners by date descending for a recent activity list.
+
+```sql
+SELECT *
+FROM (
+  SELECT DISTINCT ON (customer_id)
+    customer_id, id AS order_id, created_at, status, total
+  FROM orders
+  ORDER BY customer_id, created_at DESC, id DESC
+) AS latest
+ORDER BY created_at DESC;
+```
+
+That two layer shape stays readable. Each layer has one job, and reviewers can test them separately. Resist merging presentation sorting into the selection ordering, because the leftmost rule forbids it anyway.
+
+Limiting also belongs outside. Top ten recently active customers means sort winners, then limit. Limiting inside would cut groups before winners were chosen correctly.
+
+Grouping reading in {{link:BLG-10232}} supports this layered thinking. SQL tips in {{link:BLG-10034}} encourage small composable queries. Both habits keep reporting SQL maintainable.
+
+## Performance and index support
+
+The query sorts orders by customer and date. An index on customer, then date descending, then id descending matches that ordering. PostgreSQL can then walk the index and pick first rows with little sorting.
+
+Without such an index, the database sorts the table each run. Small tables forgive that easily. Large order histories deserve the index, especially when dashboards run the query often.
+
+Measure before and after in your own database. Query plans show whether sorting disappeared. Index claims without plan evidence are guesses, however plausible they sound.
+
+Write costs matter too. Every index slows inserts slightly. An orders table with heavy insert traffic should carry only indexes that real queries use.
+
+Database comparison reading in {{link:BLG-10192}} notes PostgreSQL strengths for analytical queries. DISTINCT ON is one such strength. Using it well includes supporting it with the right index.
+
+## Window functions as the portable alternative
+
+A window function approach numbers rows within each customer group. Filtering to row number one keeps the same winners. The SQLite stand in earlier used exactly that shape.
+
+Window functions travel across databases. They also extend naturally to second latest or top three per customer. DISTINCT ON only ever keeps the first row per group.
+
+Choose DISTINCT ON for concise PostgreSQL reporting. Choose window functions for portability or richer ranking. Both express the same idea, so the decision is about context, not correctness.
+
+Document database contrast in {{link:BLG-10067}} shows a different data model entirely. Latest per group questions are where relational ordering shines. Recognising that fit guides database choices early.
+
+## Latest order with a minimum value
+
+Sometimes the question adds a condition, such as latest order above a value threshold. That condition belongs before winner selection, because it defines which orders compete. The winner is then the newest qualifying order per customer.
+
+Contrast that with finding latest orders, then keeping only expensive winners. Customers whose newest order is small disappear, even if an older large order exists. The two queries look similar and answer different business questions.
+
+Write the question in plain words above the query as a comment. Future editors then see the intended meaning before touching filter placement. Reporting SQL without stated intent invites silent changes.
+
+Test both placements on sample data once. Seeing different customer lists makes the distinction memorable. That small experiment prevents a whole class of dashboard arguments later.
+
+Keep sample data for that experiment in your project tests. A tiny table with known winners guards the query against later edits. When someone moves a filter, failing expectations reveal the meaning change immediately.
+
+## Common mistakes
+
+### 1. Ordering by date before customer
+
+The distinct column must lead the ordering. Date first breaks the PostgreSQL rule and errors. Customer first, then date descending, is the required shape.
+
+### 2. Forgetting the tie breaker
+
+Same day orders then resolve unpredictably. End ordering with id descending. Stable winners make reports trustworthy.
+
+### 3. Filtering after picking winners by accident
+
+Placement changes the business question. Decide whether pending newest orders hide customers. Put the filter where the meaning matches.
+
+### 4. Sorting for presentation inside the query
+
+Selection ordering cannot double as display order. Wrap the query and sort outside. Each layer then does one clear job.
+
+### 5. Expecting DISTINCT ON in other databases
+
+The feature belongs to PostgreSQL. Portable code needs window functions instead. Check your target database before choosing syntax.
+
+## Practice tasks
+
+Write sample orders for three customers, including one same day tie. Predict the winner for each customer by hand. Name the tie breaker effect explicitly.
+
+Next, rewrite the question as latest completed order per customer. Decide where the status filter belongs. Explain which customers disappear and why.
+
+Finally, wrap your query for a recent activity list. Sort winners by date and limit to five. Confirm selection logic stayed untouched inside.
+
+## Go deeper
+
+Read the official PostgreSQL SELECT reference: [PostgreSQL SELECT](https://www.postgresql.org/docs/current/sql-select.html)
+
+Read the official PostgreSQL window functions reference: [PostgreSQL window functions](https://www.postgresql.org/docs/current/functions-window.html)
+
+Then revisit {{link:BLG-10234}} for subquery alternatives and the course {{link:CRS-0032}} for SQL practice. Run DISTINCT ON against sample data and verify the tie behaviour yourself.
+
+## Frequently asked questions
+
+**What does DISTINCT ON keep from each group?**
+
+It keeps the first row for each distinct value of the listed columns. Your ordering decides which row counts as first in every group.
+
+**Why must the ordering start with the customer column?**
+
+PostgreSQL requires the distinct columns to match the leftmost ordering columns. That rule lets the database pick the first row per customer reliably.
+
+**How do you break ties between same day orders?**
+
+Add the order id as a final ordering term, descending. The newest inserted order then wins consistently on every run of the query.
+
+**Is DISTINCT ON available in other databases?**
+
+It is a PostgreSQL feature. Other databases use window functions or joins to pick the latest row per group instead.
+
+**When should you prefer a window function?**
+
+Prefer window functions when you need the second or third row too, or when the query must run on several database systems unchanged.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

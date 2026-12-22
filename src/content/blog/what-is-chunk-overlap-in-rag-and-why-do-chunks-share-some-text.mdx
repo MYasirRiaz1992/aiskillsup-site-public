@@ -1,0 +1,196 @@
+---
+id: BLG-12726
+title: "What is chunk overlap in RAG and why do chunks share some text?"
+slug: what-is-chunk-overlap-in-rag-and-why-do-chunks-share-some-text
+description: "Chunk overlap repeats the end of one chunk at the start of the next, so sentences on a boundary stay findable. See the character counts for both ways."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+articleType: "What is"
+topics: ["chunk overlap", "RAG chunking", "text splitting", "retrieval"]
+entities: ["chunk overlap", "RAG", "LlamaIndex", "embeddings"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "chunk overlap rag shared text explained"
+level: Beginner
+readingMinutes: 8
+checkedOn: 2026-12-15
+faq:
+  - q: "What is chunk overlap in one sentence?"
+    a: "It is the repeated text shared between neighbouring chunks, taken from the end of one chunk and the start of the next."
+  - q: "How much overlap should you use?"
+    a: "Start with a modest share of the chunk size, then test retrieval on real questions. The best value depends on your documents."
+  - q: "Does overlap make search results duplicate?"
+    a: "It can return near identical chunks. Many systems deduplicate or merge results before building the answer prompt."
+  - q: "Is overlap needed if you split on headings?"
+    a: "Less often. Clean section boundaries reduce cut sentences, but long sections still need splitting and may benefit from some overlap."
+  - q: "What does overlap cost?"
+    a: "More chunks to embed and store, plus more repeated text in prompts. The worked example stores 422 characters for a 302 character page."
+---
+
+Chunk overlap means neighbouring chunks share some text: the end of one chunk repeats at the start of the next. In RAG, documents are split into chunks before search, and a sentence cut in half at a boundary can become impossible to find. Overlap gives that sentence a second home where it sits whole inside one chunk.
+
+This article splits a short invented help page with and without overlap and counts the characters in Python. The page text is sample data written for the article. No embedding model, vector database or live retrieval was run, so the search story is explained from the chunk contents themselves.
+
+The course {{link:CRS-0022}} covers language models and retrieval ideas. Read {{link:BLG-10170}} for RAG itself, {{link:BLG-10169}} for embeddings, and {{link:BLG-10175}} for vector databases, the three pieces overlap sits between.
+
+<KeyFacts facts={[
+  { label: "Chunk", value: "A slice of a document stored for search" },
+  { label: "Overlap", value: "Text repeated between neighbouring chunks" },
+  { label: "Problem solved", value: "Sentences cut at chunk boundaries" },
+  { label: "Toy page", value: "302 characters of invented help text" },
+  { label: "No overlap", value: "3 chunks, 302 stored characters" },
+  { label: "Overlap 40", value: "4 chunks, 422 stored characters" },
+]} />
+
+## Why documents are chunked at all
+
+RAG answers questions from your own documents. The system first splits each document into chunks. Each chunk is turned into an embedding, a list of numbers that captures meaning, and stored in a vector database. When a question arrives, the system embeds the question, finds the closest chunks and passes them to the model as evidence. The context window article {{link:BLG-12723}} explains why you cannot simply paste every document into every prompt.
+
+Chunk size is a tradeoff, explored in {{link:BLG-10526}}. Small chunks match questions precisely but may lack context. Large chunks carry context but match many questions weakly and waste prompt space. A chunk should hold one coherent idea with enough surrounding words to make sense alone. The chunk basics in {{link:BLG-10927}} and the overlap sizing discussion in {{link:BLG-11529}} go further.
+
+Splitting is usually done by a text splitter. Tools such as LlamaIndex node parsers and LangChain text splitters offer chunk size and overlap settings, and their documentation describes options for respecting sentence and paragraph boundaries where possible. Exact parameter names differ by tool and version, so check the current docs for yours.
+
+## The boundary problem
+
+A fixed size splitter cuts wherever the character count runs out. It does not know where sentences end. Sooner or later a cut lands mid sentence. The first half ends one chunk and the second half starts the next. Neither chunk contains the full statement.
+
+Search then struggles. A question about that statement embeds close to the complete idea, but no stored chunk holds the complete idea. Each half matches weakly. The system may retrieve a different chunk entirely, and the model answers without the key fact, or fills the gap from general knowledge. The failure looks like a model problem. It started as a splitting problem.
+
+Overlap fixes the geometry. Each new chunk starts a little before the previous chunk ended. The repeated stretch is the overlap. A sentence straddling the old boundary now appears whole inside the next chunk, because that chunk began earlier. Retrieval gets a fair chance to find it.
+
+<Callout type="tip" title="Overlap is insurance for boundaries">
+  You pay a little storage and embedding cost on every chunk. In return, no sentence depends on a single lucky cut to stay findable.
+</Callout>
+
+## Worked example: one help page, two ways
+
+Here is the invented help page. It has 302 characters. The key sentence, Keep the receipt and the original box for every return, runs from character 84 to character 139. Split the page into 120 character chunks, first with no overlap, then with an overlap of 40 characters.
+
+```python
+text = ("Refunds open on the delivery date. Unused items can be returned "
+        "within thirty days. Keep the receipt and the original box for "
+        "every return. Damaged items follow a different path. Photograph "
+        "the damage within seven days. Support then sends a prepaid label. "
+        "Refund money lands five days after inspection.")
+sentence = "Keep the receipt and the original box for every return."
+
+def chunk(size, overlap):
+    pieces = []
+    start = 0
+    while start < len(text):
+        end = min(start + size, len(text))
+        pieces.append((start, end))
+        if end == len(text):
+            break
+        start = end - overlap
+    return pieces
+
+for overlap in (0, 40):
+    pieces = chunk(120, overlap)
+    stored = sum(end - start for start, end in pieces)
+    whole = [p for p in pieces if sentence in text[p[0]:p[1]]]
+    print("overlap", overlap, "chunks", len(pieces),
+          "stored", stored, "whole sentence in", whole)
+```
+
+Running that code prints the exact result below.
+
+```text
+overlap 0 chunks 3 stored 302 whole sentence in []
+overlap 40 chunks 4 stored 422 whole sentence in [(80, 200)]
+```
+
+With no overlap, the chunks cover characters 0 to 120, 120 to 240 and 240 to 302. The key sentence runs from 84 to 139, so the cut at 120 slices it. The first chunk ends mid sentence, around the words original bo. The second chunk begins with the leftover fragment. No chunk holds the whole sentence, exactly as the empty list reports.
+
+With an overlap of 40, the second chunk starts at character 80 instead of 120. It covers 80 to 200, and the full sentence from 84 to 139 sits inside it. A question about receipts and boxes now has a chunk that states the complete rule. The cost is visible too. Four chunks store 422 characters for a 302 character page, which is 120 extra characters, about 40 percent more storage for this tiny case.
+
+<DataTable
+  caption="Character counts for the invented help page split two ways"
+  columns={["Setting", "Chunks", "Stored characters", "Key sentence whole"]}
+  rows={[
+    ["Size 120, overlap 0", "3", "302", "Nowhere"],
+    ["Size 120, overlap 40", "4", "422", "In chunk covering 80 to 200"],
+    ["Extra cost of overlap", "1 more chunk", "120 more characters", "Boundary sentence saved"],
+  ]}
+/>
+
+Real splitters are smarter than this fixed cut. Many try paragraph breaks first, then sentence breaks, then words, and only cut mid word as a last resort. That reduces boundary damage before overlap enters the picture. Overlap then covers the remaining risk, especially in long unbroken passages. The toy uses a blunt cut so the rescue is easy to count.
+
+## Choosing an overlap size
+
+A common starting point is an overlap around a tenth to a fifth of the chunk size. Treat that as a first experiment, not a rule. Documents with long sentences and dense cross references may need more. Clean structured documents split on headings may need little or none.
+
+Measure with real questions. Build a small set of questions whose answers you know, including some that target boundary sentences. Check whether the right chunk is retrieved with each setting. Retrieval quality you can observe beats settings copied from a blog, including this one. Cosine similarity, the usual closeness score, is explained in {{link:BLG-10527}}.
+
+Watch the side effects. Overlap multiplies near duplicate chunks. A search may return the same passage twice and crowd out other evidence. Deduplicate by source and position, or merge overlapping results before prompting. Citations, covered in {{link:BLG-12727}}, also need care so the same source is not listed twice for one fact.
+
+## Overlap and its neighbours
+
+Parent document retrieval, covered in {{link:BLG-12126}}, attacks the same context problem from another angle. It searches small chunks but returns the larger parent section. Overlap and parent retrieval can combine, but each adds complexity. Add one, measure, then decide whether the second earns its place.
+
+Embedding choice matters as well, as {{link:BLG-11128}} discusses. A weak embedding model will miss boundary sentences no matter how generous the overlap is. Fix the weakest link in the chain first, and use retrieval tests to find it.
+
+## Testing whether overlap helps your documents
+
+Do not adopt overlap on faith. Build a small retrieval test from your own documents and let it decide. The test needs questions with known answers and a record of which passage should be found. Twenty to fifty questions cover the main document types in most small systems.
+
+Write questions the way users write them, not the way documents phrase things. Include at least a few questions whose answers sit near section boundaries, since those are the cases overlap exists to save. Include some questions with no answer in the documents, so you can see whether retrieval returns weak matches that invite invention. The citations discipline in {{link:BLG-12727}} then has something honest to attach to.
+
+Run the test at several settings. Try no overlap, a small overlap and a larger one, keeping chunk size fixed so the comparison is clean. For each question, record whether the needed passage appears in the top few retrieved chunks. That hit rate is your headline number. Also record how often duplicate passages crowd the results, since that is the main cost of generous overlap.
+
+Then change chunk size and repeat, because size and overlap interact. A larger chunk with modest overlap may beat a small chunk with heavy overlap on both hit rate and storage. The chunk size guide in {{link:BLG-10526}} frames that tradeoff, and cosine similarity in {{link:BLG-10527}} explains the scoring underneath.
+
+Keep the test set when settings are chosen. Documents change, embedding models change and splitters get upgraded. Rerunning the same questions after each change catches regressions that casual chatting would miss. Retrieval quality is a measured property of your pipeline, not a vibe.
+
+## Common mistakes
+
+### Setting overlap larger than the chunk
+
+Overlap must stay smaller than chunk size. At or beyond it, the splitter cannot advance properly and may loop or explode the chunk count. Sanity check both numbers together.
+
+### Copying settings without testing
+
+Chunk size and overlap interact with your document style. Settings tuned for legal contracts may fail on support tickets. Test on your own questions.
+
+### Ignoring duplicate results
+
+Overlapping chunks can fill the result list with copies of one passage. Deduplicate before the prompt so varied evidence survives.
+
+### Splitting on characters when structure exists
+
+Headings, sections and paragraphs are free boundary signals. Use them first. Overlap is for the cuts you cannot avoid, not a replacement for structure.
+
+### Forgetting the storage and prompt cost
+
+Every overlapped character is embedded, stored and possibly sent to the model. At large scale the extra share is a real bill. Size it deliberately.
+
+## Go deeper
+
+Read the LlamaIndex guide to node parsers and chunking: [Node parsers in LlamaIndex](https://developers.llamaindex.ai/python/framework/module_guides/loading/node_parsers/modules/)
+Read the original RAG paper abstract: [Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks](https://arxiv.org/abs/2005.11401)
+Then size your chunks with {{link:BLG-10526}} and attach sources to answers with {{link:BLG-12727}}.
+
+## Frequently asked questions
+
+**What is chunk overlap in one sentence?**
+
+It is the repeated text shared between neighbouring chunks, taken from the end of one chunk and the start of the next.
+
+**How much overlap should you use?**
+
+Start with a modest share of the chunk size, then test retrieval on real questions. The best value depends on your documents.
+
+**Does overlap make search results duplicate?**
+
+It can return near identical chunks. Many systems deduplicate or merge results before building the answer prompt.
+
+**Is overlap needed if you split on headings?**
+
+Less often. Clean section boundaries reduce cut sentences, but long sections still need splitting and may benefit from some overlap.
+
+**What does overlap cost?**
+
+More chunks to embed and store, plus more repeated text in prompts. The worked example stores 422 characters for a 302 character page.

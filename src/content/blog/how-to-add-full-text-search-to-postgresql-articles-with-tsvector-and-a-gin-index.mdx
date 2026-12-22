@@ -1,0 +1,231 @@
+---
+id: BLG-12868
+title: "How to Add Full Text Search to PostgreSQL Articles with tsvector and a GIN Index"
+slug: how-to-add-full-text-search-to-postgresql-articles-with-tsvector-and-a-gin-index
+description: "Add full text search to PostgreSQL articles with tsvector and a GIN index, ranking two word matches and checking the query plan first."
+category: "Web Development"
+subcategory: "Databases"
+articleType: "Tutorial"
+topics: ["postgresql full text search", "tsvector", "gin index", "search ranking"]
+entities: ["tsvector", "tsquery", "GIN index", "ts_rank"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "postgresql full text search tsvector gin index articles"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is a tsvector in plain words?"
+    a: "It is a prepared list of the meaningful words in a document, reduced to their base forms. PostgreSQL matches searches against that list instead of scanning raw text."
+  - q: "Why not search with LIKE and wildcards?"
+    a: "LIKE scans text for a pattern and understands nothing about words. Full text search matches whole words, handles word forms and can rank results by relevance."
+  - q: "What does the GIN index do here?"
+    a: "It maps each word to the articles containing it, so a search jumps straight to matching rows. Without it, every search scans the whole articles table."
+  - q: "How are title matches ranked above body matches?"
+    a: "You weight the title part of the vector more heavily when building it. Ranking then scores title matches higher, so the obvious article rises first."
+  - q: "Does the vector update when an article changes?"
+    a: "A generated column recomputes the vector whenever the title or body changes. The search data can then never drift away from the article text."
+---
+To add full text search to PostgreSQL articles, turn each title and body into a `tsvector`, match reader queries against it with a `tsquery`, rank the matches, and add a GIN index so the search stays fast as the table grows. The database you already run becomes the search engine. No separate search service needs installing, syncing or paying for.
+
+The starting point for many sites is a LIKE search with wildcards around the typed word. That works on a small table and disappoints quickly. It matches letters inside unrelated words, it cannot rank results, and it scans every article on every search. Full text search is the built in answer to all three problems.
+
+The course {{link:CRS-0032}} covers SQL in depth. Relational databases are explained in {{link:BLG-10066}}, choosing a database sits in {{link:BLG-10065}}, and grouping results is covered in {{link:BLG-10232}}.
+
+<KeyFacts facts={[
+  { label: "Document form", value: "tsvector of prepared words" },
+  { label: "Query form", value: "tsquery from reader text" },
+  { label: "Match operator", value: "The double at sign operator" },
+  { label: "Ranking", value: "ts_rank scores each match" },
+  { label: "Index type", value: "GIN over the vector column" },
+  { label: "Title weight", value: "Higher than body weight" },
+]} />
+
+## How full text search thinks about text
+
+Full text search prepares text before anyone searches it. The title and body are split into words, common filler words are dropped, and remaining words are reduced to base forms. Caching, cached and caches all reduce toward the same root, so a search for one form finds articles using another.
+
+The prepared form is the `tsvector`. The reader side mirrors it: typed text becomes a `tsquery`, prepared the same way. Matching then compares prepared words with prepared words, which is why word forms stop mattering and why ranking is possible at all.
+
+A PostgreSQL server is not available in the writing workspace, so no server output was captured here. The SQL follows the official PostgreSQL documentation and is labelled as documented shape, and any query plan shown is a sample shaped like the documentation. The matching and ranking logic was proved with a small Python mirror in the worked example, which ran for real.
+
+Searching text with LIKE and wildcards is covered in {{link:BLG-10623}}. Comparing that approach with this one shows exactly what the vector buys you.
+
+## Adding the vector column
+
+Store the vector in its own column, generated from the title and body. A generated column recomputes itself whenever the source text changes, so editors can never update an article and forget its search data. Weight the title higher than the body while building it, because a title match means more.
+
+```sql
+ALTER TABLE articles
+ADD COLUMN search_vector tsvector
+GENERATED ALWAYS AS (
+  setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+  setweight(to_tsvector('english', coalesce(body, '')), 'B')
+) STORED;
+```
+
+Read the pieces in order. The `to_tsvector` call prepares text using the english configuration, which knows the filler words and word forms for English. The `setweight` call marks title words with the top weight and body words with the next weight down. The double pipe joins the two prepared lists into one vector per article.
+
+The coalesce guard turns a missing title or body into empty text instead of null. A null vector would make the article unfindable, which is a silent failure. Empty text keeps the row searchable on whichever part exists.
+
+Choose the language configuration that matches your articles. English rules applied to another language drop the wrong words and mangle word forms. The configuration name is a small choice with large effects on result quality.
+
+What a database index is in general sits in {{link:BLG-10267}}. The GIN index added later in this tutorial is a specialised member of that family.
+
+<DataTable caption="Full text search pieces and their jobs" columns={["Piece", "Job", "Example in this tutorial"]} rows={[["tsvector", "Prepared words of one article", "Title and body, weighted"], ["tsquery", "Prepared words of the search", "Two typed words combined"], ["Match operator", "Tests vector against query", "Keeps only matching articles"], ["ts_rank", "Scores each match", "Orders best results first"], ["GIN index", "Word to articles map", "Avoids scanning every row"]]} />
+
+## Searching and ranking
+
+The search query converts reader text with `plainto_tsquery`, which treats the input as plain words and requires all of them. That is the safe choice for a search box, because readers type words, not query syntax. The match operator keeps articles whose vector satisfies the query, and `ts_rank` orders them.
+
+```sql
+SELECT id, title,
+       ts_rank(search_vector, query) AS score
+FROM articles, plainto_tsquery('english', 'product cache') AS query
+WHERE search_vector @@ query
+ORDER BY score DESC
+LIMIT 10;
+```
+
+Two habits protect this query in real use. Pass the reader text as a bound parameter from your application, never glued into the SQL string, so typed text can never become SQL. And keep the limit, because a search box showing ten strong results beats one dumping four hundred weak ones.
+
+Ranking rewards articles where the search words appear often and in heavily weighted places. A title containing both words outranks a body mentioning them once in passing. That ordering is what readers experience as search quality, far more than raw match count.
+
+<Callout type="tip" title="Weight the title before you tune anything else">
+  Most disappointing search results are ranking problems, not matching problems. Title weight is the single strongest lever. Set it first, test with real reader phrases, and only then consider finer tuning.
+</Callout>
+
+## Worked example: three articles and a two word query
+
+Imagine three articles about caching and products, searched with the words caching and product. The matching logic is plain text handling, so a small mirror of it was run in Python for this article. The mirror is a labelled stand in: it counts title matches at triple weight and body matches at single weight, without word form reduction.
+
+```python
+import re
+articles = [
+    (1, "Caching product data", "Tags clear cached pages after an edit."),
+    (2, "Product search filters", "Filter products by category and search text."),
+    (3, "Cache headers explained", "Browser caching uses headers and expiry rules."),
+]
+def tokens(text):
+    return set(re.findall(r"[a-z]+", text.lower()))
+query = tokens("caching product")
+print("query:", "caching product", sorted(query))
+scored = []
+for aid, title, body in articles:
+    score = 3 * len(query & tokens(title)) + len(query & tokens(body))
+    scored.append((score, aid, title))
+for score, aid, title in sorted(scored, reverse=True):
+    print(aid, title, "score", score)
+```
+
+The output was exactly this.
+
+```text
+query: caching product ['caching', 'product']
+1 Caching product data score 6
+2 Product search filters score 3
+3 Cache headers explained score 1
+```
+
+Read the ranking as the design working. The article with both words in its title scores highest and leads. The product filters article matches one title word and follows. The headers article matches only in its body and trails. That order matches what a reader typing those words almost certainly wants.
+
+The mirror also exposes its own limit. It treats caching and cache as different words, so the headers article earns nothing for its title. PostgreSQL with the english configuration reduces both toward a shared root, which is precisely the behaviour the mirror cannot show. Knowing where the stand in stops is part of trusting it.
+
+## Adding the GIN index after checking the plan
+
+Without an index, every search scans every article vector. On a small table that is fine, and it is worth seeing before fixing. Run the search with EXPLAIN on your own database and read whether the plan scans the table or uses an index. A sample plan shaped like the documentation looks like this, and it is labelled as a sample, not captured output.
+
+```text
+Seq Scan on articles
+  Filter: (search_vector @@ query)
+```
+
+A sequential scan on a growing articles table is the signal to index. The GIN index maps each prepared word to the articles containing it, so the database jumps to candidate rows instead of reading all of them.
+
+```sql
+CREATE INDEX articles_search_vector_idx
+ON articles USING GIN (search_vector);
+```
+
+Run EXPLAIN again after creating the index. The plan should show a bitmap index scan using the new index, again as a shape to look for on your own server rather than output quoted from here. If the table is tiny, the planner may still prefer a scan, because scanning a handful of rows is genuinely cheaper. That choice is correct, not a failure.
+
+Build the index before the table grows painful, not after. Index creation on a large table takes time and locks writes in its plain form. The concurrent form avoids the write lock and suits production tables. Either way, the index then maintains itself as articles change, beside the generated column doing the same for vectors.
+
+When to add an index in general is covered in {{link:BLG-10665}}. Speeding up a slow query step by step sits in {{link:BLG-11029}}.
+
+## Testing search like a reader
+
+Test with phrases readers plausibly type, not with words copied from your titles. Search a word form variant, such as caching against an article titled with cache, and confirm the article appears. Search two words where only one article holds both, and confirm it leads the results.
+
+Test the empty and nonsense cases too. A search box given blank text or gibberish should show a friendly no results message, never an error page. The plain text query conversion handles odd input gracefully, and your interface should match that grace.
+
+Finally, edit an article title and search for the new word at once. The generated column and the index should make the change findable immediately, with no manual reindexing step. That instant agreement between text and search is the operational prize of this design.
+
+## Highlighting matches in results
+
+Ranked titles alone sometimes leave readers unsure why an article matched. PostgreSQL can produce a highlighted snippet from the body around the matching words, which shows the context that earned the result its place. A short snippet under each title turns a list of guesses into a list of evidence.
+
+Keep snippets short and escape them like any other article text before display. The highlighting markup comes from the database function, while the words inside come from your articles, so treat the combination with the same care as rendering article content anywhere else.
+
+## When a dedicated search service earns its place
+
+Built in search covers a large share of article sites honestly. A dedicated service earns consideration when readers need typo tolerance, faceted filtering across many fields, or ranking tuned by click behaviour. Those are product features, not database failures, and naming them plainly keeps the decision grounded.
+
+Until those needs arrive, the vector column and GIN index keep search inside the system you already back up, monitor and understand. One less service to sync means one less way for search results to disagree with the articles readers open.
+
+## Common mistakes
+
+### 1. Searching raw text with LIKE instead
+
+Pattern matching inside words returns noise and cannot rank. Prepare vectors and match whole prepared words instead.
+
+### 2. Building the vector by hand in application code
+
+Hand built vectors drift when an update path forgets them. A generated column recomputes on every change by construction.
+
+### 3. Forgetting the GIN index as the table grows
+
+Searches scan every article and slow down with each new post. Check the plan, then add the index before it hurts.
+
+### 4. Weighting title and body the same
+
+Body mentions then compete with title matches, and obvious results sink. Weight the title higher from the start.
+
+### 5. Gluing reader text into the SQL string
+
+Typed text must travel as a bound parameter. String building invites broken queries and injection, while parameters keep text as text.
+
+## Go deeper
+
+Read the search introduction: [Full text search in the PostgreSQL docs](https://www.postgresql.org/docs/current/textsearch.html)
+
+Read the index guide: [Text search indexes in the PostgreSQL docs](https://www.postgresql.org/docs/current/textsearch-indexes.html)
+
+Read the controls guide: [Controlling text search in the PostgreSQL docs](https://www.postgresql.org/docs/current/textsearch-controls.html)
+
+Continue with {{link:CRS-0032}}, {{link:BLG-10623}} and {{link:BLG-10267}}. Practise by adding the generated vector column to a small articles table, running a two word ranked search, checking the plan, and adding the GIN index to watch the plan change.
+
+## Frequently asked questions
+
+**What is a tsvector in plain words?**
+
+It is a prepared list of the meaningful words in a document, reduced to their base forms. PostgreSQL matches searches against that list instead of scanning raw text.
+
+**Why not search with LIKE and wildcards?**
+
+LIKE scans text for a pattern and understands nothing about words. Full text search matches whole words, handles word forms and can rank results by relevance.
+
+**What does the GIN index do here?**
+
+It maps each word to the articles containing it, so a search jumps straight to matching rows. Without it, every search scans the whole articles table.
+
+**How are title matches ranked above body matches?**
+
+You weight the title part of the vector more heavily when building it. Ranking then scores title matches higher, so the obvious article rises first.
+
+**Does the vector update when an article changes?**
+
+A generated column recomputes the vector whenever the title or body changes. The search data can then never drift away from the article text.

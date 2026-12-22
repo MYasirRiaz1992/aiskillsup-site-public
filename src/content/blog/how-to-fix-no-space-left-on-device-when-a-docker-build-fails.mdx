@@ -1,0 +1,230 @@
+---
+id: BLG-12890
+title: "How to Fix \"no space left on device\" When a Docker Build Fails"
+slug: how-to-fix-no-space-left-on-device-when-a-docker-build-fails
+description: "Fix a Docker build that fails with no space left on device by checking disk use first, then pruning images and build cache in a safe order."
+category: "Troubleshooting and Fixes"
+subcategory: "Tool Problems"
+articleType: "Fix an error"
+topics: ["docker disk space", "docker prune", "build cache cleanup"]
+entities: ["docker system df", "image prune", "builder prune", "volume prune"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "docker build no space left on device prune"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does no space left on device mean during a Docker build?"
+    a: "It means the disk Docker writes to is full. The build cannot save a new layer, image or cache entry, so it stops with that message."
+  - q: "Which command shows how much space Docker is using?"
+    a: "Run docker system df. It reports space for images, containers, local volumes and build cache, and shows how much of each is reclaimable."
+  - q: "Is docker system prune safe to run?"
+    a: "It removes stopped containers, unused networks, dangling images and build cache. It does not remove volumes unless you add the volumes flag, which can delete data."
+  - q: "Should I prune Docker volumes to free space?"
+    a: "Only after checking what each volume holds. Volumes often store database data, and deleting one can remove that data for good."
+  - q: "Why does the disk fill up again after pruning?"
+    a: "Every build adds layers and cache entries. Old images from earlier builds stay until you remove them, so regular checks keep the disk under control."
+---
+When a Docker build fails with "no space left on device", the disk Docker writes to is full, and the build cannot save its next layer. The fix is to inspect first, then free space in a safe order: unused images and build cache first, volumes last and only with care. Docker is not installed in the writing workspace, so the Docker commands here follow the official Docker documentation, and the disk check logic was proved with real bash commands in a practice folder.
+
+This error surprises people because the project folder looks small. The weight sits elsewhere. Every image you built or pulled, every stopped container and every build cache entry lives in Docker storage. Weeks of builds can quietly hold many gigabytes that no project folder shows.
+
+The course {{link:CRS-0013}} covers the terminal skills used here. What Docker is sits in {{link:BLG-10136}}, containers compared with virtual machines are covered in {{link:BLG-10137}}, and a related install failure is explained in {{link:BLG-10090}}.
+
+<KeyFacts facts={[
+  { label: "Error meaning", value: "The disk Docker writes to is full" },
+  { label: "First check", value: "docker system df" },
+  { label: "Safe first targets", value: "Unused images and build cache" },
+  { label: "Dangerous target", value: "Volumes, which can hold database data" },
+  { label: "Practice disk check", value: "df and du run for real in bash" },
+  { label: "Golden rule", value: "Inspect first, delete in a safe order" },
+]} />
+
+## What the error is really telling you
+
+A Docker build writes as it goes. Each instruction in your Dockerfile can create a new layer, and layers are stored on disk. The build also writes cache entries so later builds can reuse finished steps.
+
+When the disk has no room for the next write, the operating system refuses it. Docker reports that refusal as "no space left on device". The message names the symptom, not the cause. Your Dockerfile may be perfectly fine.
+
+Two different disks can be full. The host disk itself may be full of unrelated files. Or Docker storage may hold so much old material that it filled the host disk. The checks below separate those two cases, so you delete the right thing.
+
+Checking disk space on a Linux server in general is covered in {{link:BLG-10795}}. Measuring one folder with du is explained in {{link:BLG-12642}}.
+
+## Step one: inspect before you delete anything
+
+Start with the host disk, then ask Docker what it holds. The host check tells you how much room exists in total. The Docker check tells you how much of the used space belongs to Docker, and how much of that is reclaimable.
+
+```bash
+df -h
+docker system df
+```
+
+The first command prints each filesystem with its size, used space and available space. Look at the filesystem that holds your home folder or the Docker data directory. If available space is near zero, you have confirmed the problem.
+
+The second command is the important one. According to the Docker documentation, it reports images, containers, local volumes and build cache, with a reclaimable column for each. Reclaimable means Docker believes that space can be freed without touching anything in use. That column is your shopping list, in safe order.
+
+For a deeper look, the verbose form lists individual images and containers with their sizes. That helps when one old project image is holding most of the space and you want its exact name before removing it.
+
+```bash
+docker system df -v
+```
+
+Images and containers as concepts are explained in {{link:BLG-10373}}. Running your first container step by step is covered in {{link:BLG-10372}}.
+
+<DataTable caption="Docker storage areas and how safe each is to prune" columns={["Area", "What it holds", "Prune safety"]} rows={[["Build cache", "Saved build steps for reuse", "Safe, later builds just run slower once"], ["Dangling images", "Untagged layers no image points to", "Safe, nothing references them"], ["Unused images", "Tagged images no container uses", "Usually safe, you can pull or rebuild them"], ["Stopped containers", "Finished containers and their writable layers", "Check first, logs and files inside are lost"], ["Volumes", "Persistent data such as databases", "Dangerous, deleting can remove real data"]]} />
+
+## Step two: free build cache and unused images
+
+Build cache is the safest large target. It exists only to make rebuilds faster. Deleting it costs you one slower build, nothing more. The builder prune command removes cache entries, and the documentation notes that it asks for confirmation before deleting.
+
+```bash
+docker builder prune
+```
+
+Dangling images come next. These are layers left behind when an image was rebuilt and its tag moved to the new version. Nothing points at them, so removing them cannot break a named image.
+
+```bash
+docker image prune
+```
+
+If you need more room, the stronger form removes every image that no container is using, tagged or not. Read the list it prints before you confirm. An image you pulled for a project you will return to next week will need a fresh pull, which is annoying but not data loss.
+
+```bash
+docker image prune -a
+```
+
+The all in one command, docker system prune, combines several of these cleanups. By default it removes stopped containers, unused networks, dangling images and build cache. It does not remove volumes unless you pass the volumes flag. That default is a sensible safety line, and this article recommends staying on the safe side of it.
+
+```bash
+docker system prune
+```
+
+<Callout type="warning" title="Volumes are data, not clutter">
+  A volume can hold your database, uploaded files or any data a container must keep. Pruning volumes can delete that data permanently, with no undo. Inspect every volume first, back up anything that matters, and treat volume cleanup as a last resort.
+</Callout>
+
+## Worked example: proving the disk check logic in bash
+
+Docker is not installed in the writing workspace, so no Docker output is quoted here. Instead, the inspection logic was proved in a practice folder with real files. Three files stood in for image layers, build cache and notes, sized about three megabytes, one and a half megabytes and half a megabyte.
+
+The host check and the folder checks ran for real in bash.
+
+```bash
+df -h .
+du -sh practice/images
+du -sh practice/cache
+du -sh practice
+```
+
+The output was exactly this, trimmed to the lines that matter.
+
+```text
+tmpfs           512M   37M  476M   8% /tmp
+2.9M	practice/images
+1.5M	practice/cache
+4.8M	practice
+```
+
+Read the output the same way you would read Docker numbers. The df line shows total size, used space, available space and the percentage used. The du lines show which folder holds the weight. Here images hold the most, cache holds the next most, and the whole practice folder is under five megabytes.
+
+That ordering habit is the whole skill. Measure the whole disk, measure the parts, then delete the largest safe part first. On a real machine, docker system df plays the du role for Docker storage, and its reclaimable column tells you which parts are safe to remove.
+
+Disk checks before a backup fails are covered in {{link:BLG-12582}}. Navigating the Linux file system from the terminal is explained in {{link:BLG-10371}}.
+
+## Step three: containers and volumes, with care
+
+Stopped containers hold a writable layer and their logs. Removing one deletes anything written inside it that was not stored in a volume. If a stopped container is your only copy of some output, copy that output out before pruning.
+
+List containers, including stopped ones, and read the names and ages before you remove anything.
+
+```bash
+docker container ls -a
+docker container prune
+```
+
+Volumes deserve the slowest treatment. List them, inspect the ones you do not recognise, and check which project created each one. A volume named after a database service almost certainly holds data you care about.
+
+```bash
+docker volume ls
+docker volume prune
+```
+
+Only run the prune after that inspection, and only when you are sure the unused volumes hold nothing needed. If space is still short after cache and image cleanup, growing the disk or moving Docker storage is often safer than deleting volumes under pressure.
+
+Docker Compose, which creates named volumes for projects, is explained in {{link:BLG-10585}}. Docker compared with Kubernetes is covered in {{link:BLG-10198}}.
+
+## Why the disk filled up, and how to slow it down
+
+Builds accumulate. Each code change creates new layers, and the old layers stay as dangling images until pruned. Base images update, and the old versions stay too. Cache grows with every distinct build step.
+
+A few habits slow the growth. Use a small base image where you can. Combine related install steps so fewer layers are created. Add a dockerignore file so large local folders are not sent to the build at all. None of these replaces pruning, but together they stretch the time between cleanups.
+
+Schedule the check, not just the cleanup. Running docker system df once a week takes seconds and warns you while the fix is still small. The error message arrives only when the disk is already full, which is the worst moment to make deletion decisions.
+
+Permission errors in the terminal, a different build blocker, are covered in {{link:BLG-10144}}.
+
+## Checking the fix
+
+After pruning, run the inspection again and compare. The reclaimable numbers should drop, and available space on the host should rise by roughly the amount you freed. Then rerun the build that failed. It should pass the step where it stopped before.
+
+If the build still fails with the same message, the full disk may not be Docker storage at all. Check the host filesystem again with df, and look for large files outside Docker, such as old downloads, logs or virtual machine images. The error only says a disk is full. Your job is to find which one.
+
+Also check inodes if df shows free space but writes still fail. A filesystem can run out of file entries while bytes remain, usually because of millions of tiny files. The df command with the inode flag shows that count. It is rarer than plain fullness, but it produces the same error message.
+
+## Common mistakes
+
+### 1. Running the biggest prune command first
+
+Deleting everything at once, volumes included, frees space and possibly deletes your database in the same minute. Inspect first and work from safest to riskiest.
+
+### 2. Pruning volumes to fix a build
+
+Builds write layers and cache, not volumes. Volume cleanup rarely helps a build and carries the highest data loss risk. Start with cache and images.
+
+### 3. Deleting images a running project needs
+
+The stronger image prune removes images no container uses. A project that is currently stopped counts as unused. Expect a fresh pull or rebuild when you return to it.
+
+### 4. Ignoring the host disk
+
+If the host disk is full of unrelated files, Docker pruning frees little. Always pair the Docker check with a host check so you clean the right place.
+
+### 5. Never checking until the build fails
+
+A full disk forces rushed decisions. A weekly thirty second check turns cleanup into routine maintenance instead of an emergency.
+
+## Go deeper
+
+Read the official pruning guide: [Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/)
+
+Read the disk usage command reference: [docker system df](https://docs.docker.com/reference/cli/docker/system/df/)
+
+Read the volume prune warning in full: [docker volume prune](https://docs.docker.com/reference/cli/docker/volume/prune/)
+
+Continue with {{link:CRS-0013}}, {{link:BLG-10136}} and {{link:BLG-10795}}. Practise by running docker system df on your own machine, writing down the reclaimable numbers, and pruning only the build cache to see the numbers change.
+
+## Frequently asked questions
+
+**What does no space left on device mean during a Docker build?**
+
+It means the disk Docker writes to is full. The build cannot save a new layer, image or cache entry, so it stops with that message.
+
+**Which command shows how much space Docker is using?**
+
+Run docker system df. It reports space for images, containers, local volumes and build cache, and shows how much of each is reclaimable.
+
+**Is docker system prune safe to run?**
+
+It removes stopped containers, unused networks, dangling images and build cache. It does not remove volumes unless you add the volumes flag, which can delete data.
+
+**Should I prune Docker volumes to free space?**
+
+Only after checking what each volume holds. Volumes often store database data, and deleting one can remove that data for good.
+
+**Why does the disk fill up again after pruning?**
+
+Every build adds layers and cache entries. Old images from earlier builds stay until you remove them, so regular checks keep the disk under control.

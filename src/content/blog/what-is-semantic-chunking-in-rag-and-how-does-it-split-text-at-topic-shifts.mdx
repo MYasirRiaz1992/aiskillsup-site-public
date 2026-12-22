@@ -1,0 +1,212 @@
+---
+id: BLG-13127
+title: "What is semantic chunking in RAG and how does it split text at topic shifts?"
+slug: what-is-semantic-chunking-in-rag-and-how-does-it-split-text-at-topic-shifts
+description: "Semantic chunking splits RAG documents where the topic shifts, using embedding similarity between sentences instead of a fixed character count."
+category: "AI Concepts"
+subcategory: "Embeddings and RAG"
+articleType: "What is"
+topics: ["semantic chunking", "rag", "embeddings", "document splitting"]
+entities: ["LangChain", "LlamaIndex", "embedding model", "vector database"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "semantic chunking rag split topic shifts"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is semantic chunking in RAG?"
+    a: "It is a splitting method that groups sentences by meaning. A new chunk starts where neighbouring sentences stop being similar, which usually marks a topic shift."
+  - q: "How does it differ from fixed size chunking?"
+    a: "Fixed size chunking cuts after a set number of characters or tokens, even mid topic. Semantic chunking lets chunk length vary so each chunk holds one coherent topic."
+  - q: "What decides where a semantic chunk breaks?"
+    a: "A similarity score between neighbouring sentence embeddings, compared with a threshold. When similarity drops below the threshold, the splitter starts a new chunk."
+  - q: "Does semantic chunking always beat simpler splitting?"
+    a: "No. It costs extra embedding calls and depends on threshold tuning. Clean documents with good headings may split just as well with simpler structure aware rules."
+  - q: "What can go wrong with the threshold?"
+    a: "Too strict a threshold shatters text into tiny fragments. Too loose a threshold merges unrelated topics into one chunk, which weakens retrieval precision."
+---
+Semantic chunking splits a document where the topic shifts, instead of cutting every fixed number of characters. It compares the meaning of neighbouring sentences and starts a new chunk when similarity drops. Each chunk then holds one coherent topic for retrieval. This guide was checked on 2026-12-15.
+
+Chunking is the step that turns documents into searchable pieces for RAG, explained in {{link:BLG-10170}}. The course {{link:CRS-0022}} covers the model side. This article covers one splitting strategy and its tradeoffs.
+
+<KeyFacts facts={[
+  { label: "Core idea", value: "Split at topic shifts" },
+  { label: "Signal", value: "Sentence embedding similarity" },
+  { label: "Chunk length", value: "Varies by topic" },
+  { label: "Example data", value: "Invented sentence vectors" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Why chunk boundaries matter in RAG
+
+Retrieval searches chunks, not whole documents. When a user asks about refunds, the system finds the chunks whose meaning sits closest to the question. Those chunks become the evidence for the answer.
+
+A chunk that mixes refunds and shipping is muddy evidence. Its embedding averages two topics, so it may match neither question well. Worse, it may match the wrong question and feed the model irrelevant text.
+
+Fixed size splitting creates such mixtures by accident. Cutting every 500 characters respects arithmetic, not meaning. A cut can land mid sentence, and the next chunk can start with a pronoun whose subject stayed behind. The basics are covered in {{link:BLG-10927}}, and size effects in {{link:BLG-10526}}.
+
+Overlap is the usual patch. Neighbouring chunks share some text, so a cut point does not lose context. Overlap helps, as {{link:BLG-11529}} explains, but it duplicates content and still ignores topic boundaries. Semantic chunking attacks the boundary problem directly.
+
+## How semantic chunking works
+
+First, the document is split into sentences. Each sentence is turned into an embedding, a list of numbers that captures meaning. Embeddings are introduced in {{link:BLG-10169}}, and choosing the model behind them is covered in {{link:BLG-11128}}.
+
+Next, the splitter compares each sentence with its neighbour. The usual comparison is cosine similarity, explained in {{link:BLG-10527}}. Sentences on the same topic score high. Sentences across a topic shift score lower.
+
+Where the score drops below a chosen threshold, the splitter starts a new chunk. Some implementations instead look for the largest drops in a document, or use a percentile of all scores. The details vary by library, so read the documentation for the tool you pick.
+
+Finally, each resulting chunk is embedded as a whole and stored for search, typically in the vector database from {{link:BLG-10175}}. The sentence embeddings used for splitting are a means to an end. The stored chunk embedding is what retrieval actually searches.
+
+<DataTable caption="Splitting strategies compared" columns={["Strategy", "Cut rule", "Main weakness"]} rows={[["Fixed size", "Every set character count", "Cuts mid topic and mid sentence"], ["Structure aware", "Headings and paragraphs", "Needs clean document structure"], ["Semantic", "Similarity drop between sentences", "Extra cost and threshold tuning"]]} />
+
+The table frames the choice. Semantic chunking is not a replacement for clean documents. It is a tool for text whose structure does not mark its topics clearly.
+
+<Callout type="tip" title="Boundaries are a retrieval decision">
+  Every chunk boundary decides what evidence a future answer can use. Judge splitting by retrieval quality on real questions, not by how tidy chunks look.
+</Callout>
+
+## Worked example: refunds turn into shipping
+
+No embedding model was run for this article. The sentence vectors below are invented two number stand ins, chosen so the arithmetic is easy to check. Real embeddings have hundreds of numbers, but the similarity logic is identical.
+
+Imagine a handbook page with six sentences. The first three discuss refunds. The last three discuss shipping times. A fixed cut might slice through the refund section. Semantic chunking should find the shift between sentence three and sentence four.
+
+```python
+import math
+
+def cosine(a, b):
+    dot = sum(x * y for x, y in zip(a, b))
+    size_a = math.sqrt(sum(x * x for x in a))
+    size_b = math.sqrt(sum(y * y for y in b))
+    return dot / (size_a * size_b)
+
+# Invented vectors: refund sentences point one way, shipping another
+sentences = [[1, 0], [0.95, 0.31], [0.9, 0.44],
+             [0.1, 0.99], [0.2, 0.98], [0.05, 1.0]]
+
+for i in range(len(sentences) - 1):
+    score = cosine(sentences[i], sentences[i + 1])
+    print("sentence", i + 1, "to", i + 2, round(score, 3))
+```
+
+Running that code gives this result:
+
+```text
+sentence 1 to 2 0.951
+sentence 2 to 3 0.99
+sentence 3 to 4 0.527
+sentence 4 to 5 0.995
+sentence 5 to 6 0.989
+```
+
+Four of the five scores sit near one, meaning neighbours agree in topic. The middle score drops to 0.527. That dip is the topic shift from refunds to shipping, and a threshold anywhere between 0.6 and 0.9 would place the chunk boundary exactly there.
+
+The result is two chunks. One holds the refund sentences. The other holds the shipping sentences. A refund question now matches a pure refund chunk, and the answer model reads focused evidence.
+
+Notice how much depends on the vectors. If the embedding model sees refunds and shipping as similar customer service topics, the dip shrinks and the boundary may vanish. Semantic chunking inherits the judgement of its embedding model, for better and worse. The overview in {{link:BLG-30317}} puts this strategy beside its simpler rivals.
+
+## Tuning the threshold without guessing
+
+The threshold is the main dial. A strict threshold demands very high similarity to keep sentences together, producing many small chunks. A loose threshold merges more, producing fewer, larger chunks.
+
+Small chunks retrieve precisely but may lack context. An answer may need the sentence before and after the matched one. Large chunks carry context but dilute the match. This is the same size tension from {{link:BLG-10526}}, now controlled by meaning instead of character counts.
+
+Some libraries offer breakpoint rules based on percentiles. Instead of a fixed similarity value, they cut at the largest drops within each document. That adapts to documents whose overall similarity runs high or low. It can also force cuts in a document that truly covers one topic.
+
+Guards help in production. Set minimum and maximum chunk sizes so semantic rules cannot create one sentence fragments or giant merged blocks. Combining semantic boundaries with structure, such as never crossing a heading, often beats either rule alone. Parent document retrieval, covered in {{link:BLG-12126}}, is another way to keep small precise chunks with larger context available.
+
+## How to evaluate whether it helped
+
+### Step 1: Build a small question set
+
+Write questions your users actually ask, with the document section that should answer each one. Twenty honest questions beat two hundred invented ones. The evaluation method in {{link:BLG-12526}} shows how to score retrieval against such a set.
+
+### Step 2: Compare splitters on the same documents
+
+Index the same documents with fixed size splitting and with semantic splitting. Keep the embedding model and search settings identical. Only the boundaries should differ.
+
+### Step 3: Check retrieved chunks, not only final answers
+
+For each question, read the top retrieved chunks. Are they on topic? Do they contain the needed sentence? Checking evidence directly, as in {{link:BLG-10928}}, separates retrieval problems from answer writing problems.
+
+### Step 4: Count the cost
+
+Semantic splitting embeds every sentence once before chunk embedding. On large corpora that cost is real. Weigh it against the retrieval gain you measured. Overlap settings from {{link:BLG-12726}} may still be worth adding at semantic boundaries.
+
+## Honest limits of this example
+
+The vectors are invented and two dimensional. No embedding model, splitter library, or retrieval system was run. The example proves the similarity arithmetic and the boundary logic, not the quality gain on any real corpus.
+
+Real text is messier than the handbook page. Topics drift gradually, sentences refer back with pronouns, and lists or tables break sentence splitting. Semantic chunking can produce odd boundaries on such material, and guards remain necessary.
+
+Library behaviour also changes between versions. Threshold options and breakpoint rules differ across tools. The documentation linked below was checked on 2026-12-15. Re-read it for the version you install.
+
+## Where semantic boundaries struggle
+
+Gradual topic drift is the hardest case. Some documents slide from one subject to the next over several sentences, with no sharp similarity drop anywhere. The splitter then either merges the whole slide into one chunk or cuts at an arbitrary point inside it. Size guards at least keep the result usable.
+
+Dialogue and question answer text also confuse the method. Neighbouring lines may look dissimilar because speakers alternate, even though they belong to one exchange. Splitting between a question and its answer destroys exactly the context retrieval needs. Structure aware rules usually serve such material better.
+
+Tables, lists, and code blocks break sentence assumptions entirely. Their meaning lives in layout as much as wording. Extracting those elements cleanly before splitting matters more than the splitting rule itself. Many pipelines handle them as special units that never merge with surrounding prose.
+
+One more practical guard is to log the chunk size distribution after every indexing run. A sudden shift toward tiny fragments usually means a threshold, a sentence splitter, or a document source changed. Catching that shift in logs is far cheaper than hearing about it from users whose answers quietly got worse.
+
+Short documents gain little. If a page covers one topic in a few paragraphs, semantic machinery adds cost without changing boundaries. Reserve the method for long, mixed material where topic shifts are real and retrieval errors trace back to muddy chunks.
+
+## Common mistakes
+
+### 1. Copying a threshold from a tutorial
+
+Similarity scales depend on the embedding model. A threshold tuned for one model can shatter or merge text under another. Tune on your documents and questions.
+
+### 2. Splitting sentences carelessly
+
+Abbreviations, lists, and headings confuse naive sentence splitters. Bad sentence units produce bad similarity scores. Inspect the units before blaming the threshold.
+
+### 3. Removing all size guards
+
+Pure semantic rules can emit tiny fragments or huge blocks. Keep minimum and maximum chunk sizes as safety rails.
+
+### 4. Judging by chunk appearance alone
+
+Tidy chunks can still retrieve poorly. Measure retrieval on real questions. Evidence quality is the score that matters.
+
+### 5. Paying semantic costs on clean structured documents
+
+Documents with clear headings may split perfectly by structure. Spend embedding budget where structure is missing or unreliable.
+
+## Go deeper
+
+Read the official splitter reference: [LangChain SemanticChunker reference](https://reference.langchain.com/python/langchain-experimental/text_splitter/SemanticChunker)
+
+Read the official node parser guide: [LlamaIndex node parsers](https://developers.llamaindex.ai/python/framework/module_guides/loading/node_parsers/modules/)
+
+Keep {{link:BLG-10927}} nearby while you practise. Pair it with {{link:BLG-12526}} to measure whether boundaries improved retrieval.
+
+## Frequently asked questions
+
+**What is semantic chunking in RAG?**
+
+It is a splitting method that groups sentences by meaning. A new chunk starts where neighbouring sentences stop being similar, which usually marks a topic shift.
+
+**How does it differ from fixed size chunking?**
+
+Fixed size chunking cuts after a set number of characters or tokens, even mid topic. Semantic chunking lets chunk length vary so each chunk holds one coherent topic.
+
+**What decides where a semantic chunk breaks?**
+
+A similarity score between neighbouring sentence embeddings, compared with a threshold. When similarity drops below the threshold, the splitter starts a new chunk.
+
+**Does semantic chunking always beat simpler splitting?**
+
+No. It costs extra embedding calls and depends on threshold tuning. Clean documents with good headings may split just as well with simpler structure aware rules.
+
+**What can go wrong with the threshold?**
+
+Too strict a threshold shatters text into tiny fragments. Too loose a threshold merges unrelated topics into one chunk, which weakens retrieval precision.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

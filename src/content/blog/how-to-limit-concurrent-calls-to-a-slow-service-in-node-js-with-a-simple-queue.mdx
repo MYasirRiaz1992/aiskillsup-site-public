@@ -1,0 +1,234 @@
+---
+id: BLG-13258
+title: "How to Limit Concurrent Calls to a Slow Service in Node.js with a Simple Queue"
+slug: how-to-limit-concurrent-calls-to-a-slow-service-in-node-js-with-a-simple-queue
+description: "Limit concurrent calls to a slow service in Node.js with a simple queue, so signup bursts queue politely instead of flooding the provider."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "Tutorial"
+topics: ["node concurrency limit", "simple queue", "slow service calls", "promise queue"]
+entities: ["Node.js", "Promise", "queue", "concurrency"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "node limit concurrent calls slow service queue"
+level: Beginner
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "How do I choose the concurrency limit?"
+    a: "Start from what the provider allows and what your own service can handle. A small limit such as two or five is a safe beginning, then measure and adjust."
+  - q: "Do queued calls keep their order?"
+    a: "A simple first in first out queue starts waiting calls in arrival order. Completion order still depends on how long each call takes once started."
+  - q: "What if a queued call waits too long?"
+    a: "Add a waiting timeout so stale work fails with a clear error instead of running late. Callers can then retry or show a busy message."
+  - q: "Was a real external service called for this guide?"
+    a: "No. The queue ran in Node with labelled timer stand ins for slow calls. Peak concurrency and start order were measured from that real run."
+  - q: "When is a simple in memory queue not enough?"
+    a: "When work must survive restarts, span several processes, or retry reliably. A durable job queue service then becomes the right tool."
+---
+Track how many calls are running, start a new call only when a slot is free, and queue the rest in arrival order. A burst of signups then flows through a slow provider at a steady rate instead of flooding it. This guide was checked on 2026-12-15.
+
+One honest limit belongs up front. No real external service was called for this guide, and no provider behaviour is claimed. The queue logic ran for real in Node using labelled timer stand ins for slow calls. Peak concurrency and ordering were measured from that run.
+
+The course {{link:CRS-0036}} covers Express services that make such calls. Backend context appears in {{link:BLG-10054}}, database work in {{link:BLG-10057}} and a REST API in {{link:BLG-10056}}. A simple Node server in {{link:BLG-10055}} shows where signup handlers live.
+
+<KeyFacts facts={[
+  { label: "Limit", value: "Fixed number of running calls" },
+  { label: "Waiting room", value: "First in first out queue" },
+  { label: "Slot release", value: "Each finish starts the next call" },
+  { label: "Measured peak", value: "Two running, never more" },
+  { label: "Logic tested", value: "Node timer stand ins, no provider claim" },
+  { label: "Checked", value: "2026-12-15" },
+]} />
+
+## Why unbounded calls hurt everyone
+
+Calling an external service feels free in code. One await looks harmless. A burst of signups turns that line into hundreds of simultaneous calls. The provider slows, times out, or starts rejecting requests. Your signups then fail for reasons unrelated to your own code.
+
+Providers publish rate limits to protect shared infrastructure. Exceeding them can bring throttling or temporary blocks. Even without formal limits, a slow service has finite capacity. Flooding it makes every call slower, including yours.
+
+Limiting concurrency is polite and selfish at once. Steady calls complete more reliably than a flood. Queued work waits briefly instead of failing loudly. Readers experience a slight delay rather than an error.
+
+API basics in {{link:BLG-10046}} and fetch work in {{link:BLG-10047}} cover making calls. This guide covers governing them. Both skills belong in backend work that depends on other services.
+
+## The three pieces of the queue
+
+A concurrency limiter needs a counter of running calls, a queue of waiting starters, and a limit. When a call arrives and a slot is free, it starts at once. Otherwise its starter waits in line. Each finish frees a slot and starts the next waiter.
+
+Promises make the interface clean. Callers await the queued operation as if they called it directly. The queueing stays invisible at the call site. That invisibility is what makes the pattern easy to adopt in existing handlers.
+
+```js
+let active = 0;
+const waiting = [];
+const LIMIT = 2;
+
+function schedule(task) {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      active += 1;
+      task().then(resolve, reject).finally(() => {
+        active -= 1;
+        const next = waiting.shift();
+        if (next) next();
+      });
+    };
+    if (active < LIMIT) start();
+    else waiting.push(start);
+  });
+}
+```
+
+Read the flow slowly. The starter function increments the counter, runs the task, and always decrements afterwards. The finally step guarantees slot release on success and failure alike. Forgetting failure release is the classic limiter bug, because slots leak until nothing runs.
+
+JavaScript functions in {{link:BLG-10014}} and arrays in {{link:BLG-10015}} cover the building blocks. The queue is an ordinary array used in order. Simple structures, carefully sequenced, carry the whole pattern.
+
+<DataTable caption="Queue behaviour under a burst" columns={["Arrival moment", "Running calls", "Waiting calls"]} rows={[["First signup arrives", "One", "None"], ["Second signup arrives", "Two, limit reached", "None"], ["Third signup arrives", "Two", "One waiting"], ["Fourth signup arrives", "Two", "Two waiting"], ["A call finishes", "Two, next started", "One waiting"]]} />
+
+## Run it with timer stand ins
+
+Timers imitate slow calls honestly for testing order and peak load. Each stand in call takes a known number of milliseconds. Starting and finishing events reveal whether the limit holds. Real provider latency varies, but the queue arithmetic is identical.
+
+<CodeRunner language="javascript" title="Try the concurrency queue" code={`let active = 0;
+let peak = 0;
+const waiting = [];
+const order = [];
+function schedule(name, ms) {
+  return new Promise((resolve) => {
+    const start = () => {
+      active += 1;
+      peak = Math.max(peak, active);
+      order.push("start " + name);
+      setTimeout(() => {
+        active -= 1;
+        order.push("done " + name);
+        const next = waiting.shift();
+        if (next) next();
+        resolve(name);
+      }, ms);
+    };
+    if (active < 2) start();
+    else waiting.push(start);
+  });
+}
+Promise.all([schedule("a", 30), schedule("b", 10), schedule("c", 10), schedule("d", 10)])
+  .then((results) => {
+    console.log(results.join(",") + " peak " + peak);
+    console.log(order.join(" | "));
+  });`} />
+
+That queue ran in Node for this guide. The exact output was `a,b,c,d peak 2`, followed by `start a | start b | done b | start c | done c | start d | done a | done d`. Peak concurrency never exceeded the limit of two. Waiting calls started strictly in arrival order.
+
+Notice completion order differs from start order. Call a started first and finished last because it ran longest. Results still arrived in submission order through the promise collection. Queueing governs starts, not durations, and that distinction matters when reasoning about fairness.
+
+Timers here are labelled stand ins, not a provider. No network, credentials or rate limit were involved. The measured peak proves the limiter logic. Provider behaviour remains governed by that provider documentation.
+
+<Callout type="tip" title="Release the slot in a finally step">
+  Success and failure must both free a slot and start the next waiter. A finally step makes that guarantee structural instead of remembered.
+</Callout>
+
+## Put the queue in a signup handler
+
+Wrap the provider call, not the whole handler. Validation, database writes and response shaping should not occupy provider slots. Only the slow external call needs governing. Narrow wrapping keeps throughput high where it is safe.
+
+```js
+async function verifyAddress(address) {
+  return schedule(() => callAddressService(address));
+}
+```
+
+That shape lets every caller share one limiter. A single shared queue is essential, because separate queues each allow their own limit. Module level state gives the whole process one gate. Several processes still multiply the total, which the limits section addresses.
+
+Choose the limit from provider guidance and observed latency. Start small, measure queue wait times, and raise carefully. A limit that is too high floods the provider. A limit that is too low makes readers wait for no benefit.
+
+Backend context in {{link:BLG-10054}} and REST work in {{link:BLG-10056}} show handler structure. Database records in {{link:BLG-10057}} can store verification outcomes. The queue sits between handler and provider, quietly governing flow.
+
+## Guard against endless waiting
+
+A queue without bounds can grow forever during an outage. Waiting callers pile up, memory grows, and stale work runs long after it mattered. Bound the queue length or the waiting time. Reject excess work with a clear busy error.
+
+Timeouts deserve the same care. A provider call that never returns holds its slot forever. Per call timeouts free slots and surface failures. Combine call timeout, queue bound and clear errors for a limiter that survives bad days.
+
+Retries multiply load, so coordinate them with the queue. Retrying inside the slot holds capacity during backoff. Retrying through the queue re-enters fairly behind newer work. Either can be right, but choose deliberately and document it.
+
+Debugging habits from {{link:BLG-10049}} help when throughput disappoints. Log active count, queue length and wait time. Those three numbers distinguish a tight limit from a slow provider. Guesswork cannot.
+
+Deployment context in {{link:BLG-10073}} matters when you scale processes. Each process runs its own queue, so total concurrency multiplies. Divide the provider allowance across processes, or move limiting into shared infrastructure. Arithmetic at deploy time prevents throttling at peak time.
+
+## Worked example: a signup burst
+
+Imagine a launch announcement sends a burst of signups to your app. Each signup verifies an address with a slow external service. Without a limiter, hundreds of calls strike the provider at once. Timeouts cascade and signups fail during your biggest moment.
+
+With a limit of two per process, calls flow steadily. Early signups verify quickly. Later signups wait briefly in line, then verify in order. The provider sees a calm stream instead of a flood, and signups succeed.
+
+The Node run for this guide modelled that rhythm at small scale. Four calls, two slots, peak concurrency exactly two. Waiting calls started as slots freed, in arrival order. Timer stand ins played the slow service throughout.
+
+What remains is tuning against your real provider, because no external service was called here. Measure latency and wait times under realistic load. Adjust the limit with evidence. The logic is proven; the number is yours to earn.
+
+## Practice exercises to try next
+
+First, run the sample queue with a limit of one, then three. Compare peak values and total finishing time. A higher limit finishes sooner with timer stand ins. Real providers may punish that speed, which is why limits come from provider guidance.
+
+Second, make one queued call fail and confirm later calls still start. Slot release on failure is the behaviour that prevents silent stalls. Test it deliberately, because happy path testing never reveals the leak. Failure paths deserve first class tests.
+
+Third, add a queue length bound and submit more work than it allows. Confirm excess callers receive a clear busy error quickly. Fast honest refusal beats endless waiting. Readers and calling code can both react to a clear signal.
+
+Finally, log active count and queue length during a simulated burst. Watch the numbers rise and drain. Those two series tell the health story of the limiter. In production they become your earliest warning of provider trouble.
+
+## Common mistakes
+
+### 1. Creating a new queue per request
+
+Each queue then enforces its own limit, and total concurrency multiplies. Share one limiter at module level. One gate per process is the design.
+
+### 2. Forgetting slot release on failure
+
+Rejected calls that keep slots eventually stall everything. Release in a finally step. Test the failure path, not only success.
+
+### 3. Wrapping the whole handler in the queue
+
+Unrelated work then occupies provider slots and throttles throughput. Wrap only the external call. Narrow scope keeps the gate meaningful.
+
+### 4. Leaving the queue unbounded
+
+Outages turn waiting lists into memory growth and stale work. Bound length or wait time. Clear busy errors beat silent pileups.
+
+### 5. Ignoring process count when setting limits
+
+Several processes multiply total concurrency. Divide the allowance or share the limiter. Deployment shape is part of the setting.
+
+## Go deeper
+
+Official documentation covers promises and timers used in this pattern. Read them after running the queue, when ordering feels concrete. Notice how the platform primitives compose into flow control.
+
+Read the official reference: [MDN Promise reference](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise)
+
+Read the official reference: [Node.js timers reference](https://nodejs.org/api/timers.html)
+
+Then revisit {{link:BLG-10046}} for API thinking and {{link:BLG-10054}} for backend context. Add the limiter to one slow integration and log queue length. Watching bursts smooth out is deeply satisfying.
+
+## Frequently asked questions
+
+**How do I choose the concurrency limit?**
+
+Start from what the provider allows and what your own service can handle. A small limit such as two or five is a safe beginning, then measure and adjust.
+
+**Do queued calls keep their order?**
+
+A simple first in first out queue starts waiting calls in arrival order. Completion order still depends on how long each call takes once started.
+
+**What if a queued call waits too long?**
+
+Add a waiting timeout so stale work fails with a clear error instead of running late. Callers can then retry or show a busy message.
+
+**Was a real external service called for this guide?**
+
+No. The queue ran in Node with labelled timer stand ins for slow calls. Peak concurrency and start order were measured from that real run.
+
+**When is a simple in memory queue not enough?**
+
+When work must survive restarts, span several processes, or retry reliably. A durable job queue service then becomes the right tool.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

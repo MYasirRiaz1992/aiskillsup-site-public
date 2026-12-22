@@ -1,0 +1,212 @@
+---
+id: BLG-12917
+title: "How to build a home energy use prediction project from weather records"
+slug: how-to-build-a-home-energy-use-prediction-project-from-weather-records
+description: "Predict daily home energy use from temperature, humidity and weekend flags with a hand built numpy model, then compare one held out week day by day."
+category: "Data and Analytics"
+subcategory: "ML Projects"
+articleType: "Tutorial"
+topics: ["home energy prediction", "weather records", "regression project", "time based split"]
+entities: ["numpy", "least squares", "mean absolute error", "temperature"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "home energy use prediction project weather records"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What does this project predict?"
+    a: "The project predicts daily home energy use in kilowatt hours from temperature, humidity, and a weekend flag. A hand built numpy regression model makes the predictions."
+  - q: "Is the weather data in this project real?"
+    a: "No. The 90 days are invented sample records with a known generating pattern. The project teaches method, and real forecasting needs measured meter and weather data."
+  - q: "Why split by time instead of shuffling days?"
+    a: "Forecasting predicts future days from past days. Training on the first 83 days and testing on the final week copies that direction and keeps the error estimate honest."
+  - q: "How accurate is the sample model?"
+    a: "Mean absolute error on the held out week is about 0.92 kilowatt hours per day. Predicting the training average every day gives error near 2.55, so weather helps a lot."
+  - q: "Why do cold and hot days both raise use?"
+    a: "Cold days drive heating and hot days drive cooling. The model captures both with separate heating and cooling features built from temperature."
+---
+To build a home energy use prediction project from weather records, collect one row per day with temperature, humidity, a weekend flag, and energy use, then fit a regression model on past days and test it on a future week. In this tutorial, a hand built numpy model trained on 83 invented days predicts the final 7 days with a mean absolute error of about 0.92 kilowatt hours per day. Predicting the training average instead misses by about 2.55, so weather records carry strong signal.
+
+Home energy use bends with temperature rather than rising in a straight line. Cold days need heating, mild days need little, and hot days need cooling. A plain straight line through temperature cannot bend that way. Two extra features, heating degrees below a comfort point and cooling degrees above it, let a simple regression model capture the bend.
+
+The course {{link:CRS-0414}} builds Python for AI skills behind projects like this. Read {{link:BLG-10130}} for a first machine learning project walkthrough, {{link:BLG-10117}} for Python in data analysis, and {{link:BLG-10123}} for exploring data before modelling.
+
+<KeyFacts facts={[
+  { label: "Sample size", value: "90 invented days" },
+  { label: "Features", value: "Temperature, humidity, weekend, heating, cooling" },
+  { label: "Training and test split", value: "First 83 days train, final 7 days test" },
+  { label: "Held out mean absolute error", value: "About 0.92 kilowatt hours per day" },
+  { label: "Baseline mean absolute error", value: "About 2.55 kilowatt hours per day" },
+  { label: "Model type", value: "Hand built numpy least squares" },
+]} />
+
+## Honesty about tools and data
+
+Scikit-learn is not installed in this writing environment, so this tutorial builds the model by hand with numpy least squares. That is a teaching model. The maths matches a linear regression library, and building it directly shows how features and weights combine. No scikit-learn output is claimed anywhere in this article.
+
+The records are invented sample data, generated from a known pattern with random noise. Temperature runs from 4.6 to 30.5 degrees. Daily use averages about 12.95 kilowatt hours and runs from 8.73 to 20.09. Weekend days average about 13.8 kilowatt hours against about 12.62 on weekdays, so the weekend flag should earn a positive weight. Real projects need meter readings and measured weather, with gaps and sensor errors handled openly.
+
+Rolling averages over daily sales show time series habits in pandas, covered in {{link:BLG-11900}}. Turning hourly readings into daily totals is covered in {{link:BLG-12101}}.
+
+## Explore the weather pattern first
+
+Group averages reveal the shape before any model runs. Weekend use beats weekday use by about 1.18 kilowatt hours in the sample. Cold days and hot days both sit above mild days, which warns against a single straight temperature line. Humidity plays a smaller role, nudging use upward slightly.
+
+Choose the comfort points from the pattern and from building sense. Heating degrees count how far temperature falls below 18 degrees. Cooling degrees count how far temperature rises above 24 degrees. Between 18 and 24 degrees, both features equal zero and the home coasts. Feature engineering of this kind, turning raw columns into useful inputs, is covered in {{link:BLG-10516}}.
+
+Decide the split before fitting. Time ordered data must split by time, with training days before test days. Shuffling days would let the model train on the future and test on the past, which flatters error and teaches the wrong habit. Correlation basics behind weather and use links are covered in {{link:BLG-10310}}.
+
+## Generate the sample records
+
+The code below generates 90 invented days with a fixed random seed, so rerunning it reproduces the same records. Use follows heating, cooling, humidity, and weekend terms plus noise. Day of week cycles through seven values, and the final seven days form the test week.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(11)
+days = 90
+temp = np.round(rng.normal(18, 7, days), 1)
+humidity = np.round(np.clip(rng.normal(55, 15, days), 20, 95), 0)
+day_of_week = np.arange(days) % 7
+weekend = (day_of_week >= 5).astype(int)
+heating = np.maximum(18 - temp, 0)
+cooling = np.maximum(temp - 24, 0)
+use = (9 + 0.55 * heating + 0.85 * cooling + 0.03 * humidity
+       + 1.6 * weekend + rng.normal(0, 1.1, days))
+use = np.round(np.maximum(use, 3), 2)
+
+print("temperature range", temp.min(), temp.max())
+print("mean use", round(use.mean(), 2))
+print("weekend mean", round(use[weekend == 1].mean(), 2))
+print("weekday mean", round(use[weekend == 0].mean(), 2))
+```
+
+This code ran for real in numpy 1.26.4 on 2026-12-15. It printed a temperature range from 4.6 to 30.5 degrees, mean use near 12.95, a weekend mean near 13.8, and a weekday mean near 12.62. Those summaries match the exploration claims, so the sample behaves as described. A first regression model walkthrough is covered in {{link:BLG-10715}}, and linear regression basics are covered in {{link:BLG-11719}}.
+
+## Fit the hand built regression model
+
+The design matrix holds an intercept column plus temperature, humidity, weekend, heating, and cooling columns. Least squares chooses weights that minimise squared errors on the 83 training days. The numpy lstsq function solves for those weights.
+
+```python
+def design(temp, humidity, weekend):
+    heating = np.maximum(18 - temp, 0)
+    cooling = np.maximum(temp - 24, 0)
+    return np.column_stack(
+        [np.ones(len(temp)), temp, humidity, weekend, heating, cooling])
+
+X = design(temp, humidity, weekend)
+coef, *_ = np.linalg.lstsq(X[:83], use[:83], rcond=None)
+print("coefficients", np.round(coef, 3))
+
+predictions = X[83:] @ coef
+print("held out MAE", round(np.mean(np.abs(use[83:] - predictions)), 2))
+baseline = np.full(7, use[:83].mean())
+print("baseline MAE", round(np.mean(np.abs(use[83:] - baseline)), 2))
+```
+
+The fitted weights tell a clean story. The intercept sits near 8.761. Raw temperature carries a weight near 0.003, almost zero, because heating and cooling features already capture the temperature effect. Humidity adds about 0.035 kilowatt hours per percentage point. The weekend flag adds about 1.401. Each heating degree adds about 0.524, and each cooling degree adds about 0.945, so hot days bite harder per degree than cold days in this sample.
+
+That near zero raw temperature weight is a teaching gift. Features compete to explain the same pattern, and the better shaped features win. Dropping raw temperature entirely would barely change predictions, and testing that claim on held out error is a tidy experiment. Cross validation for sturdier error estimates is covered in {{link:BLG-12719}}.
+
+<Callout type="tip" title="Split time ordered data by time">
+  Train on earlier days and test on later days. Shuffling leaks future patterns into training and understates the error a real forecast would face.
+</Callout>
+
+## Worked example: compare the held out week day by day
+
+The test week mixes mild, cold, and hot days, which stresses every feature. Day 83 is a mild weekend day at 22.0 degrees. Actual use was 11.03 against a prediction of 12.34, an overshoot of 1.31. Day 84 is hot at 27.1 degrees, with actual use 13.99 against a prediction of 13.88, nearly exact.
+
+Day 85 is cold at 6.8 degrees. Actual use reached 16.82 against a prediction of 16.63. Day 86 is mild at 15.9 degrees, with actual use 10.28 against a prediction of 11.60. Day 87 is cold at 8.8 degrees, with actual use 16.99 against a prediction of 15.48, the largest undershoot at 1.51.
+
+Day 88 is mild at 19.7 degrees, with actual use 10.82 against a prediction of 10.51. Day 89 is a hot weekend day at 28.6 degrees, with actual use 15.06 against a prediction of 16.74. Across the week, mean absolute error is about 0.92 kilowatt hours, against about 2.55 for the average baseline.
+
+<DataTable
+  caption="Held out week predictions for the sample energy model"
+  columns={["Day", "Temp in degrees", "Weekend", "Actual use", "Predicted use"]}
+  rows={[
+    ["83", "22.0", "Yes", "11.03", "12.34"],
+    ["84", "27.1", "No", "13.99", "13.88"],
+    ["85", "6.8", "No", "16.82", "16.63"],
+    ["86", "15.9", "No", "10.28", "11.60"],
+    ["87", "8.8", "No", "16.99", "15.48"],
+    ["88", "19.7", "No", "10.82", "10.51"],
+    ["89", "28.6", "Yes", "15.06", "16.74"],
+  ]}
+  source="Invented sample fitted with numpy least squares, 2026-12-15"
+/>
+
+Errors run in both directions and stay near one kilowatt hour on most days. That pattern suggests noise around a captured structure, rather than a missing major feature. A model that missed cooling would undershoot every hot day, and this one does not.
+
+## Improve the project honestly
+
+Real homes add features that weather alone cannot see. Occupancy, holidays, appliance changes, and solar generation all move daily use. Lag features, such as yesterday use, often help because homes carry habits across days. Each addition must prove itself on later held out weeks, never on training error.
+
+Season drift is the long term risk. A model trained on spring days may fail in winter, when heating dominates and temperatures leave the training range. Retraining on recent months and monitoring error by season keep the forecast honest. Predictions outside the training temperature range deserve explicit warnings in any report.
+
+Report the full setup beside results. State the data source, the split dates, the features, the baseline, and the error. A reader who can rebuild your split can trust your error. A reader who cannot is being asked for faith, which is not a modelling method.
+
+## Write the project up like a scientist
+
+A forecast project earns trust through its write up. Open with the question, the data source, and the sample label. State that 90 invented days stand in for meter and weather records, with temperatures from 4.6 to 30.5 degrees and mean use near 12.95 kilowatt hours. Readers then know the results teach method rather than describe a real home.
+
+Report the method in order. Features were temperature, humidity, a weekend flag, and heating and cooling degree features with comfort points at 18 and 24 degrees. Training used the first 83 days and testing used the final 7, preserving time order. The model was hand built numpy least squares, and error was mean absolute error against an average baseline. Those details let another person rebuild the experiment exactly.
+
+Close with limits and next steps. The model knows nothing about occupancy, holidays, or appliance changes. It was tested on one week only, so seasonal performance is unknown. Lag features and rolling retraining come next. That honest ending, paired with reproducible code and a fixed seed, turns a tutorial into portfolio evidence that employers can verify.
+
+One more habit separates careful projects from lucky ones. Save the predictions beside the actual values for every test day, as the table in this tutorial does. Aggregate error alone can hide a pattern, such as overshooting every weekend. Day level records expose that pattern and point at the next feature to try.
+
+## Common mistakes
+
+### 1. Shuffling days before splitting
+
+Random splits leak future information into training for time ordered data. Train on the past and test on the future, matching how forecasts are used.
+
+### 2. Forcing one straight temperature line
+
+Heating and cooling bend use at both ends. A single temperature weight averages the bend away. Heating and cooling degree features capture the shape.
+
+### 3. Skipping the average baseline
+
+Error near 0.92 sounds small alone. Against a baseline near 2.55, the weather signal is proven. Report both numbers every time.
+
+### 4. Judging by one test day
+
+One lucky day hides weak models and one unlucky day damns good ones. Score a full held out week or more, and inspect errors day by day.
+
+### 5. Presenting invented records as measurements
+
+Sample records teach method. Claims about a real home need meter data, measured weather, and stated dates. Label teaching data plainly, as this tutorial does.
+
+## Go deeper
+
+Read the official [numpy lstsq documentation](https://numpy.org/doc/stable/reference/generated/numpy.linalg.lstsq.html), checked on `2026-12-15`, for the least squares solver used here. Read the official [matplotlib plot documentation](https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.plot.html), checked on `2026-12-15`, for charting actual against predicted use.
+
+On this site, continue with {{link:BLG-10130}} for a first machine learning project, {{link:BLG-11900}} for rolling averages, and {{link:BLG-12101}} for daily totals from hourly readings. The course {{link:CRS-0414}} practises Python for AI. For practice, drop the raw temperature feature, refit on the same 83 days, and report whether held out week error changes.
+
+## Frequently asked questions
+
+**What does this project predict?**
+
+The project predicts daily home energy use in kilowatt hours from temperature, humidity, and a weekend flag. A hand built numpy regression model makes the predictions.
+
+**Is the weather data in this project real?**
+
+No. The 90 days are invented sample records with a known generating pattern. The project teaches method, and real forecasting needs measured meter and weather data.
+
+**Why split by time instead of shuffling days?**
+
+Forecasting predicts future days from past days. Training on the first 83 days and testing on the final week copies that direction and keeps the error estimate honest.
+
+**How accurate is the sample model?**
+
+Mean absolute error on the held out week is about 0.92 kilowatt hours per day. Predicting the training average every day gives error near 2.55, so weather helps a lot.
+
+**Why do cold and hot days both raise use?**
+
+Cold days drive heating and hot days drive cooling. The model captures both with separate heating and cooling features built from temperature.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.

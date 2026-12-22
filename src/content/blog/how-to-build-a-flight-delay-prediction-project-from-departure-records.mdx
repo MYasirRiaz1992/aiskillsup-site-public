@@ -1,0 +1,232 @@
+---
+id: BLG-13116
+title: "How to build a flight delay prediction project from departure records"
+slug: how-to-build-a-flight-delay-prediction-project-from-departure-records
+description: "Build a flight delay prediction project from departure records with a time based split, a baseline check and honest error counts on later flights."
+category: "Data and Analytics"
+subcategory: "ML Projects"
+articleType: "Tutorial"
+topics: ["flight delay prediction", "machine learning project", "logistic regression", "time split"]
+entities: ["flight delay", "logistic regression", "NumPy", "confusion matrix"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "flight delay prediction project departure records"
+level: Beginner
+readingMinutes: 10
+checkedOn: 2026-12-15
+faq:
+  - q: "Why split flights by time instead of shuffling?"
+    a: "Real use predicts later flights from earlier ones. A time split copies that, while shuffling leaks future patterns into training."
+  - q: "Why can accuracy mislead in this project?"
+    a: "Delays were the minority, so always predicting on time scored 0.725. That baseline catches no delays and helps no traveller."
+  - q: "What features are safe before departure?"
+    a: "Facts known in advance, such as departure hour, airline and route band. Facts recorded after departure leak the answer."
+  - q: "What did the sample model achieve?"
+    a: "It caught 21 of 44 test delays with 22 false alarms. Ranking quality reached an AUC of 0.699 on later flights."
+  - q: "Are the results about real airlines?"
+    a: "No. The records were generated sample data for learning the pipeline. They support no claims about real carriers."
+---
+You build a flight delay prediction project by turning past departure records into features, training a classifier, and testing it on later flights only. The target is simple: did the flight leave more than fifteen minutes late? This tutorial was checked on 2026-12-15.
+
+The project teaches the habits that matter in real machine learning. Time order decides the split. A baseline sets the bar. Error counts matter more than one accuracy number. The model itself can stay small while those habits grow.
+
+If machine learning is new, {{link:CRS-0414}} gives the Python for AI path. The first project guide {{link:BLG-10130}} sets the overall shape before you start.
+
+<KeyFacts facts={[
+  { label: "Target", value: "Departure delay over 15 minutes" },
+  { label: "Features", value: "Evening, airline, route length" },
+  { label: "Training flights", value: "400 sample records" },
+  { label: "Test flights", value: "160 later records" },
+  { label: "Guidance date", value: "Checked on 2026-12-15" },
+]} />
+
+## Frame the question before touching data
+
+A vague goal produces a vague model. Write the prediction moment first: before departure, using only facts known at booking or check in time. Anything recorded after departure, such as actual taxi time, is leakage and must stay out.
+
+Define the label exactly. Here, delayed means departure more than fifteen minutes after schedule. A flight fourteen minutes late counts as on time for this project. The line is a choice, so state it where readers can see it.
+
+Decide what errors cost. Missing a likely delay leaves a traveller unprepared. A false alarm may cause needless rebooking. Those costs differ, so accuracy alone cannot judge the model.
+
+Concepts in {{link:BLG-10164}} explain classification in plain words. The classification against regression guide {{link:BLG-10322}} confirms this is a yes or no task.
+
+## Gather departure records you may use
+
+Real projects use airline or airport records with scheduled and actual departure times. Check the licence and terms of any dataset before you publish results from it. Respect privacy rules for passenger level data, which this project does not need.
+
+For this tutorial we generated labelled sample records in Python. Evening flights, one busy airline and long routes carried higher delay chances by construction. Sample data lets you practise the full pipeline honestly, as long as you label it as sample data and claim nothing about real airlines.
+
+Keep raw records unchanged in a separate file. Cleaning steps belong in code that others can rerun. When a result looks odd, you can trace it back to the untouched source.
+
+Python data habits in {{link:BLG-10117}} support this stage. Table skills in {{link:BLG-10300}} and CSV reading in {{link:BLG-10303}} cover the loading steps.
+
+## Build features known before departure
+
+Features must exist at prediction time. Departure hour is known. Airline is known. Route length band is known. Weather forecasts may be known, while actual weather at departure is not.
+
+We compressed the sample records into three yes or no features. Evening means departure at or after 17:00. Busy airline flags one carrier in the sample. Long route flags the longest band. Simple features keep the first model readable.
+
+Feature engineering guidance in {{link:BLG-10516}} explains why such choices matter. Maths background in {{link:BLG-10182}} supports the logistic model used below.
+
+## Split by time, not by shuffle
+
+Random shuffling leaks the future into training. A model tested on flights mixed through the year has effectively seen the season it predicts. Real use always predicts later flights from earlier ones, so the split must copy that.
+
+We trained on 400 earlier sample flights and tested on 160 later ones. In the training set, 128 flights were delayed, which is 32.0 percent. In the test set, 44 of 160 were delayed, which is 27.5 percent.
+
+Split guidance in {{link:BLG-10515}} covers the general method. Cross validation in {{link:BLG-10519}} and {{link:BLG-12719}} explains why one split can still mislead.
+
+## Worked example: a hand built logistic model
+
+Scikit learn is not installed in this environment, so we trained a small logistic regression by hand with NumPy. The code is a labelled teaching model. The same steps map directly onto library tools later.
+
+```python
+import math
+import numpy as np
+
+rng = np.random.default_rng(42)
+
+def make_flights(count):
+    rows = []
+    airlines = ["Air A", "Air B", "Air C"]
+    routes = ["short", "medium", "long"]
+    for _ in range(count):
+        hour = int(rng.integers(5, 24))
+        airline = airlines[rng.integers(0, 3)]
+        route = routes[rng.integers(0, 3)]
+        evening = 1 if hour >= 17 else 0
+        busy = 1 if airline == "Air B" else 0
+        long_route = 1 if route == "long" else 0
+        score = -2.2 + 1.5 * evening + 0.8 * busy + 0.6 * long_route
+        chance = 1 / (1 + math.exp(-score))
+        delayed = 1 if rng.random() < chance else 0
+        rows.append((evening, busy, long_route, delayed))
+    return rows
+
+train = make_flights(400)
+test = make_flights(160)
+
+def features(rows):
+    return np.array([[1, r[0], r[1], r[2]] for r in rows], dtype=float)
+
+X = features(train)
+y = np.array([r[3] for r in train], dtype=float)
+weights = np.zeros(4)
+for epoch in range(800):
+    predicted = 1 / (1 + np.exp(-X @ weights))
+    gradient = X.T @ (predicted - y) / len(y) + 0.001 * weights
+    weights -= 0.5 * gradient
+
+print("weights", weights.round(3))
+```
+
+Running this code with Python 3.12.3 printed weights of minus 1.862 for the intercept, then 0.982 for evening, 0.894 for busy airline and 1.010 for long route. Positive weights raise delay chance. Evening and long route push hardest in this sample.
+
+In the later test flights, evening departures were delayed 45.8 percent of the time, across 59 flights. Other departures were delayed 16.8 percent of the time, across 101 flights. The feature earns its place before any model cleverness.
+
+<DataTable caption="Test results on 160 later sample flights" columns={["Measure", "Value", "Reading"]} rows={[["Delayed flights", "44 of 160", "27.5 percent base rate"], ["Model accuracy", "0.719", "Below the simple baseline"], ["Always on time baseline", "0.725", "Hard to beat on accuracy"], ["Delays caught", "21 of 44", "Recall 0.477"], ["False alarms", "22", "Precision 0.488"], ["Ranking quality AUC", "0.699", "Better than chance ranking"]]} />
+
+## Read the errors, not only the accuracy
+
+The model scored 0.719 accuracy on later flights. Always predicting on time scored 0.725. On accuracy alone, the model looks useless. That verdict hides the real trade.
+
+The model caught 21 of 44 delays and raised 22 false alarms. It missed 23 delays. A traveller warned about half of delays, with about half of warnings correct, may still value the tool. The baseline warns about none.
+
+Ranking quality tells another part. The AUC was 0.699, meaning a delayed flight usually received a higher risk score than an on time flight. The scores carry signal even when the half way threshold disappoints.
+
+Metric guidance in {{link:BLG-10517}} defines accuracy, precision and recall. Confusion matrix reading in {{link:BLG-10717}} lays out the four error counts. Imbalance warnings in {{link:BLG-12519}} explain why accuracy misleads here.
+
+<Callout type="warning" title="Accuracy can reward silence">
+  When delays are the minority, always predicting on time scores well and helps nobody. Report delays caught and false alarms beside accuracy.
+</Callout>
+
+## Improve the project in honest steps
+
+Add features known before departure. Day of week, holiday flags, scheduled turnaround time and forecast weather all plausibly help. Add one group at a time and retest on later flights, so each gain has evidence.
+
+Tune the warning threshold for the cost of errors. A lower threshold catches more delays and raises more false alarms. Choose the balance with the people who act on warnings, not by habit.
+
+Try a tree based model once library tools are available. Random forests often capture interactions that logistic regression misses. The forest guide {{link:BLG-10718}} and decision tree guide {{link:BLG-10518}} explain those models. Overfitting warnings in {{link:BLG-10321}} keep the comparison honest.
+
+Library training steps in {{link:BLG-10317}} show the scikit learn version of this pipeline. Course options in {{link:BLG-10199}} and the study plan in {{link:BLG-10104}} support the next stage.
+
+## Present the project clearly
+
+Show the label definition, the time split and the baseline near the top. Readers should see the base rate before the model score. A result without a base rate is a number without a ruler.
+
+Report errors in plain counts. Caught 21 of 44 delays communicates faster than a lone percentage. Name the sample data limit in the same breath, so nobody mistakes practice numbers for airline facts.
+
+End with the next experiment you would run. A project that names its limits and next step reads as engineering. A project that hides them reads as advertising.
+
+## What a production version would add
+
+A classroom model and a production warning system differ in plumbing more than in maths. Production needs fresh schedules arriving on time, features built the same way every run, and monitoring that notices when delay patterns shift. A model trained on last year behaviour can quietly rot as timetables change.
+
+Monitoring starts with the base rate. If delayed flights jump from a quarter to half of departures, thresholds tuned earlier will misfire. Track base rate, delays caught and false alarms weekly, and retrain on a schedule rather than after a public failure.
+
+Fairness and communication matter when warnings reach travellers. A risk score should arrive with plain language about uncertainty. Saying a flight has elevated delay risk respects the traveller. Promising a delay the model cannot know destroys trust the first time the flight leaves on time.
+
+Data rights shape the project too. Airline records, weather feeds and airport data each carry terms. Check licences before training, and check again before publishing or selling predictions. Sample data in a tutorial avoids those questions; real deployment cannot.
+
+Costs decide the threshold in the end. An airline operations team and a holiday traveller value warnings differently. The same scores can serve both with different thresholds, as long as each audience sees error counts at its chosen setting. That conversation is product work, not modelling work, and it deserves equal time.
+
+Keep a model card with the project. Record label definition, feature list, training window, test results and known limits in one page. Future maintainers, auditors and curious readers all start there. The card turns a notebook experiment into an accountable system.
+
+None of this requires a bigger model first. Reliable data flow, honest monitoring and clear communication usually beat a fancier algorithm on messy inputs. Earn the right to complexity by proving the simple version in the real setting.
+
+## Common mistakes
+
+### 1. Shuffling flights before the split
+
+Future information leaks into training and scores inflate. Split by time so the test copies real use.
+
+### 2. Using facts recorded after departure
+
+Actual taxi time and arrival delay reveal the answer. Only features known before departure belong in the model.
+
+### 3. Judging by accuracy alone
+
+The silent baseline can win on accuracy while catching no delays. Report recall, precision and error counts too.
+
+### 4. Claiming sample results describe real airlines
+
+Generated data teaches pipeline skills only. Label it clearly and make no claims about real carriers.
+
+### 5. Tuning on the test set repeatedly
+
+Each peek bends the test toward your choices. Tune on training data, then test once on later flights.
+
+## Go deeper
+
+Read the scikit learn random forest reference for the library step: [RandomForestClassifier documentation](https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.RandomForestClassifier.html)
+
+Read the confusion matrix reference for error counts: [confusion_matrix documentation](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.confusion_matrix.html)
+
+Keep {{link:BLG-10130}} nearby while you practise. When the basic project feels steady, {{link:BLG-10517}} deepens the measurement side.
+
+## Frequently asked questions
+
+**Why split flights by time instead of shuffling?**
+
+Real use predicts later flights from earlier ones. A time split copies that, while shuffling leaks future patterns into training.
+
+**Why can accuracy mislead in this project?**
+
+Delays were the minority, so always predicting on time scored 0.725. That baseline catches no delays and helps no traveller.
+
+**What features are safe before departure?**
+
+Facts known in advance, such as departure hour, airline and route band. Facts recorded after departure leak the answer.
+
+**What did the sample model achieve?**
+
+It caught 21 of 44 test delays with 22 false alarms. Ranking quality reached an AUC of 0.699 on later flights.
+
+**Are the results about real airlines?**
+
+No. The records were generated sample data for learning the pipeline. They support no claims about real carriers.
+
+Checked on 2026-12-15. Updated on 2026-12-15.

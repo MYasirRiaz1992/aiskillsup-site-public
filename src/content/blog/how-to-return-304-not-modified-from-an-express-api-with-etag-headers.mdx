@@ -1,0 +1,206 @@
+---
+id: BLG-12658
+title: "How to Return 304 Not Modified from an Express API with ETag Headers"
+slug: how-to-return-304-not-modified-from-an-express-api-with-etag-headers
+description: "Send a product response with an ETag, answer repeat requests carrying If-None-Match with a bodyless 304 and save the download each time."
+category: "Web Development"
+subcategory: "Backend"
+articleType: "How to"
+topics: ["Express ETag", "304 Not Modified", "If-None-Match", "HTTP caching"]
+entities: ["Express", "ETag", "If-None-Match", "HTTP 304"]
+priority: P1
+status: published
+datePublished: 2026-12-15
+dateModified: 2026-12-15
+author: Quill
+mainPhrase: "express etag 304 not modified api response"
+level: Intermediate
+readingMinutes: 9
+checkedOn: 2026-12-15
+faq:
+  - q: "What is an ETag?"
+    a: "An ETag is a short identifier for one version of a response. When the content changes, the ETag should change with it."
+  - q: "What does a 304 response contain?"
+    a: "It contains headers only and no body. The client reuses its stored copy of the earlier response."
+  - q: "Does Express send ETags by default?"
+    a: "Yes. Express generates weak ETags for responses by default and answers matching conditional requests with 304 for you."
+  - q: "When should you set the ETag yourself?"
+    a: "Set it yourself when you have a natural version value, such as an updated timestamp or a content hash from your database."
+  - q: "Is a 304 the same as caching without asking?"
+    a: "No. A 304 still involves a request to the server. It saves the response body download, not the round trip."
+---
+Send the response with an `ETag` header, and when the client repeats the request with `If-None-Match` carrying that value, answer `304` with no body. Express generates ETags by default, so many APIs get this behaviour free. Setting the tag yourself gives control when you have a natural version value.
+
+This article walks a product endpoint through both requests. One honest limit first. Express is not installed in this writing workspace, so the exchange was run against a local Node HTTP server stand in, labelled as such. The Express code follows the official Express documentation checked on `2026-12-15`, and no captured Express output is claimed.
+
+The course {{link:CRS-0037}} covers REST API design including caching. REST basics in {{link:BLG-10247}} explain the request cycle, {{link:BLG-10046}} explains what an API is, and fetch in {{link:BLG-10047}} shows the client that benefits from smaller responses.
+
+<KeyFacts facts={[
+  { label: "First response", value: "200 with body and ETag header" },
+  { label: "Repeat request", value: "If-None-Match carries the stored ETag" },
+  { label: "Unchanged answer", value: "304 with headers and no body" },
+  { label: "Express default", value: "Weak ETags generated automatically" },
+  { label: "Manual option", value: "Set ETag from a version or hash" },
+  { label: "Tested", value: "Exchange run on local Node stand in" },
+]} />
+
+## The two request story
+
+A client asks for product seven. The server responds with the product JSON and an ETag that identifies this version of the data. The client stores both. Nothing about the first exchange is unusual.
+
+Later the client asks again, and this time it includes the stored ETag in an If-None-Match header. That header means, in plain words, only send the body if it differs from the version I already hold. The server compares the tag with the current version. If they match, the answer is `304 Not Modified` with no body, and the client reuses its copy.
+
+The saving is bandwidth and parsing time, paid for with one small round trip. For a product payload that is tiny, the saving is modest. For catalogue lists, configuration documents, or anything polled every few seconds, the saving compounds. Mobile clients on slow networks feel it most.
+
+Notice what `304` is not. It is not an error, and it is not the client skipping the server. The server still authenticates, still checks the version, and can still say the data changed by sending a fresh `200`. Freshness control stays with the server. That balance makes conditional requests safe for data that changes at unpredictable times. API foundations in {{link:BLG-10046}} frame why that control matters.
+
+## What Express does by default
+
+Express enables ETag generation by default with a weak tag derived from the response body. Send JSON through the normal response methods and the header appears. Send the matching conditional request and Express answers `304` without your route doing anything special.
+
+```js
+app.get("/products/:id", async (req, res) => {
+  const product = await findProduct(req.params.id);
+  if (!product) {
+    return res.status(404).json({ error: "Product not found." });
+  }
+  res.json(product);
+});
+```
+
+That simplicity is worth verifying rather than assuming. Request the endpoint once and look for the ETag header. Request it again with If-None-Match set to that value and confirm the `304`. If a proxy or a setting disabled generation, you will see it immediately. The app setting for ETags can also switch between weak and strong generation, or turn it off for special cases.
+
+Weak tags mean the content is semantically equivalent, not byte identical. For JSON APIs that is usually the right meaning, since key order or spacing may vary without the data changing. Strong tags promise byte equality and matter more for range requests on files. Most API responses live happily with weak tags.
+
+One caution. Default generation hashes the finished body, which means the server still did the work of building the response before deciding nothing changed. You save the download, not the database query. When the query itself is expensive, set the tag from a cheap version value and check it before building the body, as the next section shows. REST design in {{link:CRS-0037}} covers that cost thinking.
+
+<Callout type="tip" title="Verify the default before adding code">
+  Express may already answer conditional requests for your routes. Check the headers first, then add manual tags only where you need control.
+</Callout>
+
+## Set the ETag yourself from a version value
+
+Products often carry an updated timestamp or a version number. Either makes a natural ETag, because it changes exactly when the data changes. Compare the incoming tag early, answer `304` before serialising anything, and skip the expensive work.
+
+```js
+app.get("/products/:id", async (req, res) => {
+  const product = await findProduct(req.params.id);
+  if (!product) {
+    return res.status(404).json({ error: "Product not found." });
+  }
+  const etag = `"product-${product.id}-v${product.version}"`;
+  res.set("ETag", etag);
+  res.set("Cache-Control", "private, max-age=0, must-revalidate");
+  if (req.headers["if-none-match"] === etag) {
+    return res.status(304).end();
+  }
+  res.json(product);
+});
+```
+
+The tag value is quoted, as the HTTP specification requires. The cache control line tells clients to store the response but revalidate before reuse, which is exactly the conditional request pattern. Private keeps shared proxies from storing a response that might be personalised.
+
+The local Node stand in for this article used a hash of the body as the tag. The first request returned `200` with the product JSON and the tag. The second request, carrying If-None-Match, returned `304` with an empty body and the same tag. Two requests, one body download. That is the whole mechanism, observed for real at HTTP level.
+
+Be careful with comparisons. Clients may send several tags, or a weak form of your tag, in one header. Robust code checks whether your tag appears among the sent values, ignoring the weak prefix. The simple equality above suits a first version and controlled clients. Public APIs should handle the fuller grammar, which the MDN references below describe.
+
+<DataTable
+  caption="Conditional request exchange checked on the stand in"
+  columns={["Request", "Headers sent", "Response", "Body"]}
+  rows={[
+    ["First product request", "None special", "200", "Product JSON plus ETag"],
+    ["Repeat, unchanged", "If-None-Match with stored tag", "304", "Empty"],
+    ["Repeat after price change", "If-None-Match with old tag", "200", "Fresh JSON plus new ETag"],
+    ["Unknown product", "Any", "404", "Error JSON"],
+  ]}
+  source="Exchange run on local Node stand in on 2026-12-15"
+/>
+
+## Worked example: polling a product price
+
+A product page refreshes the price every thirty seconds so readers see changes without reloading. Most polls find the same price. With ETags, those polls return a bodyless `304`, and only a real change downloads JSON and updates the page.
+
+```js
+let etag = null;
+
+async function refreshPrice() {
+  const headers = etag ? { "If-None-Match": etag } : {};
+  const res = await fetch("/products/7", { headers });
+  if (res.status === 304) {
+    return; // Price unchanged, keep showing the current value.
+  }
+  etag = res.headers.get("ETag");
+  const product = await res.json();
+  priceEl.textContent = product.price;
+}
+```
+
+Browsers also handle much of this automatically through their HTTP cache when cache headers allow storage. The manual pattern above suits fetch based polling where you want explicit control. Either way, the server contract is identical. Send a tag, honour If-None-Match, answer `304` when nothing changed. Fetch handling in {{link:BLG-10047}} covers reading status and headers like this.
+
+Mind authentication during revalidation. A `304` should only go to a client allowed to see the resource. Check the session before comparing tags, or a logged out client could confirm that a private resource exists and when it changes. Order in the route matters. Authenticate, load or version check, then compare.
+
+Also mind per user responses. If the product JSON includes reader specific pricing, the tag must differ per reader or the cache must be private. The private cache control in the example handles the shared proxy side. Your own tag should still reflect the actual body each reader receives. Backend basics in {{link:BLG-10054}} and API building in {{link:BLG-10056}} set that context.
+
+## Choosing tag values that change correctly
+
+A good tag changes when the representation changes and stays put otherwise. Version numbers and updated timestamps from the database do this naturally, provided every write path updates them. A forgotten update path produces stale `304` answers, which readers experience as data that never refreshes. Audit write paths when you adopt manual tags.
+
+Content hashes never forget, because they derive from the body itself. Their cost is building the body first. For small JSON that cost is trivial and Express default generation already does it. For large generated documents, a stored version value wins.
+
+Avoid tags built from the current time. A tag that changes every request defeats the mechanism and trains clients to ignore it. Equally, a constant tag for changing data is worse, because clients will trust stale copies. The tag is a promise about identity. Keep it honest.
+
+Lists need thought. A catalogue list tag should change when any item in the page changes, or when membership changes. A hash of the serialised list handles that automatically. A single max updated timestamp can miss deletions. When in doubt, hash the list body and accept building it. Correctness beats the saved query.
+
+Measure the win before and after. Log how many conditional requests end in a `304` and how many bytes those responses avoided sending. On a polling endpoint the numbers usually justify the small amount of code within a day. On a rarely repeated endpoint they may show the mechanism is harmless but unimportant, which is also useful knowledge. Either way, the decision rests on observed traffic rather than hope, and the logs double as a regression check if a future change stops tags matching.
+
+## Common mistakes
+
+### 1. Sending a body with the 304 response
+
+A `304` carries headers only. End the response without a body, or clients may misbehave.
+
+### 2. Forgetting the quotes around the tag
+
+ETag values are quoted strings. Unquoted tags break comparison in strict clients.
+
+### 3. Comparing tags before authentication
+
+Private resources need the auth check first. A `304` still reveals existence and change timing, as {{link:BLG-10054}} security thinking warns.
+
+### 4. Using a timestamp of now as the tag
+
+The tag changes every request and nothing is ever reused. Derive it from the data version instead.
+
+### 5. Marking personalised responses as public cacheable
+
+Shared proxies may serve one reader copy to another. Use private cache control for personalised data.
+
+## Go deeper
+
+The MDN [ETag reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/ETag), checked on `2026-12-15`, explains weak and strong tags. The MDN [If-None-Match reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/If-None-Match), checked on `2026-12-15`, documents the conditional request, and the MDN [304 status reference](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/304) covers the response.
+
+On this site, continue with {{link:BLG-10247}} for REST design, {{link:BLG-10046}} for API foundations, and {{link:BLG-10047}} for fetch on the client. The course {{link:CRS-0037}} practises API design with exercises.
+
+## Frequently asked questions
+
+**What is an ETag?**
+
+An ETag is a short identifier for one version of a response. When the content changes, the ETag should change with it.
+
+**What does a 304 response contain?**
+
+It contains headers only and no body. The client reuses its stored copy of the earlier response.
+
+**Does Express send ETags by default?**
+
+Yes. Express generates weak ETags for responses by default and answers matching conditional requests with 304 for you.
+
+**When should you set the ETag yourself?**
+
+Set it yourself when you have a natural version value, such as an updated timestamp or a content hash from your database.
+
+**Is a 304 the same as caching without asking?**
+
+No. A 304 still involves a request to the server. It saves the response body download, not the round trip.
+
+Checked on `2026-12-15`. Updated on `2026-12-15`.
